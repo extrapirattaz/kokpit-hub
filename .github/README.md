@@ -1,27 +1,32 @@
 # Kokpit Hub
 
-A self-hosted control room for AI coding agents, on its way to merge **Kokpit / Auto IA** (local models, several
-users, device restrictions, desktop and phone apps) into the server of
-[Harness Maxxing](https://github.com/makushingu/harness-maxxing).
+A self-hosted control room for AI coding agents, with what **Kokpit / Auto IA** brings on top: several people with
+their own limits, local models on their phones, a model adviser, desktop and phone apps, and a choice of memory. It is
+built on the server of [Harness Maxxing](https://github.com/makushingu/harness-maxxing).
 
 Kokpit Hub is a **modified fork** of Harness Maxxing by FEU and RomainPlus. It is not affiliated with them. It does not
 replace Claude Code or any other agent: it runs them.
 
 ## Status
 
-Early work, **not a release**. One Kokpit feature is in; the others are planned.
+Early work, **not a release**. It has run on a test server, not yet on a real installation.
 
 | Feature | State |
 |---|---|
 | Everything upstream Harness Maxxing does | included |
-| Choice of memory: `memory.md` files, a KNO vault, or none | **done**, command line only |
-| Several users, each with their own access | planned |
-| Device dashboard: token limits, blocked models, blocked features | planned |
-| Local models as session models (Ollama) | planned |
-| Model adviser and workflow graph with mandatory review | planned |
-| Windows app, Android app | planned |
+| Members with their own paired devices | done |
+| Dashboard: features, models, daily token limit, pause, revoke | done |
+| Member page: Chat, Work, Code, Advisers, on local models, without tools | done |
+| Model adviser with mandatory independent review (skill `kokpit-advisor`) | done, plan as text and Mermaid; no graph editor |
+| Choice of memory: `memory.md` files, a KNO vault, or none | done, command line only |
+| Apps: Windows, Android, Linux launcher | done, build them yourself |
+| Visual workflow graph, image creation, remote desktop from Cockpit | not ported |
 
-The plan and its order are in [docs/kokpit/ROADMAP.md](../docs/kokpit/ROADMAP.md).
+## Members and devices
+
+Sign in as the owner, open `/kokpit/admin`, add a person and give them a pairing code; they use `/kokpit/` or an app.
+They only talk to the local models you allow. Details and security model: [docs/kokpit/MEMBERS.md](../docs/kokpit/MEMBERS.md).
+Apps and how to build them: [apps/README.md](../apps/README.md).
 
 ## Memory choice
 
@@ -47,7 +52,7 @@ bash kokpit-hub/install.sh
 An installation made this way never updates itself from upstream: to update, `git pull` in your clone and run the
 installer again.
 
-This fork has **not been installed on a real server yet**. Read the upstream
+This fork has **not been installed on a real server yet**: the installer itself was not run. Read the upstream
 [security page](../docs/user/15-security.md) first: a root installation changes the firewall and SSH settings.
 
 ## Known limits
@@ -55,7 +60,11 @@ This fork has **not been installed on a real server yet**. Read the upstream
 - The interface and the command (`maxxing`) still carry the upstream name. Renaming is pending, and the upstream
   license does not allow using its name or logo for a fork: do not present this as a product in the current state.
 - The KNO connection is covered by tests with a stand-in agent, not yet tried with a real KNO vault and a real agent.
-- Until restrictions exist, everyone who signs in has full control of the server.
+- Restrictions apply to members. Anyone who knows the owner password, or uses the upstream sign-in, still has full
+  control of the server.
+- Members have no agent sessions: their Work and Code modes are conversations with a local model, without tools.
+- The apps were tried on an Android 15 emulator and on Windows 11, not on a physical phone or a Linux desktop.
+- The dashboard is not linked from the control room's menu: open `/kokpit/admin`.
 - The upstream anonymous install counter is unchanged: the installer asks, and `ANON_COUNT=0` refuses it.
 
 ## Staying close to upstream

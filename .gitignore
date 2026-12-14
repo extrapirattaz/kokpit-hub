@@ -8,3 +8,7 @@ node_modules
 .DS_Store
 web/test-results/
 web/playwright-report/
+
+# Kokpit apps
+apps/*/dist/
+apps/windows/target/

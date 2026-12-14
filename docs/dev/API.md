@@ -1481,3 +1481,18 @@ a day, `search.db` is VACUUMed when more than 25 % of its pages are free (and it
 |---|---|---|---|
 | GET | `/api/search?q=&kinds=session,file,memory,task,group&limit=30` | – | `{results:[{kind, id (session id / file path / task id / group path), path, title, snippet, at, score}], took_ms}` — every word required, as a prefix from 3 characters, accent-insensitive, BM25 (title x4; a session's title is on its title row only), one result per session/file/task (deduplicated in SQL), only the `RANK_MAX` (5 000) newest matching rows ranked, `cancelled: true` (no results) when the client went away; `group` = the conversations of the agent groups (`<state>/agents/rooms/*.jsonl`, a changed room indexed again whole, title row = the group's name, rows `@writer: …`), left out while Agents is off; `snippet` marks matches with `\u0002`…`\u0003` |
 | GET | `/api/search/stats` | – | `{counts:{session, file, memory, task}, bytes, refreshed_at}` |
+
+## Kokpit (members and devices)
+
+Owner routes (auth + `X-Maxxing`). The member routes under `/kokpit/api/` have their own device cookie and are
+described in [../kokpit/MEMBERS.md](../kokpit/MEMBERS.md).
+
+| Method | Path | Body | Response |
+|---|---|---|---|
+| GET | `/api/kokpit` | – | `{members:[{id, name, paused, features, models, daily_tokens, used_today, devices}], paused_all, features, models, added}` |
+| POST | `/api/kokpit/members` | `{name}` | the new member |
+| PATCH | `/api/kokpit/members/{mid}` | `{name?, paused?, features?, models? (null = all local), daily_tokens? (0 = no limit)}` | the member · `422` |
+| DELETE | `/api/kokpit/members/{mid}` | – | `{ok}`; devices unpaired, conversations kept |
+| POST | `/api/kokpit/members/{mid}/code` | – | `{code, expires_in}` (one use) |
+| DELETE | `/api/kokpit/devices/{did}` | – | `{ok}` |
+| PUT | `/api/kokpit/pause` | `{paused}` | `{ok}` (every member) |

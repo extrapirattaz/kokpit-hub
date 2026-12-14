@@ -1,0 +1,127 @@
+//! Kokpit for Windows: its own window on one Kokpit Hub server (WebView2, no browser needed).
+//! It asks for the address once. Start with --change to choose another server.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+use std::{env, fs, path::PathBuf};
+use tao::{
+    dpi::LogicalSize,
+    event::{Event, WindowEvent},
+    event_loop::{ControlFlow, EventLoopBuilder},
+    window::WindowBuilder,
+};
+use wry::{WebContext, WebViewBuilder};
+
+const SETUP: &str = include_str!("setup.html");
+
+/// http travels in clear: keep it to this computer, the local network and Tailscale.
+fn is_local(authority: &str) -> bool {
+    if authority.starts_with('[') {
+        return authority.starts_with("[::1]");
+    }
+    let host = authority.split(':').next().unwrap_or("");
+    match host.parse::<std::net::Ipv4Addr>() {
+        Ok(ip) => ip.is_private() || ip.is_loopback() || (ip.octets()[0] == 100 && (64..128).contains(&ip.octets()[1])),
+        Err(_) => !host.contains('.') || host.ends_with(".local") || host.ends_with(".ts.net"),
+    }
+}
+
+/// `scheme://host[:port]` for an https address, or an http one on a local network; nothing for anything else.
+fn origin(text: &str) -> Option<String> {
+    let text = text.trim();
+    let (scheme, rest) = text.split_once("://").unwrap_or(("https", text));
+    let scheme = scheme.to_ascii_lowercase();
+    let authority = rest.split(['/', '?', '#']).next()?.to_ascii_lowercase();
+    let plain = authority.chars().all(|c| c.is_ascii_alphanumeric() || "-._:[]".contains(c));
+    ((scheme == "https" || (scheme == "http" && is_local(&authority))) && !authority.is_empty() && plain)
+        .then(|| format!("{scheme}://{authority}"))
+}
+
+/// What is saved and opened: the member page, or the control room for the owner.
+fn page(text: &str, owner: bool) -> Option<String> {
+    origin(text).map(|o| o + if owner { "/" } else { "/kokpit/" })
+}
+
+fn folder(variable: &str) -> PathBuf {
+    PathBuf::from(env::var_os(variable).unwrap_or_else(|| ".".into())).join("KokpitHub")
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let saved = folder("APPDATA").join("address.txt");
+    let address = fs::read_to_string(&saved)
+        .ok()
+        .and_then(|a| page(&a, !a.trim_end().ends_with("/kokpit/")))
+        .filter(|_| !env::args().any(|a| a == "--change"));
+
+    let events = EventLoopBuilder::<String>::with_user_event().build();
+    let proxy = events.create_proxy();
+    let window = WindowBuilder::new()
+        .with_title("Kokpit")
+        .with_inner_size(LogicalSize::new(1100.0, 780.0))
+        .with_min_inner_size(LogicalSize::new(360.0, 480.0))
+        .build(&events)?;
+
+    // the chosen server is the only place the window may go
+    let allowed = std::sync::Arc::new(std::sync::Mutex::new(address.as_deref().and_then(origin)));
+    let gate = allowed.clone();
+    let mut context = WebContext::new(Some(folder("LOCALAPPDATA").join("webview")));
+    let builder = WebViewBuilder::new_with_web_context(&mut context)
+        .with_background_color((26, 23, 20, 255))
+        .with_navigation_handler(move |url| {
+            if url.starts_with("about:") || url.starts_with("data:") {
+                return true;
+            }
+            gate.lock().map(|g| g.is_some() && origin(&url) == *g).unwrap_or(false)
+        })
+        .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+        .with_ipc_handler(move |message| {
+            // only the built-in setup page may choose the server
+            if message.uri().scheme_str().is_some_and(|s| s.starts_with("http")) {
+                return;
+            }
+            let (owner, text) = message.body().split_once(' ').unwrap_or(("", ""));
+            if let Some(url) = page(text, owner == "owner") {
+                let _ = proxy.send_event(url);
+            }
+        });
+    let webview = match &address {
+        Some(url) => builder.with_url(url),
+        None => builder.with_html(SETUP),
+    }
+    .build(&window)?;
+
+    events.run(move |event, _, flow| {
+        *flow = ControlFlow::Wait;
+        match event {
+            Event::UserEvent(url) => {
+                if let Some(parent) = saved.parent() {
+                    let _ = fs::create_dir_all(parent);
+                }
+                let _ = fs::write(&saved, &url);
+                if let Ok(mut g) = allowed.lock() {
+                    *g = origin(&url);
+                }
+                let _ = webview.load_url(&url);
+            }
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
+            _ => {}
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_http_addresses() {
+        assert_eq!(origin("My-Server.example/x?y").as_deref(), Some("https://my-server.example"));
+        assert_eq!(origin("http://[::1]:8765/").as_deref(), Some("http://[::1]:8765"));
+        assert!(origin("http://192.168.1.5:8765").is_some() && origin("http://box.local").is_some());
+        for bad in ["", "https://", "file:///C:/x.exe", "C:\\Windows\\calc.exe", "javascript:alert(1)", "http://a@b",
+                    "http://example.com", "http://8.8.8.8", "http://172.32.0.1"] {
+            assert_eq!(origin(bad), None, "{bad}");
+        }
+        assert_eq!(page("host:1", false).as_deref(), Some("https://host:1/kokpit/"));
+        assert_eq!(page("host:1", true).as_deref(), Some("https://host:1/"));
+    }
+}

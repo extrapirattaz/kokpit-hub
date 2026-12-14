@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Kokpit - People and devices</title>
+  <link rel="icon" href="/kokpit/static/icon.svg">
+  <link rel="stylesheet" href="/kokpit/static/style.css">
+  <script src="/kokpit/static/admin.js" defer></script>
+</head>
+<body>
+  <header class="row spread">
+    <h1 data-t="title"></h1>
+    <div class="row"><a href="/" data-t="back"></a><button type="button" id="pauseAll" aria-pressed="false" hidden></button></div>
+  </header>
+  <div class="dash">
+    <p class="error" id="error" role="alert"></p>
+    <p id="signIn" hidden><span data-t="signIn"></span> <a href="/">Harness</a></p>
+    <div id="content" hidden>
+      <form id="add" class="row card">
+        <input id="name" required maxlength="40" data-t-placeholder="name">
+        <button class="primary" data-t="addPerson"></button>
+        <span class="muted"><span data-t="memberPage"></span> <a id="memberLink" href="/kokpit/"></a></span>
+      </form>
+      <div id="members" class="dash"></div>
+    </div>
+  </div>
+</body>
+</html>

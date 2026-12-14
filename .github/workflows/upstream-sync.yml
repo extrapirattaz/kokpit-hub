@@ -57,4 +57,4 @@ jobs:
           mkdir -p "$RUNNER_TEMP/mx/state" "$RUNNER_TEMP/mx/ws"
           printf '{"workspace": "%s"}' "$RUNNER_TEMP/mx/ws" > "$RUNNER_TEMP/mx/state/config.json"
           uv sync
-          MAXXING_STATE="$RUNNER_TEMP/mx/state" uv run pytest -q -p no:cacheprovider
+          MAXXING_STATE="$RUNNER_TEMP/mx/state" uv run --with pytest-timeout pytest -q -p no:cacheprovider --timeout 120

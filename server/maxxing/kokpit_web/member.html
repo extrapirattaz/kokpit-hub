@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#1A1714">
+  <title>Kokpit</title>
+  <link rel="manifest" href="/kokpit/static/manifest.webmanifest">
+  <link rel="icon" href="/kokpit/static/icon.svg">
+  <link rel="stylesheet" href="/kokpit/static/style.css">
+  <script src="/kokpit/static/member.js" defer></script>
+</head>
+<body>
+  <section id="pair" class="pair card" hidden>
+    <h1>Kokpit</h1>
+    <p class="muted" data-t="pairHelp"></p>
+    <form id="pairForm" class="pair-form">
+      <label><span data-t="code"></span><input id="code" autocomplete="one-time-code" autocapitalize="characters" required maxlength="16"></label>
+      <label><span data-t="deviceName"></span><input id="deviceName" maxlength="60"></label>
+      <p class="error" id="pairError" role="alert"></p>
+      <button class="primary" data-t="pairButton"></button>
+    </form>
+  </section>
+
+  <div id="app" class="app" hidden>
+    <header class="row spread">
+      <div class="row">
+        <button type="button" id="menu" class="menu" data-t="conversations" aria-expanded="false"></button>
+        <h1 id="who">Kokpit</h1>
+        <span class="muted" id="usage"></span>
+      </div>
+      <nav class="row" id="tabs"></nav>
+    </header>
+    <div class="body">
+      <aside id="side">
+        <button type="button" id="newChat" class="primary" data-t="newChat"></button>
+        <div id="list"></div>
+        <button type="button" id="forget" class="danger" data-t="forget"></button>
+      </aside>
+      <main>
+        <div id="messages" aria-live="polite"></div>
+        <form class="composer" id="composer">
+          <div class="row">
+            <label class="row"><span class="muted" data-t="model"></span><select id="model"></select></label>
+            <label class="row" id="adviserBox"><span class="muted" data-t="adviser"></span><select id="adviser"></select></label>
+            <label class="row"><span class="muted" data-t="documents"></span>
+              <input type="file" id="files" multiple accept=".txt,.md,.csv,.json,.log,.xml,.yaml,.yml,.toml,.ini,.py,.js,.ts,.rs,.c,.h,.cpp,.cs,.java,.kt,.sh,.ps1,.html,.css,.sql,.go,.lua,text/*"></label>
+          </div>
+          <p class="error" id="error" role="alert"></p>
+          <textarea id="text" required maxlength="100000" data-t-placeholder="write"></textarea>
+          <div class="row spread">
+            <span class="muted" data-t="localOnly"></span>
+            <div class="row">
+              <button type="button" id="stop" data-t="stop" hidden></button>
+              <button class="primary" id="sendButton" data-t="send"></button>
+            </div>
+          </div>
+        </form>
+      </main>
+    </div>
+  </div>
+</body>
+</html>

@@ -42,6 +42,7 @@ ROUTERS = [
     "search",
     "feed",
     "hooks",
+    "kokpit",
     "packs",
     "skills",
     "git",

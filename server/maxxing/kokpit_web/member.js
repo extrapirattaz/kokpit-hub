@@ -1,0 +1,221 @@
+"use strict";
+// A member's page. Everything shown comes through textContent: model output is never HTML.
+const FR = (navigator.language || "").toLowerCase().startsWith("fr");
+const T = {
+  pairHelp: ["Ask the owner of this server for a pairing code.", "Demande un code d’association au propriétaire de ce serveur."],
+  code: ["Pairing code", "Code d’association"], deviceName: ["Name of this device", "Nom de cet appareil"],
+  pairButton: ["Pair this device", "Associer cet appareil"], conversations: ["Conversations", "Conversations"],
+  newChat: ["New conversation", "Nouvelle conversation"], forget: ["Unpair this device", "Dissocier cet appareil"],
+  model: ["Model", "Modèle"], adviser: ["Adviser", "Conseiller"], documents: ["Documents", "Documents"],
+  write: ["Write your message", "Écris ton message"], send: ["Send", "Envoyer"], stop: ["Stop", "Arrêter"],
+  localOnly: ["Local model on this server. It can be wrong.", "Modèle local sur ce serveur. Il peut se tromper."],
+  chat: ["Chat", "Chat"], work: ["Work", "Travail"], code_: ["Code", "Code"], advisers: ["Advisers", "Conseillers"],
+  ideas: ["Ideas", "Idées"], reading: ["Reading", "Lecture"], planning: ["Planning", "Organisation"],
+  writing: ["Writing critic", "Critique d’écriture"], models: ["Model guide", "Guide des modèles"],
+  noModel: ["No model is allowed yet: ask the owner.", "Aucun modèle n’est encore autorisé : demande au propriétaire."],
+  noFeature: ["The owner switched everything off for you.", "Le propriétaire a tout désactivé pour toi."],
+  tokens: ["tokens today", "jetons aujourd’hui"], hide: ["Remove from the list", "Retirer de la liste"],
+  confirmForget: ["Unpair this device?", "Dissocier cet appareil ?"],
+  tooBig: ["Documents are too large (200,000 characters at most, 5 files).", "Documents trop gros (200 000 caractères et 5 fichiers au plus)."],
+};
+const t = (k) => (T[k] || [k, k])[FR ? 1 : 0];
+const $ = (id) => document.getElementById(id);
+const el = (tag, props = {}, ...kids) => {
+  const n = Object.assign(document.createElement(tag), props);
+  n.append(...kids);
+  return n;
+};
+const state = { me: null, mode: "", chat: null, abort: null };
+
+async function api(method, path, body) {
+  const r = await fetch("/kokpit/api/" + path, {
+    method, headers: { "X-Kokpit": "1", "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) {
+    if (r.status === 401 && path !== "pair") showPair();
+    throw Object.assign(new Error(data.message || r.statusText), { status: r.status });
+  }
+  return data;
+}
+
+function fail(e) { $("error").textContent = e.message || String(e); }
+
+function showPair() {
+  $("app").hidden = true;
+  $("pair").hidden = false;
+}
+
+function rich(node, text) {
+  node.textContent = "";
+  text.split(/^```[^\n]*$/m).forEach((part, i) => {
+    if (i % 2) node.append(el("pre", { textContent: part.replace(/^\n|\n$/g, "") }));
+    else if (part) node.append(part);
+  });
+}
+
+function bubble(role, content) {
+  const node = el("div", { className: "msg " + role });
+  // attached documents are sent to the model; the bubble only names them
+  const parts = content.split(/\n\n\[Attached document: ([^\]]*)\]\n<<<\n[\s\S]*?\n>>>/);
+  if (role === "user" && parts.length > 1) {
+    node.textContent = parts[0];
+    parts.forEach((p, i) => { if (i % 2) node.append(el("div", { className: "muted", textContent: p })); });
+  } else rich(node, content);
+  $("messages").append(node);
+  node.scrollIntoView({ block: "end" });
+  return node;
+}
+
+function showUsage() {
+  const m = state.me;
+  $("usage").textContent = m.daily_tokens
+    ? `${m.used_today} / ${m.daily_tokens} ${t("tokens")}` : `${m.used_today} ${t("tokens")}`;
+}
+
+async function refreshMe() {
+  state.me = await api("GET", "me");
+  const me = state.me;
+  $("who").textContent = me.name;
+  showUsage();
+  $("tabs").replaceChildren(...me.features.map((f) => el("button", {
+    type: "button", textContent: t(f === "code" ? "code_" : f), onclick: () => setMode(f).catch(fail),
+    ariaPressed: String(f === state.mode),
+  })));
+  [...$("tabs").children].forEach((b, i) => { b.dataset.mode = me.features[i]; });
+  const chosen = $("model").value || localStorage.getItem("kokpit-model");
+  $("model").replaceChildren(...me.models.map((m) => el("option", { value: m.id, textContent: m.id })));
+  if (me.models.some((m) => m.id === chosen)) $("model").value = chosen;
+  $("adviser").replaceChildren(...me.advisers.map((a) => el("option", { value: a.id, textContent: t(a.id) })));
+}
+
+async function setMode(mode) {
+  state.mode = mode;
+  state.chat = null;
+  [...$("tabs").children].forEach((b) => { b.ariaPressed = String(b.dataset.mode === mode); });
+  $("adviserBox").hidden = mode !== "advisers";
+  $("messages").replaceChildren();
+  $("error").textContent = state.me.models.length ? "" : t("noModel");
+  await refreshList();
+}
+
+async function refreshList() {
+  const chats = (await api("GET", "chats")).filter((c) => c.mode === state.mode);
+  $("list").replaceChildren(...chats.map((c) => el("div", { className: "item" },
+    el("button", { type: "button", textContent: c.title, ariaCurrent: String(c.id === state.chat?.id),
+      onclick: () => openChat(c.id).catch(fail) }),
+    el("button", { type: "button", textContent: "×", title: t("hide"), ariaLabel: t("hide"), onclick: async () => {
+      try {
+        await api("DELETE", "chats/" + c.id);
+        if (state.chat?.id === c.id) { state.chat = null; $("messages").replaceChildren(); }
+        await refreshList();
+      } catch (e) { fail(e); }
+    } }))));
+}
+
+async function openChat(id) {
+  const chat = await api("GET", "chats/" + id);
+  state.chat = chat;
+  if (chat.adviser) $("adviser").value = chat.adviser;
+  $("messages").replaceChildren();
+  chat.messages.forEach((m) => bubble(m.role, m.content));
+  drawer(false);
+  await refreshList();
+}
+
+function drawer(open) {
+  $("side").classList.toggle("open", open);
+  $("menu").ariaExpanded = String(open);
+}
+
+async function documents() {
+  const files = [...$("files").files];
+  if (files.length > 5 || files.reduce((n, f) => n + f.size, 0) > 800000) throw new Error(t("tooBig"));
+  return Promise.all(files.map(async (f) => ({ name: f.name, text: await f.text() })));
+}
+
+async function send(event) {
+  event.preventDefault();
+  if (state.abort) return;
+  const text = $("text").value.trim();
+  const model = $("model").value;
+  if (!text || !model) { if (!model) $("error").textContent = t("noModel"); return; }
+  $("error").textContent = "";
+  state.abort = new AbortController();
+  $("sendButton").disabled = true;
+  $("stop").hidden = false;
+  try {
+    const docs = await documents();
+    const adviser = state.mode === "advisers" ? $("adviser").value : "";
+    if (!state.chat || state.chat.adviser !== adviser) {
+      state.chat = await api("POST", "chats", { mode: state.mode, adviser });
+      $("messages").replaceChildren();
+    }
+    localStorage.setItem("kokpit-model", model);
+    const r = await fetch(`/kokpit/api/chats/${state.chat.id}/messages`, {
+      method: "POST", signal: state.abort.signal, headers: { "X-Kokpit": "1", "Content-Type": "application/json" },
+      body: JSON.stringify({ text, model, documents: docs }),
+    });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || r.statusText);
+    bubble("user", text + docs.map((d) => `\n\n[Attached document: ${d.name.replace(/\]/g, ")")}]\n<<<\n\n>>>`).join(""));
+    $("text").value = "";
+    $("files").value = "";
+    const node = bubble("assistant", "");
+    let buffer = "", answer = "";
+    const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += value;
+      const lines = buffer.split("\n");
+      buffer = lines.pop();
+      for (const line of lines.filter(Boolean)) {
+        const data = JSON.parse(line);
+        if (data.error) $("error").textContent = data.message;
+        if (data.delta) { answer += data.delta; rich(node, answer); node.scrollIntoView({ block: "end" }); }
+      }
+    }
+  } catch (e) {
+    if (e.name !== "AbortError") fail(e);
+  } finally {
+    state.abort = null;
+    $("sendButton").disabled = false;
+    $("stop").hidden = true;
+    try { state.me = await api("GET", "me"); showUsage(); await refreshList(); } catch (e) { fail(e); }
+  }
+}
+
+async function start() {
+  try { await refreshMe(); } catch (e) {
+    if ($("pair").hidden) { showPair(); }
+    if (e.status !== 401) $("pairError").textContent = e.message;    // a new device needs no error
+    return;
+  }
+  $("pair").hidden = true;
+  $("app").hidden = false;
+  if (state.me.features.length) await setMode(state.me.features[0]);
+  else $("error").textContent = t("noFeature");
+}
+
+document.documentElement.lang = FR ? "fr" : "en";
+document.querySelectorAll("[data-t]").forEach((n) => { n.textContent = t(n.dataset.t); });
+document.querySelectorAll("[data-t-placeholder]").forEach((n) => { n.placeholder = t(n.dataset.tPlaceholder); n.ariaLabel = n.placeholder; });
+$("pairForm").onsubmit = async (e) => {
+  e.preventDefault();
+  $("pairError").textContent = "";
+  try {
+    await api("POST", "pair", { code: $("code").value, name: $("deviceName").value });
+    location.reload();                 // lets the Android app save the new cookie at once
+  } catch (err) { $("pairError").textContent = err.message; }
+};
+$("composer").onsubmit = send;
+$("text").onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("composer").requestSubmit(); };
+$("stop").onclick = () => state.abort?.abort();
+$("newChat").onclick = () => { state.chat = null; $("messages").replaceChildren(); drawer(false); $("text").focus(); };
+$("menu").onclick = () => drawer(!$("side").classList.contains("open"));
+$("forget").onclick = async () => {
+  if (!confirm(t("confirmForget"))) return;
+  try { await api("POST", "forget", {}); location.reload(); } catch (e) { fail(e); }
+};
+start().catch(fail);
