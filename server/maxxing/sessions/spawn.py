@@ -17,7 +17,7 @@ import threading
 import time
 from pathlib import Path
 
-from .. import config, cpu
+from .. import config, cpu, kokpit_memory
 from ..engines import rules
 from ..engines.contract import Policy
 
@@ -182,6 +182,8 @@ def upper_memory(cwd: str, root: str, engine_loads: bool = False) -> str:
     try:
         here, top = Path(cwd).resolve(), Path(root or "/").resolve()
         if top == Path("/") or here == top or top not in here.parents or engine_loads:
+            return ""
+        if kokpit_memory.provider() != "files":
             return ""
     except (OSError, RuntimeError):     # RuntimeError: a link loop (Python 3.12)
         return ""

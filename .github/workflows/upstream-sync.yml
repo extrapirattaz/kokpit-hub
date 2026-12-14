@@ -1,0 +1,60 @@
+name: Upstream sync
+
+on:
+  schedule:
+    - cron: "17 5 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: upstream-sync
+
+jobs:
+  sync:
+    if: github.repository == 'extrapirattaz/kokpit-hub'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: kokpit
+          fetch-depth: 0
+
+      - name: Update the mirror branches (fast-forward only)
+        run: |
+          git remote add upstream https://github.com/makushingu/harness-maxxing.git
+          git fetch upstream --tags
+          for b in main beta stable; do
+            git push origin "refs/remotes/upstream/$b:refs/heads/$b"
+          done
+          git push origin --tags
+
+      - name: Merge a new upstream version into a sync branch
+        id: merge
+        run: |
+          if git merge-base --is-ancestor upstream/stable HEAD; then
+            echo "Already up to date."
+            exit 0
+          fi
+          branch="sync/$(git describe --tags --always upstream/stable)"
+          if git ls-remote --exit-code --heads origin "$branch" > /dev/null; then
+            echo "$branch already waits for review."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git switch -c "$branch"
+          git merge --no-edit upstream/stable
+          git push origin "$branch"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+
+      - name: Run the server tests on the merged code
+        if: steps.merge.outputs.branch != ''
+        working-directory: server
+        run: |
+          pip install --quiet uv==0.13.13
+          mkdir -p "$RUNNER_TEMP/mx/state" "$RUNNER_TEMP/mx/ws"
+          printf '{"workspace": "%s"}' "$RUNNER_TEMP/mx/ws" > "$RUNNER_TEMP/mx/state/config.json"
+          uv sync
+          MAXXING_STATE="$RUNNER_TEMP/mx/state" uv run pytest -q -p no:cacheprovider

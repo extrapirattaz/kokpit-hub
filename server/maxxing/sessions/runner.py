@@ -60,6 +60,7 @@ if __package__ in (None, ""):                       # path invocation
 from maxxing import approval_mcp, codediff, config, engines, fallback, mcp_auto, providers, remote_run   # noqa: E402  (stdlib-only modules)
 from maxxing.engines import accounts, contract as C, rules             # noqa: E402
 from maxxing.sessions import resume, spawn, store      # noqa: E402
+from maxxing import kokpit_memory                      # noqa: E402
 
 SUMMARY_PROMPT = (
     "Summarize this conversation in at most 15 lines so that a NEW session (same folder, same "
@@ -650,6 +651,7 @@ class Runner:
         dev = devices_config(self.sid, str(meta.get("path") or ""), agent, free, kept.get("dev"), ask=strict) \
             if not plan else ""
         self.proc_tokens = _turn_tokens(self.sid, web, dev)
+        kokpit_memory.before_turn(cwd, cfg.get("workspace") or "", cfg)
         # the levels above: given with the turn unless the engine reads them itself
         memory = spawn.upper_memory(cwd, cfg.get("workspace") or "", self.driver.loads_upper_memory(cwd))
         if self.remote:                                 # that folder has no CLAUDE.md nor memory: given with the turn,
@@ -690,7 +692,8 @@ class Runner:
             """The turn as the engine's driver gets it (engines/contract.py)."""
             hint = "\n\n".join(x for x in (mcp.hint, spawn.CRON_SILENT if item.get("silent_ok") else "", copy,
                                            memory) if x)
-            system = "\n\n".join(x for x in (spawn.RECALL, spawn.LANGUAGE, agent.get("system_note"), hint,
+            system = "\n\n".join(x for x in (spawn.RECALL, spawn.LANGUAGE, kokpit_memory.note(cfg),
+                                             agent.get("system_note"), hint,
                                              BROWSER_NOTE.format(tools=self.driver.mcp_tools(BROWSER_MCP)) if web
                                              else "", DEVICES_NOTE.format(tools=self.driver.mcp_tools(DEVICES_MCP))
                                              if dev else "") if x)

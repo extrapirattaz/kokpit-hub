@@ -133,7 +133,9 @@ def context(cwd: str, root: str) -> str:
     server has none of them."""
     from .sessions import spawn
     parts = []
-    for name in ("CLAUDE.md", "memory.md"):
+    from . import kokpit_memory
+    names = ("CLAUDE.md", "memory.md") if kokpit_memory.provider() == "files" else ("CLAUDE.md",)
+    for name in names:
         f = Path(cwd) / name
         try:
             text = f.read_text(encoding="utf-8", errors="replace").replace("@memory.md", "").strip()

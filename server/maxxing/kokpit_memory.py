@@ -1,0 +1,74 @@
+"""Kokpit: where a session's memory lives. config.json `memory_provider`:
+
+  files  (default) the product's memory.md files, unchanged
+  kno    an external KNO vault (MCP server `kno`): memory.md is neither read nor written
+  off    no memory at all
+
+Switching away from `files` turns the `@memory.md` import of the workspace's CLAUDE.md files into a comment, and
+switching back restores it. The memory.md files themselves are never touched.
+"""
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from . import config
+
+PROVIDERS = ("files", "kno", "off")
+IMPORT = b"@memory.md"
+DETACHED = b"<!-- kokpit: memory.md off -->"
+
+_NO_FILES = ("Do not read or write any memory.md file, and do not use the `memory` or `memory-compaction` skills: "
+             "this installation turned them off.")
+NOTES = {
+    "kno": ("Your long-term memory is the KNO vault, through the `kno` MCP server. At the start of a task call "
+            "kno_context then kno_search; record durable facts with kno_write_note and log finished work with "
+            "kno_log. " + _NO_FILES),
+    "off": "This installation keeps no memory between sessions. " + _NO_FILES,
+}
+
+
+def provider(cfg: dict | None = None) -> str:
+    value = (cfg if cfg is not None else config.load_config()).get("memory_provider")
+    return value if value in PROVIDERS else "files"
+
+
+def note(cfg: dict | None = None) -> str:
+    """Added to every turn's instructions; "" with the product's own files."""
+    return NOTES.get(provider(cfg), "")
+
+
+def _swap(claude_md: Path, top: Path, old: bytes, new: bytes) -> bool:
+    """Replaces the lines that are exactly `old`, keeping line endings. Never follows a file out of `top`."""
+    try:
+        if claude_md.is_symlink() or top not in claude_md.resolve().parents or not claude_md.is_file():
+            return False
+        lines = claude_md.read_bytes().split(b"\n")
+        out = [new + (b"\r" if ln.endswith(b"\r") else b"") if ln.strip() == old else ln for ln in lines]
+        if out == lines:
+            return False
+        tmp = claude_md.with_name(claude_md.name + ".kokpit-tmp")
+        tmp.write_bytes(b"\n".join(out))
+        os.chmod(tmp, claude_md.stat().st_mode & 0o777)
+        os.replace(tmp, claude_md)
+        return True
+    except (OSError, RuntimeError):      # RuntimeError: a link loop
+        return False
+
+
+def sync(root: Path, name: str) -> int:
+    """Detaches or restores the import in every CLAUDE.md under the workspace. Returns the files changed."""
+    old, new = (DETACHED, IMPORT) if name == "files" else (IMPORT, DETACHED)
+    top = root.resolve()
+    return sum(_swap(f, top, old, new) for f in top.rglob("CLAUDE.md"))
+
+
+def before_turn(cwd: str, root: str, cfg: dict | None = None) -> None:
+    """A topic created after the switch still imports its memory.md: detach it, from the session folder up."""
+    if provider(cfg) == "files" or not root:
+        return
+    top, here = Path(root).resolve(), Path(cwd).resolve()
+    for folder in (here, *here.parents):
+        if folder != top and top not in folder.parents:
+            break
+        _swap(folder / "CLAUDE.md", top, IMPORT, DETACHED)

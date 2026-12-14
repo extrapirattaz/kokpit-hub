@@ -25,7 +25,7 @@ import time
 import uuid
 from pathlib import Path
 
-from . import config
+from . import config, kokpit_memory
 
 log = logging.getLogger("maxxing.memory_review")
 TRANSCRIPT_MAX = 40_000        # characters of the conversation sent (the start and the end are kept)
@@ -497,7 +497,10 @@ def write_skill(path: str, skill: dict, asked: bool = True) -> Path:
 def mode() -> str:
     """config.json `memory_review`: absent / true = "auto" (written at once, the notification has Undo), "ask" =
     each one waits for Accept / Refuse, false = "off"."""
-    v = config.load_config().get("memory_review", True)
+    cfg = config.load_config()
+    if kokpit_memory.provider(cfg) != "files":
+        return "off"
+    v = cfg.get("memory_review", True)
     return "off" if v is False else "ask" if v == "ask" else "auto"
 
 
