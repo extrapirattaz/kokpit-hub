@@ -24,7 +24,8 @@ test server.
 | Dictation on the member page, heard by the local Whisper only | done |
 | Choice of memory: `memory.md` files, a KNO vault, or none | done, command line only |
 | Machines: this server, computers paired with Harness Link, added model servers, GPUs, synchronisations | done, in `/kokpit/admin` |
-| Apps: Windows, Android (member page or owner's control room), Linux launcher | done, build them yourself |
+| Apps: Windows and Android in two editions (complete: owner and members; member: never the control room), Linux launcher | done, build them yourself |
+| People menu: nickname, priority queue, allowed hours, minutes a day, who is being answered | done, in `/kokpit/admin` |
 | Remote desktop from Cockpit | not ported: Harness Link pairs a computer, its screen is not shown yet |
 
 ## Members and devices

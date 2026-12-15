@@ -12,6 +12,8 @@ use tao::{
 use wry::{WebContext, WebViewBuilder};
 
 const SETUP: &str = include_str!("setup.html");
+/// Built with `--features member`: the limited edition for the people the owner adds.
+const MEMBER_ONLY: bool = cfg!(feature = "member");
 
 /// http travels in clear: keep it to this computer, the local network and Tailscale.
 fn is_local(authority: &str) -> bool {
@@ -38,11 +40,12 @@ fn origin(text: &str) -> Option<String> {
 
 /// What is saved and opened: the member page, or the control room for the owner.
 fn page(text: &str, owner: bool) -> Option<String> {
-    origin(text).map(|o| o + if owner { "/" } else { "/kokpit/" })
+    origin(text).map(|o| o + if owner && !MEMBER_ONLY { "/" } else { "/kokpit/" })
 }
 
 fn folder(variable: &str) -> PathBuf {
-    PathBuf::from(env::var_os(variable).unwrap_or_else(|| ".".into())).join("KokpitHub")
+    // each edition keeps its own address and sign-in, so both can be installed
+    PathBuf::from(env::var_os(variable).unwrap_or_else(|| ".".into())).join(if MEMBER_ONLY { "KokpitMembre" } else { "KokpitHub" })
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -55,7 +58,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let events = EventLoopBuilder::<String>::with_user_event().build();
     let proxy = events.create_proxy();
     let window = WindowBuilder::new()
-        .with_title("Kokpit")
+        .with_title(if MEMBER_ONLY { "Kokpit" } else { "Kokpit Hub" })
         .with_inner_size(LogicalSize::new(1100.0, 780.0))
         .with_min_inner_size(LogicalSize::new(360.0, 480.0))
         .build(&events)?;
@@ -85,6 +88,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         });
     let webview = match &address {
         Some(url) => builder.with_url(url),
+        None if MEMBER_ONLY => builder.with_html(SETUP.replace(r#"<label class="check">"#, r#"<label class="check" hidden>"#)),
         None => builder.with_html(SETUP),
     }
     .build(&window)?;
@@ -122,6 +126,7 @@ mod tests {
             assert_eq!(origin(bad), None, "{bad}");
         }
         assert_eq!(page("host:1", false).as_deref(), Some("https://host:1/kokpit/"));
-        assert_eq!(page("host:1", true).as_deref(), Some("https://host:1/"));
+        let owner = if MEMBER_ONLY { "https://host:1/kokpit/" } else { "https://host:1/" };
+        assert_eq!(page("host:1", true).as_deref(), Some(owner));
     }
 }

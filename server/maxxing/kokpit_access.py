@@ -10,11 +10,14 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import secrets
 import sqlite3
 import time
 from contextlib import contextmanager
+from datetime import datetime
 from typing import Iterator
+from zoneinfo import ZoneInfo
 
 from . import config
 
@@ -25,6 +28,10 @@ SEEN_EVERY = 60
 MAX_CHATS = 500                                    # conversations kept per member
 MAX_MEMBERS = 100
 MAX_STORED = 20_000_000                              # characters of conversation kept per member
+PRIORITIES = range(1, 6)                             # 1: answered first when several people wait
+HOURS = re.compile(r"^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$")
+COLUMNS = {"priority": "INTEGER NOT NULL DEFAULT 3", "hours": "TEXT NOT NULL DEFAULT ''",
+           "daily_minutes": "INTEGER NOT NULL DEFAULT 0"}   # added after the first release: older databases get them
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, name TEXT NOT NULL, paused INTEGER NOT NULL DEFAULT 0,
@@ -41,6 +48,8 @@ CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY AUTOINCREMENT, chat T
     content TEXT NOT NULL, model TEXT NOT NULL, created INTEGER NOT NULL);
 CREATE INDEX IF NOT EXISTS messages_chat ON messages(chat, id);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS minutes(member TEXT NOT NULL, day TEXT NOT NULL, minute INTEGER NOT NULL,
+    PRIMARY KEY(member, day, minute));
 """
 
 
@@ -62,6 +71,14 @@ def db() -> Iterator[sqlite3.Connection]:
     c.row_factory = sqlite3.Row
     try:
         c.executescript(SCHEMA)
+        have = {r[1] for r in c.execute("PRAGMA table_info(members)")}
+        for key, kind in COLUMNS.items():         # fixed names, never the client's
+            if key not in have:
+                try:
+                    c.execute(f"ALTER TABLE members ADD COLUMN {key} {kind}")
+                except sqlite3.OperationalError as e:     # another request added it a moment ago
+                    if "duplicate column" not in str(e):
+                        raise
         with c:
             yield c
     finally:
@@ -77,11 +94,32 @@ def today() -> str:
     return store.day_of(time.time())
 
 
+def _clock(when: float) -> str:
+    """HH:MM of `when` in the Harness time zone (Settings -> timezone), like the days of `today()`."""
+    try:
+        zone = ZoneInfo(config.load_config().get("timezone") or "UTC")
+    except Exception:  # noqa: BLE001 - unknown zone name: the system's
+        return time.strftime("%H:%M", time.localtime(when))
+    return datetime.fromtimestamp(when, zone).strftime("%H:%M")
+
+
+def in_hours(hours: str, clock: str) -> bool:
+    """"" : any time. "08:00-21:00", or across midnight "20:00-07:00"; the end minute is outside."""
+    if not hours:
+        return True
+    start, end = hours.split("-")
+    return start <= clock < end if start < end else clock >= start or clock < end
+
+
 def _name(value: object) -> str:
     name = " ".join(str(value or "").split())[:40]
     if not name:
         raise Refused(422, "invalid", "A name is needed")
     return name
+
+
+def _minutes(c: sqlite3.Connection, mid: str) -> int:
+    return c.execute("SELECT COUNT(*) FROM minutes WHERE member=? AND day=?", (mid, today())).fetchone()[0]
 
 
 def _used(c: sqlite3.Connection, mid: str) -> int:
@@ -99,7 +137,8 @@ def _member(row: sqlite3.Row) -> dict:
     return {"id": row["id"], "name": row["name"], "paused": bool(row["paused"]),
             "features": json.loads(row["features"]),
             "models": None if row["models"] is None else json.loads(row["models"]),
-            "daily_tokens": row["daily_tokens"]}
+            "daily_tokens": row["daily_tokens"], "priority": row["priority"], "hours": row["hours"],
+            "daily_minutes": row["daily_minutes"]}
 
 
 def _require(c: sqlite3.Connection, mid: str) -> sqlite3.Row:
@@ -141,6 +180,21 @@ def update_member(mid: str, changes: dict) -> dict:
         if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= 10**10:
             raise Refused(422, "invalid", "daily_tokens: 0 (no limit) or a number of tokens")
         sets["daily_tokens"] = n
+    if "priority" in changes:
+        p = changes["priority"]
+        if not isinstance(p, int) or isinstance(p, bool) or p not in PRIORITIES:
+            raise Refused(422, "invalid", "priority: 1 (first) to 5")
+        sets["priority"] = p
+    if "hours" in changes:
+        h = changes["hours"]
+        if h != "" and not (isinstance(h, str) and HOURS.match(h) and h[:5] != h[6:]):
+            raise Refused(422, "invalid", "hours: \"\" (any time) or \"HH:MM-HH:MM\"")
+        sets["hours"] = h
+    if "daily_minutes" in changes:
+        n = changes["daily_minutes"]
+        if not isinstance(n, int) or isinstance(n, bool) or not 0 <= n <= 1440:
+            raise Refused(422, "invalid", "daily_minutes: 0 (no limit) to 1440")
+        sets["daily_minutes"] = n
     with db() as c:
         _require(c, mid)
         for key, value in sets.items():            # keys are the fixed names above, never the client's
@@ -190,6 +244,7 @@ def overview() -> list[dict]:
         for row in c.execute("SELECT * FROM members WHERE removed=0 ORDER BY created, id").fetchall():
             m = _member(row)
             m["used_today"] = _used(c, m["id"])
+            m["minutes_today"] = _minutes(c, m["id"])
             m["devices"] = [dict(d) for d in c.execute(
                 "SELECT id, name, created, seen FROM devices WHERE member=? ORDER BY created", (m["id"],))]
             out.append(m)
@@ -228,8 +283,18 @@ def member_of(token: str | None) -> dict:
             c.execute("UPDATE devices SET seen=? WHERE id=?", (now, d["id"]))
         if row["paused"] or _paused_all(c):
             raise Refused(403, "paused", "The owner paused access")
+        if not in_hours(row["hours"], _clock(now)):
+            raise Refused(403, "outside_hours", f"Allowed hours: {row['hours']}")
+        # time of use: each minute with the page open or an answer running counts once
+        minute, day = now // 60, today()
+        counted = c.execute("SELECT 1 FROM minutes WHERE member=? AND day=? AND minute=?",
+                            (row["id"], day, minute)).fetchone()
+        if not counted and row["daily_minutes"] and _minutes(c, row["id"]) >= row["daily_minutes"]:
+            raise Refused(429, "time_limit", "Today's time is used up")
+        c.execute("INSERT OR IGNORE INTO minutes(member, day, minute) VALUES(?,?,?)", (row["id"], day, minute))
         m = _member(row)
         m["used_today"] = _used(c, m["id"])
+        m["minutes_today"] = _minutes(c, m["id"])
     return m
 
 

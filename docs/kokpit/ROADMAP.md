@@ -17,6 +17,7 @@ Rule for every step: new code goes in its own `kokpit_*` files, upstream files g
 | 9 | Mixte graph editor, menu link to the dashboard, voice on the member page | `kokpit_graph.py`, `kokpit_web/mixte.js`, `templates/workspace/extensions/kokpit` | done |
 | 10 | Image creation on the local ComfyUI | `skills/kokpit-creation` | done |
 | 11 | Remote desktop, NAS role, member agent sessions | | to do |
+| 12 | People menu (nickname, priority queue, hours, minutes a day) and member editions of the apps | `kokpit_access.py`, `kokpit_chat.py`, `apps/` | done |
 
 Members are kept outside the control room on purpose (own cookie, own routes) instead of filtering the owner's routes:
 a route added upstream cannot open by mistake. If members ever need agent sessions, they need a session confined to

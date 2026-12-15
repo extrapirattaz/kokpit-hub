@@ -226,3 +226,80 @@ def test_storage_cap(client, mx, ollama, monkeypatch):
     cid = c.post("/kokpit/api/chats", json={"mode": "chat"}).json()["id"]
     monkeypatch.setattr(access, "MAX_STORED", 10)
     assert _ask(c, cid, "x" * 20)[-1]["error"] == "full" and not SEEN
+
+
+def test_nickname_priority_hours_and_minutes(client, mx):
+    m = _add(client, priority=1, hours="20:00-07:00", daily_minutes=30, name="Petit Sam")
+    assert (m["name"], m["priority"], m["hours"], m["daily_minutes"]) == ("Petit Sam", 1, "20:00-07:00", 30)
+    for bad in ({"priority": 0}, {"priority": 6}, {"priority": True}, {"hours": "8:00-21:00"}, {"hours": "08:00-08:00"},
+                {"hours": "24:00-07:00"}, {"hours": None}, {"daily_minutes": -1}, {"daily_minutes": 1441}):
+        assert client.patch(f"/api/kokpit/members/{m['id']}", json=bad).status_code == 422, bad
+    assert client.patch(f"/api/kokpit/members/{m['id']}", json={"hours": ""}).json()["hours"] == ""
+
+
+def test_in_hours_across_midnight():
+    assert access.in_hours("", "03:00")
+    assert access.in_hours("08:00-21:00", "08:00") and not access.in_hours("08:00-21:00", "21:00")
+    assert access.in_hours("20:00-07:00", "23:59") and access.in_hours("20:00-07:00", "06:59")
+    assert not access.in_hours("20:00-07:00", "12:00")
+
+
+def test_outside_hours_is_refused(client, mx, monkeypatch):
+    m = _add(client, hours="08:00-09:00")
+    c = _device(client, m["id"])
+    monkeypatch.setattr(access, "_clock", lambda when: "08:30")
+    assert c.get("/kokpit/api/me").status_code == 200
+    monkeypatch.setattr(access, "_clock", lambda when: "22:00")
+    r = c.get("/kokpit/api/me")
+    assert r.status_code == 403 and r.json()["error"] == "outside_hours"
+
+
+def test_minutes_a_day(client, mx, monkeypatch):
+    m = _add(client, daily_minutes=2)
+    c = _device(client, m["id"])
+    now = [1_800_000_000.0]
+    import time, types
+    # only the members' clock moves: the owner's sign-in keeps the real one
+    monkeypatch.setattr(access, "time", types.SimpleNamespace(time=lambda: now[0], strftime=time.strftime,
+                                                              localtime=time.localtime))
+    assert c.get("/kokpit/api/ping").json() == {"minutes_today": 1, "daily_minutes": 2}
+    assert c.get("/kokpit/api/ping").json()["minutes_today"] == 1          # the same minute counts once
+    now[0] += 60
+    assert c.get("/kokpit/api/ping").json()["minutes_today"] == 2
+    assert c.get("/kokpit/api/ping").status_code == 200                    # still inside the last minute
+    now[0] += 60
+    r = c.get("/kokpit/api/ping")
+    assert r.status_code == 429 and r.json()["error"] == "time_limit"
+    listed = client.get("/api/kokpit").json()["members"][0]
+    assert listed["minutes_today"] == 2 and listed["activity"] == ""
+
+
+def test_the_queue_serves_by_priority(monkeypatch):
+    import asyncio
+    from maxxing import kokpit_chat as chat
+
+    async def scenario():
+        monkeypatch.setattr(chat, "_free", 0)
+        monkeypatch.setattr(chat, "_queue", [])
+        served: list[str] = []
+
+        async def ask(mid, priority):
+            async for line in chat._turn(mid, priority, lambda: {}):
+                assert json.loads(line)["queued"] >= 1
+            served.append(mid)
+
+        tasks = [asyncio.create_task(ask(mid, p)) for mid, p in (("late", 3), ("kid", 5), ("dad", 1), ("mum", 3))]
+        await asyncio.sleep(0)
+        assert [chat.place(x) for x in ("dad", "late", "mum", "kid")] == [1, 2, 3, 4]
+        assert chat.activity("kid") == "waiting 4"
+        tasks[3].cancel()                                       # mum stops: she leaves the queue
+        await asyncio.sleep(0)
+        for _ in range(3):
+            chat._release()
+            await asyncio.sleep(0)
+        await asyncio.gather(*tasks[:3])
+        assert served == ["dad", "late", "kid"] and chat._free == 0
+        chat._release()
+        assert chat._free == 1
+
+    asyncio.run(scenario())

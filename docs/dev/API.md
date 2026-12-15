@@ -1489,7 +1489,7 @@ described in [../kokpit/MEMBERS.md](../kokpit/MEMBERS.md).
 
 | Method | Path | Body | Response |
 |---|---|---|---|
-| GET | `/api/kokpit` | – | `{members:[{id, name, paused, features, models, daily_tokens, used_today, devices}], paused_all, features, models, added}` |
+| GET | `/api/kokpit` | – | `{members:[{id, name, paused, features, models, daily_tokens, used_today, priority, hours, daily_minutes, minutes_today, activity, devices}], paused_all, features, models, added}` |
 | GET | `/api/kokpit/machines` | – | `{local_models, machines:[{key, kind, label, role, online, os?, ram_gb?, gpus?, servers:[{source, ok, count}]}], sync:[{unit, state}]}` |
 | GET | `/api/kokpit/mixte` | – | `{presets:[{id, name, updated}], models:[id]}` (Mixte plans, kokpit_graph.py) |
 | GET | `/api/kokpit/mixte/{id}` | – | `{id, name, graph, updated}` |

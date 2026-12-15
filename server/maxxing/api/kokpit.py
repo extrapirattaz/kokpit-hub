@@ -69,7 +69,10 @@ async def _body(request: Request, cap: int) -> dict:
 @router.get("/api/kokpit", dependencies=OWNER)
 async def owner_overview():
     models = await chat.text_models()
-    return {"members": await _run(access.overview), "paused_all": await _run(access.paused_all),
+    members = await _run(access.overview)
+    for m in members:
+        m["activity"] = chat.activity(m["id"])
+    return {"members": members, "paused_all": await _run(access.paused_all),
             "features": list(access.FEATURES), "models": [m["id"] for m in models],
             "added": [m["id"] for m in models if m["added"]]}
 
@@ -209,7 +212,14 @@ async def me(member: dict = Depends(_member)):
     models = [{"id": m["id"], "loaded": m["loaded"]} for m in await chat.models_of(member)]
     return {"name": member["name"], "features": member["features"], "models": models,
             "advisers": chat.adviser_list(), "used_today": member["used_today"],
-            "daily_tokens": member["daily_tokens"]}
+            "daily_tokens": member["daily_tokens"], "minutes_today": member["minutes_today"],
+            "daily_minutes": member["daily_minutes"], "hours": member["hours"]}
+
+
+@router.get("/kokpit/api/ping")
+async def ping(member: dict = Depends(_member)):
+    """Called every minute while the page is in front: open time counts toward the daily minutes."""
+    return {"minutes_today": member["minutes_today"], "daily_minutes": member["daily_minutes"]}
 
 
 @router.post("/kokpit/api/transcribe")

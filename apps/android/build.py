@@ -2,6 +2,8 @@
 """Builds Kokpit.apk with the Android SDK tools only (no Gradle, no library).
 
 Needs ANDROID_HOME (platform + build-tools) and a JDK 11 or later (JAVA_HOME or PATH).
+With --member it builds the member edition (Kokpit-Membre.apk, app.kokpithub.member): it never opens the
+control room, and installs beside the complete one.
 The APK is signed with a key created on first use in ~/.kokpit-hub/ : keep it, updates must use the same one.
 """
 from __future__ import annotations
@@ -47,7 +49,9 @@ def main() -> None:
     def tool(name: str, script: bool = False) -> Path:
         return tools / (name + ((".bat" if script else ".exe") if WINDOWS else ""))
 
-    out = Path(sys.argv[1] if len(sys.argv) > 1 else HERE / "dist" / "Kokpit.apk").resolve()
+    member = "--member" in sys.argv
+    paths = [a for a in sys.argv[1:] if a != "--member"]
+    out = Path(paths[0] if paths else HERE / "dist" / ("Kokpit-Membre.apk" if member else "Kokpit.apk")).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     keys = Path.home() / ".kokpit-hub"
     store, password = keys / "android.p12", keys / "android.pass"
@@ -67,7 +71,12 @@ def main() -> None:
         classes.mkdir()
         dex.mkdir()
         run(tool("aapt2"), "compile", "--dir", HERE / "res", "-o", build / "res.zip")
-        run(tool("aapt2"), "link", "--manifest", HERE / "AndroidManifest.xml", "-I", jar, "-o", raw, build / "res.zip")
+        manifest = build / "AndroidManifest.xml"
+        text = (HERE / "AndroidManifest.xml").read_text(encoding="utf-8")
+        manifest.write_text(text if not member else text.replace('android:label="Kokpit Hub"', 'android:label="Kokpit"'),
+                            encoding="utf-8")
+        rename = ["--rename-manifest-package", "app.kokpithub.member"] if member else []
+        run(tool("aapt2"), "link", "--manifest", manifest, *rename, "-I", jar, "-o", raw, build / "res.zip")
         run(jdk("javac"), "--release", "11", "-encoding", "UTF-8", "-classpath", jar, "-d", classes,
             HERE / "MainActivity.java")
         run(tool("d8", script=True), "--min-api", "30", "--lib", jar, "--output", dex, *classes.rglob("*.class"))

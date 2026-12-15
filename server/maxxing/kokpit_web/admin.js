@@ -26,6 +26,12 @@ const T = {
   localOff: ["Local models are off (Settings -> Features): only paired devices are listed.", "Les modèles locaux sont désactivés (Settings -> Features) : seuls les appareils associés sont listés."],
   server: ["AI server", "Serveur IA"], storage: ["Storage", "Stockage"], center: ["Control center", "Centre de contrôle"],
   phone: ["Phone", "Téléphone"], other: ["Machine", "Machine"], active: ["running", "en marche"],
+  nickname: ["Nickname", "Surnom"], priority: ["Priority when several people ask at once", "Priorité quand plusieurs personnes demandent en même temps"],
+  first: ["first", "passe en premier"], last: ["last", "passe en dernier"],
+  hours: ["Allowed hours (both empty: any time)", "Heures autorisées (les deux vides : à toute heure)"],
+  from: ["from", "de"], to: ["to", "à"], anyTime: ["Any time", "À toute heure"],
+  minutes: ["Minutes a day (0: no limit)", "Minutes par jour (0 : sans limite)"], minutesUsed: ["min used today", "min utilisées aujourd’hui"],
+  writing_: ["the AI is answering", "l’IA lui répond"], waiting: ["waiting, place", "en attente, place"],
 };
 const t = (k) => (T[k] || [k, k])[FR ? 1 : 0];
 const $ = (id) => document.getElementById(id);
@@ -69,11 +75,32 @@ function card(m, data) {
   const every = el("input", { type: "checkbox", checked: all });
   every.onchange = () => patch({ models: every.checked ? null : [] });
   const limit = el("input", { type: "number", min: 0, step: 1000, value: m.daily_tokens, ariaLabel: t("limit") });
+  const nick = el("input", { value: m.name, maxLength: 40, ariaLabel: t("nickname") });
+  const rank = el("select", { ariaLabel: t("priority") }, ...[1, 2, 3, 4, 5].map((n) =>
+    el("option", { value: n, selected: n === m.priority, textContent: n === 1 ? `1 (${t("first")})` : n === 5 ? `5 (${t("last")})` : String(n) })));
+  rank.onchange = () => patch({ priority: Number(rank.value) });
+  const [start, end] = m.hours ? m.hours.split("-") : ["", ""];
+  const from = el("input", { type: "time", value: start, ariaLabel: t("from") });
+  const to = el("input", { type: "time", value: end, ariaLabel: t("to") });
+  const minutes = el("input", { type: "number", min: 0, max: 1440, step: 15, value: m.daily_minutes, ariaLabel: t("minutes") });
+  const [doing, place] = (m.activity || "").split(" ");
+  const busy = doing === "writing" ? t("writing_") : doing === "waiting" ? `${t("waiting")} ${place}` : "";
 
   return el("section", { className: "card" },
-    el("div", { className: "row spread" }, el("h2", { textContent: m.name }), el("div", { className: "row" },
+    el("div", { className: "row spread" }, el("div", { className: "row" }, el("h2", { textContent: m.name }),
+      busy ? el("span", { className: "badge", textContent: busy }) : ""), el("div", { className: "row" },
       button(m.paused ? t("paused") : t("pause"), () => patch({ paused: !m.paused }), { ariaPressed: String(m.paused) }),
       button(t("remove"), () => confirm(t("confirmRemove")) && act(() => api("DELETE", "/members/" + m.id)), { className: "danger" }))),
+    el("div", { className: "section" }, el("h3", { textContent: t("nickname") }), el("div", { className: "row" },
+      nick, button(t("save"), () => patch({ name: nick.value })))),
+    el("div", { className: "section" }, el("h3", { textContent: t("priority") }), el("div", { className: "row" }, rank)),
+    el("div", { className: "section" }, el("h3", { textContent: t("hours") }), el("div", { className: "row" },
+      t("from"), from, t("to"), to,
+      button(t("save"), () => patch({ hours: from.value && to.value ? `${from.value}-${to.value}` : "" })),
+      button(t("anyTime"), () => patch({ hours: "" })))),
+    el("div", { className: "section" }, el("h3", { textContent: t("minutes") }), el("div", { className: "row" },
+      minutes, button(t("save"), () => patch({ daily_minutes: Number(minutes.value) })),
+      el("span", { className: "muted", textContent: `${m.minutes_today} ${t("minutesUsed")}` }))),
     el("div", { className: "section" }, el("h3", { textContent: t("features") }), el("div", { className: "row" },
       ...data.features.map((f) => button(t(f), () => patch({
         features: m.features.includes(f) ? m.features.filter((x) => x !== f) : [...m.features, f] }),
@@ -140,3 +167,8 @@ $("add").onsubmit = (e) => {
 const showMachines = () => loadMachines().catch((e) => { $("error").textContent = e.message; });
 $("refresh").onclick = showMachines;
 load().then(showMachines).catch((e) => { $("error").textContent = e.message; });
+// who is being answered or waiting: refreshed every 20 s, unless the owner is typing in a card
+setInterval(() => {
+  const typing = $("members").contains(document.activeElement) && document.activeElement.matches("input, select");
+  if (document.visibilityState === "visible" && !typing) load().catch((e) => { $("error").textContent = e.message; });
+}, 20000);

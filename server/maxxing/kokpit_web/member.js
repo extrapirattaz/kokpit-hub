@@ -18,6 +18,7 @@ const T = {
   confirmForget: ["Unpair this device?", "Dissocier cet appareil ?"],
   dictate: ["Dictate", "Dicter"], listening: ["Stop dictation", "Arrêter la dictée"],
   hearing: ["Transcribing…", "Transcription…"],
+  queued: ["Waiting for the AI, place", "En attente de l’IA, place"], minutes: ["min today", "min aujourd’hui"],
   tooBig: ["Documents are too large (200,000 characters at most, 5 files).", "Documents trop gros (200 000 caractères et 5 fichiers au plus)."],
 };
 const t = (k) => (T[k] || [k, k])[FR ? 1 : 0];
@@ -72,9 +73,17 @@ function bubble(role, content) {
 
 function showUsage() {
   const m = state.me;
-  $("usage").textContent = m.daily_tokens
+  const tokens = m.daily_tokens
     ? `${m.used_today} / ${m.daily_tokens} ${t("tokens")}` : `${m.used_today} ${t("tokens")}`;
+  const time = m.daily_minutes ? ` · ${m.minutes_today} / ${m.daily_minutes} ${t("minutes")}` : "";
+  $("usage").textContent = tokens + time;
 }
+
+// open time counts toward the owner's daily minutes: one call a minute while the page is in front
+setInterval(async () => {
+  if (document.visibilityState !== "visible" || !state.me) return;
+  try { Object.assign(state.me, await api("GET", "ping")); showUsage(); } catch (e) { fail(e); }
+}, 60000);
 
 async function refreshMe() {
   state.me = await api("GET", "me");
@@ -175,6 +184,7 @@ async function send(event) {
       for (const line of lines.filter(Boolean)) {
         const data = JSON.parse(line);
         if (data.error) $("error").textContent = data.message;
+        if (data.queued) node.textContent = `${t("queued")} ${data.queued}…`;
         if (data.delta) { answer += data.delta; rich(node, answer); node.scrollIntoView({ block: "end" }); }
       }
     }

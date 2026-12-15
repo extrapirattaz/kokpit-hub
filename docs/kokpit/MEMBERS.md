@@ -21,6 +21,10 @@ A new person gets Chat and Advisers, **no model until you tick one**, and 200,00
 | Features: Chat, Work, Code, Advisers | a switched-off feature is refused by the server, not just hidden |
 | Models | only ticked models can be called. "All" leaves out servers you typed in (they may be paid or remote); Ollama's `cloud` models are never offered |
 | Tokens a day | the model is asked for no more than what is left; `0` means no limit |
+| Nickname | the name shown to you and on their page |
+| Priority, 1 to 5 | when several people ask at once, the server answers two at a time (one per GPU); the others wait by priority, then by arrival, and see their place |
+| Allowed hours | outside `HH:MM-HH:MM` (it may cross midnight) every request is refused; empty means any time |
+| Minutes a day | each minute with their page in front, or an answer running, counts once; refused when used up; `0` means no limit |
 | Revoke a device | that device must pair again |
 | Remove a person | their devices are unpaired; their conversations are kept in the database |
 

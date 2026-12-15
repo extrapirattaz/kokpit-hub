@@ -101,7 +101,12 @@ public class MainActivity extends Activity {
 
     /** The member page, or the control room when the owner chose it. */
     private String page() {
-        return saved() + (getPreferences(MODE_PRIVATE).getBoolean("owner", false) ? "/" : "/kokpit/");
+        return saved() + (!memberOnly() && getPreferences(MODE_PRIVATE).getBoolean("owner", false) ? "/" : "/kokpit/");
+    }
+
+    /** The member edition (built with --member) never opens the control room. */
+    private boolean memberOnly() {
+        return getPackageName().endsWith(".member");
     }
 
     private String text(String key) {
@@ -151,12 +156,12 @@ public class MainActivity extends Activity {
         int pad = Math.round(20 * getResources().getDisplayMetrics().density);
         form.setPadding(pad, 0, pad, 0);
         form.addView(field);
-        form.addView(owner);
+        if (!memberOnly()) form.addView(owner);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(text("title")).setMessage(why.isEmpty() ? null : why)
                 .setView(form).setCancelable(false)
                 .setPositiveButton(android.R.string.ok, (d, w) -> {
                     asking = false;
-                    connect(field.getText().toString().trim(), owner.isChecked());
+                    connect(field.getText().toString().trim(), !memberOnly() && owner.isChecked());
                 })
                 .setNegativeButton(text("quit"), (d, w) -> finish()).create();
         dialog.show();
