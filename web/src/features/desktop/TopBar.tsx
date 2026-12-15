@@ -177,7 +177,7 @@ export function TopBar({ area }: { area: { w: number; h: number } }) {
   const navigate = useNavigate()
   return (
     <header className="mx-desk-top" data-testid="desk-top">
-      <button type="button" className={item} aria-label="Harness Maxxing" onClick={() => navigate('/')}>
+      <button type="button" className={item} aria-label="Kokpit Hub" onClick={() => navigate('/')}>
         <Logo boot className="[&_img]:size-6" nameClassName="text-sm max-xl:hidden" />
       </button>
       <Spaces />

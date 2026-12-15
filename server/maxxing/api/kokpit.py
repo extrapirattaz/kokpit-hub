@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Stre
 
 from .. import kokpit_access as access
 from .. import kokpit_chat as chat
+from .. import kokpit_graph as graph
 from .. import kokpit_machines as machines
 from ..security import client_key, is_https, require_auth
 
@@ -26,11 +27,14 @@ OWNER = [Depends(require_auth)]
 COOKIE = "kk_device"
 COOKIE_MAX_AGE = 365 * 24 * 3600
 WEB = Path(__file__).resolve().parent.parent / "kokpit_web"
-FILES = {"member.js": "text/javascript", "admin.js": "text/javascript", "style.css": "text/css",
+FILES = {"member.js": "text/javascript", "admin.js": "text/javascript", "mixte.js": "text/javascript",
+         "style.css": "text/css",
          "manifest.webmanifest": "application/manifest+json", "icon.svg": "image/svg+xml"}
 CSP = ("default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; "
        "frame-ancestors 'none'")
 PAIR_WINDOW, PAIR_PER_IP, PAIR_TOTAL = 15 * 60, 8, 1000
+VOICE_CAP, VOICE_SECONDS = 10 * 1024 * 1024, 130    # the page stops at 115 s: a little margin for the encoder
+_hearing: set[str] = set()                           # members with a transcription running: one each
 _bad_codes: list[tuple[float, str]] = []
 
 
@@ -73,6 +77,53 @@ async def owner_overview():
 @router.get("/api/kokpit/machines", dependencies=OWNER)
 async def owner_machines():
     return await machines.overview()
+
+
+# ---- Mixte: the plan graph ---------------------------------------------------------------------
+async def _graph(fn, *args):
+    from ..sessions.service import SessionError
+    try:
+        return await asyncio.to_thread(fn, *args)
+    except graph.GraphError as e:
+        raise HTTPException(422, detail={"error": "invalid", "message": str(e)}) from None
+    except SessionError as e:
+        raise HTTPException(e.status, detail={"error": e.code, "message": e.message}) from None
+
+
+@router.get("/api/kokpit/mixte", dependencies=OWNER)
+async def mixte_list():
+    return {"presets": await asyncio.to_thread(graph.presets), "models": [m["id"] for m in await chat.text_models()]}
+
+
+@router.get("/api/kokpit/mixte/{pid}", dependencies=OWNER)
+async def mixte_get(pid: str):
+    found = await asyncio.to_thread(graph.get, pid)
+    if not found:
+        raise HTTPException(404, detail={"error": "not_found", "message": "Unknown preset"})
+    return found
+
+
+@router.delete("/api/kokpit/mixte/{pid}", dependencies=OWNER)
+async def mixte_delete(pid: str):
+    return {"ok": await asyncio.to_thread(graph.delete, pid)}
+
+
+@router.post("/api/kokpit/mixte", dependencies=OWNER)
+async def mixte_save(request: Request):
+    body = await _body(request, 256 * 1024)
+    return await _graph(graph.save, body.get("graph"), body.get("replace") is True)
+
+
+@router.post("/api/kokpit/mixte/check", dependencies=OWNER)
+async def mixte_check(request: Request):
+    g = await _graph(graph.clean, (await _body(request, 256 * 1024)).get("graph"))
+    return {"graph": g, "waves": graph.waves(g)}
+
+
+@router.post("/api/kokpit/mixte/run", dependencies=OWNER)
+async def mixte_run(request: Request):
+    body = await _body(request, 256 * 1024)
+    return await _graph(graph.run, body.get("graph"), body.get("topic") or "general/inbox")
 
 
 @router.post("/api/kokpit/members", dependencies=OWNER)
@@ -161,6 +212,35 @@ async def me(member: dict = Depends(_member)):
             "daily_tokens": member["daily_tokens"]}
 
 
+@router.post("/kokpit/api/transcribe")
+async def member_transcribe(request: Request, member: dict = Depends(_member)):
+    """Dictation: the raw audio of one recording, heard by the local Whisper only (never a paid API on the owner's
+    keys), two minutes at most, deleted at once."""
+    from .. import config, voice
+    if not member["features"]:
+        raise HTTPException(403, detail={"error": "blocked", "message": "Nothing is allowed for this member"})
+    if member["id"] in _hearing:
+        raise HTTPException(429, detail={"error": "busy", "message": "A dictation is already being transcribed"})
+    _hearing.add(member["id"])
+    size, tmp = 0, config.state_dir("voice", "tmp") / f"member-{time.time_ns()}.audio"
+    try:
+        with open(tmp, "xb") as out:
+            async for chunk in request.stream():
+                size += len(chunk)
+                if size > VOICE_CAP:
+                    raise HTTPException(413, detail={"error": "too_large", "message": "Recording too long"})
+                out.write(chunk)
+        if not size:
+            raise HTTPException(422, detail={"error": "invalid", "message": "No audio"})
+        heard = await asyncio.to_thread(voice.transcribe_file, tmp, None, "local", (), None, VOICE_SECONDS)
+        return {"text": heard["text"]}
+    except voice.VoiceError as e:
+        raise HTTPException(e.status, detail={"error": e.code, "message": e.message}) from None
+    finally:
+        tmp.unlink(missing_ok=True)
+        _hearing.discard(member["id"])
+
+
 @router.get("/kokpit/api/chats")
 async def chats(member: dict = Depends(_member)):
     return [c for c in await _run(access.chats, member["id"]) if c["mode"] in member["features"]]
@@ -208,10 +288,10 @@ async def send(cid: str, request: Request, member: dict = Depends(_member)):
 
 
 # ---- pages -------------------------------------------------------------------------------------
-def _page(name: str, media: str, csp: bool = False) -> FileResponse:
+def _page(name: str, media: str, csp: str = "") -> FileResponse:
     headers = {"Cache-Control": "no-cache"}
     if csp:
-        headers["Content-Security-Policy"] = CSP
+        headers["Content-Security-Policy"] = csp
     return FileResponse(WEB / name, media_type=media, headers=headers)
 
 
@@ -222,12 +302,13 @@ async def root():
 
 @router.get("/kokpit/", include_in_schema=False)
 async def member_page():
-    return _page("member.html", "text/html", csp=True)
+    return _page("member.html", "text/html", csp=CSP)
 
 
 @router.get("/kokpit/admin", include_in_schema=False)
 async def admin_page():
-    return _page("admin.html", "text/html", csp=True)
+    # framed by the control room's Kokpit page (extensions/kokpit), same origin only
+    return _page("admin.html", "text/html", csp=CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'"))
 
 
 @router.get("/kokpit/static/{name}", include_in_schema=False)

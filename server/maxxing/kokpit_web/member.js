@@ -16,6 +16,8 @@ const T = {
   noFeature: ["The owner switched everything off for you.", "Le propriétaire a tout désactivé pour toi."],
   tokens: ["tokens today", "jetons aujourd’hui"], hide: ["Remove from the list", "Retirer de la liste"],
   confirmForget: ["Unpair this device?", "Dissocier cet appareil ?"],
+  dictate: ["Dictate", "Dicter"], listening: ["Stop dictation", "Arrêter la dictée"],
+  hearing: ["Transcribing…", "Transcription…"],
   tooBig: ["Documents are too large (200,000 characters at most, 5 files).", "Documents trop gros (200 000 caractères et 5 fichiers au plus)."],
 };
 const t = (k) => (T[k] || [k, k])[FR ? 1 : 0];
@@ -212,6 +214,44 @@ $("pairForm").onsubmit = async (e) => {
 $("composer").onsubmit = send;
 $("text").onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("composer").requestSubmit(); };
 $("stop").onclick = () => state.abort?.abort();
+// Dictation: recorded here, transcribed by the server's local Whisper, added to the message (two minutes at most).
+const MIC_LIMIT_MS = 115000;           // the server takes 130 s at most
+let recorder = null;
+function micLabel(key) { $("mic").textContent = t(key); $("mic").setAttribute("aria-pressed", String(key === "listening")); }
+async function dictate() {
+  if (recorder) { recorder.stop(); return; }
+  $("error").textContent = "";
+  let stream;
+  $("mic").disabled = true;                    // a second tap during the permission prompt starts nothing
+  try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); } catch (e) { fail(e); return; }
+  finally { $("mic").disabled = false; }
+  const parts = [];
+  recorder = new MediaRecorder(stream);
+  const limit = setTimeout(() => recorder && recorder.stop(), MIC_LIMIT_MS);
+  recorder.ondataavailable = (e) => { if (e.data.size) parts.push(e.data); };
+  recorder.onstop = async () => {
+    clearTimeout(limit);
+    stream.getTracks().forEach((tr) => tr.stop());
+    const type = recorder.mimeType || "audio/webm";
+    recorder = null;
+    micLabel("hearing");
+    $("mic").disabled = true;
+    try {
+      const r = await fetch("/kokpit/api/transcribe", { method: "POST", headers: { "X-Kokpit": "1", "Content-Type": type },
+                                                         body: new Blob(parts, { type }) });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.message || r.statusText);
+      const box = $("text");
+      box.value = (box.value ? box.value.replace(/\s*$/, " ") : "") + data.text.trim();
+      box.focus();
+    } catch (e) { fail(e); }
+    $("mic").disabled = false;
+    micLabel("dictate");
+  };
+  recorder.start();
+  micLabel("listening");
+}
+if (navigator.mediaDevices && window.MediaRecorder) { $("mic").hidden = false; $("mic").onclick = dictate; }
 $("newChat").onclick = () => { state.chat = null; $("messages").replaceChildren(); drawer(false); $("text").focus(); };
 $("menu").onclick = () => drawer(!$("side").classList.contains("open"));
 $("forget").onclick = async () => {

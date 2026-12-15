@@ -15,6 +15,7 @@ Each app is a window on **your** server: it asks for the address once, then show
 - The owner can open the control room instead of the member page: a tick box on Windows and Android, `--owner` with
   `--change` on Linux.
 - The Android app trusts the certificate authorities installed on the phone, for a home server with its own CA.
+- Dictation: the Android app asks for the microphone the first time the page needs it, for its own server only.
 
 Upstream's `android/` folder is something else (Harness Link: it lets the server control a phone).
 

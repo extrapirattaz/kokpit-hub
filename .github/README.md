@@ -18,11 +18,14 @@ test server.
 | Members with their own paired devices | done |
 | Dashboard: features, models, daily token limit, pause, revoke | done |
 | Member page: Chat, Work, Code, Advisers, on local models, without tools | done |
-| Model adviser with mandatory independent review (skill `kokpit-advisor`) | done, plan as text and Mermaid; no graph editor |
+| Model adviser with mandatory independent review (skill `kokpit-advisor`) | done |
+| Mixte: plan graph across several models, Ultra (parallel read-only steps), presets, run in one session | done, in `/kokpit/admin` |
+| Image creation on the server's local ComfyUI (skill `kokpit-creation`) | done, SDXL |
+| Dictation on the member page, heard by the local Whisper only | done |
 | Choice of memory: `memory.md` files, a KNO vault, or none | done, command line only |
 | Machines: this server, computers paired with Harness Link, added model servers, GPUs, synchronisations | done, in `/kokpit/admin` |
 | Apps: Windows, Android (member page or owner's control room), Linux launcher | done, build them yourself |
-| Visual workflow graph, image creation, remote desktop from Cockpit | not ported |
+| Remote desktop from Cockpit | not ported: Harness Link pairs a computer, its screen is not shown yet |
 
 ## Members and devices
 
@@ -64,15 +67,17 @@ every client look local to the server.
 
 ## Known limits
 
-- The interface and the command (`maxxing`) still carry the upstream name. Renaming is pending, and the upstream
-  license does not allow using its name or logo for a fork: do not present this as a product in the current state.
-- The KNO connection is covered by tests with a stand-in agent, not yet tried with a real KNO vault and a real agent.
+- The interface carries the name Kokpit Hub and its own logo. The command, the Python package and some messages
+  printed by the server still say `maxxing`: they are technical names kept so upstream updates still merge.
+- KNO is connected as the memory on the author's server (MCP server answering); a full session using it is not yet
+  tried, because the owner account and Claude sign-in come first.
 - Restrictions apply to members. Anyone who knows the owner password, or uses the upstream sign-in, still has full
   control of the server.
 - Members have no agent sessions: their Work and Code modes are conversations with a local model, without tools.
 - The apps were tried on an Android 15 emulator and on Windows 11, not on a physical phone or a Linux desktop. The
   Android app trusts the certificate authorities installed by the person on the phone (a home server's own CA).
-- The dashboard is not linked from the control room's menu: open `/kokpit/admin`.
+- The dashboard is the **Kokpit** page under Extensions in the control room's menu (pin it to the sidebar), or
+  `/kokpit/admin`.
 - The upstream anonymous install counter is unchanged: the installer asks, and `ANON_COUNT=0` refuses it.
 
 ## Staying close to upstream

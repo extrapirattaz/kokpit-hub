@@ -1,13 +1,16 @@
 package app.kokpithub.client;
 
+import android.Manifest;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.WindowInsets;
 import android.webkit.CookieManager;
+import android.webkit.PermissionRequest;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -23,9 +26,11 @@ import android.widget.LinearLayout;
 /** A window on one Kokpit Hub server: asks its address once, then shows the member page (or the owner's control
  *  room). No native bridge. */
 public class MainActivity extends Activity {
-    private static final int PICK = 1;
+    private static final int PICK = 1, MIC = 2;
     private WebView web;
     private ValueCallback<Uri[]> picking;
+    private PermissionRequest hearing;
+    private boolean fresh;
     private boolean asking;
 
     @Override
@@ -57,6 +62,7 @@ public class MainActivity extends Activity {
             @Override
             public void onPageFinished(WebView view, String url) {
                 CookieManager.getInstance().flush();             // the pairing survives the app being killed
+                if (fresh) { view.clearHistory(); fresh = false; }  // after a change of server or mode: Back never returns to the old page
             }
 
             @Override
@@ -73,6 +79,19 @@ public class MainActivity extends Activity {
                         .setType("*/*").putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                 startActivityForResult(intent, PICK);
                 return true;
+            }
+
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {   // dictation: the microphone, for our server only
+                boolean audio = java.util.Arrays.asList(request.getResources()).contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE);
+                if (!audio || !sameServer(request.getOrigin())) { request.deny(); return; }
+                if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    request.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+                    return;
+                }
+                if (hearing != null) hearing.deny();
+                hearing = request;
+                requestPermissions(new String[]{Manifest.permission.RECORD_AUDIO}, MIC);
             }
         });
 
@@ -152,7 +171,7 @@ public class MainActivity extends Activity {
         }
         String address = scheme + "://" + url.getEncodedAuthority();
         getPreferences(MODE_PRIVATE).edit().putString("server", address).putBoolean("owner", owner).apply();
-        web.clearHistory();
+        fresh = true;                       // the history is cleared once the new page has loaded (onPageFinished)
         web.loadUrl(page());
     }
 
@@ -170,6 +189,15 @@ public class MainActivity extends Activity {
         }
         picking.onReceiveValue(chosen);
         picking = null;
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int request, String[] permissions, int[] results) {
+        if (request != MIC || hearing == null) return;
+        if (results.length > 0 && results[0] == PackageManager.PERMISSION_GRANTED)
+            hearing.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
+        else hearing.deny();
+        hearing = null;
     }
 
     @Override

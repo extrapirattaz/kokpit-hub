@@ -30,7 +30,7 @@ ICONS = PUBLIC / "icons"
 BLUE_STOPS = ((45, 110, 253), (14, 199, 247))
 ACCENT_BODY = {"blue": (42, 128, 254), "violet": (213, 42, 254), "clay": (254, 170, 42), "green": (51, 254, 42),
                "amber": (254, 241, 42), "rose": (254, 82, 42)}
-PAPER, INK, METAL = "#faf9f4", "#1d1e24", "#d6d9df"
+PAPER, INK = "#faf9f4", "#1d1e24"
 RADIUS = 112                                     # corner radius of the rounded square, on the 512 grid
 
 
@@ -60,17 +60,12 @@ def svg(accent: str, *, size: int | None = None, rounded: bool = True, scale: fl
         f'<defs><linearGradient id="g" x1="40" y1="96" x2="470" y2="414" gradientUnits="userSpaceOnUse">'
         f'<stop offset="0" stop-color="{c0}"/><stop offset="1" stop-color="{c1}"/></linearGradient>'
         f'<clipPath id="c"><rect width="512" height="512" rx="{rx}"/></clipPath></defs>'
-        f'<g clip-path="url(#c)"><rect width="512" height="512" fill="{PAPER}"/>'
+        f'<g clip-path="url(#c)"><rect width="512" height="512" fill="{INK}"/>'
         f'<g transform="translate({t:g} {t:g}) scale({scale:g})">'
-        # body: head, arms, belly, four legs
-        '<path fill="url(#g)" d="M110 96H394V178H468V240H394V414H350V336H314V414H270V336H234V414H190V336H154V414H110'
-        'V240H36V178H110Z"/>'
-        f'<rect x="151" y="136" width="38" height="38" fill="{INK}"/><rect x="315" y="136" width="38" height="38" fill="{INK}"/>'
-        # collar, its buckle and the leash going off the top-right corner
-        f'<path d="M110 243Q246 264 380 232" fill="none" stroke="{INK}" stroke-width="15"/>'
-        f'<path d="M384 227Q452 168 540 86" fill="none" stroke="{INK}" stroke-width="9" stroke-linecap="round"/>'
-        f'<rect x="-9" y="-12" width="18" height="24" rx="5" fill="none" stroke="{METAL}" stroke-width="4"'
-        ' transform="translate(381 231) rotate(-32)"/>'
+        # Kokpit gauge: the dial, its needle and the hub
+        '<path d="M96 340a176 176 0 1 1 320 0" fill="none" stroke="url(#g)" stroke-width="44" stroke-linecap="round"/>'
+        f'<path d="M256 290l82-112" stroke="{PAPER}" stroke-width="30" stroke-linecap="round"/>'
+        '<circle cx="256" cy="290" r="40" fill="url(#g)"/>'
         "</g></g></svg>"
     )
 

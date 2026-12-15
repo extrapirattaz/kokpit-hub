@@ -1,7 +1,7 @@
 {
   "id": "/",
-  "name": "Harness Maxxing",
-  "short_name": "Maxxing",
+  "name": "Kokpit Hub",
+  "short_name": "Kokpit",
   "description": "Your Claude Code workspace: sessions, files, tasks and crons on your own server.",
   "start_url": "/",
   "scope": "/",
@@ -37,7 +37,19 @@
     "action": "/share",
     "method": "POST",
     "enctype": "multipart/form-data",
-    "params": { "title": "title", "text": "text", "url": "url", "files": [{ "name": "files", "accept": ["*/*"] }] }
+    "params": {
+      "title": "title",
+      "text": "text",
+      "url": "url",
+      "files": [
+        {
+          "name": "files",
+          "accept": [
+            "*/*"
+          ]
+        }
+      ]
+    }
   },
   "shortcuts": [
     {

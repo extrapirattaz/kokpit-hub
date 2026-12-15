@@ -2,7 +2,7 @@
 // The owner's page: it uses the Harness sign-in of this browser.
 const FR = (navigator.language || "").toLowerCase().startsWith("fr");
 const T = {
-  title: ["People and devices", "Personnes et appareils"], back: ["Back to Harness", "Retour à Harness"],
+  title: ["Kokpit Hub", "Kokpit Hub"], back: ["Control room", "Salle de contrôle"],
   signIn: ["Sign in first, then come back to this page:", "Connecte-toi d’abord, puis reviens sur cette page :"],
   name: ["Name", "Nom"], addPerson: ["Add a person", "Ajouter une personne"],
   memberPage: ["Their page:", "Leur page :"], pauseAll: ["Pause everyone", "Mettre tout le monde en pause"],

@@ -6,7 +6,7 @@
     <meta name="color-scheme" content="dark light" />
     <meta name="theme-color" content="#09090b" />
     <meta name="robots" content="noindex, nofollow" />
-    <title>Offline · Harness Maxxing</title>
+    <title>Offline · Kokpit Hub</title>
     <!-- Served by the service worker when a navigation fails. Self-contained: no external assets. -->
     <style>
       :root { color-scheme: dark; --bg: #09090b; --fg: #fafafa; --muted: #a1a1aa; --card: #18181b; --border: #27272a; --primary: #5b8def; }
@@ -49,7 +49,7 @@
   </head>
   <body>
     <main>
-      <img id="logo" src="data:image/svg+xml,%3Csvg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512"%3E%3Cdefs%3E%3ClinearGradient id="g" x1="40" y1="96" x2="470" y2="414" gradientUnits="userSpaceOnUse"%3E%3Cstop offset="0" stop-color="#2d6efd"/%3E%3Cstop offset="1" stop-color="#0ec7f7"/%3E%3C/linearGradient%3E%3CclipPath id="c"%3E%3Crect width="512" height="512" rx="112"/%3E%3C/clipPath%3E%3C/defs%3E%3Cg clip-path="url(#c)"%3E%3Crect width="512" height="512" fill="#faf9f4"/%3E%3Cg transform="translate(0 0) scale(1)"%3E%3Cpath fill="url(#g)" d="M110 96H394V178H468V240H394V414H350V336H314V414H270V336H234V414H190V336H154V414H110V240H36V178H110Z"/%3E%3Crect x="151" y="136" width="38" height="38" fill="#1d1e24"/%3E%3Crect x="315" y="136" width="38" height="38" fill="#1d1e24"/%3E%3Cpath d="M110 243Q246 264 380 232" fill="none" stroke="#1d1e24" stroke-width="15"/%3E%3Cpath d="M384 227Q452 168 540 86" fill="none" stroke="#1d1e24" stroke-width="9" stroke-linecap="round"/%3E%3Crect x="-9" y="-12" width="18" height="24" rx="5" fill="none" stroke="#d6d9df" stroke-width="4" transform="translate(381 231) rotate(-32)"/%3E%3C/g%3E%3C/g%3E%3C/svg%3E" alt="" aria-hidden="true">
+      <img id="logo" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 512 512%22%3E%3Cdefs%3E%3ClinearGradient id=%22g%22 x1=%2240%22 y1=%2296%22 x2=%22470%22 y2=%22414%22 gradientUnits=%22userSpaceOnUse%22%3E%3Cstop offset=%220%22 stop-color=%22%232d6efd%22/%3E%3Cstop offset=%221%22 stop-color=%22%230ec7f7%22/%3E%3C/linearGradient%3E%3CclipPath id=%22c%22%3E%3Crect width=%22512%22 height=%22512%22 rx=%22112%22/%3E%3C/clipPath%3E%3C/defs%3E%3Cg clip-path=%22url%28%23c%29%22%3E%3Crect width=%22512%22 height=%22512%22 fill=%22%231d1e24%22/%3E%3Cg transform=%22translate%280 0%29 scale%281%29%22%3E%3Cpath d=%22M96 340a176 176 0 1 1 320 0%22 fill=%22none%22 stroke=%22url%28%23g%29%22 stroke-width=%2244%22 stroke-linecap=%22round%22/%3E%3Cpath d=%22M256 290l82-112%22 stroke=%22%23faf9f4%22 stroke-width=%2230%22 stroke-linecap=%22round%22/%3E%3Ccircle cx=%22256%22 cy=%22290%22 r=%2240%22 fill=%22url%28%23g%29%22/%3E%3C/g%3E%3C/g%3E%3C/svg%3E" alt="" aria-hidden="true">
       <h1 id="t">You are offline</h1>
       <p id="d">The server could not be reached. Check your connection (or VPN) and try again.</p>
       <button id="r" type="button" autofocus>Retry</button>
@@ -61,7 +61,7 @@
         if (!lang) lang = (navigator.language || 'en').slice(0, 2);
         if (lang === 'fr') {
           document.documentElement.lang = 'fr';
-          document.title = 'Hors ligne · Harness Maxxing';
+          document.title = 'Hors ligne · Kokpit Hub';
           document.getElementById('t').textContent = 'Vous êtes hors ligne';
           document.getElementById('d').textContent = "Impossible de joindre le serveur. Vérifiez votre connexion (ou votre VPN) puis réessayez.";
           document.getElementById('r').textContent = 'Réessayer';
