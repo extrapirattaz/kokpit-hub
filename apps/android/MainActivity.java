@@ -15,10 +15,13 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
+import android.widget.LinearLayout;
 
-/** A window on one Kokpit Hub server: asks its address once, then shows the member page. No native bridge. */
+/** A window on one Kokpit Hub server: asks its address once, then shows the member page (or the owner's control
+ *  room). No native bridge. */
 public class MainActivity extends Activity {
     private static final int PICK = 1;
     private WebView web;
@@ -73,9 +76,13 @@ public class MainActivity extends Activity {
             }
         });
 
-        String address = saved();
-        if (address.isEmpty()) ask("");
-        else web.loadUrl(address + "/kokpit/");
+        if (saved().isEmpty()) ask("");
+        else web.loadUrl(page());
+    }
+
+    /** The member page, or the control room when the owner chose it. */
+    private String page() {
+        return saved() + (getPreferences(MODE_PRIVATE).getBoolean("owner", false) ? "/" : "/kokpit/");
     }
 
     private String text(String key) {
@@ -85,6 +92,7 @@ public class MainActivity extends Activity {
             case "unreachable": return fr ? "Serveur injoignable." : "The server cannot be reached.";
             case "refused": return fr ? "En http, seule une adresse du réseau local est acceptée. Sinon utilise https."
                     : "Plain http is only accepted for a local network address. Use https otherwise.";
+            case "owner": return fr ? "Ouvrir la salle de contrôle (propriétaire)" : "Open the control room (owner)";
             default: return fr ? "Quitter" : "Quit";
         }
     }
@@ -116,17 +124,26 @@ public class MainActivity extends Activity {
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         field.setHint("https://my-server.example");
         field.setText(saved());
+        CheckBox owner = new CheckBox(this);
+        owner.setText(text("owner"));
+        owner.setChecked(getPreferences(MODE_PRIVATE).getBoolean("owner", false));
+        LinearLayout form = new LinearLayout(this);
+        form.setOrientation(LinearLayout.VERTICAL);
+        int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+        form.setPadding(pad, 0, pad, 0);
+        form.addView(field);
+        form.addView(owner);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(text("title")).setMessage(why.isEmpty() ? null : why)
-                .setView(field).setCancelable(false)
+                .setView(form).setCancelable(false)
                 .setPositiveButton(android.R.string.ok, (d, w) -> {
                     asking = false;
-                    connect(field.getText().toString().trim());
+                    connect(field.getText().toString().trim(), owner.isChecked());
                 })
                 .setNegativeButton(text("quit"), (d, w) -> finish()).create();
         dialog.show();
     }
 
-    private void connect(String typed) {
+    private void connect(String typed, boolean owner) {
         Uri url = Uri.parse(typed.contains("://") ? typed : "https://" + typed);
         String scheme = url.getScheme(), host = url.getHost();
         if (host == null || host.isEmpty() || !("https".equals(scheme) || ("http".equals(scheme) && isLocal(host)))) {
@@ -134,8 +151,9 @@ public class MainActivity extends Activity {
             return;
         }
         String address = scheme + "://" + url.getEncodedAuthority();
-        getPreferences(MODE_PRIVATE).edit().putString("server", address).apply();
-        web.loadUrl(address + "/kokpit/");
+        getPreferences(MODE_PRIVATE).edit().putString("server", address).putBoolean("owner", owner).apply();
+        web.clearHistory();
+        web.loadUrl(page());
     }
 
     @Override
@@ -156,7 +174,10 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
-        ask("");                // the member page is a single screen: Back offers to change server or quit
+        String url = web.getUrl();
+        boolean signIn = url != null && Uri.parse(url).getPath() != null && Uri.parse(url).getPath().startsWith("/login");
+        if (web.canGoBack() && !signIn) web.goBack();   // the control room has several screens
+        else ask("");               // first screen or sign-in: Back offers to change server or quit
     }
 
     @Override

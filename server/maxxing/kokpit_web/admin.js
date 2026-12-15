@@ -17,6 +17,15 @@ const T = {
   seen: ["last seen", "vu le"], revoke: ["Revoke", "Révoquer"], newCode: ["New pairing code", "Nouveau code d’association"],
   codeHelp: ["Type it on their device. It works once, for 15 minutes.", "À saisir sur son appareil. Il sert une fois, pendant 15 minutes."],
   chat: ["Chat", "Chat"], work: ["Work", "Travail"], code: ["Code", "Code"], advisers: ["Advisers", "Conseillers"],
+  machines: ["Machines", "Machines"], refresh: ["Refresh", "Actualiser"],
+  machinesHelp: ["This server, the computers paired with Harness Link, and the model servers added in Local models. Name them: maxxing kokpit machine KEY --label NAME --role ROLE.",
+    "Ce serveur, les ordinateurs associés par Harness Link et les serveurs de modèles ajoutés dans Local models. Pour les nommer : maxxing kokpit machine CLÉ --label NOM --role RÔLE."],
+  sync: ["Synchronisations", "Synchronisations"], noSync: ["No synchronisation watched", "Aucune synchronisation suivie"],
+  online: ["online", "en ligne"], offline: ["offline", "hors ligne"], noServer: ["No model server", "Aucun serveur de modèles"],
+  modelsCount: ["models", "modèles"], gpuBusy: ["busy", "occupé"], ram: ["GB of memory", "Go de mémoire"],
+  localOff: ["Local models are off (Settings -> Features): only paired devices are listed.", "Les modèles locaux sont désactivés (Settings -> Features) : seuls les appareils associés sont listés."],
+  server: ["AI server", "Serveur IA"], storage: ["Storage", "Stockage"], center: ["Control center", "Centre de contrôle"],
+  phone: ["Phone", "Téléphone"], other: ["Machine", "Machine"], active: ["running", "en marche"],
 };
 const t = (k) => (T[k] || [k, k])[FR ? 1 : 0];
 const $ = (id) => document.getElementById(id);
@@ -86,6 +95,30 @@ function card(m, data) {
       codes[m.id] ? el("span", { className: "muted", textContent: t("codeHelp") }) : "")));
 }
 
+function machineCard(m) {
+  const gb = (mb) => (mb / 1024).toFixed(1);
+  const facts = [t(m.role), m.os, m.ram_gb ? `${m.ram_gb} ${t("ram")}` : ""].filter(Boolean).join(" · ");
+  return el("article", { className: "machine" },
+    el("div", { className: "row spread" }, el("h3", { textContent: m.label }),
+      el("span", { className: m.online ? "dot on" : "dot", textContent: t(m.online ? "online" : "offline") })),
+    el("p", { className: "muted", textContent: facts }),
+    el("ul", {}, ...(m.gpus || []).map((g) => el("li", { className: "muted",
+      textContent: `${g.name} · ${gb(g.used_mb)}/${gb(g.total_mb)} GB · ${g.busy}% ${t("gpuBusy")}` })),
+      ...(m.servers.length ? m.servers.map((s) => el("li", { className: s.ok ? "" : "muted",
+        textContent: `${s.source} · ${s.ok ? `${s.count} ${t("modelsCount")}` : t("offline")}` }))
+        : [el("li", { className: "muted", textContent: t("noServer") })])));
+}
+
+async function loadMachines() {
+  const data = await api("GET", "/machines");
+  $("machines").replaceChildren(...data.machines.map(machineCard),
+    ...(data.local_models ? [] : [el("p", { className: "muted", textContent: t("localOff") })]));
+  $("sync").replaceChildren(...(data.sync.length ? data.sync.map((s) => el("li", { className: "row spread" },
+    el("span", { textContent: s.unit }),
+    el("span", { className: s.state === "active" ? "dot on" : "dot", textContent: s.state === "active" ? t("active") : s.state })))
+    : [el("li", { className: "muted", textContent: t("noSync") })]));
+}
+
 async function load() {
   const data = await api("GET", "");
   $("content").hidden = false;
@@ -104,4 +137,6 @@ $("add").onsubmit = (e) => {
   e.preventDefault();
   act(async () => { await api("POST", "/members", { name: $("name").value }); $("name").value = ""; });
 };
-load().catch((e) => { $("error").textContent = e.message; });
+const showMachines = () => loadMachines().catch((e) => { $("error").textContent = e.message; });
+$("refresh").onclick = showMachines;
+load().then(showMachines).catch((e) => { $("error").textContent = e.message; });

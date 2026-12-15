@@ -18,6 +18,7 @@ from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Stre
 
 from .. import kokpit_access as access
 from .. import kokpit_chat as chat
+from .. import kokpit_machines as machines
 from ..security import client_key, is_https, require_auth
 
 router = APIRouter()
@@ -67,6 +68,11 @@ async def owner_overview():
     return {"members": await _run(access.overview), "paused_all": await _run(access.paused_all),
             "features": list(access.FEATURES), "models": [m["id"] for m in models],
             "added": [m["id"] for m in models if m["added"]]}
+
+
+@router.get("/api/kokpit/machines", dependencies=OWNER)
+async def owner_machines():
+    return await machines.overview()
 
 
 @router.post("/api/kokpit/members", dependencies=OWNER)

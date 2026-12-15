@@ -1,0 +1,55 @@
+"""Machines: model servers grouped by machine, names and roles, synchronisations, and the owner-only route."""
+from __future__ import annotations
+
+import pytest
+from fastapi.testclient import TestClient
+
+from maxxing import kokpit_machines as km
+
+
+def test_servers_are_grouped_by_machine():
+    devices = [{"id": "dev_00000001", "name": "PC", "os_name": "Windows", "online": True}]
+    servers = [
+        {"source": "Ollama", "base": "http://127.0.0.1:11434", "ok": True, "count": 3, "added": False},
+        {"source": "PC · Ollama", "base": "http://device-dev_00000001-11434.invalid", "ok": True, "count": 2,
+         "added": False, "device": "dev_00000001"},
+        {"source": "http://nas.local:11434", "base": "http://nas.local:11434", "ok": False, "count": 0, "added": True},
+    ]
+    out = km._group(servers, devices)
+    assert set(out) == {"here", "dev_00000001", "nas.local"}
+    assert out["here"]["servers"][0]["count"] == 3
+    assert out["dev_00000001"]["online"] and out["dev_00000001"]["servers"][0]["count"] == 2
+    assert out["nas.local"]["online"] is False
+
+
+def test_labels_and_roles_are_checked(mx):
+    assert km.set_label("NAS.local", "NAS", "storage") == {"label": "NAS", "role": "storage"}
+    assert km.labels()["nas.local"]["role"] == "storage"
+    with pytest.raises(ValueError):
+        km.set_label("nas.local", None, "root")
+    with pytest.raises(ValueError):
+        km.set_label("  ", "x", None)
+
+
+def test_sync_units_refuse_odd_names(mx):
+    assert km.sync_units() == ["kno-sync"]
+    assert km.set_sync_units(["kno-sync", "syncthing"]) == ["kno-sync", "syncthing"]
+    with pytest.raises(ValueError):
+        km.set_sync_units(["a; rm -rf ~"])
+    with pytest.raises(ValueError):
+        km.set_sync_units(["--user"])
+
+
+def test_unconfirmed_device_servers_are_not_this_servers():
+    servers = [{"source": "X", "base": "http://device-dev_00000009-1.invalid", "ok": True, "count": 4,
+                "added": False, "device": "dev_00000009"}]
+    assert km._group(servers, [])["here"]["servers"] == []
+
+
+def test_machines_route_is_owner_only(client):
+    assert TestClient(client.app).get("/api/kokpit/machines").status_code == 401
+    r = client.get("/api/kokpit/machines")
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["machines"][0]["key"] == "here" and data["machines"][0]["role"] == "server"
+    assert isinstance(data["sync"], list)

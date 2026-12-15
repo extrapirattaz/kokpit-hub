@@ -9,7 +9,8 @@ replace Claude Code or any other agent: it runs them.
 
 ## Status
 
-Early work, **not a release**. It has run on a test server, not yet on a real installation.
+Early work, **not a release**. Installed once on a real Ubuntu server in user mode (no root); the rest was tried on a
+test server.
 
 | Feature | State |
 |---|---|
@@ -19,7 +20,8 @@ Early work, **not a release**. It has run on a test server, not yet on a real in
 | Member page: Chat, Work, Code, Advisers, on local models, without tools | done |
 | Model adviser with mandatory independent review (skill `kokpit-advisor`) | done, plan as text and Mermaid; no graph editor |
 | Choice of memory: `memory.md` files, a KNO vault, or none | done, command line only |
-| Apps: Windows, Android, Linux launcher | done, build them yourself |
+| Machines: this server, computers paired with Harness Link, added model servers, GPUs, synchronisations | done, in `/kokpit/admin` |
+| Apps: Windows, Android (member page or owner's control room), Linux launcher | done, build them yourself |
 | Visual workflow graph, image creation, remote desktop from Cockpit | not ported |
 
 ## Members and devices
@@ -52,8 +54,13 @@ bash kokpit-hub/install.sh
 An installation made this way never updates itself from upstream: to update, `git pull` in your clone and run the
 installer again.
 
-This fork has **not been installed on a real server yet**: the installer itself was not run. Read the upstream
-[security page](../docs/user/15-security.md) first: a root installation changes the firewall and SSH settings.
+Run as a normal user, the installer changes nothing of the system (no packages, firewall or SSH): this fork was
+installed that way on Ubuntu 26.04. Read the upstream [security page](../docs/user/15-security.md) first: a root
+installation changes the firewall and SSH settings.
+
+A user-mode server listens on 127.0.0.1 only. To reach it from other devices of your network, put an HTTPS reverse
+proxy in front that adds `X-Forwarded-For` (Caddy does): a proxy that does not (socat, a plain TCP relay) makes
+every client look local to the server.
 
 ## Known limits
 
@@ -63,7 +70,8 @@ This fork has **not been installed on a real server yet**: the installer itself 
 - Restrictions apply to members. Anyone who knows the owner password, or uses the upstream sign-in, still has full
   control of the server.
 - Members have no agent sessions: their Work and Code modes are conversations with a local model, without tools.
-- The apps were tried on an Android 15 emulator and on Windows 11, not on a physical phone or a Linux desktop.
+- The apps were tried on an Android 15 emulator and on Windows 11, not on a physical phone or a Linux desktop. The
+  Android app trusts the certificate authorities installed by the person on the phone (a home server's own CA).
 - The dashboard is not linked from the control room's menu: open `/kokpit/admin`.
 - The upstream anonymous install counter is unchanged: the installer asks, and `ANON_COUNT=0` refuses it.
 

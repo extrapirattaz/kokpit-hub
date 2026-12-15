@@ -17,6 +17,13 @@
     <p class="error" id="error" role="alert"></p>
     <p id="signIn" hidden><span data-t="signIn"></span> <a href="/">Harness</a></p>
     <div id="content" hidden>
+      <section class="card" aria-labelledby="machinesTitle">
+        <div class="row spread"><h2 id="machinesTitle" data-t="machines"></h2><button type="button" id="refresh" data-t="refresh"></button></div>
+        <p class="muted" data-t="machinesHelp"></p>
+        <div id="machines" class="machines"></div>
+        <h3 class="section" data-t="sync"></h3>
+        <ul id="sync"></ul>
+      </section>
       <form id="add" class="row card">
         <input id="name" required maxlength="40" data-t-placeholder="name">
         <button class="primary" data-t="addPerson"></button>

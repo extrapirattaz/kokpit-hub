@@ -1490,6 +1490,7 @@ described in [../kokpit/MEMBERS.md](../kokpit/MEMBERS.md).
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/kokpit` | – | `{members:[{id, name, paused, features, models, daily_tokens, used_today, devices}], paused_all, features, models, added}` |
+| GET | `/api/kokpit/machines` | – | `{local_models, machines:[{key, kind, label, role, online, os?, ram_gb?, gpus?, servers:[{source, ok, count}]}], sync:[{unit, state}]}` |
 | POST | `/api/kokpit/members` | `{name}` | the new member |
 | PATCH | `/api/kokpit/members/{mid}` | `{name?, paused?, features?, models? (null = all local), daily_tokens? (0 = no limit)}` | the member · `422` |
 | DELETE | `/api/kokpit/members/{mid}` | – | `{ok}`; devices unpaired, conversations kept |
