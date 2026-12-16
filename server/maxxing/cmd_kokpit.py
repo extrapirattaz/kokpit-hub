@@ -1,7 +1,6 @@
 """`maxxing kokpit memory [files|kno|off]` - choose where sessions keep their memory (see kokpit_memory)."""
 from __future__ import annotations
 
-import shlex
 import sys
 
 from . import cli
@@ -37,7 +36,7 @@ def _machines(a) -> int:
 def _handler(a) -> int:
     from pathlib import Path
 
-    from . import config, kokpit_memory, mcp
+    from . import config, kokpit_memory
     if a.what in ("machine", "sync"):
         return _machines(a)
     if not a.provider:
@@ -47,16 +46,13 @@ def _handler(a) -> int:
         if not a.vault or not Path(a.vault).expanduser().is_dir():
             print("kokpit memory kno: --vault must be an existing folder", file=sys.stderr)
             return 2
-        command = shlex.join([a.kno_bin, "mcp", "--vault", str(Path(a.vault).expanduser().resolve()),
-                              "--agent", "kokpit"])
         try:
-            # registered first: if it fails, the memory.md files stay in use
-            for old in [s for s in mcp.servers() if s["name"] == "kno" and not s["where"]["path"]]:
-                mcp.remove(old["id"])
-            mcp.add("kno", {"type": "stdio", "command": command, "env": {}}, None)
+            changed = kokpit_memory.connect_kno(a.vault, a.kno_bin)
         except Exception as e:  # noqa: BLE001 - whatever failed, the memory.md files stay in use
             print(f"kokpit memory kno: {e}", file=sys.stderr)
             return 1
+        print(f"memory provider: kno ({changed} CLAUDE.md updated)")
+        return 0
     config.update_config(memory_provider=a.provider)
     changed = kokpit_memory.sync(config.workspace(), a.provider)
     print(f"memory provider: {a.provider} ({changed} CLAUDE.md updated)")

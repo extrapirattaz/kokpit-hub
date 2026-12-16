@@ -48,10 +48,10 @@ def test_builtins(client, org, fakes):
     j = crons.create_job({"name": "Nightly", "command": "false"})
     crons.run_job(j["id"])
     ws = _by_id(client)
-    # default layout: no usage, "Make it yours" last; duplicates and modules not set up hidden
-    assert list(ws) == ["activity", "server", "day", "tasks", "crons", "backup", "telegram", "customize"]
-    assert {w for w, v in ws.items() if v["hidden"]} == {"crons", "backup", "telegram"}
-    assert ws["crons"]["card"] is None and ws["customize"]["card"]["blocks"][1]["grid"] is True
+    # default layout (Kokpit: no Telegram, no "Make it yours"); duplicates and modules not set up hidden
+    assert list(ws) == ["activity", "server", "day", "tasks", "crons", "backup"]
+    assert {w for w, v in ws.items() if v["hidden"]} == {"crons", "backup"}
+    assert ws["crons"]["card"] is None
     client.put("/api/dashboard/layout", json={"order": list(ws), "hidden": []})
     ws = _by_id(client)
     for w in ws.values():
@@ -80,7 +80,6 @@ def test_builtins(client, org, fakes):
     cpu, mem, disk = ws["server"]["card"]["blocks"][:3]
     assert cpu["format"] == disk["format"] == "percent" and mem["unit"] == "GB" and "format" not in mem
     assert ws["backup"]["card"]["blocks"][0]["items"][0]["title"] == "Not configured"
-    assert ws["telegram"]["card"]["blocks"][0]["items"][1]["value"] == "@acme_bot"
 
 
 def test_missing_modules_are_isolated(client, org, monkeypatch):
@@ -94,7 +93,7 @@ def test_missing_modules_are_isolated(client, org, monkeypatch):
     monkeypatch.setattr(health, "_systemctl_show_all", lambda names: {})
     ws = _by_id(client)
     assert ws["activity"]["card"] is None and "not available" in ws["activity"]["error"]
-    assert ws["telegram"]["error"] is None and ws["telegram"]["card"]["blocks"][0]["items"][0]["title"] == "Not configured"
+    assert "telegram" not in ws
     assert ws["tasks"]["error"] is None
 
 
@@ -120,24 +119,6 @@ def test_slow_widget_does_not_hold_the_page(client, org, fakes, monkeypatch):
     assert one["card"]["blocks"] and "pending" not in one and calls == ["server"]
 
 
-def test_slow_extension_card_past_its_ttl_stays_on_screen_while_recomputed(client, org, fakes, monkeypatch):
-    """A card() slower than SOFT_S whose cache expired: the dashboard answers with the last card (stale, pending),
-    not an empty placeholder; the follow-up fetch gets the new one."""
-    from maxxing.api import dashboard
-    monkeypatch.setattr(dashboard, "SOFT_S", 0.2)
-    d = org.ws / "extensions" / "slowcard"
-    d.mkdir(parents=True)
-    (d / "manifest.json").write_text(json.dumps({"name": "Slow", "type": "widget", "ttl": 1}))
-    (d / "api.py").write_text("import time\nN = [0]\ndef card(ctx):\n    N[0] += 1\n    if N[0] > 1:\n"
-                              "        time.sleep(0.6)\n    return {'blocks': [{'type': 'stat', 'label': 'n', "
-                              "'value': N[0]}]}\n")
-    first = _by_id(client)["slowcard"]
-    assert first["card"]["blocks"][0]["value"] == 1 and "stale" not in first
-    time.sleep(1.1)                                                      # past the ttl
-    w = _by_id(client)["slowcard"]
-    assert w["pending"] is True and w["stale"] is True and w["card"]["blocks"][0]["value"] == 1
-    one = client.get("/api/dashboard/widgets/slowcard").json()
-    assert one["card"]["blocks"][0]["value"] == 2 and "stale" not in one and "pending" not in one
 
 
 def test_french_labels(client, org, fakes):
@@ -225,36 +206,6 @@ def test_codex_limits_nan_or_huge_pct_is_skipped(client, org):
     assert [w["resets_at"] for w in lim["windows"]] == [None, None]
     json.dumps(lim, allow_nan=False)
 
-def test_layout_and_extensions(client, org, fakes):
-    d = org.ws / "extensions" / "counter"
-    d.mkdir(parents=True)
-    (d / "manifest.json").write_text(json.dumps({"name": "Counter", "type": "widget", "icon": "hash", "ttl": 300}))
-    (d / "api.py").write_text("N = [0]\ndef card(ctx):\n    N[0] += 1\n    return {'blocks': [{'type': 'stat', "
-                              "'label': 'n', 'value': N[0]}]}\n")
-    e = org.ws / "extensions" / "crashy"
-    e.mkdir()
-    (e / "manifest.json").write_text(json.dumps({"type": "widget"}))
-    (e / "api.py").write_text("def card(ctx):\n    raise RuntimeError('db down')\n")
-
-    assert client.put("/api/dashboard/layout", json={"order": ["counter", "server", "counter"],
-                                                     "hidden": ["backup"]}).json() == {"ok": True}
-    assert config.load_config()["dashboard"] == {"order": ["counter", "server"], "hidden": ["backup"]}
-    widgets = client.get("/api/dashboard").json()["widgets"]
-    ids = [w["id"] for w in widgets]
-    assert ids[:2] == ["counter", "server"] and "crashy" in ids
-    wmap = {w["id"]: w for w in widgets}
-    assert wmap["backup"]["hidden"] is True and wmap["backup"]["card"] is None
-    assert wmap["counter"]["source"] == "extension" and wmap["counter"]["title"] == "Counter"
-    assert wmap["counter"]["card"]["blocks"][0]["value"] == 1
-    assert wmap["crashy"]["card"] is None and "db down" in wmap["crashy"]["error"]
-
-    assert client.get("/api/dashboard/widgets/counter").json()["card"]["blocks"][0]["value"] == 1   # cached
-    assert client.get("/api/dashboard/widgets/counter?force=1").json()["card"]["blocks"][0]["value"] == 2
-    assert client.get("/api/dashboard/widgets/backup").json()["card"] is not None    # explicit fetch of hidden
-    assert client.get("/api/dashboard/widgets/nope").status_code == 404
-
-    client.patch("/api/extensions/counter", json={"enabled": False})
-    assert "counter" not in _by_id(client)
 
 
 def test_day_timeline(client, org, fakes, monkeypatch):
@@ -334,35 +285,6 @@ def test_crons_cards_cached_until_their_files_change(client, org, fakes, monkeyp
     assert len(calls) == 5                                         # at most CARD_CACHE_S old
 
 
-def test_default_layout_and_customize(client, org, fakes, monkeypatch):
-    from maxxing import extensions
-    # a saved layout is kept as it is; a widget it does not know comes after, "Make it yours" stays last
-    client.put("/api/dashboard/layout", json={"order": ["server", "activity"], "hidden": ["activity"]})
-    d = config.workspace() / "extensions" / "sales"
-    d.mkdir(parents=True)
-    (d / "manifest.json").write_text(json.dumps({"id": "sales", "name": {"en": "Sales", "fr": "Ventes"}, "type": "widget"}))
-    (d / "api.py").write_text("def card(ctx):\n    return {'title': 'Sales', 'blocks': []}\n")
-    extensions.scan()
-    ws = client.get("/api/dashboard").json()["widgets"]
-    ids = [w["id"] for w in ws]
-    assert ids[:2] == ["server", "activity"] and ids[-2:] == ["sales", "customize"]
-    assert {w["id"] for w in ws if w["hidden"]} == {"activity"}
-    config.update_config(language="fr")
-    assert next(w for w in client.get("/api/dashboard").json()["widgets"] if w["id"] == "sales")["title"] == "Ventes"
-    assert next(e for e in client.get("/api/extensions").json() if e["id"] == "sales")["name"] == "Ventes"
-    # the old "Claude usage" card shown, "Server" hidden: "Server and usage" stays on screen; ids it no longer knows
-    # ("usage", the removed Shopify card) are dropped
-    client.put("/api/dashboard/layout", json={"order": ["usage", "server", "shopify"], "hidden": ["server"]})
-    ws = {w["id"]: w for w in client.get("/api/dashboard").json()["widgets"]}
-    assert "usage" not in ws and "shopify" not in ws and ws["server"]["hidden"] is False
-    client.put("/api/dashboard/layout", json={"order": ["usage", "server"], "hidden": ["usage", "server"]})
-    assert next(w for w in client.get("/api/dashboard").json()["widgets"] if w["id"] == "server")["hidden"] is True
-    # the examples open a new session in the Harness topic with the request typed in
-    card = client.get("/api/dashboard/widgets/customize").json()["card"]
-    hrefs = [i["href"] for i in card["blocks"][1]["items"]]
-    assert len(hrefs) == 6 and all(h.startswith("/sessions?path=projects/system/topics/harness&new=1&prompt=") for h in hrefs)
-    # icons of the app, not emoji (the built-in cards look like the rest of the UI)
-    assert all(i["icon"] and "emoji" not in i for i in card["blocks"][1]["items"])
 
 
 def test_reduced_motion_drops_the_entrance_delays():
@@ -375,76 +297,12 @@ def test_reduced_motion_drops_the_entrance_delays():
     assert "animation-delay: 0ms !important" in block
 
 
-def test_dashboard_scans_the_extensions_folder_once_per_request(client, org, fakes, monkeypatch):
-    from maxxing import extensions
-    for i in range(6):
-        d = org.ws / "extensions" / f"w{i}"
-        d.mkdir(parents=True)
-        (d / "manifest.json").write_text(json.dumps({"type": "widget"}))
-        (d / "api.py").write_text("def card(ctx):\n    return {'blocks': []}\n")
-    _by_id(client)                                     # first scan
-    calls = []
-    real = extensions._signature
-    monkeypatch.setattr(extensions, "_signature", lambda: calls.append(1) or real())
-    widgets = _by_id(client)
-    assert all(widgets[f"w{i}"]["card"] is not None for i in range(6))
-    assert all("_ext" not in w for w in widgets.values())
-    assert len(calls) == 1                             # was 1 + one per extension widget
-    assert _by_id(client) and len(calls) == 2
-    assert client.get("/api/dashboard/widgets/w0").json()["card"] is not None and len(calls) == 3
 
 
-def test_a_stuck_card_holds_one_thread_however_often_it_is_reloaded(client, org, fakes, monkeypatch, tmp_path):
-    from maxxing import extensions
-    from maxxing.api import dashboard
-    monkeypatch.setattr(dashboard, "TIMEOUT_S", 0.2)
-    flag = tmp_path / "release"
-    d = org.ws / "extensions" / "slow"
-    d.mkdir(parents=True)
-    (d / "manifest.json").write_text(json.dumps({"type": "widget"}))
-    (d / "api.py").write_text("import os, time\n\ndef card(ctx):\n    end = time.time() + 10\n"
-                              f"    while not os.path.exists({str(flag)!r}) and time.time() < end:\n"
-                              "        time.sleep(0.02)\n    return {'blocks': []}\n")
-    try:
-        errors = [client.get("/api/dashboard/widgets/slow").json()["error"]
-                  for _ in range(extensions.EXT_WORKERS + 1)]
-        assert errors[0].startswith("timed out") and all("previous call" in e for e in errors[1:])
-        assert extensions._stuck == 1                  # was one more taken thread per reload, then "busy"
-    finally:
-        flag.write_text("")
-    for _ in range(100):
-        if extensions._stuck == 0:
-            break
-        time.sleep(0.05)
-    assert extensions._stuck == 0 and not extensions._stuck_keys
-    assert client.get("/api/dashboard/widgets/slow").json()["card"] is not None
 
 
-def test_a_card_with_nan_fails_alone(client, org, fakes):
-    for eid, value in (("nan", "float('nan')"), ("fine", "1")):
-        d = org.ws / "extensions" / eid
-        d.mkdir(parents=True)
-        (d / "manifest.json").write_text(json.dumps({"type": "widget"}))
-        (d / "api.py").write_text("def card(ctx):\n    return {'blocks': [{'type': 'stat', 'label': 'x', "
-                                  f"'value': {value}}}]}}\n")
-    r = client.get("/api/dashboard")
-    assert r.status_code == 200
-    widgets = _by_id(client)
-    assert widgets["nan"]["error"] and widgets["fine"]["card"] is not None
 
 
-def test_a_card_with_a_lone_surrogate_fails_alone(client, org, fakes):
-    """A file name read with os.listdir ('caf\\udce9.txt') in one card made the whole /api/dashboard a 500."""
-    for eid, value in (("surr", "'caf\\udce9.txt'"), ("fine", "1")):
-        d = org.ws / "extensions" / eid
-        d.mkdir(parents=True)
-        (d / "manifest.json").write_text(json.dumps({"type": "widget"}))
-        (d / "api.py").write_text("def card(ctx):\n    return {'blocks': [{'type': 'stat', 'label': 'x', "
-                                  f"'value': {value}}}]}}\n")
-    r = client.get("/api/dashboard")
-    assert r.status_code == 200
-    widgets = _by_id(client)
-    assert widgets["surr"]["error"] and widgets["fine"]["card"] is not None
 
 
 def test_the_tasks_widget_follows_the_tasks_page(client, org, fakes):
@@ -544,3 +402,20 @@ def test_layout_keeps_widths_and_desktop_widgets(client, org):
     assert "spans" not in saved and [it["id"] for it in saved["desk"]] == ["server", "ghost"]
     client.put("/api/dashboard/desk", json={"items": []})
     assert "desk" not in config.load_config()["dashboard"]
+
+
+def test_layout_keeps_the_built_in_cards_only(client, org, fakes):
+    """Kokpit: an extension widget (a starter pack's sales card...) never reaches the home page; the layout is kept."""
+    d = org.ws / "extensions" / "sales"
+    d.mkdir(parents=True)
+    (d / "manifest.json").write_text(json.dumps({"name": "Sales", "type": "widget"}))
+    (d / "api.py").write_text("def card(ctx):\n    return {'blocks': []}\n")
+    assert client.put("/api/dashboard/layout", json={"order": ["server", "activity", "server"],
+                                                     "hidden": ["backup"]}).json() == {"ok": True}
+    ws = client.get("/api/dashboard").json()["widgets"]
+    ids = [w["id"] for w in ws]
+    assert ids[:2] == ["server", "activity"] and "sales" not in ids and "customize" not in ids
+    assert all(w["source"] == "builtin" for w in ws)
+    assert next(w for w in ws if w["id"] == "backup")["hidden"] is True
+    assert client.get("/api/dashboard/widgets/sales").status_code == 404
+    assert client.get("/api/dashboard/widgets/backup").json()["card"] is not None    # explicit fetch of hidden

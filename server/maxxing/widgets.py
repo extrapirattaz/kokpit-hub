@@ -484,22 +484,8 @@ def activity(force: bool = False) -> dict:
 
 
 def _first_steps() -> list[dict]:
-    """No session yet: where to start."""
-    ws = config.workspace()
-    inbox = "projects/general/topics/inbox"
-    tutorial = next((p for p in ("projects/system/topics/tutorial", "projects/tutorial/topics/1-first-steps")
-                     if (ws / p).is_dir()), None)
-    items = [{"icon": "message-square", "title": t("Start your first session"),
-              "subtitle": t("Ask anything: a question, a task, an idea."),
-              "href": f"/sessions?path={inbox}&new=1" if (ws / inbox).is_dir() else "/sessions"}]
-    if tutorial:
-        items.append({"icon": "graduation-cap", "title": t("Take the tutorial"), "subtitle": t("4 short lessons, at your pace"),
-                      "href": f"/sessions?path={tutorial}&new=1"})
-    items.append({"icon": "folder-plus", "title": t("Add a starter project"),
-                  "subtitle": t("Online store, creator, freelance... ready to use"), "href": "/settings/templates"})
-    return [{"type": "markdown", "text": t("Welcome! Everything starts with a session: Claude works in a topic, "
-                                           "with its memory, on your server.")},
-            {"type": "list", "grid": True, "items": items}]
+    """No conversation yet: nothing to show (no guide, no starter project)."""
+    return [{"type": "markdown", "text": t("No conversation yet.")}]
 
 
 def _due_text(due: str) -> str:
@@ -1048,7 +1034,6 @@ BUILTINS: list[Builtin] = [
     Builtin("tasks", "Tasks", "list-checks", 1, tasks, available=lambda: bool(config.load_config().get("tasks_page"))),
     Builtin("crons", "Scheduled jobs", "clock", 1, crons, sig=_crons_sig),
     Builtin("backup", "Memory backup", "database-backup", 1, backup),
-    Builtin("telegram", "Telegram", "send", 1, telegram),
     Builtin(CUSTOMIZE_ID, "Make it yours", "sparkles", 3, customize),
 ]
 

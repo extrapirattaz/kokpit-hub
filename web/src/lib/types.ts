@@ -99,7 +99,7 @@ export type Topic = {
   /** Agents of the topic (Settings -> Features -> agents_page), without their status fields. */
   agents?: Agent[]
 }
-export type Project = { name: string; path: string; description: string; /** "" when none. */ emoji: string; /** Sidebar color, "hue/chroma" in OKLCH ("" when none). */ color: string; topics: Topic[]; session_count: number }
+export type Project = { name: string; path: string; description: string; /** "" when none. */ emoji: string; /** Sidebar color, "hue/chroma" in OKLCH ("" when none). */ color: string; topics: Topic[]; session_count: number; /** Kokpit: its folder on the server ("" = in the workspace), its KNO project. */ folder?: string; kno?: { id: string; name: string } | null }
 export type WorkspaceTree = { root: string; projects: Project[] }
 
 /* ---------------------------------------------------------------- Agents (Settings -> Features -> agents_page) */

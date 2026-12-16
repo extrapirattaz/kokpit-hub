@@ -61,6 +61,7 @@ from maxxing import approval_mcp, codediff, config, engines, fallback, mcp_auto,
 from maxxing.engines import accounts, contract as C, rules             # noqa: E402
 from maxxing.sessions import resume, spawn, store      # noqa: E402
 from maxxing import kokpit_memory                      # noqa: E402
+from maxxing import kokpit_projects                    # noqa: E402
 
 SUMMARY_PROMPT = (
     "Summarize this conversation in at most 15 lines so that a NEW session (same folder, same "
@@ -693,6 +694,10 @@ class Runner:
             hint = "\n\n".join(x for x in (mcp.hint, spawn.CRON_SILENT if item.get("silent_ok") else "", copy,
                                            memory) if x)
             system = "\n\n".join(x for x in (spawn.RECALL, spawn.LANGUAGE, kokpit_memory.note(cfg),
+                                             kokpit_projects.note_of(str(meta.get("path") or "")),
+                                             # a local model only: the owner's contacts never leave the network
+                                             kokpit_memory.about_note(cfg) if str(model).startswith("ollama/")
+                                             else "",
                                              agent.get("system_note"), hint,
                                              BROWSER_NOTE.format(tools=self.driver.mcp_tools(BROWSER_MCP)) if web
                                              else "", DEVICES_NOTE.format(tools=self.driver.mcp_tools(DEVICES_MCP))
@@ -1085,6 +1090,9 @@ class Runner:
             copy = worktrees.cwd_of(meta)
             if copy:
                 return copy
+        own = kokpit_projects.folder_of(str(meta.get("path") or ""))
+        if own:                                        # a project of Kokpit: its own folder, outside the workspace
+            return own
         root = Path(cfg.get("workspace") or "/").resolve()
         cwd = (root / (meta.get("path") or "")).resolve()
         if cwd != root and root not in cwd.parents:

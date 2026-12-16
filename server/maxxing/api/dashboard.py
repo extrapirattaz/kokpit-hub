@@ -64,16 +64,10 @@ def _desk(layout: dict) -> list[dict[str, Any]]:
 
 def _defs() -> list[dict[str, Any]]:
     """Every widget that can be shown, in layout order."""
+    # Kokpit: the built-in cards only; the widgets of the starter packs (sales, Shopify of the day...) and the
+    # "Make it yours" card are gone from the home page.
     defs: list[dict[str, Any]] = [{"id": b.id, "title": widgets.t(b.title), "icon": b.icon, "span": b.span,
                                    "source": "builtin"} for b in widgets.available() if b.id != widgets.CUSTOMIZE_ID]
-    for e in extensions.all_extensions():
-        if e.type == "widget" and e.enabled:
-            # the resolved extension rides along (not sent): no rescan of the folder per widget
-            defs.append({"id": e.id, "title": e.label(), "icon": e.icon, "span": e.span, "source": "extension",
-                         "_ext": e})
-    custom = next(b for b in widgets.BUILTINS if b.id == widgets.CUSTOMIZE_ID)
-    defs.append({"id": custom.id, "title": widgets.t(custom.title), "icon": custom.icon, "span": custom.span,
-                 "source": "builtin"})
     layout = _layout()
     order = layout.get("order")
     order = [x for x in order if isinstance(x, str)] if isinstance(order, list) else []
@@ -84,8 +78,8 @@ def _defs() -> list[dict[str, Any]]:
     if "usage" in order and "usage" not in hidden and "server" in hidden:
         hidden.discard("server")        # the old "Claude usage" card lives in "Server and usage" now: still shown
     rank = {wid: i for i, wid in enumerate(order)}
-    # stable: unknown ids keep the default order, after the saved ones; "Make it yours" stays last until placed
-    defs.sort(key=lambda d: rank.get(d["id"], len(order) + (d["id"] == custom.id)))
+    # stable: unknown ids keep the default order, after the saved ones
+    defs.sort(key=lambda d: rank.get(d["id"], len(order)))
     spans = _spans(layout)
     on_desk = {it["id"] for it in _desk(layout)}
     for d in defs:

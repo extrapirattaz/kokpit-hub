@@ -68,7 +68,8 @@ def test_health(client, org, services, monkeypatch):
     assert codes["cron_failed"]["text"] == 'Scheduled job "Nightly" failed (code 2)'
     assert sum(1 for i in h["issues"] if i["code"] == "cron_failed") == 1      # c_b recovered
     assert "login_failures" in codes and h["failed_logins_1h"] == security.FAIL_MAX
-    assert codes["claude_auth"]["level"] == "error" and h["claude_auth"] is False
+    # Kokpit: never connected (local models only) is not a problem; an expired sign-in still is (test_claude_auth.py)
+    assert "claude_auth" not in codes and h["claude_auth"] is False
     assert "backup_old" in codes and 71 < h["backup_age_h"] < 73
     assert h["ok"] is False and set(h) >= {"cpu_pct", "load", "mem", "disk", "uptime_s"}
 

@@ -1,25 +1,23 @@
 import * as React from 'react'
-import { NavLink, useLocation, useNavigate } from 'react-router'
-import { Blocks, ChevronRight, Grip, PanelLeftClose, PanelLeftOpen, Search } from 'lucide-react'
+import { NavLink } from 'react-router'
+import { PanelLeftClose, PanelLeftOpen, Search } from 'lucide-react'
 import { SECOND_W, SIDEBAR_W, useUI } from '@/stores/ui'
 import { sideMax } from './barWidths'
 import { useViewportWidth } from './useViewportWidth'
 import { useIsTablet } from '@/stores/media'
-import { useAgentsAttention, useFeed, useOrderPins, useSaveSettings, useSettings, useTeam } from '@/lib/queries'
+import { useAgentsAttention, useFeed, useSaveSettings, useSettings, useTeam } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 import { useT } from '@/i18n'
 import { openPalette } from '@/commands/registry'
-import { Button, CountBadge, CountDot, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger, KeepTooltipShape, Kbd, MOD, NamedIcon, Tooltip } from '@/components/ui'
-import { iconBtn, navRow, navTourId, useBadgeOn, useNavEntries, useSessionBadge, type NavItem, type PinnedPage } from './nav'
+import { Button, CountBadge, CountDot, KeepTooltipShape, Kbd, MOD, Tooltip } from '@/components/ui'
+import { iconBtn, navRow, navTourId, useBadgeOn, useNavEntries, useSessionBadge, type NavItem } from './nav'
 import { armEntryPeek, entryPeek, SecondBar, useClosedList } from './PageList'
 import { Logo } from './Logo'
 import { ResizeEdge } from './ResizeEdge'
 import { ActiveMark } from './ActiveMark'
 import { StatusBlock } from './HealthIndicator'
-import { HelpMenu } from './HelpMenu'
 import { UpdateIndicator } from './UpdateIndicator'
 import { useDragOrder } from './dragOrder'
-import { useAppsPanel } from './dialog-stores'
 import { reslot, subGroups } from './appsLayout'
 import { useShowSessions } from '@/features/notify/showSessions'
 import { usePrefetchLink } from '@/pages/pageData'
@@ -95,113 +93,6 @@ function useScrollEdges(ref: React.RefObject<HTMLElement | null>): string {
 /** Width of the folded icon bar. */
 const FOLDED_W = 64
 
-/** The Extensions section, after the pages: its title folds / unfolds the extension pages pinned in Settings -> Pages
- *  (kept per browser), dragged into the order you like; folded bar: a menu beside it. Which pages: Settings -> Pages. Its own component, so the
- *  memoized sidebar does not re-render on every URL change for its active mark. */
-function ExtFolder({ pins, collapsed, idx }: { pins: PinnedPage[]; collapsed: boolean; idx: number }) {
-  const t = useT()
-  const navigate = useNavigate()
-  const prefetchLink = usePrefetchLink()
-  const open = useUI((s) => s.extFolderOpen)
-  const setOpen = useUI((s) => s.setExtFolderOpen)
-  const onExt = useLocation().pathname.toLowerCase().startsWith('/x/')       // routes ignore the case: /X/foo too
-  const orderPins = useOrderPins()
-  const { data: s } = useSettings()
-  const saveSettings = useSaveSettings()
-  const drag = useDragOrder(
-    pins.map((p) => p.id),
-    (ids) => {
-      orderPins.mutate(ids)
-      // the Apps panel keeps the same order (its layout is what the sidebar follows)
-      if (s?.apps_layout?.length) saveSettings.mutate({ apps_layout: reslot(s.apps_layout, ids.map((id) => `/x/${id}`)) })
-    },
-    'ext',
-  )
-  const groups = React.useMemo(() => subGroups(s?.apps_layout), [s?.apps_layout])
-  const label = t('ext.hubTitle')
-  if (collapsed)
-    return (
-      <>
-      <GroupHead title={label} collapsed />
-      <DropdownMenu>
-        <Tooltip content={label} side="right">
-          <DropdownMenuTrigger asChild>
-            <button type="button" data-tour="nav-extensions" aria-label={label} style={{ '--i': idx } as React.CSSProperties} className={cn('mx-boot-item', navRow(true, onExt))}>
-              {onExt && <ActiveMark className={activeMark(true)} collapsed />}
-              <Blocks className={cn('size-[18px] shrink-0', onExt && 'text-primary')} />
-            </button>
-          </DropdownMenuTrigger>
-        </Tooltip>
-        <DropdownMenuContent side="right" align="start" className="min-w-52">
-          {pins.map((p, i) => {
-            const g = groups.get(p.to)
-            return (
-              <React.Fragment key={p.id}>
-                {g && g !== groups.get(pins[i - 1]?.to) && <DropdownMenuLabel>{g.title}</DropdownMenuLabel>}
-                <DropdownMenuItem onSelect={() => navigate(p.to)}>
-                  <NamedIcon name={p.icon} /> {p.name}
-                </DropdownMenuItem>
-              </React.Fragment>
-            )
-          })}
-        </DropdownMenuContent>
-      </DropdownMenu>
-      </>
-    )
-  return (
-    <>
-      {/* a section title like the groups of the Apps panel; a click folds / unfolds its list */}
-      <button
-        type="button"
-        data-tour="nav-extensions"
-        data-testid="ext-folder"
-        data-nav-group
-        aria-expanded={open}
-        onClick={() => setOpen(!open)}
-        style={{ '--i': idx } as React.CSSProperties}
-        className={cn(
-          'mx-boot-item group/ext flex w-full items-center gap-1 rounded-md px-3 pt-3 pb-1 text-left text-[11px] font-medium tracking-wide uppercase transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-          !open && onExt ? 'text-primary' : 'text-muted-foreground/80',
-        )}
-      >
-        <span className="flex-1 truncate">{label}</span>
-        <ChevronRight className={cn('size-3.5 shrink-0 opacity-60 transition-transform group-hover/ext:opacity-100', open && 'rotate-90')} />
-      </button>
-      {open && (
-        <div className="grid gap-0.5" data-testid="ext-folder-list">
-          {drag.order.map((id, i) => {
-            const p = pins.find((x) => x.id === id)
-            if (!p) return null
-            const g = groups.get(p.to)
-            const head = g && g !== groups.get(`/x/${drag.order[i - 1]}`)
-            return (
-              <React.Fragment key={p.id}>
-              {head && <GroupHead title={g.title} collapsed={false} sub />}
-              <NavLink
-                to={p.to}
-                {...prefetchLink(p.to)}
-                {...drag.props(p.id)}
-                data-ext={p.id}
-                className={({ isActive }) => navRow(false, isActive)}
-              >
-                {({ isActive }) => (
-                  <>
-                    {isActive && <ActiveMark className={activeMark(false)} collapsed={false} />}
-                    <NamedIcon name={p.icon} className={cn('size-[18px] shrink-0', isActive && 'text-primary')} />
-                    <span className="flex-1 truncate">{p.name}</span>
-                  </>
-                )}
-              </NavLink>
-              </React.Fragment>
-            )
-          })}
-        </div>
-      )}
-    </>
-  )
-}
-
-/** The title of an Apps panel group above its first app in the sidebar (a short line on the folded bar). */
 function GroupHead({ title, collapsed, sub }: { title: string; collapsed: boolean; sub?: boolean }) {
   if (collapsed) return <div aria-hidden className="mx-auto my-1.5 h-px w-5 shrink-0 bg-sidebar-border" data-nav-group />
   return (
@@ -211,51 +102,12 @@ function GroupHead({ title, collapsed, sub }: { title: string; collapsed: boolea
   )
 }
 
-/** Unfolded sidebar: the Apps button, first icon of the last line (Apps, theme, presentation, Help, Settings). */
-function AppsButton() {
-  const t = useT()
-  const open = useAppsPanel((s) => s.open)
-  const setOpen = useAppsPanel((s) => s.setOpen)
-  return (
-    <Tooltip content={t('nav.apps')} side="top">
-      <button type="button" data-tour="nav-apps" data-testid="apps-row" aria-label={t('nav.apps')} aria-haspopup="dialog" onClick={() => setOpen(true)} className={iconBtn(open)}>
-        <Grip />
-      </button>
-    </Tooltip>
-  )
-}
-
-/** The Apps row of the folded bar, above Help and Settings: opens the Apps panel (every page and extension, pinned or not). */
-function AppsRow({ collapsed, idx }: { collapsed: boolean; idx: number }) {
-  const t = useT()
-  const open = useAppsPanel((s) => s.open)
-  const setOpen = useAppsPanel((s) => s.setOpen)
-  const label = t('nav.apps')
-  return (
-    <Tooltip content={collapsed ? label : null} side="right">
-      <button
-        type="button"
-        data-tour="nav-apps"
-        data-testid="apps-row"
-        aria-label={collapsed ? label : undefined}
-        aria-haspopup="dialog"
-        onClick={() => setOpen(true)}
-        style={{ '--i': idx } as React.CSSProperties}
-        className={cn('mx-boot-item', navRow(collapsed, open))}
-      >
-        <Grip className="size-[18px] shrink-0" />
-        {!collapsed && <span className="flex-1 truncate text-left">{label}</span>}
-      </button>
-    </Tooltip>
-  )
-}
-
 /** Memoized: the shell re-renders on every URL change (a session switched in the Sessions page's tabs too), and the
  *  bar has nothing to redo then (its links follow the URL by themselves). */
 export const Sidebar = React.memo(function Sidebar() {
   const prefetchLink = usePrefetchLink()
   const t = useT()
-  const { pages, pins, end } = useNavEntries()
+  const { pages, end } = useNavEntries()
   const userCollapsed = useUI((s) => s.sidebarCollapsed)
   const toggle = useUI((s) => s.toggleSidebar)
   const tablet = useIsTablet()
@@ -416,7 +268,6 @@ export const Sidebar = React.memo(function Sidebar() {
                     </React.Fragment>
                   )
                 })}
-                {pins.length > 0 && <ExtFolder pins={pins} collapsed={collapsed} idx={pages.length} />}
               </nav>
             </div>
 
@@ -428,8 +279,6 @@ export const Sidebar = React.memo(function Sidebar() {
                 <UpdateIndicator collapsed={collapsed} />
               </div>
               {/* unfolded, Settings and Help are icons of the last line (StatusBlock `lead` / `tail`) */}
-              {collapsed && <AppsRow collapsed idx={pages.length + 1} />}
-              {collapsed && <HelpMenu collapsed />}
               {collapsed && end.map((item) => navItem(item, pages.length + 1))}
               {/* folded: the way to pin the bar (pinned, the button sits beside the logo) */}
               {collapsed && !tablet && (
@@ -443,11 +292,9 @@ export const Sidebar = React.memo(function Sidebar() {
 
             <StatusBlock
               collapsed={collapsed}
-              lead={!collapsed && <AppsButton />}
               tail={
                 !collapsed && (
                   <>
-                    <HelpMenu collapsed={false} compact />
                     {end.map((item) => (
                   <Tooltip key={item.to} content={t(item.label)} side="top">
                     <NavLink to={item.to} end={item.end} data-tour={navTourId(item)} aria-label={t(item.label)} className={({ isActive }) => iconBtn(isActive)}>

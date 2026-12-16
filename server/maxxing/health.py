@@ -443,10 +443,8 @@ def _collect() -> dict:
     acct = engines.driver(eng).account()
     auth = bool(acct["ok"])
     ast = {"error": (acct["error"] if not auth else None), "checked_at": acct.get("checked_at")}
-    if not auth and not acct["method"]:
-        issues.append(_issue("error", "claude_auth", f"{name} is not connected",
-                             detail=f"Settings > Engine. {(acct['error'] or '')[:300]}".strip()))
-    elif not auth:
+    # Kokpit: an engine never connected is a choice (local models only), not a problem; an expired sign-in still is
+    if not auth and acct["method"]:
         issues.append(_issue("error", "claude_auth", f"{name} sign-in expired",
                              detail="Sign in again in Settings > Engine." + (f" {acct['error'][:300]}" if acct["error"] else "")))
     elif acct["ends"]:

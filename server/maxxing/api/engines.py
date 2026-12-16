@@ -239,8 +239,11 @@ def chat_models(eid: str) -> dict:
     cfg = config.load_config()
     st = engines.settings_of(cfg, eid)
     out, seen = [], set()
+    # Kokpit: the local models (Ollama) are always offered to an engine that can run them, no favourite needed
+    local = [{"id": m["id"], "provider": "ollama", "base": False} for m in providers.catalog("ollama")] \
+        if "ollama" in engines.caps(eid).get("via", []) else []
     for m in _base_models(eid, cfg) + [{"id": f, "provider": engines.provider_of(f) or "", "base": False}
-                                       for f in st["favorites"]]:
+                                       for f in st["favorites"]] + local:
         if m["id"] in seen or not engines.model_fits(eid, m["id"]):
             continue
         seen.add(m["id"])

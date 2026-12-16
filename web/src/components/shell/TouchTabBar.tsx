@@ -57,7 +57,7 @@ export function TouchTabBar({ shell }: { shell?: boolean }) {
     if (to === '/sessions') useTouchNav.getState().setPanel('sessions')
     else if (pageListId()) useTouchNav.getState().setPanel('list')
   }
-  const jarvis = !!s?.jarvis_feature
+  const jarvis = false                              // Kokpit: no Jarvis page
   const agents = s ? !!s.agents_page : true
   return (
     <nav aria-label={t('shell.navigation')} data-testid="touch-tabbar" data-tour="touch-tabbar" data-shell={shell || undefined} className="mx-tabbar flex shrink-0 items-stretch border-t border-border bg-background/95 pr-[var(--safe-right)] pb-[var(--mx-tabbar-pb)] pl-[var(--safe-left)]">

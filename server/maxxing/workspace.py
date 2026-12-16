@@ -619,8 +619,10 @@ def _project_obj(name: str, stats: dict, threads: dict) -> dict:
     topics = [_topic_obj(name, t, stats, threads) for t in topic_names(name)]
     own = stats.get(topic_path(name), {}).get("sessions", 0)
     count = own + sum(t["session_count"] + sum(a["session_count"] for a in t["agents"]) for t in topics)
+    meta = _meta(name)
     return {"name": name, "path": topic_path(name), "description": read_description(project_dir(name)),
-            "emoji": project_emoji(name), "color": project_color(name), "topics": topics, "session_count": count}
+            "emoji": project_emoji(name), "color": project_color(name), "topics": topics, "session_count": count,
+            "folder": str(meta.get("folder") or ""), "kno": meta.get("kno") or None}
 
 
 def _threads() -> dict:

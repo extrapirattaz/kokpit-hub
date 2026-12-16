@@ -1,0 +1,182 @@
+"""Kokpit: a project is a folder of this server, optionally a project of the KNO vault. Its conversations work in that
+folder (sessions/runner.py `_cwd`); a KNO project gives its agents its id and name, and the `kno` MCP server of the
+vault (kokpit_memory.connect_kno) keeps its memory.
+
+Stored in the project's `.maxxing.json` (workspace.py): `folder` (an absolute path) and `kno` ({id, name}). Each
+project holds one conversation folder, `main`: the topics of the product are not shown any more.
+"""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import unicodedata
+from pathlib import Path
+
+from . import config, workspace
+
+MAIN = "main"                       # the one topic of a project: its conversations
+KNO_TIMEOUT_S = 15
+
+
+class ProjectError(Exception):
+    def __init__(self, status: int, code: str, message: str):
+        super().__init__(message)
+        self.status, self.code, self.message = status, code, message
+
+
+# ---- KNO ---------------------------------------------------------------------------------------
+def kno_bin() -> str:
+    found = shutil.which("kno") or str(Path.home() / ".local" / "bin" / "kno")
+    return found if os.access(found, os.X_OK) else ""
+
+
+def kno_vault(cfg: dict | None = None) -> str:
+    """The vault: the one chosen (config `kno_vault`), else $KNO_VAULT, else ~/KNO; "" when none holds kno.toml."""
+    cfg = cfg if cfg is not None else config.load_config()
+    for cand in (cfg.get("kno_vault"), os.environ.get("KNO_VAULT"), str(Path.home() / "KNO")):
+        if cand and (Path(cand).expanduser() / "kno.toml").is_file():
+            return str(Path(cand).expanduser().resolve())
+    return ""
+
+
+_ROW = re.compile(r"^(prj_[0-9a-f]+) \| (.+?) \| ([a-z]+) \| (.+)$")
+
+
+def kno_projects(vault: str) -> list[dict]:
+    """`kno project list`: [{id, name, status, folder}] (folder: absolute, under the vault)."""
+    exe = kno_bin()
+    if not exe or not vault:
+        return []
+    try:
+        out = subprocess.run([exe, "-C", vault, "project", "list"], capture_output=True, text=True,
+                             timeout=KNO_TIMEOUT_S, check=False).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    rows = []
+    for line in out.splitlines():
+        m = _ROW.match(line.strip())
+        if m:
+            folder = (Path(vault) / m.group(4)).resolve()
+            if Path(vault) in folder.parents:
+                rows.append({"id": m.group(1), "name": m.group(2), "status": m.group(3), "folder": str(folder)})
+    return rows
+
+
+def kno_status() -> dict:
+    from . import kokpit_memory, mcp
+    cfg = config.load_config()
+    vault = kno_vault(cfg)
+    try:
+        registered = any(s["name"] == "kno" and not s["where"]["path"] for s in mcp.servers())
+    except Exception:                                   # no engine that keeps MCP servers: not connected, not an error
+        registered = False
+    return {"available": bool(kno_bin() and vault), "vault": vault,
+            "connected": registered and kokpit_memory.provider(cfg) == "kno",
+            "projects": kno_projects(vault) if vault else []}
+
+
+def kno_connect() -> dict:
+    """One click: the vault's MCP server for every conversation, and KNO as their memory."""
+    from . import kokpit_memory
+    vault, exe = kno_vault(), kno_bin()
+    if not exe:
+        raise ProjectError(404, "no_kno", "The kno program is not installed on this server")
+    if not vault:
+        raise ProjectError(404, "no_vault", "No KNO vault found (~/KNO with kno.toml)")
+    try:
+        kokpit_memory.connect_kno(vault, exe)
+    except Exception as e:                              # the engine's MCP store refused it (none installed...)
+        raise ProjectError(502, "mcp_unavailable", f"KNO could not be connected: {e}") from None
+    return kno_status()
+
+
+# ---- projects ----------------------------------------------------------------------------------
+def _slug(name: str) -> str:
+    plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()      # "Démo" -> "Demo"
+    s = re.sub(r"[^a-z0-9]+", "-", plain.lower()).strip("-")[:48].strip("-")
+    return s or "projet"
+
+
+def _folder(path: str) -> str:
+    # any folder of the server, by choice: projects live where their files are (owner only)
+    try:
+        p = Path(path).expanduser()
+        if not p.is_absolute():
+            raise ProjectError(422, "invalid", "The folder must be an absolute path")
+        p = p.resolve()
+    except (ValueError, RuntimeError, OSError):         # a NUL byte, an unknown ~user, a loop
+        raise ProjectError(422, "invalid", "This is not a folder path") from None
+    if not p.is_dir():
+        raise ProjectError(404, "not_found", f"No such folder: {p}")
+    return str(p)
+
+
+def info(project: str) -> dict:
+    meta = workspace._meta(project)
+    return {"folder": str(meta.get("folder") or ""), "kno": meta.get("kno") or None}
+
+
+def create(name: str, folder: str = "", kno_id: str = "") -> dict:
+    """A project named `name` (its folder: `folder`, or the KNO project's): its conversation folder made too."""
+    if not isinstance(name, str) or not name.strip():
+        raise ProjectError(422, "invalid", "A name is needed")
+    link = None
+    if kno_id:
+        link = next((p for p in kno_projects(kno_vault()) if p["id"] == kno_id), None)
+        if link is None:
+            raise ProjectError(404, "not_found", "Unknown KNO project")
+        folder = folder or link["folder"]
+    folder = _folder(folder) if folder else ""
+    slug, n = _slug(name), 2
+    base = slug
+    while workspace.project_dir(slug).exists():
+        slug, n = f"{base[:44]}-{n}", n + 1
+    try:
+        workspace.create_project(slug, name.strip()[:200])
+        workspace.create_topic(slug, MAIN, "")
+    except workspace.WorkspaceError as e:
+        raise ProjectError(e.status, e.code, e.message) from None
+    return update(slug, folder=folder, kno={"id": link["id"], "name": link["name"]} if link else None)
+
+
+def update(project: str, folder: str | None = None, kno: dict | None | bool = False) -> dict:
+    """`folder`: "" unlinks it; `kno`: {id, name} links, None unlinks, False leaves it."""
+    d = workspace.project_dir(workspace.check_slug(project))
+    if not d.is_dir():
+        raise ProjectError(404, "not_found", "No such project")
+    if folder is not None:
+        workspace._set_folder_meta(d, "folder", _folder(folder) if folder else "")
+    if kno is not False:
+        workspace._set_folder_meta(d, "kno", {"id": str(kno["id"]), "name": str(kno["name"])[:120]} if kno else {})
+    if not (d / "topics" / MAIN).is_dir():
+        workspace.create_topic(project, MAIN, "")
+    return {"name": project, **info(project)}
+
+
+def folder_of(path: str) -> str:
+    """The working folder of a conversation at `path` (projects/<p>/topics/<t>...): its project's folder, if any."""
+    parts = (path or "").split("/")
+    if len(parts) < 2 or parts[0] != "projects":
+        return ""
+    try:
+        folder = str(workspace._meta(parts[1]).get("folder") or "")
+    except (OSError, ValueError):
+        return ""
+    return folder if folder and Path(folder).is_dir() else ""
+
+
+def note_of(path: str) -> str:
+    """What the agents of a KNO project are told: its id and name, to read its hub first."""
+    parts = (path or "").split("/")
+    if len(parts) < 2 or parts[0] != "projects":
+        return ""
+    try:
+        link = workspace._meta(parts[1]).get("kno") or {}
+    except (OSError, ValueError):
+        return ""
+    if not isinstance(link, dict) or not link.get("id"):
+        return ""
+    return (f"This conversation belongs to the KNO project {link.get('name')!r} ({link['id']}). Before acting, call "
+            f"kno_context with that project, read its hub, then work in the current folder.")

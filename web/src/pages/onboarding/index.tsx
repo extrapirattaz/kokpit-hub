@@ -1,49 +1,29 @@
 // /welcome — first-run wizard. Resumable: the current step lives in ?step= and localStorage.
 // Every step reuses the components of Settings (src/features/*).
 import * as React from 'react'
-import { ENGINE_UI } from '@/engines'
 import { store as lsStore } from '@/lib/utils'
 import { useNavigate, useSearchParams } from 'react-router'
-import { ArrowLeft, ArrowRight, BookOpen, Check, ChevronDown, Clock, FolderOpen, ListChecks, MessagesSquare, Send, ToggleRight, type LucideIcon } from 'lucide-react'
-import { useActiveEngine, useClaudeStatus, useCompleteOnboarding, useMessaging, useOnboarding, useProfile, useRegister, useSaveLicense, useSaveProfile, useSaveRegister, useSaveSettings, useSettings, qk } from '@/lib/queries'
-import { useQueryClient } from '@tanstack/react-query'
+import { ArrowLeft, ArrowRight, Check } from 'lucide-react'
+import { useCompleteOnboarding, useOnboarding, useProfile, useSaveProfile, useSaveSettings, useSettings } from '@/lib/queries'
 import { browserTimezone } from '@/lib/timezones'
 import { useUI } from '@/stores/ui'
 import { cn } from '@/lib/utils'
 import { useT, type TKey } from '@/i18n'
 import type { Language, OnboardingState } from '@/lib/types'
-import { Badge, Button, Checkbox, Input, Label, Sensitive, Skeleton, Switch, toast } from '@/components/ui'
-import { errorMessage } from '@/lib/api'
+import { Badge, Button, Input, Label, Skeleton, Switch, toast } from '@/components/ui'
 import { useBootReady } from '@/lib/bootLoader'
 import { LogoMark } from '@/components/shell/Logo'
 import { useDocumentTitle } from '@/components/shell/Page'
 import { RegionFields } from '@/features/general/RegionFields'
-import { ClaudeConnect } from '@/features/claude/ClaudeConnect'
-import { ClaudeDefaults } from '@/features/claude/ClaudeDefaults'
-import { ActiveEngineSetup, EngineSettingsSection } from '@/features/engines/EnginesSettings'
-import { ProvidersSettingsSection } from '@/features/engines/ProvidersSettings'
-import { CreateProjectTopic } from '@/features/workspace/CreateProjectTopic'
-import { TelegramSetup } from '@/features/telegram/TelegramSetup'
-import { BackupSetup, BackupWhy } from '@/features/backup/BackupSetup'
-import { Callout, SettingRow } from '@/features/common'
-import { VoiceQuickSetup } from '@/features/voice/VoiceSetup'
-import { ImportWizard } from '@/features/import/ImportWizard'
-import { PackChooser } from '@/features/packs/PackPicker'
-import { FeaturePages } from '@/features/settings/FeaturePages'
+import { SettingRow } from '@/features/common'
 import { usePermission } from '@/pages/settings/sections/Notifications'
-import { RegisterFields, validEmail, type RegisterValues } from '@/features/profile/Register'
-import { LicenseKeyField, WhoNeedsAKey, validKey } from '@/features/license/LicenseKey'
+import { useAbout, useSaveAbout, type About } from '@/features/kokpit/api'
 
-type StepId = 'language' | 'profile' | 'claude' | 'import' | 'workspace' | 'features' | 'telegram' | 'backup' | 'done'
+// Kokpit: the language, who you are (kept on this server), and done. No engine sign-in, no starter pack, no tour.
+type StepId = 'language' | 'profile' | 'done'
 const STEPS: { id: StepId; label: TKey; optional?: boolean }[] = [
   { id: 'language', label: 'onb.step.language' },
   { id: 'profile', label: 'onb.step.profile', optional: true },
-  { id: 'claude', label: 'onb.step.claude' },
-  { id: 'import', label: 'onb.step.import', optional: true },
-  { id: 'workspace', label: 'onb.step.workspace' },
-  { id: 'features', label: 'onb.step.features', optional: true },
-  { id: 'telegram', label: 'onb.step.telegram', optional: true },
-  { id: 'backup', label: 'onb.step.backup', optional: true },
   { id: 'done', label: 'onb.step.done' },
 ]
 const LS_KEY = 'mx-onboarding-step'
@@ -142,12 +122,6 @@ export default function OnboardingPage() {
           <div className="animate-in">
             {current === 'language' && <LanguageStep onNext={next} />}
             {current === 'profile' && <ProfileStep onNext={next} onBack={back} />}
-            {current === 'claude' && <ClaudeStep onNext={next} onBack={back} />}
-            {current === 'import' && <ImportStep onNext={next} onBack={back} />}
-            {current === 'workspace' && <WorkspaceStep onNext={next} onBack={back} />}
-            {current === 'features' && <FeaturesStep onNext={next} onBack={back} />}
-            {current === 'telegram' && <TelegramStep onNext={next} onBack={back} done={stepDone('telegram', onboarding)} />}
-            {current === 'backup' && <BackupStep onNext={next} onBack={back} done={stepDone('backup', onboarding)} />}
             {current === 'done' && <DoneStep onBack={back} onboarding={onboarding} />}
           </div>
         </main>
@@ -230,303 +204,62 @@ function LanguageStep({ onNext }: { onNext: () => void }) {
 function ProfileStep({ onNext, onBack }: { onNext: () => void; onBack: () => void }) {
   const t = useT()
   const { data: profile } = useProfile()
-  const { data: reg } = useRegister()
+  const { data: about } = useAbout()
   const saveProfile = useSaveProfile()
-  const saveRegister = useSaveRegister()
+  const saveAbout = useSaveAbout()
   const [name, setName] = React.useState<string | null>(null)
-  const [v, setV] = React.useState<RegisterValues | null>(null)
-  const saveLicense = useSaveLicense()
-  const [keyOpen, setKeyOpen] = React.useState(false)
-  const [key, setKey] = React.useState('')
-  const [keyError, setKeyError] = React.useState('')
+  const [me, setMe] = React.useState<About | null>(null)
   React.useEffect(() => {
     if (profile && name === null) setName(profile.name)
   }, [profile, name])
   React.useEffect(() => {
-    // the email only: the anonymous counter (on by default) is in Settings -> Profile
-    if (reg && v === null) setV({ email: reg.email, news: reg.news, count: reg.count })
-  }, [reg, v])
-  const ready = profile && reg && name !== null && v !== null
+    if (about && me === null) setMe(about)
+  }, [about, me])
+  const ready = profile && name !== null && me !== null
   const go = async () => {
     if (!ready) return
     if (name.trim() !== profile.name) await saveProfile.mutateAsync({ ...profile, name: name.trim().slice(0, 32) })
-    await saveRegister.mutateAsync({ email: v.email.trim(), news: v.news, asked: true })
-    if (key.trim()) {
-      try {
-        await saveLicense.mutateAsync(key.trim())
-      } catch (e) {
-        setKeyError(errorMessage(e))
-        return
-      }
-    }
+    await saveAbout.mutateAsync(me)
     onNext()
   }
+  const field = (key: keyof About, label: string, type = 'text') => (
+    <div className="grid gap-1.5">
+      <Label htmlFor={`onb-${key}`}>{label}</Label>
+      <Input id={`onb-${key}`} type={type} value={me?.[key] || ''} onChange={(e) => me && setMe({ ...me, [key]: e.target.value })} className="max-w-sm" autoComplete="off" />
+    </div>
+  )
   return (
     <>
-      <StepHeader step="profile" title={t('onb.profile.title')} description={t('onb.profile.desc')} />
+      <StepHeader step="profile" title={t('onb.profile.title')} description={t('kok.about.desc')} />
       {!ready ? (
-        <div className="grid gap-5">
-          <Skeleton className="h-16 w-64" />
-          <Skeleton className="h-28" />
-        </div>
+        <Skeleton className="h-40 max-w-lg" />
       ) : (
         <div className="grid max-w-lg gap-5">
           <div className="grid gap-1.5">
             <Label htmlFor="onb-pseudo">{t('profile.name')}</Label>
             <Input id="onb-pseudo" value={name} maxLength={32} placeholder={t('profile.namePlaceholder')} onChange={(e) => setName(e.target.value)} className="max-w-sm" />
-            <p className="text-xs text-muted-foreground">{t('onb.profile.pseudoDesc')}</p>
           </div>
-          <RegisterFields v={v} onChange={setV} counter={false} />
-          <p className="text-xs text-muted-foreground">{t(reg.count && !reg.count_blocked ? 'onb.profile.counterOn' : 'register.privacy')}</p>
-          <div className="grid gap-3 border-t pt-4">
-            <label className="flex items-start gap-2.5 text-sm">
-              <Checkbox className="mt-0.5" checked={keyOpen} onCheckedChange={(c) => (setKeyOpen(c === true), c !== true && (setKey(''), setKeyError('')))} />
-              <span>
-                {t('license.onbToggle')}
-                <span className="block text-xs text-muted-foreground">{t('license.onbToggleDesc')}</span>
-              </span>
-            </label>
-            {keyOpen && (
-              <div className="grid gap-3 pl-6">
-                <WhoNeedsAKey />
-                <LicenseKeyField value={key} onChange={(k) => (setKey(k), setKeyError(''))} error={keyError} />
-              </div>
-            )}
-          </div>
+          {field('full_name', t('kok.about.fullName'))}
+          {field('email', t('kok.about.email'), 'email')}
+          {field('phone', t('kok.about.phone'), 'tel')}
         </div>
       )}
-      <StepFooter onBack={onBack} onNext={go} loading={saveProfile.isPending || saveRegister.isPending || saveLicense.isPending} nextDisabled={!ready || !validEmail(v.email) || (!!key.trim() && !validKey(key))} />
+      <StepFooter onBack={onBack} onNext={go} loading={saveProfile.isPending || saveAbout.isPending} nextDisabled={!ready} />
     </>
   )
 }
-
-function ClaudeStep({ onNext, onBack }: { onNext: () => void; onBack: () => void }) {
-  const t = useT()
-  const { data: s } = useClaudeStatus()
-  const { id, caps } = useActiveEngine()
-  // the engine is chosen here too, not only in the installer: the tiles of Settings -> Engine (look at an engine,
-  // install it, connect it, switch), folded until asked for; after a switch this step is that engine's
-  const [other, setOther] = React.useState(false)
-  const others = (
-    <section className="grid gap-4 border-t pt-6" data-testid="onb-other-engine">
-      <button type="button" className="flex items-start gap-3 text-left" aria-expanded={other} data-testid="onb-other-engine-toggle" onClick={() => setOther((v) => !v)}>
-        <span className="grid flex-1 gap-1">
-          <span className="text-[15px] font-semibold">{t('onb.engine.other')}</span>
-          <span className="text-sm text-muted-foreground">{t('onb.engine.otherDesc')}</span>
-        </span>
-        <ChevronDown className={cn('mt-1 size-4 shrink-0 text-muted-foreground transition-transform', other && 'rotate-180')} />
-      </button>
-      {other && (
-        <div className="grid gap-6">
-          <EngineSettingsSection />
-          {/* the subscriptions and keys of every engine: a key is pasted here, no detour by Settings -> Keys */}
-          <ProvidersSettingsSection />
-        </div>
-      )}
-    </section>
-  )
-  if (!ENGINE_UI[id]?.ownOnboarding) {            // an engine without a step of its own: the generic one connects it
-    const ready = !!caps?.ready
-    return (
-      <>
-        <StepHeader step="claude" title={t('onb.engine.title', { engine: caps?.label || id })} description={t('onb.engine.desc')} />
-        <div className="grid gap-10">
-          {!other && <ActiveEngineSetup />}
-          {others}
-        </div>
-        <StepFooter onBack={onBack} onNext={onNext} onSkip={ready ? undefined : onNext} skipLabel={t('onb.claude.later')} nextDisabled={!ready} />
-      </>
-    )
-  }
-  const ok = !!s?.auth.ok
-  return (
-    <>
-      <StepHeader step="claude" title={t('onb.claude.title')} description={t('onb.claude.desc')} />
-      <div className="grid gap-10">
-        <ClaudeConnect />
-        {others}
-        <section className={cn('grid gap-4 transition-opacity', !ok && 'pointer-events-none opacity-50')} aria-disabled={!ok}>
-          <div className="grid gap-1">
-            <h2 className="text-[15px] font-semibold">{t('onb.claude.defaults')}</h2>
-            <p className="text-sm text-muted-foreground">{t('onb.claude.defaultsDesc')}</p>
-          </div>
-          <ClaudeDefaults />
-        </section>
-      </div>
-      <StepFooter onBack={onBack} onNext={onNext} onSkip={ok ? undefined : onNext} skipLabel={t('onb.claude.later')} nextDisabled={!ok} />
-    </>
-  )
-}
-
-function WorkspaceStep({ onNext, onBack }: { onNext: () => void; onBack: () => void }) {
-  const t = useT()
-  const [own, setOwn] = React.useState(false)
-  const [created, setCreated] = React.useState<string | null>(null)
-  return (
-    <>
-      <StepHeader step="workspace" title={t('onb.workspace.title')} description={t('onb.workspace.desc')} />
-      <div className="grid gap-6">
-        <PackChooser
-          onDone={onNext}
-          footer={(next, busy) => (
-            <>
-              <div className="grid gap-3">
-                {created ? (
-                  <Callout tone="success" title={t('onb.workspace.created')}>
-                    <span className="font-mono">
-                      <Sensitive>{created}</Sensitive>
-                    </span>
-                  </Callout>
-                ) : own ? (
-                  <div className="max-w-lg">
-                    <CreateProjectTopic onCreated={(tp) => setCreated(tp.path)} />
-                  </div>
-                ) : (
-                  <button type="button" className="w-fit text-sm font-medium text-primary hover:underline pointer-coarse:min-h-10 pointer-coarse:px-2" onClick={() => setOwn(true)}>
-                    {t('onb.workspace.own')}
-                  </button>
-                )}
-              </div>
-              <StepFooter onBack={onBack} onNext={next} loading={busy} />
-            </>
-          )}
-        />
-      </div>
-    </>
-  )
-}
-
-function ImportStep({ onNext, onBack }: { onNext: () => void; onBack: () => void }) {
-  const t = useT()
-  const [done, setDone] = React.useState(false)
-  return (
-    <>
-      <StepHeader step="import" title={t('onb.import.title')} description={t('onb.import.desc')} />
-      <ImportWizard compact autoFinish onDone={() => setDone(true)} />
-      <StepFooter onBack={onBack} onNext={done ? onNext : undefined} onSkip={done ? undefined : onNext} skipLabel={done ? undefined : t('onb.import.skip')} />
-    </>
-  )
-}
-
-/** 2.0.0a132: the optional pages, switched on here at once (each switch saves; nothing blocks the next step). */
-function FeaturesStep({ onNext, onBack }: { onNext: () => void; onBack: () => void }) {
-  const t = useT()
-  return (
-    <>
-      <StepHeader step="features" title={t('onb.features.title')} description={t('onb.features.desc')} />
-      <div className="rounded-xl border p-4">
-        <FeaturePages compact />
-      </div>
-      <StepFooter onBack={onBack} onNext={onNext} />
-    </>
-  )
-}
-
-// The generic setup of the other messaging apps: its own chunk, loaded when one of them is picked.
-const AppSetupLazy = React.lazy(() => import('@/features/messaging/AppSetup').then((m) => ({ default: m.AppSetup })))
-
-/** Telegram (recommended) or one of the other messaging apps: any app linked marks the step done (server). */
-function TelegramStep({ onNext, onBack, done }: { onNext: () => void; onBack: () => void; done: boolean }) {
-  const t = useT()
-  const [pick, setPick] = React.useState('telegram')
-  const { data } = useMessaging()
-  const apps = data?.apps ?? []
-  const app = apps.find((a) => a.id === pick)
-  // the welcome page has no bus: an app linked (seen by the list's poll) marks the step done here
-  const qc = useQueryClient()
-  const linked = apps.filter((a) => a.linked).length
-  React.useEffect(() => {
-    if (linked) void qc.invalidateQueries({ queryKey: qk.onboarding })
-  }, [linked, qc])
-  const chip = (id: string, label: React.ReactNode, on: boolean) => (
-    <button
-      key={id}
-      type="button"
-      aria-pressed={pick === id}
-      onClick={() => setPick(id)}
-      className={cn(
-        'inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-sm transition-colors pointer-coarse:min-h-10',
-        pick === id ? 'border-primary bg-primary text-primary-foreground' : 'hover:bg-accent',
-      )}
-    >
-      {label}
-      {on && <Check className="size-3.5" strokeWidth={3} />}
-    </button>
-  )
-  return (
-    <>
-      <StepHeader step="telegram" title={t('onb.telegram.title')} description={t('onb.telegram.desc')} />
-      <div className="mb-6 grid gap-2">
-        <span className="text-[13px] text-muted-foreground">{t('msg.onbPick')}</span>
-        <div className="flex flex-wrap gap-2" role="group" aria-label={t('msg.onbPick')}>
-          {chip('telegram', <>Telegram <span className={cn('text-xs', pick === 'telegram' ? 'opacity-80' : 'text-muted-foreground')}>{t('msg.recommended')}</span></>, false)}
-          {apps.map((a) => chip(a.id, a.name, a.linked))}
-        </div>
-      </div>
-      {pick === 'telegram' ? (
-        <TelegramSetup />
-      ) : app ? (
-        <React.Suspense fallback={<Skeleton className="h-64 rounded-xl" />}>
-          <div className="rounded-xl border p-4 sm:p-5">
-            <h3 className="mb-4 text-[15px] font-semibold tracking-tight">{app.name}</h3>
-            <AppSetupLazy key={app.id} app={app} />
-          </div>
-        </React.Suspense>
-      ) : (
-        <Skeleton className="h-64 rounded-xl" />
-      )}
-      <div className="mt-6">
-        <VoiceQuickSetup />
-      </div>
-      <StepFooter onBack={onBack} onNext={done ? onNext : undefined} onSkip={done ? undefined : onNext} />
-    </>
-  )
-}
-
-function BackupStep({ onNext, onBack, done }: { onNext: () => void; onBack: () => void; done: boolean }) {
-  const t = useT()
-  return (
-    <>
-      <StepHeader step="backup" title={t('onb.backup.title')} description={t('onb.backup.desc')} />
-      <div className="grid gap-6">
-        <BackupWhy />
-        <BackupSetup />
-      </div>
-      <StepFooter onBack={onBack} onNext={done ? onNext : undefined} onSkip={done ? undefined : onNext} />
-    </>
-  )
-}
-
-const TOUR: { icon: LucideIcon; title: TKey; desc: TKey }[] = [
-  { icon: MessagesSquare, title: 'nav.sessions', desc: 'onb.tour.sessions' },
-  { icon: FolderOpen, title: 'nav.files', desc: 'onb.tour.files' },
-  { icon: ListChecks, title: 'nav.tasks', desc: 'onb.tour.tasks' },
-  { icon: Clock, title: 'nav.crons', desc: 'onb.tour.crons' },
-  { icon: Send, title: 'settings.telegram', desc: 'onb.tour.telegram' },
-  { icon: BookOpen, title: 'nav.docs', desc: 'onb.tour.docs' },
-]
-/** In place of the Tasks card while Tasks is off (new installs): the optional pages, Tasks among them. */
-const FEATURES_CARD = { icon: ToggleRight, title: 'settings.features', desc: 'onb.tour.features' } as const
 
 function DoneStep({ onBack, onboarding }: { onBack: () => void; onboarding: OnboardingState | undefined }) {
   const t = useT()
   const navigate = useNavigate()
   const complete = useCompleteOnboarding()
-  const { data: settings } = useSettings()
-  const tour = TOUR.map((c) => (c.title === 'nav.tasks' && settings && !settings.tasks_page ? FEATURES_CARD : c))
   const ui = useUI()
   const [perm, ask] = usePermission()
   const toggleDone = async (on: boolean) => {
     ui.setNotify({ notifyDone: on })
     if (on && perm !== 'granted' && (await ask()) === 'denied') toast.error(t('notify.blocked'), t('notify.blockedDesc'))
   }
-  const rows: { label: TKey; ok: boolean; optional?: boolean }[] = [
-    { label: 'onb.summary.password', ok: !!onboarding?.steps.password },
-    { label: 'onb.summary.claude', ok: !!onboarding?.steps.claude },
-    { label: 'onb.summary.workspace', ok: !!onboarding?.steps.workspace },
-    { label: 'onb.summary.telegram', ok: !!onboarding?.steps.telegram, optional: true },
-    { label: 'onb.summary.backup', ok: !!onboarding?.steps.backup, optional: true },
-  ]
+  const rows: { label: TKey; ok: boolean; optional?: boolean }[] = [{ label: 'onb.summary.password', ok: !!onboarding?.steps.password }]
   return (
     <>
       <StepHeader step="done" title={t('onb.done.title')} description={t('onb.done.desc')} />
@@ -547,15 +280,6 @@ function DoneStep({ onBack, onboarding }: { onBack: () => void; onboarding: Onbo
             <Switch id="onb-notify" checked={ui.notifyDone} onCheckedChange={toggleDone} />
           </SettingRow>
         </div>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {tour.map((c) => (
-            <div key={c.title} className="rounded-xl border bg-card p-4">
-              <c.icon className="mb-3 size-5 text-primary" strokeWidth={1.8} />
-              <div className="text-sm font-medium">{t(c.title)}</div>
-              <p className="mt-1 text-[13px] text-muted-foreground">{t(c.desc)}</p>
-            </div>
-          ))}
-        </div>
       </div>
       <StepFooter
         onBack={onBack}
@@ -565,7 +289,7 @@ function DoneStep({ onBack, onboarding }: { onBack: () => void; onboarding: Onbo
           complete.mutate(undefined, {
             onSuccess: () => {
               lsStore.remove(LS_KEY)
-              navigate('/sessions', { replace: true })
+              navigate('/', { replace: true })
             },
           })
         }

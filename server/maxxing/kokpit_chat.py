@@ -108,6 +108,9 @@ def adviser_list() -> list[dict]:
     return [{"id": k, "name": v[0]} for k, v in ADVISERS.items()]
 
 
+OWNER = "owner"                         # the member id of the owner's own Talk (api/kokpit.py)
+
+
 def system_prompt(mode: str, adviser: str) -> str:
     if mode == "advisers":
         return f"{ADVISERS[adviser][1]} {LANGUAGE} {DATA}"
@@ -185,12 +188,18 @@ async def answer(mid: str, cid: str, content: str, title: str, model: str,
         chat = access.chat(mid, cid)
         access.check(member, chat["mode"], model)
         left = access.tokens_left(member)
-        allowed = {x["id"] for x in await models_of(member)}
-        m = await lm.route(model) if model in allowed else None
+        offered = {x["id"]: x for x in await models_of(member)}
+        m = await lm.route(model) if model in offered else None
         if m is None or m["server"] == "harness":
             yield _line(error="model_not_found", message="This model is not available right now")
             return
-        messages = [{"role": "system", "content": system_prompt(chat["mode"], chat["adviser"])},
+        system = system_prompt(chat["mode"], chat["adviser"])
+        # the owner's own Talk: their names and contacts, never a member's, never to a server added by hand (it may
+        # not be on this network)
+        if mid == OWNER and not offered[model].get("added"):
+            from . import kokpit_memory
+            system = "\n\n".join(x for x in (system, kokpit_memory.about_note()) if x)
+        messages = [{"role": "system", "content": system},
                     *_history(chat["messages"]), {"role": "user", "content": content}]
         access.check_room(mid, len(content))
         async for waiting in _turn(mid, member.get("priority", 3), current):

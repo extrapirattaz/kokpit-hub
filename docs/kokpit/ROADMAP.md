@@ -1,7 +1,8 @@
 # Roadmap
 
-Rule for every step: new code goes in its own `kokpit_*` files, upstream files get the smallest possible hook, and
-`web/dist` is not committed (it would conflict at every upstream update).
+Rule for every step: new code goes in its own `kokpit_*` files (`web/src/features/kokpit/` for the interface) and
+upstream files get the smallest possible hook. `web/dist` is committed with each change of the interface: the server
+serves the shipped build.
 
 | # | Step | Where it is | State |
 |---|---|---|---|
@@ -18,6 +19,8 @@ Rule for every step: new code goes in its own `kokpit_*` files, upstream files g
 | 10 | Image creation on the local ComfyUI | `skills/kokpit-creation` | done |
 | 11 | Remote desktop, NAS role, member agent sessions | | to do |
 | 12 | People menu (nickname, priority queue, hours, minutes a day) and member editions of the apps | `kokpit_access.py`, `kokpit_chat.py`, `apps/` | done |
+| 13 | One app: a single menu (Home, Talk, Projects, Mixte, Agents, People, Machines, Local models, Files); guides, tours, starter packs, topics, newsletters, Telegram and extension widgets removed; onboarding in 3 steps | `web/src/components/shell/`, `web/src/features/kokpit/`, `web/src/pages/` | done |
+| 14 | Projects = a server folder linked to a KNO project (one-click KNO connection), local models in every conversation and in Mixte, owner's name, e-mail and phone kept on the server and told to local models only | `kokpit_projects.py`, `api/kokpit.py`, `sessions/runner.py`, `api/engines.py` | done |
 
 Members are kept outside the control room on purpose (own cookie, own routes) instead of filtering the owner's routes:
 a route added upstream cannot open by mistake. If members ever need agent sessions, they need a session confined to

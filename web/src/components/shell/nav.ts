@@ -1,6 +1,5 @@
 // Primary navigation — single source for the sidebar, the mobile tab bar, the palette and shortcuts.
-import { Bot, Boxes, FolderOpen, GitBranch, LayoutDashboard, ListChecks, Mail, MessagesSquare, Network, Settings, UsersRound, type LucideIcon } from 'lucide-react'
-import { JarvisIcon } from './JarvisIcon'
+import { Bot, Boxes, FolderKanban, FolderOpen, GitBranch, LayoutDashboard, MessageCircle, Server, Settings, UsersRound, Workflow, type LucideIcon } from 'lucide-react'
 import type { TKey } from '@/i18n'
 import * as React from 'react'
 import { NamedIcon } from '@/components/ui/icon'
@@ -61,16 +60,15 @@ export const navTourId = (n: NavItem) => `nav-${n.to === '/' ? 'dashboard' : n.t
  *  (settings `sidebar_order`, see orderPages); Settings always stays last. */
 export const NAV: NavItem[] = [
   { to: '/', label: 'nav.home', icon: LayoutDashboard, key: 'd', end: true, group: 'main' },
-  { to: '/jarvis', label: 'nav.jarvis', icon: JarvisIcon, key: 'j', setting: 'jarvis_feature', group: 'main' },
-  { to: '/sessions', label: 'nav.sessions', icon: MessagesSquare, key: 's', group: 'main' },
-  { to: '/agents', label: 'nav.agents', icon: Bot, key: 'a', setting: 'agents_page', defaultOn: true, group: 'main' },
-  { to: '/tasks', label: 'nav.tasks', icon: ListChecks, key: 't', setting: 'tasks_page', group: 'main' },
-  { to: '/team', label: 'nav.team', icon: UsersRound, key: 'm', setting: 'team_page', group: 'main' },
-  { to: '/mail', label: 'nav.mail', icon: Mail, key: 'e', setting: 'mail_page', group: 'main' },
-  { to: '/infra', label: 'nav.infra', icon: Network, key: 'i', setting: 'infra_page', group: 'main' },
-  { to: '/local-models', label: 'nav.localModels', icon: Boxes, key: 'l', setting: 'local_models_feature', group: 'main' },
-  { to: '/git', label: 'nav.git', icon: GitBranch, key: 'b', setting: 'git_page', group: 'main' },
+  { to: '/chat', label: 'nav.chat', icon: MessageCircle, key: 'c', group: 'main' },
+  { to: '/sessions', label: 'nav.sessions', icon: FolderKanban, key: 's', group: 'main' },
+  { to: '/mixte', label: 'nav.mixte', icon: Workflow, key: 'x', group: 'main' },
+  { to: '/agents', label: 'nav.agents', icon: Bot, key: 'a', group: 'main' },
+  { to: '/people', label: 'nav.people', icon: UsersRound, key: 'p', group: 'main' },
+  { to: '/machines', label: 'nav.machines', icon: Server, key: 'm', group: 'main' },
+  { to: '/local-models', label: 'nav.localModels', icon: Boxes, key: 'l', group: 'main' },
   { to: '/files', label: 'nav.files', icon: FolderOpen, key: 'f', group: 'main' },
+  { to: '/git', label: 'nav.git', icon: GitBranch, key: 'b', setting: 'git_page', group: 'main' },
   { to: '/settings', label: 'nav.settings', icon: Settings, key: ',', group: 'end' },
 ]
 

@@ -10,16 +10,19 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 
+from .. import config, kokpit_memory, workspace
 from .. import kokpit_access as access
 from .. import kokpit_chat as chat
 from .. import kokpit_graph as graph
 from .. import kokpit_machines as machines
+from .. import kokpit_projects as projects
 from ..security import client_key, is_https, require_auth
 
 router = APIRouter()
@@ -34,6 +37,7 @@ CSP = ("default-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'n
        "frame-ancestors 'none'")
 PAIR_WINDOW, PAIR_PER_IP, PAIR_TOTAL = 15 * 60, 8, 1000
 VOICE_CAP, VOICE_SECONDS = 10 * 1024 * 1024, 130    # the page stops at 115 s: a little margin for the encoder
+OWNER_ID = chat.OWNER                                   # the owner's own conversations (Talk page)
 _hearing: set[str] = set()                           # members with a transcription running: one each
 _bad_codes: list[tuple[float, str]] = []
 
@@ -224,11 +228,15 @@ async def ping(member: dict = Depends(_member)):
 
 @router.post("/kokpit/api/transcribe")
 async def member_transcribe(request: Request, member: dict = Depends(_member)):
+    if not member["features"]:
+        raise HTTPException(403, detail={"error": "blocked", "message": "Nothing is allowed for this member"})
+    return await _transcribe(request, member)
+
+
+async def _transcribe(request: Request, member: dict) -> dict:
     """Dictation: the raw audio of one recording, heard by the local Whisper only (never a paid API on the owner's
     keys), two minutes at most, deleted at once."""
     from .. import config, voice
-    if not member["features"]:
-        raise HTTPException(403, detail={"error": "blocked", "message": "Nothing is allowed for this member"})
     if member["id"] in _hearing:
         raise HTTPException(429, detail={"error": "busy", "message": "A dictation is already being transcribed"})
     _hearing.add(member["id"])
@@ -297,6 +305,146 @@ async def send(cid: str, request: Request, member: dict = Depends(_member)):
         media_type="application/x-ndjson", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
+# ---- projects: a folder, a KNO project ---------------------------------------------------------
+async def _project(fn, *args):
+    try:
+        return await asyncio.to_thread(fn, *args)
+    except projects.ProjectError as e:
+        raise HTTPException(e.status, detail={"error": e.code, "message": e.message}) from None
+    except workspace.WorkspaceError as e:              # a bad project name, a topic that cannot be made
+        raise HTTPException(e.status, detail={"error": e.code, "message": e.message}) from None
+
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f<>]")
+
+
+@router.get("/api/kokpit/about", dependencies=OWNER)
+async def about_get():
+    return kokpit_memory.about()
+
+
+@router.put("/api/kokpit/about", dependencies=OWNER)
+async def about_put(request: Request):
+    """The owner's full name, e-mail and phone: stored in config.json on this server, read only by the AIs."""
+    body = await _body(request, 4096)
+    clean = {}
+    for key, most in kokpit_memory.ABOUT_FIELDS.items():
+        value = body.get(key, "")
+        if not isinstance(value, str):
+            raise HTTPException(422, detail={"error": "invalid", "message": f"{key}: text"})
+        clean[key] = " ".join(_CONTROL.sub("", value).split())[:most]
+    if clean["email"] and not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", clean["email"]):
+        raise HTTPException(422, detail={"error": "invalid_email", "message": "e-mail: name@domain.tld"})
+    config.update_config(about=clean)
+    return kokpit_memory.about()
+
+
+@router.get("/api/kokpit/kno", dependencies=OWNER)
+async def kno_status():
+    return await asyncio.to_thread(projects.kno_status)
+
+
+@router.post("/api/kokpit/kno/connect", dependencies=OWNER)
+async def kno_connect():
+    return await _project(projects.kno_connect)
+
+
+@router.post("/api/kokpit/projects", dependencies=OWNER)
+async def project_new(request: Request):
+    body = await _body(request, 8192)
+    return await _project(projects.create, body.get("name"), str(body.get("folder") or ""), str(body.get("kno") or ""))
+
+
+@router.patch("/api/kokpit/projects/{name}", dependencies=OWNER)
+async def project_edit(name: str, request: Request):
+    body = await _body(request, 8192)
+    kno: dict | None | bool = False
+    if "kno" in body:
+        kid = str(body.get("kno") or "")
+        kno = next((p for p in await asyncio.to_thread(projects.kno_projects, projects.kno_vault()) if p["id"] == kid),
+                   None) if kid else None
+        if kid and kno is None:
+            raise HTTPException(404, detail={"error": "not_found", "message": "Unknown KNO project"})
+    folder = body.get("folder")
+    return await _project(projects.update, name, None if folder is None else str(folder), kno)
+
+
+@router.get("/api/kokpit/folders", dependencies=OWNER)
+async def folders(path: str = ""):
+    """The sub-folders of `path` (default: the home folder), to pick a project's folder."""
+    def walk() -> dict:
+        try:
+            here = Path(path).expanduser() if path else Path.home()
+            if not here.is_absolute() or not here.is_dir():
+                raise projects.ProjectError(404, "not_found", "No such folder")
+            here = here.resolve()
+        except (ValueError, RuntimeError, OSError):     # a NUL byte, an unknown ~user
+            raise projects.ProjectError(422, "invalid", "This is not a folder path") from None
+        try:
+            subs = sorted(p.name for p in here.iterdir() if p.is_dir() and not p.name.startswith("."))[:500]
+        except OSError as e:
+            raise projects.ProjectError(403, "refused", str(e)) from None
+        return {"path": str(here), "parent": str(here.parent) if here.parent != here else "", "folders": subs}
+    return await _project(walk)
+
+
+# ---- the owner's own conversations (Talk page): the same local models, no limit ---------------------------
+async def _owner() -> dict:
+    """The owner as a member: every feature, every text model (added servers too), never paused, first in line."""
+    models = [m["id"] for m in await chat.text_models()]
+    return {"id": OWNER_ID, "name": "owner", "paused": False, "features": list(access.FEATURES), "models": models,
+            "daily_tokens": 0, "used_today": 0, "priority": 1, "hours": "", "daily_minutes": 0, "minutes_today": 0}
+
+
+@router.get("/api/kokpit/talk", dependencies=OWNER)
+async def talk_overview():
+    me = await _owner()
+    return {"chats": await _run(access.chats, OWNER_ID), "advisers": chat.adviser_list(),
+            "models": [{"id": m["id"], "loaded": m["loaded"]} for m in await chat.text_models()],
+            "features": me["features"]}
+
+
+@router.post("/api/kokpit/talk", dependencies=OWNER)
+async def talk_new(request: Request):
+    body = await _body(request, 4096)
+    mode, adviser = body.get("mode") or "chat", body.get("adviser") or ""
+    if mode not in access.FEATURES or not isinstance(adviser, str) \
+            or (adviser not in chat.ADVISERS if mode == "advisers" else adviser != ""):
+        raise HTTPException(422, detail={"error": "invalid", "message": "Unknown mode or adviser"})
+    return await _run(access.new_chat, OWNER_ID, mode, adviser)
+
+
+@router.get("/api/kokpit/talk/{cid}", dependencies=OWNER)
+async def talk_read(cid: str):
+    return await _run(access.chat, OWNER_ID, cid)
+
+
+@router.delete("/api/kokpit/talk/{cid}", dependencies=OWNER)
+async def talk_hide(cid: str):
+    await _run(access.hide_chat, OWNER_ID, cid)
+    return {"ok": True}
+
+
+@router.post("/api/kokpit/talk/{cid}/messages", dependencies=OWNER)
+async def talk_send(cid: str, request: Request):
+    body = await _body(request, 2 * 1024 * 1024)
+    model = body.get("model")
+    if not isinstance(model, str) or not model:
+        raise HTTPException(422, detail={"error": "invalid", "message": "A model is needed"})
+    await _run(access.chat, OWNER_ID, cid)
+    content = await _run(chat.compose, body.get("text"), body.get("documents") or [])
+    me = await _owner()
+    title = " ".join(body["text"].split())[:60]
+    return StreamingResponse(chat.answer(OWNER_ID, cid, content, title, model, lambda: me),
+                             media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+@router.post("/api/kokpit/talk-transcribe", dependencies=OWNER)
+async def talk_transcribe(request: Request):
+    return await _transcribe(request, {"id": OWNER_ID})
+
+
 # ---- pages -------------------------------------------------------------------------------------
 def _page(name: str, media: str, csp: str = "") -> FileResponse:
     headers = {"Cache-Control": "no-cache"}
@@ -317,8 +465,8 @@ async def member_page():
 
 @router.get("/kokpit/admin", include_in_schema=False)
 async def admin_page():
-    # framed by the control room's Kokpit page (extensions/kokpit), same origin only
-    return _page("admin.html", "text/html", csp=CSP.replace("frame-ancestors 'none'", "frame-ancestors 'self'"))
+    # the people, the machines and Mixte are pages of the app now (/people, /machines, /mixte)
+    return RedirectResponse("/people", status_code=307)
 
 
 @router.get("/kokpit/static/{name}", include_in_schema=False)

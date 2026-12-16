@@ -13,7 +13,6 @@ import { startIdlePrefetch } from '@/lib/prefetchIdle'
 import { ConnectionBanner } from './ConnectionBanner'
 import { useAuthState, useSettings } from '@/lib/queries'
 import { useDoneNotifier } from '@/features/notify/useDoneNotifier'
-import { checkVersion, useWhatsNew } from '@/features/whatsnew/store'
 import { useUI } from '@/stores/ui'
 import { useTeamUI } from '@/features/team/store'
 import { withGroups } from '@/i18n'
@@ -24,7 +23,7 @@ import { TouchDrawers } from './TouchNav'
 import { TouchTabBar } from './TouchTabBar'
 import { useCompact } from '@/stores/media'
 import { useMobileViewport } from '@/lib/mobile-viewport'
-import { useAppsPanel, useFeedbackDialog, useScreenshotTool, useShortcutsDialog } from './dialog-stores'
+import { useScreenshotTool, useShortcutsDialog } from './dialog-stores'
 import { useNav } from './nav'
 import { RouteProgress } from './RouteProgress'
 import { useBootReadyWhenIdle } from '@/lib/bootLoader'
@@ -36,8 +35,6 @@ import { useDesktop } from '@/features/desktop/store'
 // not before the first paint.
 const CommandPalette = React.lazy(() => import('./CommandPalette').then((m) => ({ default: m.CommandPalette })))
 const ShortcutsDialog = React.lazy(() => import('./ShortcutsDialog').then((m) => ({ default: m.ShortcutsDialog })))
-const TourHost = React.lazy(withGroups(['tour'], () => import('@/tour/Tour').then((m) => ({ default: m.TourHost }))))
-const GuideHost = React.lazy(withGroups(['tour'], () => import('@/guide/Guide').then((m) => ({ default: m.GuideHost }))))
 const InstallDialog = React.lazy(() => import('@/pwa/InstallDialog').then((m) => ({ default: m.InstallDialog })))
 
 /** Mounts its children once the browser is idle (or after 2.5 s), so they never compete with the first paint. */
@@ -62,55 +59,13 @@ function usePrefetch() {
   React.useEffect(() => startIdlePrefetch(qc), [qc])
 }
 
-const WhatsNewDialog = React.lazy(withGroups(['show'], () => import('@/features/whatsnew/WhatsNewDialog')))
 const MyBrowserWindow = React.lazy(withGroups(['browser'], () => import('@/features/browser/MyBrowserWindow').then((m) => ({ default: m.MyBrowserWindow }))))
 const TeamLive = React.lazy(() => import('@/features/team/Live').then((m) => ({ default: m.TeamLive })))
 const TeamBubbles = React.lazy(withGroups(['team'], () => import('@/features/team/TeamBubbles').then((m) => ({ default: m.TeamBubbles }))))
 /** The desktop of the Windows layout (Settings -> Appearance -> Layout): loaded only by who picked it. */
 const Desktop = React.lazy(withGroups(['desktop'], () => import('@/features/desktop/Desktop').then((m) => ({ default: m.Desktop }))))
 const ScreenshotTool = React.lazy(withGroups(['shot'], () => import('./ScreenshotTool').then((m) => ({ default: m.ScreenshotTool }))))
-const FeedbackDialog = React.lazy(withGroups(['feedback'], () => import('./FeedbackDialog').then((m) => ({ default: m.FeedbackDialog }))))
 
-const AppsPanel = React.lazy(withGroups(['apps'], () => import('./AppsPanel').then((m) => ({ default: m.AppsPanel }))))
-
-/** The Apps panel: its code (and words) load once the browser is idle after the first screen (or at the first opening,
- *  whichever comes first) and it stays mounted, so opening it is instant. */
-function AppsHost() {
-  const open = useAppsPanel((s) => s.open)
-  const [ever, setEver] = React.useState(open)
-  React.useEffect(() => {
-    if (open) setEver(true)
-  }, [open])
-  React.useEffect(() => {
-    const w = window as Window & { requestIdleCallback?: (cb: () => void, o?: { timeout: number }) => number; cancelIdleCallback?: (h: number) => void }
-    const later = () => setEver(true)
-    if (w.requestIdleCallback) {
-      const h = w.requestIdleCallback(later, { timeout: 4000 })
-      return () => w.cancelIdleCallback?.(h)
-    }
-    const h = window.setTimeout(later, 1500)
-    return () => window.clearTimeout(h)
-  }, [])
-  return ever ? (
-    <React.Suspense fallback={null}>
-      <AppsPanel />
-    </React.Suspense>
-  ) : null
-}
-
-/** The Feedback dialog: its code (and words) load the first time it is opened, then it stays mounted for its animations. */
-function FeedbackHost() {
-  const open = useFeedbackDialog((s) => s.open)
-  const [ever, setEver] = React.useState(open)
-  React.useEffect(() => {
-    if (open) setEver(true)
-  }, [open])
-  return ever ? (
-    <React.Suspense fallback={null}>
-      <FeedbackDialog />
-    </React.Suspense>
-  ) : null
-}
 
 /** The Screenshot tool: its code (modern-screenshot is loaded by it on the first capture) only while it is on screen. */
 function ScreenshotHost() {
@@ -167,22 +122,6 @@ function FileViewer() {
     <ErrorBoundary className="fixed bottom-4 left-1/2 z-50 -translate-x-1/2 bg-popover">
       <Host />
     </ErrorBoundary>
-  ) : null
-}
-
-/** "What's new" after an update: decided from the running version, the dialog (Markdown) loads only when shown. */
-function WhatsNew() {
-  const { data } = useAuthState()
-  const open = useWhatsNew((s) => s.open)
-  const [loaded, setLoaded] = React.useState(false)
-  React.useEffect(() => checkVersion(data?.version), [data?.version])
-  React.useEffect(() => {
-    if (open) setLoaded(true)
-  }, [open])
-  return loaded ? (
-    <React.Suspense fallback={null}>
-      <WhatsNewDialog />
-    </React.Suspense>
   ) : null
 }
 
@@ -350,13 +289,8 @@ export function AppShell() {
       <WhenIdle>
         <CommandPalette />
         <ShortcutsDialog />
-        <FeedbackHost />
         <ScreenshotHost />
-        <AppsHost />
         <InstallDialog />
-        <WhatsNew />
-        <TourHost />
-        <GuideHost />
       </WhenIdle>
     </div>
   )

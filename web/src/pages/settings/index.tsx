@@ -13,17 +13,13 @@ import { GeneralSection } from './sections/General'
 import { ProfileSection } from './sections/Profile'
 import { FeaturesSection } from './sections/Features'
 import { SecuritySection } from './sections/Security'
-import { TelegramSection } from './sections/Telegram'
 import { BackupSection } from './sections/Backup'
 import { VoiceSection } from './sections/Voice'
 import { KeysSection } from './sections/Keys'
 import { McpSection } from './sections/Mcp'
-import { PagesSection, ViewsSection, WidgetsSection } from './sections/Extensions'
 import { ThemesSection } from './sections/Themes'
-import { CommunitySection } from './sections/Community'
 import { SystemSection } from './sections/System'
 import { TrashSection } from './sections/Trash'
-import { TemplatesSection } from './sections/Templates'
 import { ImportSection } from './sections/Import'
 import { AppearanceSection } from './sections/Appearance'
 import { SkillsSection } from './sections/Skills'
@@ -47,14 +43,6 @@ const EngineSection = React.lazy(withGroups(['engines'], () => import('@/feature
 // The crons section is a whole page (list, history, editor): its own chunk, loaded when it opens.
 const CronsSection = React.lazy(() => import('@/pages/crons'))
 
-// Messaging (WhatsApp, Discord, Slack...): its own chunk, loaded when it opens (texts: the settings group).
-const MessagingSection = React.lazy(() => import('./sections/Messaging').then((m) => ({ default: m.MessagingSection })))
-
-// Webhooks and Events: one chunk (and texts) for both, loaded when one of them opens.
-const loadHooks = withGroups(['webhooks'], () => import('@/features/webhooks/WebhooksSettings'))
-const WebhooksSection = React.lazy(() => loadHooks().then((m) => ({ default: m.WebhooksSection })))
-const EventsSection = React.lazy(() => loadHooks().then((m) => ({ default: m.EventsSection })))
-
 const COMPONENTS: Record<SettingsSectionId, React.ComponentType> = {
   general: GeneralSection,
   appearance: AppearanceSection,
@@ -69,25 +57,16 @@ const COMPONENTS: Record<SettingsSectionId, React.ComponentType> = {
   security: SecuritySection,
   engine: EngineSection,
   providers: ProvidersSection,
-  telegram: TelegramSection,
-  messaging: MessagingSection,
   voice: VoiceSection,
   backup: BackupSection,
   keys: KeysSection,
   mcp: McpSection,
-  widgets: WidgetsSection,
-  pages: PagesSection,
-  views: ViewsSection,
   themes: ThemesSection,
-  community: CommunitySection,
-  templates: TemplatesSection,
   import: ImportSection,
   trash: TrashSection,
   system: SystemSection,
   updates: UpdatesSection,
   crons: CronsSection,
-  webhooks: WebhooksSection,
-  events: EventsSection,
   browser: BrowserSection,
   devices: DevicesSection,
 }

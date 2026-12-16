@@ -42,8 +42,8 @@ export function authServer(use: { name: string; kind?: ToolKind; server?: string
 
 /** Why no message can be answered now (the active engine is not signed in, has no key): shown on the composer.
  *  `claude`: Claude Code's own status, which also knows a sign-in that expired. */
-export function engineAuthReason(t: TFn, e: Engine | null, claude?: ClaudeStatus | null): string | null {
-  if (!e) return null
+export function engineAuthReason(t: TFn, e: Engine | null, claude?: ClaudeStatus | null, model?: string): string | null {
+  if (!e || model?.startsWith('ollama/')) return null   // Kokpit: a local model needs no account
   if (ENGINE_UI[e.id]?.ownOnboarding && claude) {
     return claude.auth.ok ? null : t(claude.auth.method ? 'sessions.composer.authExpired' : 'sessions.composer.noAuth')
   }

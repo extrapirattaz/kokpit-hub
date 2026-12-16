@@ -1,11 +1,14 @@
-/* Kokpit Hub, warm dark theme. System fonts stand in when these are not installed; nothing is downloaded. */
+/* Kokpit Hub: the app's own dark palette (zinc, blue accent), the same as the main app. System fonts stand in
+   when these are not installed; nothing is downloaded. */
 :root {
-  --bg: #1A1714; --surface: #24201C; --surface-2: #2E2924; --border: #3A342D;
-  --text: #EDE6DA; --muted: #A39A8D; --accent: #E8A33D; --accent-hover: #F2B65A; --on-accent: #1A1714;
-  --danger: #D9694A; --glow: rgba(232, 163, 61, .28);
-  --font: "IBM Plex Sans", system-ui, sans-serif;
-  --title: "Geist", "IBM Plex Sans", system-ui, sans-serif;
-  --code: "JetBrains Mono", "IBM Plex Mono", ui-monospace, monospace;
+  --bg: oklch(0.19 0.006 286); --surface: oklch(0.232 0.004 286); --surface-2: oklch(0.258 0.004 286);
+  --border: oklch(1 0 0 / 9%);
+  --text: oklch(0.985 0 0); --muted: oklch(0.705 0.015 286); --accent: oklch(0.66 0.18 256);
+  --accent-hover: oklch(0.72 0.16 256); --on-accent: oklch(0.985 0 0);
+  --danger: oklch(0.637 0.208 25.3); --glow: oklch(0.66 0.18 256 / 28%);
+  --font: "Inter Variable", "Inter", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --title: var(--font);
+  --code: "JetBrains Mono", ui-monospace, monospace;
   color-scheme: dark;
 }
 * { box-sizing: border-box; }

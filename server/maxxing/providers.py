@@ -85,13 +85,26 @@ KEY_PROVIDERS: list[dict] = [
     {"id": "github-copilot", "label": "GitHub Copilot plan", "kind": "key", "plan": True,
      "env": "COPILOT_GITHUB_TOKEN", "quota": "", "catalog": "models.dev",
      "url": "https://github.com/settings/personal-access-tokens/new"},
+    # the models of this server's Ollama: nothing leaves the machine, no key (its address: local_models.ollama_url)
+    {"id": "ollama", "label": "Ollama (local)", "kind": "key", "local": True, "env": "OLLAMA_API_KEY", "quota": "",
+     "catalog": "local", "url": ""},
 ]
+LOCAL_KEY = "ollama"                     # Ollama asks for no key; Claude Code needs a non-empty token
+
+
+def _local(p: dict) -> dict:
+    """A local provider with the address of this server's Ollama (Anthropic- and OpenAI-compatible APIs)."""
+    if not p.get("local"):
+        return p
+    from maxxing import local_models
+    base = local_models.ollama_url()
+    return {**p, "anthropic": base, "openai": base + "/v1"}
 
 
 def all_providers() -> list[dict]:
     """Every provider with the engines that use it: the engines' subscriptions first, then the key providers."""
     from maxxing import engines
-    subs, keys = [], [{**p, "engines": []} for p in KEY_PROVIDERS]
+    subs, keys = [], [{**_local(p), "engines": []} for p in KEY_PROVIDERS]
     for eid in engines.registry():
         mod = engines.module(eid)
         sub = getattr(mod, "SUBSCRIPTION", None)
@@ -121,6 +134,8 @@ def chosen_key(cfg: dict, pid: str) -> str:
 
 
 def key_value(cfg: dict, pid: str) -> str:
+    if any(p["id"] == pid and p.get("local") for p in KEY_PROVIDERS):
+        return LOCAL_KEY
     name = chosen_key(cfg, pid)
     if not name:
         return ""
@@ -248,6 +263,8 @@ def catalog(pid: str, max_age_s: float = 3600) -> list[dict]:
     url = (p or {}).get("catalog")
     if not url:
         return []
+    if url == "local":                       # the text models installed in this server's Ollama
+        return _local_catalog(pid, p)
     if url == "models.dev":                  # a vendor's own API: its models that write text and call tools
         from maxxing.engines import pricelist
         return [{"id": f"{pid}/{mid}", "name": m.get("name") or mid, "free": False}
@@ -268,3 +285,14 @@ def catalog(pid: str, max_age_s: float = 3600) -> list[dict]:
             got.append({"id": f"{pid}/{m['id']}", "name": str(m.get("name") or m["id"])[:120], "free": free})
     _cache["catalog:" + pid] = (time.time(), {"list": got})
     return got
+
+
+def _local_catalog(pid: str, p: dict) -> list[dict]:
+    """[{id, name, free}] of the models installed in the local Ollama, embedding models left out; [] when it is off."""
+    try:
+        with urllib.request.urlopen(p["anthropic"] + "/api/tags", timeout=3) as r:
+            data = (json.loads(r.read()) or {}).get("models") or []
+    except Exception:  # noqa: BLE001 - Ollama stopped or absent: no model offered
+        return []
+    names = sorted(str(m.get("name")) for m in data if isinstance(m, dict) and m.get("name"))
+    return [{"id": f"{pid}/{n}", "name": n, "free": True} for n in names if "embed" not in n.lower()]

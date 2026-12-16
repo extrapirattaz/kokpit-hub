@@ -10,6 +10,8 @@ export const GROUPS = {
     'keyfiles', 'about', 'appearance', 'layout', 'skills', 'emoji', 'push', 'pkg', 'msg',
   ],
   auth: ['onb', 'setup', 'login', 'pw', 'twofa'],
+  // the Kokpit pages: Talk, People, Machines, Mixte
+  kokpit: ['kok'],
   // the desktop of the Windows layout (Settings -> Appearance -> Layout): loaded with it
   desktop: ['desktop'],
   // the home page's edit mode (pages/dashboard): loaded when it is asked

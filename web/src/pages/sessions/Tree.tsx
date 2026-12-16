@@ -43,6 +43,7 @@ import {
   Box,
   Check,
   Server,
+  Link2,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useLongPress } from '@/lib/long-press'
@@ -56,7 +57,6 @@ import {
   agentRoute,
   useAgents,
   useClaudeStatus,
-  useCreateProject,
   useCreateTopic,
   useDeleteProject,
   useDeleteSession,
@@ -108,6 +108,7 @@ import {
   useMask,
 } from '@/components/ui'
 import { SlugPreview } from '@/features/workspace/CreateProjectTopic'
+import { LinkProjectDialog, NewProjectDialog } from '@/features/kokpit/ProjectDialog'
 import { ColorPickerHost, pcGroup, ProjectStyleSub, useProjectColorOf } from '@/features/pcolor'
 import { useFold } from './fold'
 import { forgetLog } from './log'
@@ -124,6 +125,8 @@ const SESSIONS_SHOWN = 8
 const SESSIONS_SHOWN_FILTERED = 30
 const FLAT_SHOWN = 60
 const RECENT_SHOWN = 20
+/** The one conversation folder of a Kokpit project (server kokpit_projects.MAIN): its sessions show right under the project. */
+const MAIN_TOPIC = 'main'
 /** "Open all" of a badge filter opens at most this many columns. */
 const SHOW_OPEN_MAX = 6
 
@@ -341,7 +344,16 @@ export function SessionTree({ onOpenSession, onNewSession, activePath, openIds, 
                 stagger={Math.min(rowAt[pi], 10)}
                 onMove={narrowed ? undefined : (dragged, before) => reorderProjects.mutate(moveName(projects.map((x) => x.name), dragged, p.name, before))}
               >
-                {topics.map(({ tp, sessions }, ti) => (
+                {topics.map(({ tp, sessions }, ti) => tp.name === MAIN_TOPIC ? (
+                  <div key={tp.path}>
+                    <SessionRows sessions={sessions} openIds={openIds} focusedId={focusedId} onOpen={onOpenSession} depth={1} />
+                    {!narrowed && (
+                      <button type="button" onClick={() => onNewSession(tp.path)} className="ml-5 flex h-7 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground">
+                        <Plus className="size-3.5" /> {t('kok.proj.newChat')}
+                      </button>
+                    )}
+                  </div>
+                ) : (
                   <TopicNode
                     key={tp.path}
                     stagger={Math.min(rowAt[pi] + ti + 1, 10)}
@@ -359,11 +371,7 @@ export function SessionTree({ onOpenSession, onNewSession, activePath, openIds, 
                     onMove={narrowed ? undefined : (dragged, before) => reorderTopics.mutate({ project: p.name, names: moveName(p.topics.map((x) => x.name), dragged, tp.name, before) })}
                   />
                 ))}
-                {topics.length === 0 && !narrowed && (
-                  <button type="button" onClick={() => setDialog({ kind: 'topic', project: p.name })} className="ml-6 flex h-8 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-accent hover:text-foreground">
-                    <Plus className="size-3.5" /> {t('sessions.tree.newTopic')}
-                  </button>
-                )}
+
               </ProjectNode>
             ))}
             {rootSessions.length > 0 && (
@@ -789,6 +797,7 @@ function ProjectNode({ project, forceOpen, onDialog, stagger, onMove, children }
           <span className="mx-cap truncate">
             <Sensitive length={8}>{project.name}</Sensitive>
           </span>
+          {project.kno && <span className="shrink-0 rounded bg-primary/15 px-1 text-[10px] font-semibold text-primary" title={project.kno.name}>KNO</span>}
           {!open && <Badges running={running} unread={unread} errors={errors} />}
         </button>
         )}
@@ -1636,8 +1645,8 @@ function ProjectMenuItems({ project, onDialog, onRename }: { project: Project; o
   return (
     <>
       <MenuSection first>{t('pcolor.secProject')}</MenuSection>
-      <DropdownMenuItem onSelect={() => onDialog({ kind: 'topic', project: project.name })}>
-        <Plus /> {t('sessions.tree.newTopic')}
+      <DropdownMenuItem onSelect={() => onDialog({ kind: 'link-project', project })}>
+        <Link2 /> {t('kok.proj.link')}
       </DropdownMenuItem>
       <DropdownMenuItem onSelect={() => onDialog({ kind: 'project' })} data-testid="project-new">
         <FolderPlus /> {t('sessions.tree.newProject')}
@@ -1773,6 +1782,7 @@ function FoldButton({ anyFolded, onFold }: { anyFolded: boolean; onFold: () => v
 type DialogState =
   | null
   | { kind: 'project' }
+  | { kind: 'link-project'; project: Project }
   | { kind: 'topic'; project: string }
   | { kind: 'rename-project'; project: Project }
   | { kind: 'emoji-project'; project: Project }
@@ -1786,7 +1796,6 @@ type DialogState =
 
 function TreeDialogs({ state, onClose, onTopicCreated }: { state: DialogState; onClose: () => void; onTopicCreated: (tp: Topic) => void }) {
   const t = useT()
-  const createProject = useCreateProject()
   const createTopic = useCreateTopic()
   const patchProject = usePatchProject()
   const setEmoji = useSetProjectEmoji()
@@ -1817,6 +1826,8 @@ function TreeDialogs({ state, onClose, onTopicCreated }: { state: DialogState; o
 
   const open = !!state && state.kind !== 'delete-project' && state.kind !== 'delete-topic'
   if (!state || !open) return null
+  if (state.kind === 'project') return <NewProjectDialog onClose={onClose} onCreated={(path) => onTopicCreated({ path } as Topic)} />
+  if (state.kind === 'link-project') return <LinkProjectDialog project={state.project} onClose={onClose} />
   if (state.kind === 'emoji-project')
     return (
       <EmojiDialog
@@ -1881,21 +1892,13 @@ function TreeDialogs({ state, onClose, onTopicCreated }: { state: DialogState; o
         onRules={(rules) => patchTopic.mutateAsync({ project: state.topic.project, topic: state.topic.name, allowed_tools: rules })}
       />
     )
-  if (state.kind === 'project' || state.kind === 'topic')
+  if (state.kind === 'topic')
     return (
       <CreateDialog
-        kind={state.kind}
-        project={state.kind === 'topic' ? state.project : undefined}
+        kind="topic"
+        project={state.project}
         onClose={onClose}
-        onSubmit={async (name, description) => {
-          if (state.kind === 'project') {
-            await createProject.mutateAsync({ name, description })
-            toast.success(t('sessions.tree.projectCreated'))
-          } else {
-            const tp = await createTopic.mutateAsync({ project: state.project, name, description })
-            onTopicCreated(tp)
-          }
-        }}
+        onSubmit={async (name, description) => onTopicCreated(await createTopic.mutateAsync({ project: state.project, name, description }))}
       />
     )
   const isP = state.kind === 'rename-project'

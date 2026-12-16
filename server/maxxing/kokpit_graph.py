@@ -206,6 +206,8 @@ def run(graph, topic: str) -> dict:
         raise GraphError("topic: <project>/<topic>")
     from .sessions import service
     project, name = topic.split("/")
+    # Kokpit: a plan whose first step is a local model (ollama/...) is led by that model, no Claude account needed
+    lead = next((n["model"] for n in g["nodes"] if n["kind"] == "session"), "")
     s = service.create_session(f"projects/{project}/topics/{name}", message=brief(g), title=f"Mixte · {g['name']}",
-                               source="web")
+                               source="web", model=lead if lead.startswith("ollama/") else None)
     return {"session": s.get("id"), "path": s.get("path")}

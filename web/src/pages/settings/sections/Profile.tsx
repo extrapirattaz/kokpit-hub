@@ -1,6 +1,7 @@
 import * as React from 'react'
 import { Check, ImagePlus } from 'lucide-react'
-import { useProfile, useRegister, useRemoveProfilePhoto, useSaveProfile, useSaveProfilePhoto, useSaveRegister } from '@/lib/queries'
+import { useProfile, useRemoveProfilePhoto, useSaveProfile, useSaveProfilePhoto } from '@/lib/queries'
+import { useAbout, useSaveAbout } from '@/features/kokpit/api'
 import { useT } from '@/i18n'
 import { cn } from '@/lib/utils'
 import type { Profile, ProfileColor } from '@/lib/types'
@@ -8,7 +9,6 @@ import { Button, Input, Skeleton, Tooltip } from '@/components/ui'
 import { SettingRow } from '@/features/common'
 import { Avatar, PROFILE_COLORS } from '@/features/profile/Avatar'
 import { EmojiPicker } from '@/features/profile/EmojiPicker'
-import { RegisterFields, validEmail, type RegisterValues } from '@/features/profile/Register'
 import { projectColor } from '@/features/tasks/model'
 import { SettingsCard, SectionStack } from './ui'
 
@@ -148,41 +148,34 @@ export function ProfileSection() {
         </div>
       </SettingsCard>
 
-      <RegisterCard />
+      <AboutCard />
     </SectionStack>
   )
 }
 
-/** Stay in touch (back here in 2.0.0a132): an optional e-mail for the news, and the anonymous counter. */
-function RegisterCard() {
+/** Who you are, for your AIs only: stored on this server (config.json), never sent anywhere. */
+function AboutCard() {
   const t = useT()
-  const { data: reg } = useRegister()
-  const save = useSaveRegister()
-  const [v, setV] = React.useState<RegisterValues | null>(null)
+  const { data: me } = useAbout()
+  const save = useSaveAbout()
+  const [v, setV] = React.useState({ full_name: '', email: '', phone: '' })
   React.useEffect(() => {
-    if (reg) setV({ email: reg.email, news: reg.news, count: reg.count })
-  }, [reg])
-  if (!reg || !v) return <Skeleton className="h-48 rounded-xl" />
-  const put = (n: RegisterValues) => validEmail(n.email) && save.mutate({ ...n, email: n.email.trim(), asked: true })
-  const change = (n: RegisterValues) => {
-    setV(n)
-    if (n.news !== v.news || n.count !== v.count) put(n)        // checkboxes save at once, the email on blur
-  }
-  const on = (reg.count && !reg.count_blocked) || !!reg.email
+    if (me) setV(me)
+  }, [me])
+  if (!me) return null
+  const commit = () => (v.full_name !== me.full_name || v.email !== me.email || v.phone !== me.phone) && save.mutate(v)
+  const field = (key: keyof typeof v, label: string, type = 'text') => (
+    <SettingRow label={label} htmlFor={`about-${key}`}>
+      <Input id={`about-${key}`} type={type} value={v[key]} onChange={(e) => setV({ ...v, [key]: e.target.value })} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()} className="w-64" autoComplete="off" />
+    </SettingRow>
+  )
   return (
-    <SettingsCard title={t('about.contact')} description={t('register.desc')}>
-      <RegisterFields v={v} onChange={change} onEmailBlur={() => v.email.trim() !== reg.email && put(v)} counterBlocked={reg.count_blocked} />
-      <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t pt-4 text-xs text-muted-foreground">
-        <span>
-          {!on ? t('register.statusOff') : reg.registered ? t('register.statusOn') : reg.error ? t('register.statusError', { error: reg.error }) : t('register.statusPending')}
-        </span>
-        {on && (
-          <Button variant="outline" size="sm" disabled={save.isPending} onClick={() => save.mutate({ count: false, email: '', news: false, asked: true })}>
-            {t('register.stop')}
-          </Button>
-        )}
+    <SettingsCard title={t('kok.about.title')} description={t('kok.about.desc')}>
+      <div className="divide-y">
+        {field('full_name', t('kok.about.fullName'))}
+        {field('email', t('kok.about.email'), 'email')}
+        {field('phone', t('kok.about.phone'), 'tel')}
       </div>
-      <p className="mt-3 text-xs text-muted-foreground">{t('register.privacy')}</p>
     </SettingsCard>
   )
 }

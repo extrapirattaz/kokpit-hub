@@ -642,7 +642,7 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
   const planOk = !eng.caps || eng.caps.plan_mode      // no plan mode: greyed (an old one can still be switched off)
   // what the active engine cannot do is greyed with this reason, never hidden
   const notWith = t('engoff.notWith', { engine: eng.caps?.label || eng.id })
-  const authReason = engineAuthReason(t, eng.caps, claude)
+  const authReason = engineAuthReason(t, eng.caps, claude, session?.model)
   const dir = absTopicDir(ws, path)
 
   // The terminal drawer (Settings -> Features -> Sessions -> Code mode; never for agents): Ctrl+J, /terminal, the session's options.
@@ -1467,7 +1467,7 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
           draftKey={`new:${col.path}`}
           topicPath={col.path}
           commands={newCommands}
-          disabledReason={!valid ? t('sessions.new.pickTopic') : engineAuthReason(t, eng.caps, claude)}
+          disabledReason={!valid ? t('sessions.new.pickTopic') : engineAuthReason(t, eng.caps, claude, model)}
           onSend={onSend}
           checkSent={checkSent}
           onSendVoice={onSendVoice}

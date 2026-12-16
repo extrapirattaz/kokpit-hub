@@ -176,9 +176,8 @@ def test_bad_input_and_pages(client, mx):
     assert c.post(f"/kokpit/api/chats/{cid}/messages", json=big).status_code == 413
     assert c.post(f"/kokpit/api/chats/{cid}/messages", content=b"[" * 3_000_000).status_code == 413
     assert c.post("/kokpit/api/chats", content=b"[" * 4000).status_code == 422
-    for url in ("/kokpit/", "/kokpit/admin"):
-        r = c.get(url)
-        assert r.status_code == 200 and "default-src 'self'" in r.headers["content-security-policy"]
+    r = c.get("/kokpit/")
+    assert r.status_code == 200 and "default-src 'self'" in r.headers["content-security-policy"]
     for name in ("member.js", "admin.js", "style.css", "manifest.webmanifest", "icon.svg"):
         assert c.get(f"/kokpit/static/{name}").status_code == 200, name
     assert "sqlite3" not in c.get("/kokpit/static/..%2Fkokpit_access.py").text

@@ -98,8 +98,9 @@ def test_mixte_routes_are_owner_only(client, mx, monkeypatch):
     assert client.post("/api/kokpit/mixte/run", json={"graph": _plan(), "topic": "../etc"}).status_code == 422
 
 
-def test_dashboard_can_be_framed_by_the_control_room_only(client):
-    assert "frame-ancestors 'self'" in client.get("/kokpit/admin").headers["content-security-policy"]
+def test_the_old_dashboard_leads_to_the_people_page(client):
+    r = client.get("/kokpit/admin", follow_redirects=False)
+    assert r.status_code == 307 and r.headers["location"] == "/people"
     assert "frame-ancestors 'none'" in client.get("/kokpit/").headers["content-security-policy"]
     assert client.get("/kokpit/static/mixte.js").status_code == 200
 

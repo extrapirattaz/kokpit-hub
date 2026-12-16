@@ -2,9 +2,9 @@ import * as React from 'react'
 import { useNavigate } from 'react-router'
 import { Command as Cmdk, defaultFilter } from 'cmdk'
 import * as DialogPrimitive from '@radix-ui/react-dialog'
-import { Blocks, Bot, Brain, BookOpen, Compass, CornerDownLeft, Download, Eye, File, FileText, Folder, Globe, GraduationCap, Hash, Keyboard, ListChecks, LogOut, MessageSquarePlus, MessagesSquare, Moon, Search, Sun, UsersRound } from 'lucide-react'
+import { Blocks, Bot, Brain, CornerDownLeft, Download, Eye, File, FileText, Folder, Globe, Hash, Keyboard, ListChecks, LogOut, MessageSquarePlus, MessagesSquare, Moon, Search, Sun, UsersRound } from 'lucide-react'
 import { api } from '@/lib/api'
-import { AGENT_PATH_RE, GROUP_PATH_RE, agentRoute, agentRunRoute, groupRoute, useAgentGroups, useAgents, useDocs, useLogout, useSessions, useSettings, useWorkspace } from '@/lib/queries'
+import { AGENT_PATH_RE, GROUP_PATH_RE, agentRoute, agentRunRoute, groupRoute, useAgentGroups, useAgents, useLogout, useSessions, useSettings, useWorkspace } from '@/lib/queries'
 import { openMyBrowser } from '@/features/browser/open'
 import type { FileSearchHit, SearchHit, SearchResult } from '@/lib/types'
 import { useUI, resolveTheme } from '@/stores/ui'
@@ -16,7 +16,6 @@ import { Kbd, Spinner, usePresentation } from '@/components/ui'
 import { useNav } from './nav'
 import { useShortcutsDialog } from './dialog-stores'
 import { SETTINGS_SECTIONS } from '@/pages/settings/sections'
-import { startGuide, TUTORIAL_PATHS, tutorialHref } from '@/tour/store'
 import { installApp, useInstallMode } from '@/pwa'
 
 function useDebounced<T>(v: T, ms: number) {
@@ -48,8 +47,6 @@ export function CommandPalette() {
   const setPresentation = useUI((s) => s.setPresentation)
   const openShortcuts = useShortcutsDialog((s) => s.setOpen)
   const { data: ws } = useWorkspace()
-  const tutorialPath = TUTORIAL_PATHS.find((tp) => ws?.projects.some((p) => p.topics.some((x) => x.path === tp))) || null
-  const { data: docs } = useDocs()
   const install = useInstallMode()
   // Agents on: every agent and every group can be opened from here (lists loaded once the palette opens)
   const { data: st } = useSettings()
@@ -186,7 +183,6 @@ export function CommandPalette() {
     const actions = t('palette.actions')
     const settings = t('nav.settings')
     const topics = t('palette.topics')
-    const docsG = t('nav.docs')
     const list: Command[] = [
       ...navItems.map<Command>((n) => ({
         id: `nav:${n.to}`,
@@ -196,7 +192,6 @@ export function CommandPalette() {
         shortcut: ['G', n.key.toUpperCase()],
         perform: ({ navigate }) => navigate(n.to),
       })),
-      { id: 'nav:docs', title: t('nav.docs'), group: nav, icon: BookOpen, perform: ({ navigate }) => navigate('/docs') },
       // Settings -> Pages: every extension page, pinned or not (the sidebar's Extensions folder shows the pinned ones)
       ...(browserOn
         ? [{ id: 'act:browser', title: t('browser.mine.open') || t('nav.browser'), group: actions, icon: Globe, keywords: ['browser', 'chromium', 'navigateur', 'web'], perform: () => openMyBrowser() } satisfies Command]
@@ -216,10 +211,6 @@ export function CommandPalette() {
       { id: 'act:presentation', title: presentation ? t('presentation.off') : t('presentation.on'), group: actions, icon: Eye, shortcut: ['⇧', 'P'], keywords: ['presentation', 'stream', 'mask', 'privacy'], perform: () => setPresentation(!presentation) },
       // keyboard shortcuts need a keyboard: not on a phone (same rule as the Help menu)
       ...(window.matchMedia('(any-pointer: fine)').matches ? [{ id: 'act:shortcuts', title: t('shortcuts.title'), group: actions, icon: Keyboard, shortcut: ['?'], perform: () => openShortcuts(true) }] : []),
-      { id: 'help:tour', title: t('help.tour'), group: t('help.title'), icon: Compass, keywords: ['tour', 'help', 'guide', 'onboarding', 'visite', 'aide', 'démarrage', 'getting started'], perform: () => startGuide() },
-      ...(tutorialPath
-        ? [{ id: 'help:tutorial', title: t('help.tutorial'), group: t('help.title'), icon: GraduationCap, keywords: ['tutorial', 'learn', 'tutoriel'], perform: ({ navigate }) => navigate(tutorialHref(tutorialPath)) } satisfies Command]
-        : []),
       ...(install
         ? [{ id: 'act:install', title: t('pwa.install'), group: actions, icon: Download, keywords: ['pwa', 'install', 'home screen', 'app'], perform: () => void installApp() } satisfies Command]
         : []),
@@ -246,10 +237,8 @@ export function CommandPalette() {
       list.push({ id: `agent:${a.path}`, title: a.display_name, hint: `${a.project} / ${a.topic}`, group: t('palette.agents'), icon: Bot, sensitive: true, keywords: [a.name, a.project, a.topic, a.description], perform: ({ navigate }) => navigate(agentRoute(a)) })
     for (const g of agentsOn ? groupList || [] : [])
       list.push({ id: `group:${g.path}`, title: `${g.emoji ? `${g.emoji} ` : ''}${g.display_name}`, hint: g.project, group: t('palette.groups'), icon: UsersRound, sensitive: true, keywords: [g.name, g.project, ...g.members.map((m) => m.display_name)], perform: ({ navigate }) => navigate(groupRoute(g)) })
-    for (const d of docs || [])
-      list.push({ id: `doc:${d.slug}`, title: d.title, hint: d.section, group: docsG, icon: BookOpen, perform: ({ navigate }) => navigate(`/docs/${d.slug}`) })
     return list
-  }, [t, theme, forcedMode, presentation, ws, docs, setTheme, setPresentation, openShortcuts, logout, install, tutorialPath, navItems, agentsOn, agentList, groupList, open, browserOn])
+  }, [t, theme, forcedMode, presentation, ws, setTheme, setPresentation, openShortcuts, logout, install, navItems, agentsOn, agentList, groupList, open, browserOn])
 
   const all = [...Object.values(sources).flat(), ...staticCmds]
   const found = asyncResults.q === dq ? asyncResults.cmds : []
@@ -426,7 +415,6 @@ const CHIPS: { key: Chip; label: TKey; kinds?: SearchHit['kind'][] }[] = [
   { key: 'files', label: 'palette.files', kinds: ['file'] },
   { key: 'memory', label: 'palette.memory', kinds: ['memory'] },
   { key: 'settings', label: 'nav.settings' },
-  { key: 'docs', label: 'nav.docs' },
   { key: 'commands', label: 'palette.commands' },
 ]
 const CHIP_OF: Record<string, Chip> = {

@@ -19,6 +19,7 @@ import { useRegisterCommands } from '@/commands/registry'
 import { ErrorBoundary } from '@/components/ui/error-boundary'
 import { EASE_OUT, reducedMotion } from '@/lib/presence'
 import { WidgetCard } from './WidgetCard'
+import { HomeOverview } from '@/features/kokpit/HomeOverview'
 
 /** With the notifications panel open, the grid has 2 columns up to 2xl (3 above). */
 const spanCls = (s: number, panel = false) =>
@@ -302,6 +303,7 @@ export default function DashboardPage() {
     <Page title={t('nav.dashboard')} actions={actions} width="wide">
       <div className="flex items-start gap-4">
       <div className="min-w-0 flex-1">
+      <HomeOverview />
       {isLoading ? (
         <SkeletonGrid />
       ) : isError ? (
