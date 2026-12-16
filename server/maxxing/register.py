@@ -87,6 +87,8 @@ def state() -> dict:
 
 def _call(method: str, path: str, body: dict) -> dict:
     """The cloud's JSON answer, error answers included ({"ok": false, "error": ...}); raises only when offline."""
+    if license.upstream(license.API):
+        return {"ok": False, "error": "offline"}
     req = urllib.request.Request(license.API + path, data=json.dumps(body).encode(), method=method,
                                  headers={"content-type": "application/json", "user-agent": license.USER_AGENT})
     deadline = time.monotonic() + license.ANSWER_DEADLINE
@@ -106,7 +108,8 @@ def _call(method: str, path: str, body: dict) -> dict:
 
 
 def _offline() -> bool:
-    return os.environ.get("MAXXING_LICENSE_PING") == "0"   # tests and air-gapped installs: never call the cloud
+    # Kokpit Hub: the authors' cloud is never called (no counter, no email, no feedback); tests use another address
+    return os.environ.get("MAXXING_LICENSE_PING") == "0" or license.upstream(license.API)
 
 
 def os_name() -> str:

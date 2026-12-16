@@ -35,6 +35,18 @@ KEY = "license_key"          # secrets.json
 TOKEN = "license_token"      # secrets.json: set only on a server still on signed archives (before a87)
 SEAT = "license_seat"        # secrets.json (activation token of a key: only to free the seat, `release`)
 USER_AGENT = f"harness-maxxing/{__version__}"
+UPSTREAM_HOSTS = ("harness-maxxing.com",)
+UPSTREAM_REPO = "makushingu/harness-maxxing"
+UPSTREAM_OFF = "Kokpit Hub never contacts the Harness Maxxing servers"
+
+
+def upstream(url: str) -> bool:
+    """Kokpit Hub: the upstream authors' servers and repository are never contacted (no counter, licence,
+    feedback, catalogue or move of the code). Other addresses (tests, your own servers) are not concerned."""
+    from urllib.parse import urlparse
+    host = (urlparse(url).hostname or "").lower()
+    return (any(host == h or host.endswith("." + h) for h in UPSTREAM_HOSTS)
+            or url.rstrip("/").removesuffix(".git").lower().endswith(UPSTREAM_REPO))
 
 
 class LicenseError(RuntimeError):
@@ -127,6 +139,8 @@ def read_answer(r, deadline: float | None = None) -> bytes | None:
 
 
 def _post(path: str, body: dict, timeout: float = 25) -> dict:
+    if upstream(API):
+        raise LicenseError(UPSTREAM_OFF, "offline")
     req = urllib.request.Request(API + path, data=json.dumps(body).encode(), method="POST",
                                  headers={"content-type": "application/json", "user-agent": USER_AGENT})
     deadline = time.monotonic() + ANSWER_DEADLINE
@@ -288,6 +302,8 @@ def move_to_git(code: Path | None = None) -> dict:
 
 def _move_to_git(code: Path | None) -> dict:
     from . import customs
+    if upstream(GIT_URL):
+        return {"moved": False, "error": UPSTREAM_OFF}
     code = code or config.CODE
     if not enabled():
         return {"ok": True, "moved": False, "skipped": "not a licensed install"}

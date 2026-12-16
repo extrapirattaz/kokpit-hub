@@ -6,11 +6,14 @@ import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.net.Uri;
+import android.net.http.SslCertificate;
+import android.net.http.SslError;
 import android.os.Bundle;
 import android.text.InputType;
 import android.view.WindowInsets;
 import android.webkit.CookieManager;
 import android.webkit.PermissionRequest;
+import android.webkit.SslErrorHandler;
 import android.webkit.ValueCallback;
 import android.webkit.WebChromeClient;
 import android.webkit.WebResourceError;
@@ -69,6 +72,19 @@ public class MainActivity extends Activity {
             public void onReceivedError(WebView view, WebResourceRequest request, WebResourceError error) {
                 if (request.isForMainFrame()) ask(text("unreachable"));
             }
+
+            /** A home server signs with its own authority: its certificate is trusted once, by its fingerprint,
+             *  after the person said yes; any other certificate is refused and asked about again. */
+            @Override
+            public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
+                String print = fingerprint(error.getCertificate());
+                boolean ours = print != null && sameServer(Uri.parse(error.getUrl()));
+                String pinned = getPreferences(MODE_PRIVATE).getString("pin", "");
+                if (ours && print.equals(pinned)) { handler.proceed(); return; }
+                handler.cancel();
+                if (ours) trust(print, !pinned.isEmpty());
+                else ask(text("unreachable"));
+            }
         });
         web.setWebChromeClient(new WebChromeClient() {          // also gives the page its confirm() dialogs
             @Override
@@ -117,6 +133,13 @@ public class MainActivity extends Activity {
             case "refused": return fr ? "En http, seule une adresse du réseau local est acceptée. Sinon utilise https."
                     : "Plain http is only accepted for a local network address. Use https otherwise.";
             case "owner": return fr ? "Ouvrir la salle de contrôle (propriétaire)" : "Open the control room (owner)";
+            case "trustTitle": return fr ? "Certificat de ce serveur" : "This server's certificate";
+            case "trust": return fr ? "Ce serveur signe avec son propre certificat, inconnu du téléphone. Fais-lui confiance seulement si c'est ton serveur. Empreinte SHA-256 :"
+                    : "This server signs with its own certificate, unknown to the phone. Trust it only if it is your server. SHA-256 fingerprint:";
+            case "changed": return fr ? "ATTENTION : le certificat de ce serveur a changé depuis la dernière fois. Si tu ne l'as pas changé toi-même, refuse. Nouvelle empreinte SHA-256 :"
+                    : "WARNING: this server's certificate changed since last time. Unless you changed it yourself, refuse. New SHA-256 fingerprint:";
+            case "trustYes": return fr ? "Faire confiance" : "Trust it";
+            case "other": return fr ? "Autre serveur" : "Other server";
             default: return fr ? "Quitter" : "Quit";
         }
     }
@@ -167,6 +190,30 @@ public class MainActivity extends Activity {
         dialog.show();
     }
 
+    static String fingerprint(SslCertificate certificate) {
+        try {
+            byte[] sum = java.security.MessageDigest.getInstance("SHA-256").digest(certificate.getX509Certificate().getEncoded());
+            StringBuilder out = new StringBuilder();
+            for (byte b : sum) out.append(out.length() > 0 ? ":" : "").append(String.format("%02X", b));
+            return out.toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+
+    private void trust(String print, boolean changed) {
+        if (asking || isFinishing()) return;
+        asking = true;
+        new AlertDialog.Builder(this).setTitle(text("trustTitle"))
+                .setMessage(text(changed ? "changed" : "trust") + "\n\n" + print).setCancelable(false)
+                .setPositiveButton(text("trustYes"), (d, w) -> {
+                    asking = false;
+                    getPreferences(MODE_PRIVATE).edit().putString("pin", print).apply();
+                    web.loadUrl(page());
+                })
+                .setNegativeButton(text("other"), (d, w) -> { asking = false; ask(""); }).show();
+    }
+
     private void connect(String typed, boolean owner) {
         Uri url = Uri.parse(typed.contains("://") ? typed : "https://" + typed);
         String scheme = url.getScheme(), host = url.getHost();
@@ -175,7 +222,9 @@ public class MainActivity extends Activity {
             return;
         }
         String address = scheme + "://" + url.getEncodedAuthority();
-        getPreferences(MODE_PRIVATE).edit().putString("server", address).putBoolean("owner", owner).apply();
+        android.content.SharedPreferences.Editor edit = getPreferences(MODE_PRIVATE).edit();
+        if (!address.equals(saved())) edit.remove("pin");          // a trusted certificate belongs to one server
+        edit.putString("server", address).putBoolean("owner", owner).apply();
         fresh = true;                       // the history is cleared once the new page has loaded (onPageFinished)
         web.loadUrl(page());
     }

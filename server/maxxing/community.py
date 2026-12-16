@@ -748,6 +748,9 @@ _cache_lock = threading.Lock()
 def _get(url: str, cap: int) -> bytes:
     """`url` read whole, at most `cap` bytes and DOWNLOAD_DEADLINE seconds in all: the timeout of urlopen bounds
     each read, so a server sending a byte now and then would hold the request (and its thread) without end."""
+    from . import license
+    if license.upstream(url):
+        raise PackageError(license.UPSTREAM_OFF)
     req = urllib.request.Request(url, headers={"User-Agent": "harness-maxxing", "Accept": "*/*"})
     deadline = time.monotonic() + DOWNLOAD_DEADLINE
     try:

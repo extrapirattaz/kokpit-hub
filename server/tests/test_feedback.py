@@ -12,6 +12,13 @@ import pytest
 from maxxing import config, license, register
 
 
+@pytest.fixture(autouse=True)
+def _cloud_test_address(monkeypatch):
+    """Kokpit Hub never calls the real upstream cloud (license.upstream): these tests use a stand-in."""
+    from maxxing import license as _license
+    monkeypatch.setattr(_license, "API", "https://cloud.test")
+
+
 class FakeCloud:
     """/v1/feedback like the real Worker: email + message required, 429 after `limit` messages."""
 

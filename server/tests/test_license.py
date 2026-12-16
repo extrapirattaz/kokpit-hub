@@ -21,6 +21,13 @@ from test_cmd_core import _git, env, repos, run_cli  # noqa: F401  (fixtures)
 from test_customs import _upstream_release, code  # noqa: F401  (fixture)
 
 
+@pytest.fixture(autouse=True)
+def _cloud_test_address(monkeypatch):
+    """Kokpit Hub never calls the real upstream cloud (license.upstream): these tests use a stand-in."""
+    from maxxing import license as _license
+    monkeypatch.setattr(_license, "API", "https://cloud.test")
+
+
 class FakeServer:
     """Minimal license server: /v1/activate, /v1/release."""
 
