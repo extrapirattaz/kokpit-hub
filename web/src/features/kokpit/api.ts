@@ -40,7 +40,7 @@ export type Plan = { name: string; ultra: boolean; nodes: PlanNode[] }
 export type ChatSummary = { id: string; mode: string; adviser: string; title: string; updated: number }
 export type ChatMessage = { role: 'user' | 'assistant'; content: string; model: string; created: number }
 export type Chat = { id: string; mode: string; adviser: string; title: string; messages: ChatMessage[] }
-export type TalkOverview = { chats: ChatSummary[]; advisers: { id: string; name: string }[]; models: { id: string; loaded: boolean }[]; features: string[] }
+export type TalkOverview = { chats: ChatSummary[]; advisers: { id: string; name: string }[]; models: { id: string; loaded: boolean }[]; features: string[]; /** The server has the Hermes agent. */ hermes?: boolean }
 
 const keys = { people: ['kokpit', 'people'] as const, machines: ['kokpit', 'machines'] as const, mixte: ['kokpit', 'mixte'] as const, talk: ['kokpit', 'talk'] as const }
 
@@ -110,11 +110,11 @@ export const talkKey = keys.talk
 export type TalkLine = { delta?: string; queued?: number; done?: boolean; error?: string; message?: string }
 
 /** Sends one message and reads the answer as it is written (JSON lines: {delta} | {queued} | {done} | {error}). */
-export async function sendTalk(id: string, text: string, model: string, onLine: (line: TalkLine) => void, signal: AbortSignal) {
+export async function sendTalk(id: string, text: string, model: string, onLine: (line: TalkLine) => void, signal: AbortSignal, harness = '') {
   const res = await fetch(`/api/kokpit/talk/${seg(id)}/messages`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'X-Maxxing': '1' },
-    body: JSON.stringify({ text, model }),
+    body: JSON.stringify({ text, model, harness }),
     credentials: 'same-origin',
     signal,
   })

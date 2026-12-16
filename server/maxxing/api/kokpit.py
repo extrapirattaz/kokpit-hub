@@ -401,7 +401,7 @@ async def talk_overview():
     me = await _owner()
     return {"chats": await _run(access.chats, OWNER_ID), "advisers": chat.adviser_list(),
             "models": [{"id": m["id"], "loaded": m["loaded"]} for m in await chat.text_models()],
-            "features": me["features"]}
+            "features": me["features"], "hermes": bool(await _run(chat.hermes_bin))}
 
 
 @router.post("/api/kokpit/talk", dependencies=OWNER)
@@ -428,14 +428,17 @@ async def talk_hide(cid: str):
 @router.post("/api/kokpit/talk/{cid}/messages", dependencies=OWNER)
 async def talk_send(cid: str, request: Request):
     body = await _body(request, 2 * 1024 * 1024)
-    model = body.get("model")
-    if not isinstance(model, str) or not model:
+    model, harness = body.get("model"), body.get("harness") or ""
+    if not harness and (not isinstance(model, str) or not model):
         raise HTTPException(422, detail={"error": "invalid", "message": "A model is needed"})
+    if harness not in ("", "hermes"):
+        raise HTTPException(422, detail={"error": "invalid", "message": "Unknown harness"})
     await _run(access.chat, OWNER_ID, cid)
     content = await _run(chat.compose, body.get("text"), body.get("documents") or [])
     me = await _owner()
     title = " ".join(body["text"].split())[:60]
-    return StreamingResponse(chat.answer(OWNER_ID, cid, content, title, model, lambda: me),
+    return StreamingResponse(chat.hermes(cid, content, title) if harness else
+                             chat.answer(OWNER_ID, cid, content, title, model, lambda: me),
                              media_type="application/x-ndjson",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 

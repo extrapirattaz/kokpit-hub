@@ -56,8 +56,6 @@ import type { Effort, SentMention, Session } from '@/lib/types'
 import {
   Button,
   confirm,
-  Input,
-  Label,
   Sensitive,
   Skeleton,
   toast,
@@ -72,7 +70,7 @@ import {
 import { Combobox } from '@/components/ui/combobox'
 import { endingCut, forgetLog, getLog, loadEarlier, loadLog, seedEmptyLog, useLogSelect, useSessionLog, useSessionStream } from './log'
 import { PlanChip, PlanNotice } from './Plan'
-import { TopicPicker } from './TopicPicker'
+import { NewWelcome, useHarness } from '@/features/kokpit/ProjectList'
 import { ApprovalCards } from './Approvals'
 import { SessionBrowserBar } from '@/features/browser/SessionBrowser'
 import { SessionDevicesBar } from '@/features/devices/SessionDevices'
@@ -642,7 +640,7 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
   const planOk = !eng.caps || eng.caps.plan_mode      // no plan mode: greyed (an old one can still be switched off)
   // what the active engine cannot do is greyed with this reason, never hidden
   const notWith = t('engoff.notWith', { engine: eng.caps?.label || eng.id })
-  const authReason = engineAuthReason(t, eng.caps, claude, session?.model)
+  const authReason = engineAuthReason(t, eng.caps, claude, session?.model || eng.caps?.settings?.model)
   const dir = absTopicDir(ws, path)
 
   // The terminal drawer (Settings -> Features -> Sessions -> Code mode; never for agents): Ctrl+J, /terminal, the session's options.
@@ -1317,10 +1315,10 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
   const { data: claude } = useClaudeStatus()
   const close = useSessionsUI((s) => s.close)
   const becomeSession = useSessionsUI((s) => s.becomeSession)
-  const setNewPath = useSessionsUI((s) => s.setNewPath)
   const create = useCreateSession()
   const send = useSendMessage()
-  const [title, setTitle] = React.useState('')
+  const title = ''                                  // named from the first message
+  const harness = useHarness()
   const [model, setModel] = React.useState('')
   const [effort, setEffort] = React.useState<Effort | ''>('')
   const [planMode, setPlanMode] = React.useState(false)
@@ -1332,7 +1330,7 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
   const drop = useFileDrop(col.key, null, composer)
   const mask = useMask()
   const options = placeOptions(ws, false, (l) => mask(l, 10))
-  const valid = options.some((o) => o.value === col.path)
+  const valid = !col.path || options.some((o) => o.value === col.path)   // "": without a project
 
   // The session made by the first message: the messages sent while it was being created go to it (sends are
   // chained, so they run once it is known), never into a second session.
@@ -1357,7 +1355,7 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
   // The first message (or voice note) creates the session, which then takes the column.
   const start = async (body: { message?: string; client_id?: string; attachments?: string[]; voice?: string }, pending: Parameters<ReturnType<typeof usePending.getState>['add']>[1]) => {
     try {
-      const s = await create.mutateAsync({ path: col.path, title: title.trim() || undefined, model: model || undefined, effort: (eng.caps?.effort.length !== 0 && effort) || undefined, plan_mode: (planOk && planMode) || undefined, worktree: copy.value, ...body })
+      const s = await create.mutateAsync({ path: col.path, title: title.trim() || undefined, model: model || undefined, effort: (eng.caps?.effort.length !== 0 && effort) || undefined, plan_mode: (planOk && planMode) || undefined, worktree: copy.value, harness: harness.pick, ...body })
       made.current = s.id
       const task = takeTask(`new:${col.path}`, body.message || '')
       if (task) void api.post(`/api/tasks/${seg(task)}/session`, { session: s.id }).catch(() => undefined)   // the task follows this session
@@ -1446,19 +1444,9 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto grid w-full max-w-[560px] gap-4 px-4 py-6">
-            <div className="grid gap-1.5">
-              <Label htmlFor={`topic-${col.key}`}>{t('sessions.new.topic')}</Label>
-              <TopicPicker id={`topic-${col.key}`} ws={ws} value={col.path} onChange={(v) => setNewPath(col.key, v)} fmt={(l) => mask(l, 10)} />
-            </div>
-            <div className="grid gap-1.5">
-              <Label htmlFor={`title-${col.key}`}>
-                {t('sessions.new.titleLabel')} <span className="font-normal text-muted-foreground">{t('sessions.new.optional')}</span>
-              </Label>
-              <Input id={`title-${col.key}`} value={title} onChange={(e) => setTitle(e.target.value)} placeholder={t('sessions.new.titlePlaceholder')} maxLength={120} autoComplete="off" />
-            </div>
+            <NewWelcome path={col.path} harness={harness} />
             {/* the separate copy (`/worktree`) shows its options once on */}
             {copy.want && <NewCopy c={copy} title={title} id={`copy-${col.key}`} />}
-            <p className="text-[13px] text-muted-foreground">{t('sessions.new.hint')}</p>
           </div>
         </div>
         <Composer
@@ -1467,7 +1455,7 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
           draftKey={`new:${col.path}`}
           topicPath={col.path}
           commands={newCommands}
-          disabledReason={!valid ? t('sessions.new.pickTopic') : engineAuthReason(t, eng.caps, claude, model)}
+          disabledReason={!valid ? t('sessions.new.pickTopic') : engineAuthReason(t, eng.caps, claude, model || eng.caps?.settings?.model)}
           onSend={onSend}
           checkSent={checkSent}
           onSendVoice={onSendVoice}

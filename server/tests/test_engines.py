@@ -531,7 +531,7 @@ def test_codex_runs_through_its_helper_with_the_openai_key(client, topic, cx, mx
     assert second["argv"][second["argv"].index("resume") + 1]            # the same Codex thread
     assert done["cost_usd"] == pytest.approx(2 * LUNA, abs=1e-4)        # its own turn, not the thread's total again
     chat = client.get("/api/engines/models").json()
-    assert chat["engine"] == "codex" and [m["id"] for m in chat["models"]] == ["gpt-6-luna", "gpt-6.2-sol"]
+    assert chat["engine"] == "codex" and [m["id"] for m in chat["models"] if not m["id"].startswith("ollama/")] == ["gpt-6-luna", "gpt-6.2-sol"]
     assert _claude(mx) == []
 
 
@@ -1011,3 +1011,16 @@ def test_an_engine_download_installs_node_when_the_server_has_none(mx, monkeypat
     eng = types.SimpleNamespace(LABEL="Acme", home=lambda: tmp_path / "home", binary=lambda: "/bin/true")
     assert helper.npm_install(eng, "acme@1.0.0", "1.0.0") == (True, "1.0.0")
     assert asked == [["node"]] and helper.node() == str(fake / "node")
+
+
+def test_a_conversation_picks_its_harness_and_a_local_default_stays_local(client, topic, cx, mx):
+    """Kokpit: the product runs Claude Code; this conversation runs Codex, on the local default model."""
+    config.update_config(default_model="ollama/qwen3-coder:30b")
+    assert client.post("/api/sessions", json={"path": topic, "harness": "nope"}).status_code == 400
+    s = client.post("/api/sessions", json={"path": topic, "message": "hello", "harness": "codex"}).json()
+    done = wait_idle(client, s["id"])
+    assert done["state"] == "idle", done
+    first = _calls(cx)[0]
+    assert first["argv"][first["argv"].index("-m") + 1] == "qwen3-coder:30b"
+    assert first["profile"]["model_provider"] == "kokpit-ollama"
+    assert first["profile"]["model_providers"]["kokpit-ollama"]["base_url"].endswith("/v1")

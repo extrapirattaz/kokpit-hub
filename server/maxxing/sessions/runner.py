@@ -552,12 +552,17 @@ class Runner:
         agent = agents.run_settings(meta.get("path") or "", env.get("MAXXING_AGENT_OUTSIDE") == "1",
                                     session=self.sid, group=str(env.get("MAXXING_AGENT_GROUP") or ""),
                                     manager=agents.manager_turn(meta))
-        eng = engines.active(cfg)                       # one engine for the whole of Harness (Settings -> Engine)
+        # the conversation's harness, else the one engine of the product (Settings -> Engine)
+        eng = meta.get("harness") if meta.get("harness") in engines.registry() else engines.active(cfg)
         # the session's, else the agent's choice when it is one of this engine's models, else the engine's default
         # (a session chosen on another engine keeps its choice for when Harness comes back to that engine)
         own = (meta.get("model") or "").strip()
         model = own if own and engines.model_fits(eng, own) else \
             engines.resolve_model(eng, (agent.get("model") or "").strip(), cfg)
+        # another harness than the product's: a local default stays local, never that harness's cloud model
+        local = str(cfg.get("default_model") or "")
+        if not (own and model == own) and eng != engines.active(cfg) and local.startswith("ollama/") and engines.model_fits(eng, local):
+            model = local
         # an unattended turn that took over from an engine that stopped (fallback.py): the engine of its chain
         eng, model = fallback.pick(item, eng, model, own, (agent.get("model") or "").strip(), cfg)
         if agent.get("manager") and not plan:           # the owner's conversation with an agent: like a session of

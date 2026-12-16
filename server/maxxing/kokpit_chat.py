@@ -2,16 +2,19 @@
 from __future__ import annotations
 
 import asyncio
+import errno
 import heapq
 import itertools
 import json
 import logging
 import re
+import shutil
 import time
 from typing import AsyncIterator, Callable
 
 import httpx
 
+from . import config
 from . import kokpit_access as access
 from . import local_models as lm
 
@@ -23,6 +26,7 @@ MAX_DOC_CHARS = 200_000      # all documents of one message
 HISTORY_CHARS = 60_000       # what goes back to the model of the earlier messages
 MAX_OUTPUT = 8_192
 RECHECK_S = 2.0              # a paused or revoked member stops within this
+HERMES_TIMEOUT_S = 900
 SLOTS = 2                    # answers written at once (one per GPU); the others wait, by priority then arrival
 
 LANGUAGE = "Answer in the language of the person."
@@ -169,6 +173,49 @@ def _history(messages: list[dict]) -> list[dict]:
 
 def _line(**data) -> bytes:
     return (json.dumps(data, ensure_ascii=False) + "\n").encode()
+
+
+def hermes_bin() -> str:
+    """The server's Hermes agent ("" = not installed)."""
+    from .sessions import spawn
+    return shutil.which("hermes", path=spawn.base_env()["PATH"]) or ""
+
+
+async def hermes(cid: str, content: str, title: str) -> AsyncIterator[bytes]:
+    """The owner's Chat on the Hermes harness (never a member's: it has tools on this server). One shot per message,
+    with its own model; the answer arrives whole."""
+    from .sessions import spawn
+    binary = hermes_bin()
+    if not binary:
+        yield _line(error="no_hermes", message="Hermes is not installed on this server")
+        return
+    past = "\n".join(f"{m['role']}: {m['content']}" for m in _history(access.chat(OWNER, cid)["messages"]))
+    prompt = f"Conversation so far:\n{past}\n\nuser: {content}" if past else content
+    access.add_message(cid, "user", content, "", title)
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            binary, "-z", prompt, env=spawn.base_env(), cwd=str(config.workspace()), stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+    except OSError as e:                         # shortcut: Hermes takes its prompt on argv, ~128 KB at most
+        log.warning("kokpit: hermes not started: %s", e)
+        yield _line(error="too_large" if e.errno == errno.E2BIG else "model_error", message="Hermes could not start")
+        return
+    try:
+        out, err = await asyncio.wait_for(proc.communicate(), HERMES_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        yield _line(error="model_error", message="Hermes did not answer in time")
+        return
+    finally:                                     # Stop, a closed page or the timeout: Hermes does not go on alone
+        if proc.returncode is None:
+            proc.kill()
+    text = out.decode("utf-8", "replace").strip()
+    if proc.returncode or not text:
+        log.warning("kokpit: hermes ended %s: %s", proc.returncode, err.decode("utf-8", "replace")[-300:])
+        yield _line(error="model_error", message="Hermes did not answer")
+        return
+    access.add_message(cid, "assistant", text, "hermes")
+    yield _line(delta=text)
+    yield _line(done=True, tokens=0)
 
 
 async def answer(mid: str, cid: str, content: str, title: str, model: str,

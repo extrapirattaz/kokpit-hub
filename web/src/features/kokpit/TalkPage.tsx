@@ -16,6 +16,7 @@ import { sendTalk, talkKey, useHideTalk, useNewTalk, useTalk, useTalkChat, type 
 
 const MODES = ['chat', 'work', 'code'] as const
 const MODEL_KEY = 'kokpit-talk-model'
+const HARNESS_KEY = 'kokpit-talk-harness'
 
 export default function TalkPage() {
   const t = useT()
@@ -29,6 +30,7 @@ export default function TalkPage() {
   const hide = useHideTalk()
   const [mode, setMode] = React.useState<string>('chat')
   const [model, setModel] = React.useState(() => localStorage.getItem(MODEL_KEY) || '')
+  const [picked, setPicked] = React.useState(() => localStorage.getItem(HARNESS_KEY) || '')
   const [text, setText] = React.useState('')
   const [live, setLive] = React.useState<ChatMessage[]>([])
   const [waiting, setWaiting] = React.useState<number | null>(null)
@@ -37,6 +39,8 @@ export default function TalkPage() {
   const end = React.useRef<HTMLDivElement>(null)
   const models = talk?.models || []
   const chosen = models.some((m) => m.id === model) ? model : models[0]?.id || ''
+  const harness = picked === 'hermes' && talk?.hermes ? 'hermes' : ''
+  const ready = !!(harness || chosen)
   const messages = [...(chat?.messages || []), ...live]
 
   React.useEffect(() => {
@@ -51,7 +55,7 @@ export default function TalkPage() {
 
   async function send() {
     const body = text.trim()
-    if (!body || !chosen || busy) return
+    if (!body || !ready || busy) return
     let cid = id
     if (!cid) {
       try {
@@ -65,7 +69,7 @@ export default function TalkPage() {
     setBusy(true)
     setLive([
       { role: 'user', content: body, model: '', created: Date.now() / 1000 },
-      { role: 'assistant', content: '', model: chosen, created: Date.now() / 1000 },
+      { role: 'assistant', content: '', model: harness || chosen, created: Date.now() / 1000 },
     ])
     const abort = new AbortController()
     stop.current = abort
@@ -83,6 +87,7 @@ export default function TalkPage() {
           if (line.error) toast.error(t('kok.talk.failed'), line.message)
         },
         abort.signal,
+        harness,
       )
     } catch (e) {
       if ((e as Error).name !== 'AbortError') toast.error(t('kok.talk.failed'), (e as Error).message)
@@ -174,11 +179,25 @@ export default function TalkPage() {
               }
             }}
           />
-          <div className="flex min-w-0 items-center gap-2">
+          {harness === 'hermes' && <p className="px-1 text-xs text-muted-foreground">{t('kok.talk.hermesNote')}</p>}
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             {!id && (
               <Select value={mode} onValueChange={setMode} aria-label={t('kok.talk.mode')} className="h-8 w-24 shrink-0 sm:w-32" options={MODES.map((m) => ({ value: m, label: t(`kok.feature.${m}` as TKey) }))} />
             )}
+            {talk?.hermes && (
+              <Select
+                value={harness || 'direct'}
+                onValueChange={(v) => {
+                  setPicked(v)
+                  localStorage.setItem(HARNESS_KEY, v)
+                }}
+                aria-label={t('kok.talk.harness')}
+                className="h-8 w-28 shrink-0 sm:w-36"
+                options={[{ value: 'direct', label: t('kok.talk.direct') }, { value: 'hermes', label: 'Hermès' }]}
+              />
+            )}
             <Select
+              disabled={!!harness}
               value={chosen}
               onValueChange={(v) => {
                 setModel(v)
@@ -186,20 +205,21 @@ export default function TalkPage() {
               }}
               aria-label={t('kok.talk.model')}
               placeholder={t('kok.talk.model')}
-              className="h-8 min-w-0 flex-1 sm:w-56 sm:flex-none"
+              className="h-8 min-w-40 flex-1 sm:w-56 sm:flex-none"
               options={models.map((m) => ({ value: m.id, label: m.id }))}
             />
-            <div className="hidden flex-1 sm:block" />
+            <div className="ml-auto flex items-center gap-2">
             <VoiceButton onTranscript={(heard) => setText((x) => (x ? `${x} ${heard}` : heard))} draftKey="kokpit-talk" />
             {busy ? (
               <Button size="icon" variant="outline" aria-label={t('kok.talk.stop')} onClick={() => stop.current?.abort()}>
                 <Square />
               </Button>
             ) : (
-              <Button size="icon" aria-label={t('kok.talk.send')} disabled={!text.trim() || !chosen} onClick={() => void send()}>
+              <Button size="icon" aria-label={t('kok.talk.send')} disabled={!text.trim() || !ready} onClick={() => void send()}>
                 <ArrowUp />
               </Button>
             )}
+            </div>
           </div>
         </div>
       </div>

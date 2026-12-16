@@ -397,8 +397,8 @@ def create_session(path: str, message: str | None = None, title: str | None = No
                    client_id: str | None = None, silent_ok: bool = False, ref: str | None = None,
                    effort: str | None = None, worktree: dict | None = None, call: str | None = None,
                    sender: dict | None = None, shown: str | None = None, push: bool = True,
-                   budget_usd: float | None = None, mcp_loaded: list[str] | None = None) -> dict:
-    """Its turns run on the active engine of the moment (Settings -> Engine), like every session's.
+                   budget_usd: float | None = None, mcp_loaded: list[str] | None = None, harness: str = "") -> dict:
+    """Its turns run on the active engine of the moment (Settings -> Engine), unless `harness` names another one.
     `mcp_loaded`: MCP servers loaded in every turn of it (an agent's pinned servers, agents.py; `maxxing mcp load`).
     `budget_usd`: a scheduled job's cap per run (runner.py); `push`: False = this session never rings the phones (Mobile notifications, api/push.py).
     `worktree` = {repo, base?, prepare?, copy_env?, pr?}: the session works on a separate copy (worktrees.py),
@@ -412,6 +412,10 @@ def create_session(path: str, message: str | None = None, title: str | None = No
         workspace.topic_dir(p)
     except ValueError as e:
         raise SessionError(400, "bad_path", str(e)) from None
+    if harness:
+        from .. import engines
+        if harness not in engines.registry():
+            raise SessionError(400, "bad_harness", f"Unknown harness: {harness}")
     if message and (message or "").strip():
         _owner_budget(source)
     files = _check_attachments(attachments)
@@ -422,6 +426,8 @@ def create_session(path: str, message: str | None = None, title: str | None = No
     meta = store.new_meta(p, given or _default_title(p, message), model=model or "",
                           source=source, notify=notify, cron=cron, env=env, timeout_s=timeout_s, plan_mode=plan_mode,
                           permission_mode=permission_mode)
+    if harness:
+        meta["harness"] = harness
     if not push:
         meta["push"] = False
     if budget_usd:

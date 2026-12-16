@@ -13,6 +13,7 @@ import { appendDraft } from '@/lib/drafts'
 import { Button, Spinner, Tooltip, TooltipContent, TooltipRoot, TooltipTrigger, toast } from '@/components/ui'
 import { transcribe, useVoice } from './api'
 import { MicError, fmtClock, micUnavailable, useRecorder } from './recorder'
+import { VoiceOptions } from './VoiceOptions'
 
 const HOLD_MS = 350 // a press longer than this is push-to-talk
 const CANCEL_SLIDE_PX = 80 // slide left while holding = cancel
@@ -206,6 +207,7 @@ export function VoiceButton({
 
   return (
     <>
+      <VoiceOptions voice={voice} />
       {/* Same element for the whole press (a remount would lose the pointer capture of push-to-talk). */}
       <TooltipRoot open={active ? false : undefined}>
         <TooltipTrigger asChild>

@@ -26,7 +26,7 @@
 > one menu (Home, Chat, Work, Mixte, Agents, People, Machines, Local models, Files), local models first
 > (Ollama, no account needed), projects that are a folder of the server linked to a KNO project in one click, and
 > nothing sent to the Harness Maxxing servers. Guides, tours, starter packs, topics, newsletters and extension
-> widgets are gone. Android APK 0.5.0 opens the whole app, with a Home / Chat / Work / People / Menu bar. Its own notes: [docs/kokpit](docs/kokpit/ROADMAP.md). The text below is upstream's.
+> widgets are gone. Android APK 0.5.0 opens the whole app, with a Home / Chat / Work / People / Menu bar. Work lists projects and their conversations (a project page offers to clarify it, try an idea or read its sources); each new conversation picks its harness (Claude Code or Codex on local models, Hermes in Chat); the dictation language and Whisper model are next to the mic. Its own notes: [docs/kokpit](docs/kokpit/ROADMAP.md). The text below is upstream's.
 
 # Harness Maxxing
 

@@ -13,10 +13,10 @@ import { useT } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { animateBack, animateIn, animateOut, EASE_OUT, reducedMotion, usePresence } from '@/lib/presence'
 import { useModeMotion, useTabSwitchMotion } from './tabMotion'
-import { useOpenSync, useShared } from './openSync'
+import { useOpenSync } from './openSync'
 import { useRegisterCommands } from '@/commands/registry'
 import { useHotkey } from '@/commands/shortcuts'
-import { agentRunRoute, isAgentSession, useSessions, useSessionSeeded, useSettings, useWorkspace } from '@/lib/queries'
+import { agentRunRoute, isAgentSession, useSessions, useSessionSeeded, useSettings } from '@/lib/queries'
 import type { Session } from '@/lib/types'
 import { PageHeader, useDocumentTitle } from '@/components/shell/Page'
 import { Button, Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, EmptyState, Kbd, MOD, Tooltip } from '@/components/ui'
@@ -24,7 +24,7 @@ import { takePrompt } from '@/features/agents/EditWithClaude'
 import { takeShare } from '@/pwa/share'
 import { focusComposer, giveFiles, MAX_STACK, prefillDraft, ROW_SPLIT_MAX, ROW_SPLIT_MIN, useSessionsUI, type Col } from './store'
 import { stripRows } from './layouts'
-import { SessionTree } from './Tree'
+import { ProjectList } from '@/features/kokpit/ProjectList'
 import { AgentHover } from '@/features/agents/AgentHover'
 import { LayoutDropBar, LayoutPicker } from './LayoutPicker'
 import { MIN_W, MAX_W, NewSessionColumn, SessionColumn, StripContext, type ColumnVariant, type Place } from './Column'
@@ -82,7 +82,6 @@ function Workspace() {
   const listOpen = useUI((s) => s.secondBarOpen)
   const setListOpen = useUI((s) => s.setSecondBarOpen)
   const tabs = useSessionsUI((s) => s.tabs)
-  const { data: ws } = useWorkspace()
   const { data: sessions, isError: sessionsFailed, refetch: refetchSessions } = useSessions(undefined, false)
   const [helpOpen, setHelpOpen] = React.useState(false)
   const [listQuery, setListQuery] = React.useState('')
@@ -206,29 +205,10 @@ function Workspace() {
     }
   }, [focused]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Touch layout, no session asked: blank (background) until the redirect below picks one (or the asked one is set up) - no list or header flash.
-  // Not when the list failed to load: the header and a retry stay reachable.
+  // Touch layout: /sessions is the list of projects and conversations (Auto IA's way); a session asked opens full
+  // screen over it. Blank while the asked one is set up, so the list does not flash.
   const asked = !!params.get('session') || params.get('new') === '1'
-  const touchPicking = mobile && !mobileOpen && !(sessionsFailed && !sessions) && (asked || !sessions || sessions.length > 0)
-  // Touch layout: /sessions always shows a session, full screen - the one on screen last time, else the most recent.
-  // The list lives in the sessions drawer (☰).
-  // A phone with nothing on screen yet waits for the session in front on the other devices (openSync).
-  const { data: shared, isPending: sharedPending } = useShared()
-  React.useEffect(() => {
-    if (!mobile || params.get('session') || params.get('new') === '1' || !sessions || sharedPending) return
-    const f = useSessionsUI.getState().cols.find((c) => c.key === useSessionsUI.getState().focused)
-    const show = params.get('show')
-    const keep = show ? `&show=${show}` : ''
-    if (f?.kind === 'new') {
-      navigate(`/sessions?path=${encodeURIComponent(f.path)}&new=1${keep}`, { replace: true })
-      return
-    }
-    const last =
-      (f?.kind === 'session' && sessions.find((s) => s.id === f.id)) ||
-      (shared?.front && sessions.find((s) => s.id === shared.front)) ||
-      [...sessions].sort((a, b) => b.updated - a.updated)[0]
-    if (last) navigate(`/sessions?path=${encodeURIComponent(last.path)}&session=${last.id}${keep}`, { replace: true })
-  }, [mobile, location.search, !!sessions, sharedPending]) // eslint-disable-line react-hooks/exhaustive-deps
+  const touchPicking = mobile && !mobileOpen && asked && !(sessionsFailed && !sessions)
 
   const openSession = React.useCallback(
     (s: Pick<Session, 'id' | 'path'>) => {
@@ -307,8 +287,7 @@ function Workspace() {
     [mobile, navigate],
   )
 
-  const topics = React.useMemo(() => (ws?.projects || []).flatMap((p) => p.topics), [ws])
-  const defaultTopic = currentTopic ?? topics[0]?.path ?? null
+  const defaultTopic = currentTopic ?? ''     // "": a conversation without a project
   const newInCurrent = () => defaultTopic !== null && newSession(defaultTopic)
 
   // shared=1: another app shared a text, a link or files to the installed one (service worker -> pwa/share.ts). A new
@@ -676,7 +655,6 @@ function Workspace() {
     [places.tops.length], // eslint-disable-line react-hooks/exhaustive-deps
   )
 
-  const openIds = React.useMemo(() => new Set(cols.flatMap((c) => (c.kind === 'session' ? [c.id] : []))), [cols])
 
   // Computer: the tabs and the actions share one bar. The actions keep their labels while every tab has room for
   // its title; past that they are icons (the tabs narrow next, then the bar scrolls).
@@ -726,8 +704,8 @@ function Workspace() {
       {!mobile && <DocumentTitle title={t('nav.sessions')} />}
       <div className="flex min-h-0 flex-1">
         {mobile && !mobileOpen && !touchPicking && (
-          <div className="flex flex-1 items-center justify-center p-6">
-            {!sessions && sessionsFailed && (
+          <div className="flex min-h-0 flex-1 flex-col">
+            {!sessions && sessionsFailed ? (
               <EmptyState
                 tone="error"
                 icon={MessagesSquare}
@@ -738,23 +716,8 @@ function Workspace() {
                   </Button>
                 }
               />
-            )}
-            {sessions && (
-              <EmptyState
-                icon={MessagesSquare}
-                title={t('sessions.touch.emptyTitle')}
-                description={t('sessions.touch.emptyDesc')}
-                action={
-                  <>
-                    <Button onClick={newInCurrent} disabled={defaultTopic === null}>
-                      <MessageSquarePlus /> {t('sessions.newSession')}
-                    </Button>
-                    <Button variant="outline" onClick={() => useTouchNav.getState().setPanel('sessions')}>
-                      <MessagesSquare /> {t('sessions.touch.list')}
-                    </Button>
-                  </>
-                }
-              />
+            ) : (
+              <ProjectList className="flex-1" onOpenSession={openSession} onNewSession={newSession} />
             )}
           </div>
         )}
@@ -762,7 +725,7 @@ function Workspace() {
           <PageList id="sessions" label={t('nav.sessions')} search={{ value: listQuery, onChange: setListQuery, placeholder: t('sessions.tree.search') }}>
             {/* the agents listed under their topic show their Office card on hover */}
             <AgentHover className="min-h-0 flex-1">
-              <SessionTree className="min-h-0 flex-1" query={listQuery} onOpenSession={openSession} onNewSession={newSession} activePath={currentTopic ?? null} openIds={openIds} focusedId={focusedId} />
+              <ProjectList className="min-h-0 flex-1" query={listQuery} onOpenSession={openSession} onNewSession={newSession} activePath={currentTopic ?? null} focusedId={focusedId} />
             </AgentHover>
           </PageList>
         )}

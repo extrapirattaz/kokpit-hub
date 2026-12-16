@@ -67,6 +67,7 @@ class CreateIn(_Text):
     effort: str | None = None         # low | medium | high | xhigh | max ("" = Claude Code's default)
     attachments: list[str] = Field(default_factory=list)
     plan_mode: bool = False
+    harness: str = ""                 # the engine of this conversation ("" = the product's active one)
     push: bool = True                 # False: this session never rings the phones (Mobile notifications)
     voice: str | None = None          # absolute path of a voice message sent directly (transcribed afterwards)
     client_id: str | None = Field(None, pattern=CLIENT_ID_RE)   # the sender's id for the first message (see MessageIn)
@@ -166,7 +167,7 @@ async def create_session(body: CreateIn):
     return await _call(service.create_session, body.path, message=body.message, title=body.title,
                        model=body.model, effort=body.effort, attachments=body.attachments, source="web",
                        plan_mode=body.plan_mode, voice_path=body.voice, client_id=body.client_id, worktree=wt,
-                       push=body.push)
+                       push=body.push, harness=body.harness)
 
 
 def _remember_copy(w: WorktreeIn) -> None:
