@@ -1,3 +1,38 @@
+# Kokpit Hub
+
+One self-hosted app for your AI work, on your own server, with local models first. A modified fork of
+[Harness Maxxing](https://github.com/makushingu/harness-maxxing), merged with Kokpit and Auto IA.
+
+## Download
+
+**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.6.0
+
+| File | For |
+|---|---|
+| `Kokpit-Hub-0.6.0-complet.apk` | Android 11+, the whole app (owner) |
+| `Kokpit-Hub-0.6.0-membre.apk` | Android 11+, the member page only |
+| `Kokpit-Hub-0.6.0-complet.exe` | Windows 10/11, owner |
+| `Kokpit-Hub-0.6.0-membre.exe` | Windows 10/11, member |
+| `Kokpit-Hub-0.6.0-linux.sh` | Linux |
+| `SHA256SUMS.txt` | Checksums |
+
+Each app is a window on **your** server: it asks for its address once. No account, no third party. The Windows
+programs are not signed, so Windows may warn. Details: [apps/README.md](apps/README.md).
+
+## What it does
+
+- One menu: Home, Chat, Work, Mixte, Agents, People, Machines, Local models, Files.
+- Local models first (Ollama, no account needed); nothing is sent to the Harness Maxxing servers.
+- Projects and their conversations, linked to a KNO memory vault in one click,
+  with a search; a project page offers to clarify it, try an idea or read its sources.
+- Each conversation picks its harness: Claude Code or Codex in Work (Codex on local models), Hermes in Chat.
+- Dictation with a local Whisper, its language and model next to the microphone.
+
+Project notes: [docs/kokpit](docs/kokpit/ROADMAP.md). Guides, tours, starter packs, newsletters and extension
+widgets of the original were removed. Everything below this line is the original Harness Maxxing page.
+
+---
+
 <p align="center">
   <a href="https://harness-maxxing.com"><img src="docs/assets/readme/banner.webp" alt="Harness Maxxing - the control room for your AI agents" width="100%"></a>
 </p>
@@ -21,12 +56,6 @@
   <a href="https://github.com/makushingu/harness-maxxing/stargazers"><img src="https://img.shields.io/github/stars/makushingu/harness-maxxing?style=social" alt="GitHub stars"></a>
   <a href="https://x.com/HarnessMaxxing"><img src="https://img.shields.io/badge/X-@HarnessMaxxing-black?logo=x" alt="X (Twitter)"></a>
 </p>
-
-> **Kokpit Hub** (branch `kokpit`) is a fork of Harness Maxxing merged with Kokpit and Auto IA into one app:
-> one menu (Home, Chat, Work, Mixte, Agents, People, Machines, Local models, Files), local models first
-> (Ollama, no account needed), projects that are a folder of the server linked to a KNO project in one click, and
-> nothing sent to the Harness Maxxing servers. Guides, tours, starter packs, topics, newsletters and extension
-> widgets are gone. Android APK 0.5.0 opens the whole app, with a Home / Chat / Work / People / Menu bar. Work lists projects and their conversations (a project page offers to clarify it, try an idea or read its sources); each new conversation picks its harness (Claude Code or Codex on local models, Hermes in Chat); the dictation language and Whisper model are next to the mic. Its own notes: [docs/kokpit](docs/kokpit/ROADMAP.md). The text below is upstream's.
 
 # Harness Maxxing
 
@@ -291,6 +320,11 @@ Harness Maxxing is free; donations fund its development: [harness-maxxing.com/do
 
 Several entities, clients, a paid offer or hosting, the name or a custom deal: ask for a commercial license at
 [harness-maxxing.com/#enterprise](https://harness-maxxing.com/#enterprise).
+
+## Kokpit Hub collaborators
+
+- [Taz (extrapirattaz)](https://github.com/extrapirattaz): author of Kokpit Hub.
+- Claude: co-author.
 
 ## License
 

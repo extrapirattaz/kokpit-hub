@@ -43,12 +43,15 @@ export function ProjectList({
   const [linking, setLinking] = React.useState<Project | null>(null)
   const [renaming, setRenaming] = React.useState<Session | null>(null)
   const patch = usePatchSession()
-  const q = (query || '').trim().toLowerCase()
+  const [find, setFind] = React.useState('')
+  const q = (query ?? find).trim().toLowerCase()
   const mine = React.useMemo(
     () => (sessions || []).filter((s) => !s.path.startsWith('agents/') && (!q || s.title.toLowerCase().includes(q) || s.path.toLowerCase().includes(q))).sort((a, b) => b.updated - a.updated),
     [sessions, q],
   )
-  const projects = ws?.projects || []
+  // the ones being worked on first (`mine` is newest first); the others keep the server's order
+  const latest = (name: string) => mine.find((s) => projectOf(s.path) === name)?.updated ?? 0
+  const projects = [...(ws?.projects || [])].sort((a, b) => latest(b.name) - latest(a.name))
   const loose = mine.filter((s) => !projects.some((p) => p.name === projectOf(s.path)))
 
   const toggle = (name: string) => {
@@ -102,12 +105,15 @@ export function ProjectList({
         <Button variant="outline" className="justify-start" onClick={() => setCreating(true)} data-testid="new-project">
           <Plus /> {t('sessions.list.newProject')}
         </Button>
+        {query === undefined && projects.length > SHOWN && (
+          <Input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder={t('common.search')} aria-label={t('common.search')} />
+        )}
       </div>
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
         {projects.map((p) => {
           const rows = mine.filter((s) => projectOf(s.path) === p.name)
           if (q && !rows.length && !p.name.toLowerCase().includes(q)) return null
-          const open = !closed.includes(p.name) || !!q
+          const open = !!q || rows.length > 0 !== closed.includes(p.name)   // `closed`: the ones toggled by hand
           const here = projectOf(activePath || '') === p.name && !focusedId
           return (
             <section key={p.name} className="mt-1">
