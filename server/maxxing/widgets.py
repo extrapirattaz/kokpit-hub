@@ -48,17 +48,17 @@ _T = {
         "Last known values - next reading at": "Dernières valeurs connues - prochaine lecture à",
         "Start your first session": "Démarrer votre première session",
         "Ask anything: a question, a task, an idea.": "Posez une question, confiez une tâche, notez une idée.",
-        "No open task. Add one on the Tasks page, or just tell Harness \"remind me to...\".":
-            "Aucune tâche ouverte. Ajoutez-en sur la page Tâches, ou dites simplement à Harness « rappelle-moi de… ».",
+        "No open task. Add one on the Tasks page, or just tell Kokpit \"remind me to...\".":
+            "Aucune tâche ouverte. Ajoutez-en sur la page Tâches, ou dites simplement à Kokpit « rappelle-moi de… ».",
         "Nothing scheduled today.": "Rien de planifié aujourd'hui.",
         "Next run": "Prochaine exécution", "No active scheduled job.": "Aucune tâche planifiée active.",
-        "Ask Harness to schedule one": "Demandez à Harness d'en programmer une",
+        "Ask Kokpit to schedule one": "Demandez à Kokpit d'en programmer une",
         "Make it yours": "À votre image", "Take the tutorial": "Suivre le tutoriel",
         "4 short lessons, at your pace": "4 courtes leçons, à votre rythme",
         "Add a starter project": "Ajouter un projet de départ",
         "Online store, creator, freelance... ready to use": "Boutique, créateur, freelance… prêts à l'emploi",
         "Welcome! Everything starts with a session: Claude works in a topic, with its memory, on your server.":
-            "Bienvenue ! Tout commence par une session : Harness travaille dans un topic, avec sa mémoire, sur votre serveur.", "today": "aujourd'hui", "tomorrow": "demain",
+            "Bienvenue ! Tout commence par une session : Kokpit travaille dans un topic, avec sa mémoire, sur votre serveur.", "today": "aujourd'hui", "tomorrow": "demain",
     },
     "es": {
         "Server and usage": "Servidor y uso",
@@ -118,11 +118,11 @@ _T = {
         "Last known values - next reading at": "Últimos valores conocidos: próxima lectura a las",
         "Start your first session": "Inicia tu primera sesión",
         "Ask anything: a question, a task, an idea.": "Pregunta lo que quieras: una duda, una tarea, una idea.",
-        'No open task. Add one on the Tasks page, or just tell Harness "remind me to...".': 'Ninguna tarea abierta. Añade una en la página Tareas o dile a Harness «recuérdame que…».',
+        'No open task. Add one on the Tasks page, or just tell Kokpit "remind me to...".': 'Ninguna tarea abierta. Añade una en la página Tareas o dile a Kokpit «recuérdame que…».',
         "Nothing scheduled today.": "Nada programado hoy.",
         "Next run": "Próxima ejecución",
         "No active scheduled job.": "Ninguna tarea programada activa.",
-        "Ask Harness to schedule one": "Pide a Harness que programe una",
+        "Ask Kokpit to schedule one": "Pide a Kokpit que programe una",
         "Make it yours": "Hazlo tuyo",
         "Take the tutorial": "Hacer el tutorial",
         "4 short lessons, at your pace": "4 lecciones cortas, a tu ritmo",
@@ -190,11 +190,11 @@ _T = {
         "Last known values - next reading at": "Letzte bekannte Werte - nächste Abfrage um",
         "Start your first session": "Starte deine erste Sitzung",
         "Ask anything: a question, a task, an idea.": "Frag, was du willst: eine Frage, eine Aufgabe, eine Idee.",
-        'No open task. Add one on the Tasks page, or just tell Harness "remind me to...".': 'Keine offene Aufgabe. Füge eine auf der Seite Aufgaben hinzu oder sag Harness einfach „erinnere mich an …“.',
+        'No open task. Add one on the Tasks page, or just tell Kokpit "remind me to...".': 'Keine offene Aufgabe. Füge eine auf der Seite Aufgaben hinzu oder sag Kokpit einfach „erinnere mich an …“.',
         "Nothing scheduled today.": "Heute ist nichts geplant.",
         "Next run": "Nächster Lauf",
         "No active scheduled job.": "Kein aktiver geplanter Job.",
-        "Ask Harness to schedule one": "Bitte Harness, einen zu planen",
+        "Ask Kokpit to schedule one": "Bitte Kokpit, einen zu planen",
         "Make it yours": "Mach es zu deinem",
         "Take the tutorial": "Tutorial machen",
         "4 short lessons, at your pace": "4 kurze Lektionen, in deinem Tempo",
@@ -262,11 +262,11 @@ _T = {
         "Last known values - next reading at": "最近一次已知数值 - 下次读取时间",
         "Start your first session": "开始你的第一个会话",
         "Ask anything: a question, a task, an idea.": "什么都可以问：一个问题、一项任务、一个想法。",
-        'No open task. Add one on the Tasks page, or just tell Harness "remind me to...".': '没有未完成的任务。在任务页面添加一个，或者直接对 Harness 说“提醒我……”。',
+        'No open task. Add one on the Tasks page, or just tell Kokpit "remind me to...".': '没有未完成的任务。在任务页面添加一个，或者直接对 Kokpit 说“提醒我……”。',
         "Nothing scheduled today.": "今天没有安排。",
         "Next run": "下次运行",
         "No active scheduled job.": "没有启用的定时任务。",
-        "Ask Harness to schedule one": "让 Harness 安排一个",
+        "Ask Kokpit to schedule one": "让 Kokpit 安排一个",
         "Make it yours": "打造你自己的仪表盘",
         "Take the tutorial": "学习教程",
         "4 short lessons, at your pace": "4 节短课，按你的节奏来",
@@ -334,11 +334,11 @@ _T = {
         "Last known values - next reading at": "最後に取得した値 - 次回の読み取り",
         "Start your first session": "最初のセッションを始める",
         "Ask anything: a question, a task, an idea.": "質問、タスク、アイデアなど、何でも聞いてください。",
-        'No open task. Add one on the Tasks page, or just tell Harness "remind me to...".': '未完了のタスクはありません。タスクページで追加するか、Harness に「…をリマインドして」と伝えてください。',
+        'No open task. Add one on the Tasks page, or just tell Kokpit "remind me to...".': '未完了のタスクはありません。タスクページで追加するか、Kokpit に「…をリマインドして」と伝えてください。',
         "Nothing scheduled today.": "今日の予定はありません。",
         "Next run": "次回の実行",
         "No active scheduled job.": "有効な定期ジョブはありません。",
-        "Ask Harness to schedule one": "Harness にスケジュールを頼む",
+        "Ask Kokpit to schedule one": "Kokpit にスケジュールを頼む",
         "Make it yours": "自分仕様にする",
         "Take the tutorial": "チュートリアルを受ける",
         "4 short lessons, at your pace": "短いレッスン 4 つ、自分のペースで",
@@ -508,7 +508,7 @@ def tasks(force: bool = False) -> dict:
                                        "tone": "ok", "spark": done}]}
     if not s["open"]:
         return {"title": t("Tasks"), "link": "/tasks", "blocks": [*([ring] if week else []), {"type": "markdown", "text": t(
-            "No open task. Add one on the Tasks page, or just tell Harness \"remind me to...\".")}]}
+            "No open task. Add one on the Tasks page, or just tell Kokpit \"remind me to...\".")}]}
     projects = s.get("projects") or {}
     items = []
     for task in s["items"][:6]:
@@ -654,7 +654,7 @@ def _next_run_blocks(cr: Any, zone: ZoneInfo, now: float, start: float) -> list[
         from .cmd_core import update_topic
         ask = f"/sessions?path=projects/{update_topic().replace('/', '/topics/', 1)}&new=1"
         return [{"type": "markdown", "text": f"{t('Nothing scheduled today.')} {t('No active scheduled job.')}"},
-                {"type": "list", "items": [{"title": t("Ask Harness to schedule one"), "href": ask}]}]
+                {"type": "list", "items": [{"title": t("Ask Kokpit to schedule one"), "href": ask}]}]
     when = dt.datetime.fromtimestamp(nxt[0], zone)
     days = (when.date() - dt.datetime.fromtimestamp(start, zone).date()).days
     day_label = t("today") if days == 0 else t("tomorrow") if days == 1 else \
@@ -843,7 +843,7 @@ _EXAMPLES = {
          "Add a dashboard widget that checks every 5 minutes that my websites answer, and shows their status."),
         ("star", "My latest customer reviews", "Google, Trustpilot, app stores...",
          "Add a dashboard widget with my latest customer reviews and the average rating. Ask me where my reviews are."),
-        ("sparkles", "Something else...", "Describe it, Harness asks the right questions",
+        ("sparkles", "Something else...", "Describe it, Kokpit asks the right questions",
          "I would like a new widget on my dashboard. Ask me the questions you need to build it."),
     ],
     "fr": [
@@ -858,7 +858,7 @@ _EXAMPLES = {
          "Ajoute un widget au tableau de bord qui vérifie toutes les 5 minutes que mes sites répondent et affiche leur état."),
         ("star", "Mes derniers avis clients", "Google, Trustpilot, stores d'applis…",
          "Ajoute un widget au tableau de bord avec mes derniers avis clients et la note moyenne. Demande-moi où sont mes avis."),
-        ("sparkles", "Autre chose…", "Décrivez-le, Harness pose les bonnes questions",
+        ("sparkles", "Autre chose…", "Décrivez-le, Kokpit pose les bonnes questions",
          "Je voudrais un nouveau widget sur mon tableau de bord. Pose-moi les questions utiles pour le créer."),
     ],
     "es": [
@@ -873,7 +873,7 @@ _EXAMPLES = {
          "Añade un widget al panel que compruebe cada 5 minutos que mis sitios web responden y muestre su estado."),
         ("star", "Mis últimas reseñas de clientes", "Google, Trustpilot, tiendas de apps…",
          "Añade un widget al panel con mis últimas reseñas de clientes y la nota media. Pregúntame dónde están mis reseñas."),
-        ("sparkles", "Otra cosa…", "Descríbelo, Harness hace las preguntas adecuadas",
+        ("sparkles", "Otra cosa…", "Descríbelo, Kokpit hace las preguntas adecuadas",
          "Quiero un widget nuevo en mi panel. Hazme las preguntas que necesites para crearlo."),
     ],
     "de": [
@@ -889,7 +889,7 @@ _EXAMPLES = {
         ("star", "Meine neuesten Kundenbewertungen", "Google, Trustpilot, App-Stores …",
          "Füge dem Dashboard ein Widget mit meinen neuesten Kundenbewertungen und der Durchschnittsnote hinzu. "
          "Frag mich, wo meine Bewertungen stehen."),
-        ("sparkles", "Etwas anderes …", "Beschreib es, Harness stellt die richtigen Fragen",
+        ("sparkles", "Etwas anderes …", "Beschreib es, Kokpit stellt die richtigen Fragen",
          "Ich möchte ein neues Widget auf meinem Dashboard. Stell mir die Fragen, die du brauchst, um es zu bauen."),
     ],
     "zh": [
@@ -903,7 +903,7 @@ _EXAMPLES = {
          "在仪表盘上添加一个小组件，每 5 分钟检查一次我的网站是否有响应，并显示它们的状态。"),
         ("star", "最新的客户评价", "Google、Trustpilot、应用商店……",
          "在仪表盘上添加一个小组件，显示我最新的客户评价和平均评分。先问我评价在哪里。"),
-        ("sparkles", "其他……", "描述一下，Harness 会问对问题",
+        ("sparkles", "其他……", "描述一下，Kokpit 会问对问题",
          "我想在仪表盘上加一个新的小组件。请问我构建它所需的问题。"),
     ],
     "ja": [
@@ -919,40 +919,40 @@ _EXAMPLES = {
         ("star", "最新のカスタマーレビュー", "Google、Trustpilot、アプリストア…",
          "最新のカスタマーレビューと平均評価を表示するウィジェットをダッシュボードに追加してください。"
          "レビューがどこにあるか、私に聞いてください。"),
-        ("sparkles", "その他…", "説明してください。Harness が必要な質問をします",
+        ("sparkles", "その他…", "説明してください。Kokpit が必要な質問をします",
          "ダッシュボードに新しいウィジェットが欲しいです。作るのに必要な質問を私にしてください。"),
     ],
 }
 _CUSTOMIZE_TEXT = {
     "en": {"intro": "**This dashboard is built by talking.** In any session, ask \"add a widget that shows...\": "
-                    "Harness writes it in your extensions, it appears here, and updates never touch it. Try one:",
+                    "Kokpit writes it in your extensions, it appears here, and updates never touch it. Try one:",
            "pages": "Need more than a card? Ask for a whole page (a client list, an order tracker...): "
                     "[see how](/x/pages).",
            "hide": "Hide this card with **Edit layout**."},
     "fr": {"intro": "**Ce tableau de bord se construit en parlant.** Dans n'importe quelle session, demandez « ajoute "
-                    "un widget qui affiche… » : Harness l'écrit dans vos extensions, il apparaît ici, et les mises à "
+                    "un widget qui affiche… » : Kokpit l'écrit dans vos extensions, il apparaît ici, et les mises à "
                     "jour n'y touchent jamais. Essayez :",
            "pages": "Besoin de plus qu'une carte ? Demandez une page entière (fichier clients, suivi de commandes…) : "
                     "[voir comment](/x/pages).",
            "hide": "Masquez ce bloc avec **Modifier la disposition**."},
     "es": {"intro": "**Este panel se construye hablando.** En cualquier sesión, pide «añade un widget que muestre…»: "
-                    "Harness lo escribe en tus extensiones, aparece aquí y las actualizaciones nunca lo tocan. "
+                    "Kokpit lo escribe en tus extensiones, aparece aquí y las actualizaciones nunca lo tocan. "
                     "Prueba uno:",
            "pages": "¿Necesitas más que una tarjeta? Pide una página entera (una lista de clientes, un seguimiento de "
                     "pedidos…): [mira cómo](/x/pages).",
            "hide": "Oculta esta tarjeta con **Editar diseño**."},
     "de": {"intro": "**Dieses Dashboard entsteht im Gespräch.** Bitte in einer beliebigen Sitzung „füge ein Widget "
-                    "hinzu, das … zeigt“: Harness schreibt es in deine Erweiterungen, es erscheint hier, und Updates "
+                    "hinzu, das … zeigt“: Kokpit schreibt es in deine Erweiterungen, es erscheint hier, und Updates "
                     "fassen es nie an. Probier eins aus:",
            "pages": "Brauchst du mehr als eine Karte? Bitte um eine ganze Seite (eine Kundenliste, eine "
                     "Bestellverfolgung …): [so geht's](/x/pages).",
            "hide": "Blende diese Karte mit **Layout bearbeiten** aus."},
     "zh": {"intro": "**这个仪表盘是聊出来的。**在任意会话中说“添加一个显示……的小组件”："
-                    "Harness 会把它写进你的扩展，它就出现在这里，更新也绝不会动它。试试看：",
+                    "Kokpit 会把它写进你的扩展，它就出现在这里，更新也绝不会动它。试试看：",
            "pages": "一张卡片不够用？可以要一整个页面（客户列表、订单跟踪……）：[查看方法](/x/pages)。",
            "hide": "用**编辑布局**隐藏这张卡片。"},
     "ja": {"intro": "**このダッシュボードは会話で作れます。**どのセッションでも「…を表示するウィジェットを追加して」と"
-                    "頼んでください。Harness があなたの拡張機能に書き込み、ここに表示されます。アップデートで"
+                    "頼んでください。Kokpit があなたの拡張機能に書き込み、ここに表示されます。アップデートで"
                     "変更されることはありません。試してみましょう：",
            "pages": "カードだけでは足りませんか？ページ全体（顧客リスト、注文の追跡…）を頼めます："
                     "[方法を見る](/x/pages)。",
@@ -961,7 +961,7 @@ _CUSTOMIZE_TEXT = {
 
 
 def ask_href(prompt: str) -> str:
-    """A new session in the Harness topic with `prompt` already typed in."""
+    """A new session in the Kokpit topic with `prompt` already typed in."""
     from urllib.parse import quote
     from .cmd_core import update_topic
     path = "projects/" + update_topic().replace("/", "/topics/", 1)

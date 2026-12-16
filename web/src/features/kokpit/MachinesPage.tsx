@@ -55,7 +55,7 @@ export default function MachinesPage() {
   )
 }
 
-function MachineCard({ m }: { m: Machine }) {
+export function MachineCard({ m, harnesses }: { m: Machine; harnesses?: string[] }) {
   const t = useT()
   const Icon = ICON[m.role] || Monitor
   const gb = (mb: number) => (mb / 1024).toFixed(1)
@@ -89,11 +89,12 @@ function MachineCard({ m }: { m: Machine }) {
           </div>
         </div>
       ))}
+      {!!harnesses?.length && <p className="text-xs text-muted-foreground">{t('kok.machines.harnesses', { list: harnesses.join(', ') })}</p>}
       <ul className="grid gap-1 text-sm">
         {m.servers.length === 0 && <li className="text-muted-foreground">{t('kok.machines.noServer')}</li>}
         {m.servers.map((s) => (
           <li key={s.source} className="flex items-center justify-between">
-            <span>{s.source}</span>
+            <span>{s.source === 'Harness' ? t('kok.machines.voice') : s.source}</span>
             <span className="text-xs text-muted-foreground">{s.ok ? t('kok.machines.models', { n: s.count }) : t('kok.machines.offline')}</span>
           </li>
         ))}

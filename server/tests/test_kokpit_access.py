@@ -215,6 +215,8 @@ def test_only_local_models(client, mx, ollama, monkeypatch):
     ids = lambda member: [x["id"] for x in __import__("asyncio").run(chat.models_of(member))]
     assert ids({"models": None}) == ["a:7b"]
     assert ids({"models": ["paid-model", "kimi:cloud"]}) == ["paid-model"]
+    where = {m["id"]: m["machine"] for m in __import__("asyncio").run(chat.text_models())}
+    assert where == {"a:7b": "here", "paid-model": "paid"}        # each model says the machine it runs on
     config.save_config({**config.load_config(), "local_models_feature": False})
     assert ids({"models": None}) == []
 

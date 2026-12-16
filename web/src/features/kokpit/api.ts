@@ -24,6 +24,7 @@ export type PeopleOverview = { members: Member[]; paused_all: boolean; features:
 
 export type Machine = {
   key: string
+  kind?: string
   label: string
   role: string
   os?: string
@@ -40,7 +41,7 @@ export type Plan = { name: string; ultra: boolean; nodes: PlanNode[] }
 export type ChatSummary = { id: string; mode: string; adviser: string; title: string; updated: number }
 export type ChatMessage = { role: 'user' | 'assistant'; content: string; model: string; created: number }
 export type Chat = { id: string; mode: string; adviser: string; title: string; messages: ChatMessage[] }
-export type TalkOverview = { chats: ChatSummary[]; advisers: { id: string; name: string }[]; models: { id: string; loaded: boolean }[]; features: string[]; /** The server has the Hermes agent. */ hermes?: boolean }
+export type TalkOverview = { chats: ChatSummary[]; advisers: { id: string; name: string }[]; models: { id: string; loaded: boolean; machine?: string }[]; features: string[]; /** The server has the Hermes agent. */ hermes?: boolean }
 
 const keys = { people: ['kokpit', 'people'] as const, machines: ['kokpit', 'machines'] as const, mixte: ['kokpit', 'mixte'] as const, talk: ['kokpit', 'talk'] as const }
 

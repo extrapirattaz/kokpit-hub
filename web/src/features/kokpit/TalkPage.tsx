@@ -12,7 +12,7 @@ import { Markdown } from '@/components/ui/markdown'
 import { PageHeader } from '@/components/shell/Page'
 import { PageList } from '@/components/shell/PageList'
 import { VoiceButton } from '@/features/voice/VoiceButton'
-import { sendTalk, talkKey, useHideTalk, useNewTalk, useTalk, useTalkChat, type ChatMessage } from './api'
+import { sendTalk, talkKey, useHideTalk, useMachines, useNewTalk, useTalk, useTalkChat, type ChatMessage } from './api'
 
 const MODES = ['chat', 'work', 'code'] as const
 const MODEL_KEY = 'kokpit-talk-model'
@@ -39,6 +39,9 @@ export default function TalkPage() {
   const end = React.useRef<HTMLDivElement>(null)
   const models = talk?.models || []
   const chosen = models.some((m) => m.id === model) ? model : models[0]?.id || ''
+  const { data: machines } = useMachines()
+  const several = new Set(models.map((m) => m.machine || 'here')).size > 1
+  const where = (key = 'here') => machines?.machines.find((x) => x.key === key)?.label || key
   const harness = picked === 'hermes' && talk?.hermes ? 'hermes' : ''
   const ready = !!(harness || chosen)
   const messages = [...(chat?.messages || []), ...live]
@@ -206,7 +209,7 @@ export default function TalkPage() {
               aria-label={t('kok.talk.model')}
               placeholder={t('kok.talk.model')}
               className="h-8 min-w-40 flex-1 sm:w-56 sm:flex-none"
-              options={models.map((m) => ({ value: m.id, label: m.id }))}
+              options={models.map((m) => ({ value: m.id, label: several ? `${m.id} · ${where(m.machine)}` : m.id }))}
             />
             <div className="ml-auto flex items-center gap-2">
             <VoiceButton onTranscript={(heard) => setText((x) => (x ? `${x} ${heard}` : heard))} draftKey="kokpit-talk" />

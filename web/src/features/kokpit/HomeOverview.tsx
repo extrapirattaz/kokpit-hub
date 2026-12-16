@@ -2,10 +2,11 @@
 // to its page. Read from the same queries as the pages (nothing more is asked of the server).
 import { Link } from 'react-router'
 import { FolderKanban, MessageCircle, Server, UsersRound, type LucideIcon } from 'lucide-react'
-import { useT } from '@/i18n'
-import { useWorkspace } from '@/lib/queries'
+import { useT, type TFn } from '@/i18n'
+import { useEngines, useWorkspace } from '@/lib/queries'
 import { Card, StatusDot } from '@/components/ui'
-import { useKno, useMachines, usePeople } from './api'
+import { useKno, useMachines, usePeople, useTalk, type Machine } from './api'
+import { MachineCard } from './MachinesPage'
 
 function Tile({ to, icon: Icon, title, value, detail, tone }: { to: string; icon: LucideIcon; title: string; value: string; detail: string; tone?: 'ok' | 'warn' | 'idle' }) {
   return (
@@ -23,6 +24,41 @@ function Tile({ to, icon: Icon, title, value, detail, tone }: { to: string; icon
   )
 }
 
+declare global {
+  /** Set by the Windows app (apps/windows): this computer's name, system and the harnesses on its PATH. */
+  interface Window { __KOKPIT_DEVICE__?: { name: string; os: string; harnesses: string[] } }
+}
+
+/** The computer (or phone, or tablet) this page is open on. */
+function thisDevice(t: TFn): Machine & { harnesses: string[] } {
+  const app = window.__KOKPIT_DEVICE__
+  const ua = navigator.userAgent
+  const os = app?.os || (/iPad|iPhone|Macintosh.*Mobile/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '')
+  const label = app?.name ? `${t('kok.home.thisComputer')} · ${app.name}` : t('kok.home.thisComputer')
+  return { key: 'this-device', label, role: 'center', os, online: true, servers: [], harnesses: app?.harnesses || [] }
+}
+
+/** Every machine: the AI server with its harnesses, the paired and named ones (NAS, VPS...), and this computer. */
+function HomeMachines() {
+  const t = useT()
+  const { data } = useMachines()
+  const { data: engines } = useEngines()
+  const { data: talk } = useTalk()
+  const here = [...(engines?.engines || []).filter((e) => e.installed).map((e) => e.label), ...(talk?.hermes ? ['Hermès'] : [])]
+  const device = thisDevice(t)
+  return (
+    <section className="mb-6 grid gap-3" aria-label={t('kok.home.machines')}>
+      <h2 className="text-sm font-medium text-muted-foreground">{t('kok.home.machines')}</h2>
+      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        {(data?.machines || []).map((m) => (
+          <MachineCard key={m.key} m={m} harnesses={m.key === 'here' ? here : undefined} />
+        ))}
+        <MachineCard m={device} harnesses={device.harnesses} />
+      </div>
+    </section>
+  )
+}
+
 export function HomeOverview() {
   const t = useT()
   const { data: people } = usePeople()
@@ -35,25 +71,28 @@ export function HomeOverview() {
   const models = people?.models.length ?? 0
   const projects = ws?.projects.length ?? 0
   return (
-    <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-      <Tile to="/chat" icon={MessageCircle} title={t('nav.chat')} value={String(models)} detail={t('kok.home.models', { n: models })} tone={models ? 'ok' : 'warn'} />
-      <Tile
-        to="/people"
-        icon={UsersRound}
-        title={t('nav.people')}
-        value={String(members.length)}
-        detail={people?.paused_all ? t('kok.home.allPaused') : t('kok.home.busy', { n: busy })}
-        tone={people?.paused_all ? 'warn' : busy ? 'ok' : 'idle'}
-      />
-      <Tile to="/machines" icon={Server} title={t('nav.machines')} value={`${online}/${machines?.machines.length ?? 0}`} detail={t('kok.home.online')} tone={online ? 'ok' : 'idle'} />
-      <Tile
-        to="/sessions"
-        icon={FolderKanban}
-        title={t('nav.sessions')}
-        value={String(projects)}
-        detail={kno?.connected ? t('kok.home.knoOn') : kno?.available ? t('kok.home.knoOff') : t('kok.home.knoNone')}
-        tone={kno?.connected ? 'ok' : 'idle'}
-      />
-    </div>
+    <>
+      <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <Tile to="/chat" icon={MessageCircle} title={t('nav.chat')} value={String(models)} detail={t('kok.home.models', { n: models })} tone={models ? 'ok' : 'warn'} />
+        <Tile
+          to="/people"
+          icon={UsersRound}
+          title={t('nav.people')}
+          value={String(members.length)}
+          detail={people?.paused_all ? t('kok.home.allPaused') : t('kok.home.busy', { n: busy })}
+          tone={people?.paused_all ? 'warn' : busy ? 'ok' : 'idle'}
+        />
+        <Tile to="/machines" icon={Server} title={t('nav.machines')} value={`${online}/${machines?.machines.length ?? 0}`} detail={t('kok.home.online')} tone={online ? 'ok' : 'idle'} />
+        <Tile
+          to="/sessions"
+          icon={FolderKanban}
+          title={t('nav.sessions')}
+          value={String(projects)}
+          detail={kno?.connected ? t('kok.home.knoOn') : kno?.available ? t('kok.home.knoOff') : t('kok.home.knoNone')}
+          tone={kno?.connected ? 'ok' : 'idle'}
+        />
+      </div>
+      <HomeMachines />
+    </>
   )
 }

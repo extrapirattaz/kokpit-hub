@@ -425,7 +425,7 @@ async def _owner() -> dict:
 async def talk_overview():
     me = await _owner()
     return {"chats": await _run(access.chats, OWNER_ID), "advisers": chat.adviser_list(),
-            "models": [{"id": m["id"], "loaded": m["loaded"]} for m in await chat.text_models()],
+            "models": [{"id": m["id"], "loaded": m["loaded"], "machine": m["machine"]} for m in await chat.text_models()],
             "features": me["features"], "hermes": bool(await _run(chat.hermes_bin))}
 
 

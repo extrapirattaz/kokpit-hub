@@ -31,6 +31,19 @@ def test_labels_and_roles_are_checked(mx):
         km.set_label("  ", "x", None)
 
 
+def test_a_named_machine_without_models_is_shown_with_its_state(monkeypatch):
+    async def up(host):
+        return host == "192.168.1.20"
+    monkeypatch.setattr(km, "_reachable", up)
+    machines = {"here": {"key": "here"}}
+    named = {"192.168.1.20": {"label": "NAS", "role": "storage"}, "vps.example.org": {"label": "VPS"},
+             "dev_00000001": {"label": "PC"}, "here": {"label": "Ubuntu"}}
+    import asyncio
+    asyncio.run(km._declared(machines, named))
+    assert set(machines) == {"here", "192.168.1.20", "vps.example.org"}      # a device id is not a host
+    assert machines["192.168.1.20"]["online"] and not machines["vps.example.org"]["online"]
+
+
 def test_sync_units_refuse_odd_names(mx):
     assert km.sync_units() == ["kno-sync"]
     assert km.set_sync_units(["kno-sync", "syncthing"]) == ["kno-sync", "syncthing"]

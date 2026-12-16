@@ -104,7 +104,7 @@ def feed_item(ev: dict) -> dict:
     acts = [{"id": a["id"], "label": _TEXT.get(config.language(), _TEXT["en"]).get(a["id"], a.get("label") or a["id"])}
             for a in ev.get("actions") or [] if a.get("style") != "link" and a.get("id") != "open"
             and (whole or a.get("style") == "danger")][:2]
-    return {"title": str(ev.get("title") or "Harness"), "body": body if whole else body[:webpush.BODY_MAX - 1] + "…",
+    return {"title": str(ev.get("title") or "Kokpit Hub"), "body": body if whole else body[:webpush.BODY_MAX - 1] + "…",
             "url": str(ev.get("url") or "/"), "tag": f"mx-feed-{ev['id']}", "event": int(ev["id"]), "actions": acts}
 
 

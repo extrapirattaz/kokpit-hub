@@ -12,6 +12,22 @@ use tao::{
 use wry::{WebContext, WebViewBuilder};
 
 const SETUP: &str = include_str!("setup.html");
+/// The harnesses the home page lists for this computer: (program on the PATH, name shown).
+const HARNESSES: [(&str, &str); 4] = [("claude", "Claude Code"), ("codex", "Codex"), ("opencode", "OpenCode"), ("hermes", "Hermès")];
+
+fn on_path(program: &str) -> bool {
+    env::var_os("PATH").is_some_and(|p| {
+        env::split_paths(&p).any(|dir| ["exe", "cmd"].iter().any(|ext| dir.join(format!("{program}.{ext}")).is_file()))
+    })
+}
+
+/// `window.__KOKPIT_DEVICE__` for the home page: this computer's name and the harnesses installed on it.
+fn device_script() -> String {
+    let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('<', "\\u003c"));
+    let name = env::var("COMPUTERNAME").unwrap_or_default();
+    let found: Vec<String> = HARNESSES.iter().filter(|(p, _)| on_path(p)).map(|(_, label)| quote(label)).collect();
+    format!("window.__KOKPIT_DEVICE__={{name:{},os:\"Windows\",harnesses:[{}]}};", quote(&name), found.join(","))
+}
 /// Built with `--features member`: the limited edition for the people the owner adds.
 const MEMBER_ONLY: bool = cfg!(feature = "member");
 
@@ -71,6 +87,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut context = WebContext::new(Some(folder("LOCALAPPDATA").join("webview")));
     let builder = WebViewBuilder::new_with_web_context(&mut context)
         .with_background_color((26, 23, 20, 255))
+        .with_initialization_script(&device_script())
         .with_navigation_handler(move |url| {
             if url.starts_with("about:") || url.starts_with("data:") {
                 return true;

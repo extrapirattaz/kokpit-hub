@@ -112,6 +112,29 @@ def _group(servers: list[dict], devices: list[dict]) -> dict[str, dict]:
     return out
 
 
+PROBE_PORTS = (22, 443, 80)          # a named machine with no model server is online when one of these answers
+PROBE_TIMEOUT_S = 1.5
+HOST_RE = re.compile(r"^[a-z0-9][a-z0-9-]*(\.[a-z0-9-]+)+$")    # an IP or a dotted name: not a device id
+
+
+async def _reachable(host: str) -> bool:
+    async def one(port: int) -> bool:
+        try:
+            _, writer = await asyncio.wait_for(asyncio.open_connection(host, port), PROBE_TIMEOUT_S)
+        except (OSError, asyncio.TimeoutError):
+            return False
+        writer.close()
+        return True
+    return any(await asyncio.gather(*(one(p) for p in PROBE_PORTS)))
+
+
+async def _declared(machines: dict, named: dict) -> None:
+    """The machines the owner named (`kokpit kokpit machine HOST`) that serve no model: the NAS, a VPS..."""
+    hosts = [k for k in named if k not in machines and HOST_RE.match(k)]
+    for host, up in zip(hosts, await asyncio.gather(*(_reachable(h) for h in hosts))):
+        machines[host] = {"key": host, "kind": "declared", "name": host, "online": up, "servers": []}
+
+
 def _devices() -> list[dict]:
     from .devices import store
     from .devices.hub import hub
@@ -126,6 +149,7 @@ async def overview() -> dict:
     here = machines[HERE]
     here.update(name=socket.gethostname(), **lm.machine(), gpus=await asyncio.to_thread(gpus))
     named = labels()
+    await _declared(machines, named)
     for m in machines.values():
         entry = named.get(m["key"].lower()) or named.get(str(m.get("name", "")).lower()) or {}
         m["label"] = entry.get("label") or m.get("name") or m["key"]

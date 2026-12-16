@@ -10,6 +10,7 @@ import logging
 import re
 import shutil
 import time
+from urllib.parse import urlsplit
 from typing import AsyncIterator, Callable
 
 import httpx
@@ -124,13 +125,23 @@ def system_prompt(mode: str, adviser: str) -> str:
 CLOUD = re.compile(r"[:-]cloud$", re.I)     # Ollama runs these on its own servers, on the owner's account
 
 
+def _machine(m: dict, added: set) -> str:
+    """The machine serving a model, keyed as kokpit_machines does: a paired device, the host of an added server, here."""
+    if m.get("device"):
+        return str(m["device"])
+    if m["base"] in added:
+        return (urlsplit(m["base"]).hostname or m["base"]).lower()
+    return "here"
+
+
 async def text_models() -> list[dict]:
     """The models a conversation can use. `added`: from a server the owner typed in, which may not be local."""
     if not lm.enabled():
         return []
     found = await lm.discover()
     added = {s["base"] for s in found["servers"] if s["added"]}
-    return [{"id": m["id"], "loaded": bool(m.get("loaded")), "added": m["base"] in added} for m in found["models"]
+    return [{"id": m["id"], "loaded": bool(m.get("loaded")), "added": m["base"] in added,
+             "machine": _machine(m, added)} for m in found["models"]
             if m["kind"] in ("text", "vision") and m["server"] != "harness"
             and not CLOUD.search(m.get("upstream") or m["id"])]
 
