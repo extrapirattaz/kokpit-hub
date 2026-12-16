@@ -750,7 +750,7 @@ export const fr: Record<keyof typeof en, string> = {
   'workspace.create': 'Créer',
 
   'settings.general': 'Général',
-  'settings.general.desc': "Langue, fuseau horaire, l’app sur votre ordinateur et votre téléphone, la visite guidée et le tutoriel.",
+  'settings.general.desc': "Langue, fuseau horaire, et l’app sur votre ordinateur et votre téléphone.",
   'settings.profile': 'Profil',
   'settings.profile.desc': "Comment vous apparaissez (nom, photo, couleur, emoji) et comment rester en contact.",
   'profile.title': 'Votre pseudo',
@@ -869,7 +869,7 @@ export const fr: Record<keyof typeof en, string> = {
   'accent.amber': 'Jaune',
   'accent.rose': 'Rouge',
   'settings.region': 'Langue et région',
-  'settings.regionDesc': 'Partagés par tous les appareils, les messages Telegram et la planification des crons.',
+  'settings.regionDesc': "Partagés par tous les appareils et la planification des crons.",
   'settings.language': 'Langue',
   'settings.languageHint': 'Interface et messages intégrés.',
   'settings.timezone': 'Fuseau horaire',

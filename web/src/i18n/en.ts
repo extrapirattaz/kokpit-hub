@@ -758,7 +758,7 @@ export const en = {
 
   // settings shell
   'settings.general': 'General',
-  'settings.general.desc': "Language, time zone, the app on your computer and phone, the tour and the tutorial.",
+  'settings.general.desc': "Language, time zone, and the app on your computer and phone.",
   'settings.profile': 'Profile',
   'settings.profile.desc': "How you appear (name, photo, color, emoji) and how to stay in touch.",
   'profile.title': 'Your pseudo',
@@ -878,7 +878,7 @@ export const en = {
   'accent.amber': 'Yellow',
   'accent.rose': 'Red',
   'settings.region': 'Language & region',
-  'settings.regionDesc': 'Shared by every device, Telegram messages and cron schedules.',
+  'settings.regionDesc': "Shared by every device and cron schedules.",
   'settings.language': 'Language',
   'settings.languageHint': 'Interface and built-in messages.',
   'settings.timezone': 'Time zone',
