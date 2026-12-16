@@ -7,7 +7,7 @@ import { useNavigate } from 'react-router'
 import { label, useInstalledThemes } from '@/lib/themes'
 import { draftUrl } from '@/features/agents/EditWithClaude'
 import { useHarnessTopic } from './harnessTopic'
-import { ACCENTS, resolveTheme, useUI, type Accent, type Density, type Layout, type Theme, type Tint, type Material, type TouchHome } from '@/stores/ui'
+import { ACCENTS, resolveTheme, useUI, type Accent, type Density, type Layout, type Theme, type Tint, type Material } from '@/stores/ui'
 import { cn } from '@/lib/utils'
 import { FONT_GROUPS, loadFontPreview, MONO_FONTS, SANS_FONTS, type FontGroup } from '@/lib/fonts'
 import { useT, type TKey } from '@/i18n'
@@ -408,17 +408,6 @@ export function AppearanceSection() {
             />
           </SettingRow>
           <ProjectColorsRows />
-          <SettingRow label={t('settings.touchHome')} description={t('settings.touchHomeDesc')}>
-            <Segmented<TouchHome>
-              value={ui.touchHome}
-              onChange={ui.setTouchHome}
-              aria-label={t('settings.touchHome')}
-              options={[
-                { value: 'session', label: t('touchHome.session') },
-                { value: 'dashboard', label: t('touchHome.dashboard') },
-              ]}
-            />
-          </SettingRow>
         </div>
       </SettingsCard>
 

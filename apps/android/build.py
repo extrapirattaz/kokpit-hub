@@ -2,8 +2,8 @@
 """Builds Kokpit.apk with the Android SDK tools only (no Gradle, no library).
 
 Needs ANDROID_HOME (platform + build-tools) and a JDK 11 or later (JAVA_HOME or PATH).
-With --member it builds the member edition (Kokpit-Membre.apk, app.kokpithub.member): it never opens the
-control room, and installs beside the complete one.
+With --member it builds the member edition (Kokpit-Membre.apk, app.kokpithub.member): it opens only the
+member page, and installs beside the complete one.
 The APK is signed with a key created on first use in ~/.kokpit-hub/ : keep it, updates must use the same one.
 """
 from __future__ import annotations

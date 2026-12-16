@@ -1,0 +1,1 @@
+var e={"aside.ask":`提问`,"aside.askTip":`作为旁支问题提问：Kokpit 会针对此会话作答，且不会打断其工作（回答不会加入对话）`,"aside.title":`旁支问题`,"aside.subtitle":`Kokpit 继续工作 - 不会加入对话`,"aside.pending":`Kokpit 正在回答，同时不中断任务…`,"aside.close":`关闭`,"aside.meta":`用时 {s} 秒回答`,"aside.copied":`回答已复制`};export{e as default};

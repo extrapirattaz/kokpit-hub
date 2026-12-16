@@ -174,9 +174,9 @@ export default function TalkPage() {
               }
             }}
           />
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex min-w-0 items-center gap-2">
             {!id && (
-              <Select value={mode} onValueChange={setMode} aria-label={t('kok.talk.mode')} className="h-8 w-32" options={MODES.map((m) => ({ value: m, label: t(`kok.feature.${m}` as TKey) }))} />
+              <Select value={mode} onValueChange={setMode} aria-label={t('kok.talk.mode')} className="h-8 w-24 shrink-0 sm:w-32" options={MODES.map((m) => ({ value: m, label: t(`kok.feature.${m}` as TKey) }))} />
             )}
             <Select
               value={chosen}
@@ -186,10 +186,10 @@ export default function TalkPage() {
               }}
               aria-label={t('kok.talk.model')}
               placeholder={t('kok.talk.model')}
-              className="h-8 w-56"
+              className="h-8 min-w-0 flex-1 sm:w-56 sm:flex-none"
               options={models.map((m) => ({ value: m.id, label: m.id }))}
             />
-            <div className="flex-1" />
+            <div className="hidden flex-1 sm:block" />
             <VoiceButton onTranscript={(heard) => setText((x) => (x ? `${x} ${heard}` : heard))} draftKey="kokpit-talk" />
             {busy ? (
               <Button size="icon" variant="outline" aria-label={t('kok.talk.stop')} onClick={() => stop.current?.abort()}>

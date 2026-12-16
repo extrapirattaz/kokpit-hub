@@ -12,7 +12,7 @@ Each app is a window on **your** server: it asks for the address once, then show
 - The Android APK is written to `apps/android/dist/Kokpit.apk` and signed with a key created on first use in
   `~/.kokpit-hub/`. Keep that folder: an update must be signed with the same key.
 - The Windows program is `apps/windows/target/release/kokpit.exe`. It is not signed: Windows may warn.
-- Two editions on Android and Windows. **Complete** (`Kokpit Hub`): the owner can open the control room instead of the
+- Two editions on Android and Windows. **Complete** (`Kokpit Hub`): Android opens the whole app; on Windows the owner can open the control room instead of the
   member page, with a tick box. **Member** (`Kokpit`, `Kokpit-Membre.apk` / `.exe`): only the member page, never the
   control room. They install side by side and keep their own settings. On Linux: `--owner` with `--change`.
 - The Android app trusts the certificate authorities installed on the phone, for a home server with its own CA.

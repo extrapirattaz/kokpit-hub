@@ -1,25 +1,28 @@
-// Touch layout (phones, tablets - html[data-compact]): the tab bar at the bottom of every screen. It takes the place of
-// the first-level sidebar (the menu): Jarvis, Sessions and Agents (each when switched on), then Apps, which opens the
-// Apps panel (every page, Home and Settings included). The second level stays where it was: the ☰ at the top left
-// opens the list of the page (the sessions on the Sessions page). A tap on the tab of the page already open opens that
-// list, like the ☰. Hidden while the on-screen keyboard is up (globals.css .mx-tabbar, lib/mobile-viewport.ts), so the
-// message box sits right above the keys.
+// Touch layout (phones, tablets - html[data-compact]): the tab bar at the bottom of every screen - Home, Chat, Work,
+// People and Menu (a drawer with every page of the computer sidebar, Settings included). The ☰ at the top left of a
+// page still opens that page's list. Hidden while the on-screen keyboard is up (globals.css .mx-tabbar).
 import * as React from 'react'
 import { useLocation, useNavigate } from 'react-router'
-import { Bot, Grip, MessagesSquare } from 'lucide-react'
-import { useAgentsAttention, useHealth, useSettings } from '@/lib/queries'
+import { FolderKanban, LayoutDashboard, Menu, MessageCircle, UsersRound } from 'lucide-react'
+import { useHealth } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 import { useT, type TKey } from '@/i18n'
 import { CountBadge, CountDot } from '@/components/ui'
-import { JarvisIcon } from './JarvisIcon'
-import { useBadgeOn, useSessionBadge } from './nav'
-import { useAppsPanel } from './dialog-stores'
+import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer'
+import { useNav, useSessionBadge } from './nav'
 import { pageListId } from './PageList'
-import { healthTone } from './HealthIndicator'
-import { usePendingUpdate } from './UpdateIndicator'
+import { healthTone, StatusBlock } from './HealthIndicator'
+import { UpdateIndicator, usePendingUpdate } from './UpdateIndicator'
 import { useTouchNav } from './TouchNav'
 
-const under = (path: string, to: string) => path === to || path.startsWith(to + '/')
+const under = (path: string, to: string) => (to === '/' ? path === '/' : path === to || path.startsWith(to + '/'))
+
+const TABS: { to: string; label: TKey; icon: React.ElementType; testid: string }[] = [
+  { to: '/', label: 'nav.home', icon: LayoutDashboard, testid: 'tab-home' },
+  { to: '/chat', label: 'nav.chat', icon: MessageCircle, testid: 'tab-chat' },
+  { to: '/sessions', label: 'nav.sessions', icon: FolderKanban, testid: 'tab-sessions' },
+  { to: '/people', label: 'nav.people', icon: UsersRound, testid: 'tab-people' },
+]
 
 const tabClass =
   'relative flex h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 pt-2 pb-0.5 text-[11px] font-medium text-muted-foreground outline-none transition-colors active:text-foreground focus-visible:text-foreground [&>svg]:size-[22px] [&>svg]:[stroke-width:1.7]'
@@ -39,41 +42,47 @@ export function TouchTabBar({ shell }: { shell?: boolean }) {
   const t = useT()
   const { pathname } = useLocation()
   const navigate = useNavigate()
-  const { data: s } = useSettings()
-  const appsOpen = useAppsPanel((x) => x.open)
-  const setApps = useAppsPanel((x) => x.setOpen)
+  const pages = useNav()
+  const [menu, setMenu] = React.useState(false)
   const { unread, running, errors } = useSessionBadge()
-  const attention = useAgentsAttention()
-  const agentsBadge = useBadgeOn('/agents') ? attention : 0
-  // an update waits or the server needs attention: a dot on Apps (Settings and Home are in the panel)
+  React.useEffect(() => setMenu(false), [pathname])   // Android's Back changes the page: the menu closes with it
+  // an update waits or the server needs attention: a dot on Menu (Settings is in it)
   const pending = usePendingUpdate()
   const { data: h } = useHealth()
   const tone = healthTone(h)
   const alert = pending ? 'bg-primary' : tone === 'error' ? 'bg-destructive' : tone === 'warn' ? 'bg-warning' : null
   // the page already open: its tab opens its list (the drawer's second level), else the tab opens the page
   const go = (to: string) => () => {
-    setApps(false)
+    setMenu(false)
     if (!under(pathname, to)) return navigate(to)
     if (to === '/sessions') useTouchNav.getState().setPanel('sessions')
     else if (pageListId()) useTouchNav.getState().setPanel('list')
   }
-  const jarvis = false                              // Kokpit: no Jarvis page
-  const agents = s ? !!s.agents_page : true
+  const sessionsBadge = unread > 0 ? <CountBadge count={unread} tone={errors ? 'error' : 'unread'} className="ring-2 ring-background" /> : running > 0 ? <CountDot tone="running" /> : null
   return (
     <nav aria-label={t('shell.navigation')} data-testid="touch-tabbar" data-tour="touch-tabbar" data-shell={shell || undefined} className="mx-tabbar flex shrink-0 items-stretch border-t border-border bg-background/95 pr-[var(--safe-right)] pb-[var(--mx-tabbar-pb)] pl-[var(--safe-left)]">
-      {jarvis && <Tab testid="tab-jarvis" label="nav.jarvis" icon={JarvisIcon} active={!appsOpen && under(pathname, '/jarvis')} onClick={go('/jarvis')} />}
-      <Tab
-        testid="tab-sessions"
-        label="nav.sessions"
-        icon={MessagesSquare}
-        active={!appsOpen && under(pathname, '/sessions')}
-        onClick={go('/sessions')}
-        badge={unread > 0 ? <CountBadge count={unread} tone={errors ? 'error' : 'unread'} className="ring-2 ring-background" /> : running > 0 ? <CountDot tone="running" /> : null}
-      />
-      {agents && (
-        <Tab testid="tab-agents" label="nav.agents" icon={Bot} active={!appsOpen && under(pathname, '/agents')} onClick={go('/agents')} badge={agentsBadge > 0 ? <CountBadge count={agentsBadge} className="ring-2 ring-background" /> : null} />
-      )}
-      <Tab testid="tab-apps" label="nav.apps" icon={Grip} active={appsOpen} onClick={() => setApps(!appsOpen)} badge={alert ? <span aria-hidden className={cn('block size-2 rounded-full ring-2 ring-background', alert)} /> : null} />
+      {TABS.map((tab) => (
+        <Tab key={tab.to} testid={tab.testid} label={tab.label} icon={tab.icon} active={!menu && under(pathname, tab.to)} onClick={go(tab.to)} badge={tab.to === '/sessions' ? sessionsBadge : null} />
+      ))}
+      <Tab testid="tab-menu" label="nav.menu" icon={Menu} active={menu} onClick={() => setMenu(true)} badge={alert ? <span aria-hidden className={cn('block size-2 rounded-full ring-2 ring-background', alert)} /> : null} />
+      <Drawer open={menu} onOpenChange={setMenu}>
+        <DrawerContent side="right" aria-describedby={undefined} data-testid="touch-main-menu">
+          <DrawerTitle className="px-4 pt-4 pb-2 text-base font-semibold">{t('nav.menu')}</DrawerTitle>
+          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
+            {pages.map(({ to, label, icon: Icon }) => (
+              <button key={to} type="button" aria-current={under(pathname, to) ? 'page' : undefined} onClick={go(to)} className={cn('flex h-12 w-full items-center gap-3 rounded-lg px-3 text-[15px] font-medium text-muted-foreground active:bg-accent [&>svg]:size-5', under(pathname, to) && 'bg-accent text-foreground [&>svg]:text-primary')}>
+                <Icon />
+                <span className="truncate">{t(label)}</span>
+              </button>
+            ))}
+          </div>
+          {/* the server's state and a waiting update: what the dot on Menu points to */}
+          <div className="border-t border-border px-3 py-2">
+            <UpdateIndicator />
+            <StatusBlock />
+          </div>
+        </DrawerContent>
+      </Drawer>
     </nav>
   )
 }

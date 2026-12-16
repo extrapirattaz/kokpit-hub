@@ -45,7 +45,7 @@ def test_lazy_groups_used_by_a_page_are_declared_on_its_route():
     routes = (WEB / "routes.tsx").read_text(encoding="utf-8")
     missing = []
     found = list(re.finditer(r"path: '([^']*)', lazy: page\(\(\) => import\('\./([^']+)'\)(?:, \[([^\]]*)\])?", routes))
-    assert len(found) >= 15 and len(found) == len(re.findall(r"path: '[^']*', lazy: page\(", routes)), len(found)
+    assert len(found) >= 14 and len(found) == len(re.findall(r"path: '[^']*', lazy: page\(", routes)), len(found)
     for m in found:
         path, mod, declared = m[1], m[2], set(re.findall(r"'(\w+)'", m[3] or ""))
         base = WEB / mod

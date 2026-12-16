@@ -27,7 +27,7 @@ const routes: RouteObject[] = [
     children: [
       { path: 'setup', lazy: page(() => import('./pages/auth/Setup'), ['auth']) },
       { path: 'login', lazy: page(() => import('./pages/auth/Login'), ['auth']) },
-      { path: 'welcome', lazy: page(() => import('./pages/onboarding'), ['auth', 'settings', 'engines']) },
+      { path: 'welcome', lazy: page(() => import('./pages/onboarding'), ['auth', 'settings', 'engines', 'kokpit']) },
       {
         Component: AppShell,
         errorElement: <RouteError />,
@@ -43,7 +43,7 @@ const routes: RouteObject[] = [
         children: [
           { index: true, lazy: page(() => import('./pages/dashboard')) },
           { path: 'chat', lazy: page(() => import('./features/kokpit/TalkPage'), ['kokpit', 'composer']) },
-          { path: 'sessions/*', lazy: page(() => import('./pages/sessions'), ['files', 'engoff', 'pcolor']) },
+          { path: 'sessions/*', lazy: page(() => import('./pages/sessions'), ['files', 'engoff', 'pcolor', 'kokpit']) },
           { path: 'mixte', lazy: page(() => import('./features/kokpit/MixtePage'), ['kokpit']) },
           // the list of agents + the selected agent / one of its runs (the session column needs the files texts)
           { path: 'agents/*', lazy: page(() => import('./features/agents/AgentsLayout'), ['agents', 'tasks', 'files']) },
@@ -56,7 +56,7 @@ const routes: RouteObject[] = [
           // pages of before that are gone: their old links land on the home page (or on People for the team)
           ...['jarvis', 'tasks/*', 'crons/*', 'infra', 'mail/*', 'docs/*', 'x/*', 'browser'].map((path) => ({ path, element: <Navigate to="/" replace /> })),
           { path: 'team', element: <Navigate to="/people" replace /> },
-          { path: 'settings/:section?', lazy: page(() => import('./pages/settings'), ['settings', 'auth', 'show', 'tasks', 'team', 'vmode', 'engines', 'listen']) },
+          { path: 'settings/:section?', lazy: page(() => import('./pages/settings'), ['settings', 'auth', 'show', 'tasks', 'team', 'vmode', 'engines', 'listen', 'kokpit']) },
           { path: '*', Component: NotFound },
         ],
       },

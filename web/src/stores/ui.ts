@@ -17,8 +17,6 @@ export type Material = 'solid' | 'glass'
  *  desktop layout whenever the window is wide enough, or `windows`: every page in a window of a desktop
  *  (features/desktop; a touch screen or a narrow window keeps the touch layout). */
 export type Layout = 'auto' | 'touch' | 'desktop' | 'windows'
-/** First screen of the touch layout when the app opens on `/`: the last session, or the dashboard. */
-export type TouchHome = 'session' | 'dashboard'
 export const ACCENTS = ['blue', 'clay', 'violet', 'green', 'amber', 'rose'] as const
 export type Accent = (typeof ACCENTS)[number]
 
@@ -57,7 +55,6 @@ type UIState = {
   /** Its width dragged by the user; null = the default (SECOND_W). */
   secondBarWidth: number | null
   layout: Layout
-  touchHome: TouchHome
   /** Presentation mode: every <Sensitive> renders a mask instead of its content. */
   presentation: boolean
   /** Presentation mode turned on only for a Feedback screenshot: a page reloaded or closed during the shot turns it
@@ -97,7 +94,6 @@ type UIState = {
   setExtFolderOpen: (v: boolean) => void
   setSecondBarWidth: (w: number | null) => void
   setLayout: (l: Layout) => void
-  setTouchHome: (h: TouchHome) => void
   setPresentation: (on: boolean) => void
   setNotify: (p: Partial<Pick<UIState, 'notifyDone' | 'notifyTeam' | 'teamBubbles' | 'agentPreview' | 'notifySound' | 'badgePulse'>>) => void
   setFeedPanel: (v: boolean) => void
@@ -134,7 +130,6 @@ export const useUI = create<UIState>()(
       extFolderOpen: true,
       secondBarWidth: null,
       layout: 'auto',
-      touchHome: 'session',
       presentation: false,
       presentationShot: false,
       notifyDone: false,
@@ -177,7 +172,6 @@ export const useUI = create<UIState>()(
       setExtFolderOpen: (extFolderOpen) => set({ extFolderOpen }),
       setSecondBarWidth: (w) => set({ secondBarWidth: w == null ? null : clampSecond(w) }),
       setLayout: (layout) => set({ layout }),
-      setTouchHome: (touchHome) => set({ touchHome }),
       setPresentation: (presentation) => set({ presentation }),
       setNotify: (p) => set(p),
       setFeedPanel: (feedPanel) => set({ feedPanel }),
@@ -211,7 +205,6 @@ export const useUI = create<UIState>()(
         out.secondBarOpen = out.secondBarOpen !== false
         out.extFolderOpen = out.extFolderOpen !== false
         out.secondBarWidth = typeof out.secondBarWidth === 'number' && Number.isFinite(out.secondBarWidth) ? clampSecond(out.secondBarWidth) : null
-        if (out.touchHome !== 'dashboard') out.touchHome = 'session'
         if (out.presentationShot) {
           out.presentation = false
           out.presentationShot = false

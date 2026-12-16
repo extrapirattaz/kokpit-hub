@@ -138,8 +138,9 @@ def test_the_apps_panel_on_touch_opens_the_search_and_never_the_keyboard():
 def test_the_touch_tab_bar_is_the_menu():
     shell = WEB / "components" / "shell"
     bar = (shell / "TouchTabBar.tsx").read_text()
-    for tab in ("tab-jarvis", "tab-sessions", "tab-agents", "tab-apps"):
-        assert f'testid="{tab}"' in bar, tab
+    for tab in ("tab-home", "tab-chat", "tab-sessions", "tab-people"):
+        assert f"testid: '{tab}'" in bar, tab
+    assert 'testid="tab-menu"' in bar
     assert 'data-testid="touch-tabbar"' in bar and "data-shell={shell || undefined}" in bar
     # the shell's bar under the page, and one in the session layer that covers the shell
     assert "{touch && <TouchTabBar shell />}" in (shell / "AppShell.tsx").read_text()
@@ -148,12 +149,10 @@ def test_the_touch_tab_bar_is_the_menu():
     nav = (shell / "TouchNav.tsx").read_text()
     assert "<Sidebar" not in nav and "'app'" not in nav
     assert "drawer" not in (shell / "Sidebar.tsx").read_text().split("export const Sidebar")[1].split("\n")[0]
-    # what the menu had is in the Apps panel: install, the status block (the dot on the Apps tab points to it), the
-    # counters of the sidebar's rows; a page opened from inside it (a status link, Help -> Docs) closes it
-    apps = (shell / "AppsPanel.tsx").read_text()
-    assert "installApp()" in apps and "<StatusBlock" in apps and "<UpdateIndicator" in apps
-    assert "<HomeNavExtra" in apps and "<TeamNavExtra" in apps and "<AgentsNavExtra" in apps
-    assert "React.useEffect(() => setOpen(false), [pathname, setOpen])" in apps
+    # Menu holds every page of the sidebar, the server's state and a waiting update; Android's Back (a page change)
+    # closes it
+    assert "useNav()" in bar and "<StatusBlock" in bar and "<UpdateIndicator" in bar
+    assert "React.useEffect(() => setMenu(false), [pathname])" in bar
 
 
 def test_the_touch_tab_bar_gives_way_to_the_keyboard_and_the_session_layer():

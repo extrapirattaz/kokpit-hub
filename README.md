@@ -23,10 +23,10 @@
 </p>
 
 > **Kokpit Hub** (branch `kokpit`) is a fork of Harness Maxxing merged with Kokpit and Auto IA into one app:
-> one menu (Home, Talk, Projects, Mixte, Agents, People, Machines, Local models, Files), local models first
+> one menu (Home, Chat, Work, Mixte, Agents, People, Machines, Local models, Files), local models first
 > (Ollama, no account needed), projects that are a folder of the server linked to a KNO project in one click, and
 > nothing sent to the Harness Maxxing servers. Guides, tours, starter packs, topics, newsletters and extension
-> widgets are gone. Its own notes: [docs/kokpit](docs/kokpit/ROADMAP.md). The text below is upstream's.
+> widgets are gone. Android APK 0.5.0 opens the whole app, with a Home / Chat / Work / People / Menu bar. Its own notes: [docs/kokpit](docs/kokpit/ROADMAP.md). The text below is upstream's.
 
 # Harness Maxxing
 

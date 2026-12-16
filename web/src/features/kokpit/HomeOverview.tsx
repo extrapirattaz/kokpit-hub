@@ -10,7 +10,7 @@ import { useKno, useMachines, usePeople } from './api'
 function Tile({ to, icon: Icon, title, value, detail, tone }: { to: string; icon: LucideIcon; title: string; value: string; detail: string; tone?: 'ok' | 'warn' | 'idle' }) {
   return (
     <Link to={to} className="rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-      <Card className="grid h-full gap-1 p-4 transition-colors hover:bg-muted/50">
+      <Card className="grid h-full gap-1 p-4 transition-colors hover:bg-fill-1">
         <span className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
           <Icon className="size-4 text-primary" />
           {title}

@@ -23,7 +23,7 @@ export const GROUPS = {
   team: ['team'],
   agents: ['agents', 'groups'],
   mail: ['mail'],
-  // the Harness Browser (Settings -> Features, topic menu, agent settings, live view)
+  // the Kokpit Browser (Settings -> Features, topic menu, agent settings, live view)
   browser: ['browser'],
   // Devices (Settings -> Devices, the session line, the live view window, an agent's devices)
   devices: ['devices'],

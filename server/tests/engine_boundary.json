@@ -111,10 +111,6 @@
   "n": 3,
   "why": "Rule tools saved before kinds existed are still read, and `claude-code` as an agent to import from."
  },
- "web/src/pages/onboarding/index.tsx": {
-  "n": 1,
-  "why": "Not the engine: `claude` is the id of the wizard's sign-in step (each engine shows its own card in it)."
- },
  "web/src/pages/sessions/toolLabel.ts": {
   "n": 1,
   "why": "A nicer title for one tool of the reference engine (BashOutput), inside the generic label of the `shell` kind."

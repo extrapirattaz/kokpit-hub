@@ -21,13 +21,12 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
-import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
-/** A window on one Kokpit Hub server: asks its address once, then shows the member page (or the owner's control
- *  room). No native bridge. */
+/** A window on one Kokpit Hub server: asks its address once, then shows the whole app (the
+ *  member edition: the member page). No native bridge. */
 public class MainActivity extends Activity {
     private static final int PICK = 1, MIC = 2;
     private WebView web;
@@ -115,12 +114,12 @@ public class MainActivity extends Activity {
         else web.loadUrl(page());
     }
 
-    /** The member page, or the control room when the owner chose it. */
+    /** The whole app, or the member page in the member edition. */
     private String page() {
-        return saved() + (!memberOnly() && getPreferences(MODE_PRIVATE).getBoolean("owner", false) ? "/" : "/kokpit/");
+        return saved() + (memberOnly() ? "/kokpit/" : "/");
     }
 
-    /** The member edition (built with --member) never opens the control room. */
+    /** The member edition (built with --member) only opens the member page. */
     private boolean memberOnly() {
         return getPackageName().endsWith(".member");
     }
@@ -132,7 +131,6 @@ public class MainActivity extends Activity {
             case "unreachable": return fr ? "Serveur injoignable." : "The server cannot be reached.";
             case "refused": return fr ? "En http, seule une adresse du réseau local est acceptée. Sinon utilise https."
                     : "Plain http is only accepted for a local network address. Use https otherwise.";
-            case "owner": return fr ? "Ouvrir la salle de contrôle (propriétaire)" : "Open the control room (owner)";
             case "trustTitle": return fr ? "Certificat de ce serveur" : "This server's certificate";
             case "trust": return fr ? "Ce serveur signe avec son propre certificat, inconnu du téléphone. Fais-lui confiance seulement si c'est ton serveur. Empreinte SHA-256 :"
                     : "This server signs with its own certificate, unknown to the phone. Trust it only if it is your server. SHA-256 fingerprint:";
@@ -171,20 +169,16 @@ public class MainActivity extends Activity {
         field.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
         field.setHint("https://my-server.example");
         field.setText(saved());
-        CheckBox owner = new CheckBox(this);
-        owner.setText(text("owner"));
-        owner.setChecked(getPreferences(MODE_PRIVATE).getBoolean("owner", false));
         LinearLayout form = new LinearLayout(this);
         form.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(20 * getResources().getDisplayMetrics().density);
         form.setPadding(pad, 0, pad, 0);
         form.addView(field);
-        if (!memberOnly()) form.addView(owner);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(text("title")).setMessage(why.isEmpty() ? null : why)
                 .setView(form).setCancelable(false)
                 .setPositiveButton(android.R.string.ok, (d, w) -> {
                     asking = false;
-                    connect(field.getText().toString().trim(), !memberOnly() && owner.isChecked());
+                    connect(field.getText().toString().trim());
                 })
                 .setNegativeButton(text("quit"), (d, w) -> finish()).create();
         dialog.show();
@@ -214,7 +208,7 @@ public class MainActivity extends Activity {
                 .setNegativeButton(text("other"), (d, w) -> { asking = false; ask(""); }).show();
     }
 
-    private void connect(String typed, boolean owner) {
+    private void connect(String typed) {
         Uri url = Uri.parse(typed.contains("://") ? typed : "https://" + typed);
         String scheme = url.getScheme(), host = url.getHost();
         if (host == null || host.isEmpty() || !("https".equals(scheme) || ("http".equals(scheme) && isLocal(host)))) {
@@ -224,7 +218,7 @@ public class MainActivity extends Activity {
         String address = scheme + "://" + url.getEncodedAuthority();
         android.content.SharedPreferences.Editor edit = getPreferences(MODE_PRIVATE).edit();
         if (!address.equals(saved())) edit.remove("pin");          // a trusted certificate belongs to one server
-        edit.putString("server", address).putBoolean("owner", owner).apply();
+        edit.putString("server", address).apply();
         fresh = true;                       // the history is cleared once the new page has loaded (onPageFinished)
         web.loadUrl(page());
     }
@@ -256,9 +250,16 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        // an open menu, sheet or list closes first, as Escape does on a computer
+        web.evaluateJavascript("(function(){if(!document.querySelector('[role=dialog][data-state=open],[role=listbox],[role=menu]'))return false;"
+                + "(document.activeElement||document.body).dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true}));return true})()",
+                closed -> { if (!"true".equals(closed)) back(); });
+    }
+
+    private void back() {
         String url = web.getUrl();
         boolean signIn = url != null && Uri.parse(url).getPath() != null && Uri.parse(url).getPath().startsWith("/login");
-        if (web.canGoBack() && !signIn) web.goBack();   // the control room has several screens
+        if (web.canGoBack() && !signIn) web.goBack();   // the app has several screens
         else ask("");               // first screen or sign-in: Back offers to change server or quit
     }
 

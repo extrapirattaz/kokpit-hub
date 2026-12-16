@@ -4,7 +4,7 @@ import { ErrorBoundary } from '@/components/ui/error-boundary'
 import { loadFileViewer, warmFileViewer } from '@/features/files/viewerLoad'
 import { FILE_HREF, useFileViewer } from '@/features/files/viewerStore'
 import { useMyBrowserOpen } from '@/features/browser/open'
-import { Navigate, Outlet, useLocation, useNavigate } from 'react-router'
+import { Outlet, useLocation, useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { useThemeSync } from '@/features/themes/useThemeSync'
 import { useGlobalBus } from '@/lib/sse'
@@ -187,16 +187,6 @@ function NavHotkey({ combo, onFire }: { combo: string; onFire: () => void }) {
   return null
 }
 
-/** Touch layout: the app opened on `/` goes straight to the last session (Settings -> General -> When the app opens),
- *  before the dashboard is drawn. Only the first screen of a load: the dashboard stays one tap away in the app menu. */
-function useTouchHome(touch: boolean): boolean {
-  const { pathname, search } = useLocation()
-  const [entry] = React.useState(() => touch && pathname === '/' && !search && useUI.getState().touchHome === 'session')
-  const left = React.useRef(false)
-  if (pathname !== '/') left.current = true
-  return entry && !left.current
-}
-
 /** Scroll the main region to top on page change (not on search-param changes). */
 function useScrollReset(ref: React.RefObject<HTMLElement | null>) {
   const { pathname } = useLocation()
@@ -232,7 +222,6 @@ export function AppShell() {
   useScrollReset(main)
   useMobileViewport()
   const touch = useCompact()
-  const goSessions = useTouchHome(touch)
   const teamBubbles = useTeamBubbles(touch)
   const teamOn = useTeamOn()
   // the Windows layout: every page in a window of a desktop, instead of the sidebar and one page
@@ -267,7 +256,7 @@ export function AppShell() {
         tabIndex={-1}
         className="mx-content relative flex min-w-0 flex-1 flex-col overflow-y-auto pr-[var(--safe-right)] outline-none [scrollbar-gutter:stable] max-md:pb-[var(--safe-bottom-ui)] max-md:pl-[var(--safe-left)]"
       >
-        {goSessions ? <Navigate to="/sessions" replace /> : <Outlet />}
+        <Outlet />
       </main>
       {touch && <TouchTabBar shell />}
       </div>
