@@ -4,10 +4,9 @@
 // The community catalogue: Community.tsx (a link to it under each list).
 import * as React from 'react'
 import { Link, useNavigate } from 'react-router'
-import { AlertTriangle, Blocks, ExternalLink, Pencil, Plus, RefreshCw, Users } from 'lucide-react'
+import { AlertTriangle, Blocks, ExternalLink, Pencil, Plus, RefreshCw, } from 'lucide-react'
 import { draftUrl } from '@/features/agents/EditWithClaude'
 import type { Extension } from '@/lib/types'
-import { COMMUNITY_URL } from './About'
 import { useExtensions, useReloadExtensions, useToggleExtension } from '@/lib/queries'
 import { useT } from '@/i18n'
 import { Badge, Button, EmptyState, NamedIcon, Skeleton, Switch, toast } from '@/components/ui'
@@ -56,18 +55,8 @@ export function ViewsSection() {
 }
 
 /** A link to the community catalogue on the website (installing from the UI: Settings -> Community). */
-export function CommunityLink({ text, type }: { text: string; type?: string }) {
-  return (
-    <p className="flex items-center gap-1.5 px-1 text-[13px] text-muted-foreground">
-      <Users className="size-3.5 shrink-0" />
-      <span>
-        {text}{' '}
-        <a href={type ? `${COMMUNITY_URL}?type=${type}` : COMMUNITY_URL} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 font-medium text-primary hover:underline pointer-coarse:min-h-10">
-          harness-maxxing.com/community <ExternalLink className="size-3" />
-        </a>
-      </span>
-    </p>
-  )
+export function CommunityLink(_props: { text: string; type?: string }) {
+  return null // no third-party catalogue in Kokpit Hub
 }
 
 function ExtensionList({ kind, extra }: { kind: Kind; extra?: React.ReactNode }) {

@@ -4,7 +4,6 @@
 // `donation_hidden`.
 import { ExternalLink, HandHeart } from 'lucide-react'
 import { useLang, useT, type TKey } from '@/i18n'
-import { useSettings } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 import type { Language } from '@/lib/types'
 
@@ -17,8 +16,7 @@ export function donationUrl(lang: Language): string {
 
 /** False until the settings are known, then false when the user hid the mentions (never a flash of the link). */
 function useDonationShown(): boolean {
-  const { data } = useSettings()
-  return !!data && !data.donation_hidden
+  return false // Kokpit Hub asks for no donation
 }
 
 /** Tinted classes shared by the donate buttons: the app's accent colour (follows the theme and accent), never the primary action. */

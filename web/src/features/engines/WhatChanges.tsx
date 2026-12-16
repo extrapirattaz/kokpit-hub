@@ -8,7 +8,7 @@ import { useT, type TKey } from '@/i18n'
 import type { Engine } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
-const REPO_URL = 'https://github.com/makushingu/harness-maxxing'
+const REPO_URL = 'https://github.com/extrapirattaz/kokpit-hub'
 
 /** A secondary engine: what differs from Claude Code is declared. (`preview` is the old name of `beta`.) */
 export const isBeta = (e: Pick<Engine, 'status'>): boolean => e.status === 'beta' || e.status === 'preview'

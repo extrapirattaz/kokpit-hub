@@ -81,7 +81,7 @@ WORDS = {
 
 # Bot texts beyond the "new session" flow (same languages as WORDS; English is the fallback of _w).
 WORDS["en"].update({
-    "help": ("<b>Harness Maxxing</b>\n\n"
+    "help": ("<b>Kokpit Hub</b>\n\n"
              "Write a message (text, voice note, photo or file): I ask in which topic, then Harness answers here. "
              "<b>Reply</b> to any message of a session to continue it. Every session is also in the web UI, and "
              "the alerts (server, sign-ins, scheduled jobs, agents) arrive here too.\n\n"
@@ -93,7 +93,7 @@ WORDS["en"].update({
              "/status - state, model, cost, queue\n\n"
              "<i>/stop, /close, /model and /status act on the session of the message you reply to, else on the "
              "last one you wrote to.</i>"),
-    "help_threads": ("<b>Harness Maxxing</b> - here: {here}\n\n"
+    "help_threads": ("<b>Kokpit Hub</b> - here: {here}\n\n"
                      "Every open session of the web UI has its own thread here (same conversation, both ways). "
                      "Write in a session's thread to talk to Harness there; write in the main chat (or create a "
                      "thread) to start a new session - you choose its topic. /close (or archiving the session in "
@@ -140,9 +140,9 @@ WORDS["en"].update({
     "private_only": "Sorry, this is a private assistant - it only answers its owner.",
     "link_private": "Open the link from a private chat with the bot.",
     "link_who": "Could not identify you - send the link again from your account.",
-    "linked": ("<b>Linked to Harness Maxxing.</b>\nWrite here to start a session (I ask in which topic); "
+    "linked": ("<b>Linked to Kokpit Hub.</b>\nWrite here to start a session (I ask in which topic); "
                "reply to a message to continue its session. Alerts arrive here too. /help lists the commands."),
-    "linked_threads": ("<b>Linked to Harness Maxxing.</b>\nEach open session gets its own thread. "
+    "linked_threads": ("<b>Linked to Kokpit Hub.</b>\nEach open session gets its own thread. "
                        "Write here (the main chat) to start a new session. /help lists the commands."),
     "ev_gone": "This notification no longer exists.", "ev_no_sessions": "Sessions are not available.",
     "ev_started": "Session started.",
@@ -160,7 +160,7 @@ WORDS["en"].update({
     "open_btn": "Open",
 })
 WORDS["fr"].update({
-    "help": ("<b>Harness Maxxing</b>\n\n"
+    "help": ("<b>Kokpit Hub</b>\n\n"
              "Écrivez un message (texte, message vocal, photo ou fichier) : je demande dans quel topic, puis Harness "
              "répond ici. <b>Répondez</b> à n'importe quel message d'une session pour la continuer. Chaque session est "
              "aussi dans l'interface web, et les alertes (serveur, connexions, tâches planifiées, agents) arrivent "
@@ -173,7 +173,7 @@ WORDS["fr"].update({
              "/status - état, modèle, coût, file d'attente\n\n"
              "<i>/stop, /close, /model et /status agissent sur la session du message auquel vous répondez, sinon sur "
              "la dernière à laquelle vous avez écrit.</i>"),
-    "help_threads": ("<b>Harness Maxxing</b> - ici : {here}\n\n"
+    "help_threads": ("<b>Kokpit Hub</b> - ici : {here}\n\n"
                      "Chaque session ouverte de l'interface web a son propre fil ici (même conversation, dans les deux "
                      "sens). Écrivez dans le fil d'une session pour parler à Harness ; écrivez dans le chat principal (ou "
                      "créez un fil) pour démarrer une nouvelle session - vous choisissez son topic. /close (ou archiver "
@@ -221,10 +221,10 @@ WORDS["fr"].update({
     "private_only": "Désolé, cet assistant est privé : il ne répond qu'à son propriétaire.",
     "link_private": "Ouvrez le lien depuis une conversation privée avec le bot.",
     "link_who": "Impossible de vous identifier - renvoyez le lien depuis votre compte.",
-    "linked": ("<b>Relié à Harness Maxxing.</b>\nÉcrivez ici pour démarrer une session (je demande dans quel "
+    "linked": ("<b>Relié à Kokpit Hub.</b>\nÉcrivez ici pour démarrer une session (je demande dans quel "
                "topic) ; répondez à un message pour continuer sa session. Les alertes arrivent ici aussi. /help liste "
                "les commandes."),
-    "linked_threads": ("<b>Relié à Harness Maxxing.</b>\nChaque session ouverte a son propre fil. "
+    "linked_threads": ("<b>Relié à Kokpit Hub.</b>\nChaque session ouverte a son propre fil. "
                        "Écrivez ici (le chat principal) pour démarrer une nouvelle session. /help liste les commandes."),
     "ev_gone": "Cette notification n'existe plus.", "ev_no_sessions": "Les sessions ne sont pas disponibles.",
     "ev_started": "Session démarrée.",
@@ -270,7 +270,7 @@ WORDS["fr"].update({
 
 # The same texts in the other interface languages (every key of WORDS["en"]: server/tests/test_i18n_server.py).
 WORDS["es"].update({
-    "help": ("<b>Harness Maxxing</b>\n\n"
+    "help": ("<b>Kokpit Hub</b>\n\n"
              "Escribe un mensaje (texto, nota de voz, foto o archivo): pregunto en qué tema y Harness responde aquí. "
              "<b>Responde</b> a cualquier mensaje de una sesión para continuarla. Todas las sesiones están también "
              "en la interfaz web, y las alertas (servidor, inicios de sesión, tareas programadas, agentes) llegan "
@@ -283,7 +283,7 @@ WORDS["es"].update({
              "/status - estado, modelo, coste, cola\n\n"
              "<i>/stop, /close, /model y /status actúan sobre la sesión del mensaje al que respondes; si no, sobre "
              "la última a la que has escrito.</i>"),
-    "help_threads": ("<b>Harness Maxxing</b> - aquí: {here}\n\n"
+    "help_threads": ("<b>Kokpit Hub</b> - aquí: {here}\n\n"
                      "Cada sesión abierta de la interfaz web tiene su propio hilo aquí (la misma conversación, en "
                      "ambos sentidos). Escribe en el hilo de una sesión para hablar con Harness; escribe en el chat "
                      "principal (o crea un hilo) para iniciar una sesión nueva: tú eliges su tema. /close (o archivar "
@@ -331,10 +331,10 @@ WORDS["es"].update({
     "private_only": "Lo siento, este asistente es privado: solo responde a su propietario.",
     "link_private": "Abre el enlace desde un chat privado con el bot.",
     "link_who": "No se te ha podido identificar: envía el enlace de nuevo desde tu cuenta.",
-    "linked": ("<b>Vinculado a Harness Maxxing.</b>\nEscribe aquí para iniciar una sesión (pregunto en qué tema); "
+    "linked": ("<b>Vinculado a Kokpit Hub.</b>\nEscribe aquí para iniciar una sesión (pregunto en qué tema); "
                "responde a un mensaje para continuar su sesión. Las alertas llegan aquí también. /help lista los "
                "comandos."),
-    "linked_threads": ("<b>Vinculado a Harness Maxxing.</b>\nCada sesión abierta tiene su propio hilo. "
+    "linked_threads": ("<b>Vinculado a Kokpit Hub.</b>\nCada sesión abierta tiene su propio hilo. "
                        "Escribe aquí (el chat principal) para iniciar una sesión nueva. /help lista los comandos."),
     "ev_gone": "Esta notificación ya no existe.", "ev_no_sessions": "Las sesiones no están disponibles.",
     "ev_started": "Sesión iniciada.",
@@ -361,7 +361,7 @@ WORDS["es"].update({
     "alert_cut": "…(cortado, ábrelo para verlo todo)",
 })
 WORDS["de"].update({
-    "help": ("<b>Harness Maxxing</b>\n\n"
+    "help": ("<b>Kokpit Hub</b>\n\n"
              "Schreib eine Nachricht (Text, Sprachnachricht, Foto oder Datei): Ich frage, in welches Thema, dann "
              "antwortet Harness hier. <b>Antworte</b> auf eine beliebige Nachricht einer Sitzung, um sie "
              "fortzusetzen. Jede Sitzung ist auch in der Weboberfläche, und die Warnungen (Server, Anmeldungen, "
@@ -374,7 +374,7 @@ WORDS["de"].update({
              "/status - Zustand, Modell, Kosten, Warteschlange\n\n"
              "<i>/stop, /close, /model und /status wirken auf die Sitzung der Nachricht, auf die du antwortest, "
              "sonst auf die letzte, in die du geschrieben hast.</i>"),
-    "help_threads": ("<b>Harness Maxxing</b> - hier: {here}\n\n"
+    "help_threads": ("<b>Kokpit Hub</b> - hier: {here}\n\n"
                      "Jede offene Sitzung der Weboberfläche hat hier ihren eigenen Thread (dieselbe Unterhaltung, in "
                      "beide Richtungen). Schreib im Thread einer Sitzung, um dort mit Harness zu sprechen; schreib im "
                      "Hauptchat (oder erstelle einen Thread), um eine neue Sitzung zu starten - du wählst ihr Thema. "
@@ -422,10 +422,10 @@ WORDS["de"].update({
     "private_only": "Tut mir leid, das ist ein privater Assistent - er antwortet nur seinem Besitzer.",
     "link_private": "Öffne den Link in einem privaten Chat mit dem Bot.",
     "link_who": "Du konntest nicht erkannt werden - sende den Link noch einmal von deinem Konto.",
-    "linked": ("<b>Mit Harness Maxxing verbunden.</b>\nSchreib hier, um eine Sitzung zu starten (ich frage, in "
+    "linked": ("<b>Mit Kokpit Hub verbunden.</b>\nSchreib hier, um eine Sitzung zu starten (ich frage, in "
                "welches Thema); antworte auf eine Nachricht, um ihre Sitzung fortzusetzen. Warnungen kommen auch "
                "hier an. /help listet die Befehle auf."),
-    "linked_threads": ("<b>Mit Harness Maxxing verbunden.</b>\nJede offene Sitzung bekommt ihren eigenen Thread. "
+    "linked_threads": ("<b>Mit Kokpit Hub verbunden.</b>\nJede offene Sitzung bekommt ihren eigenen Thread. "
                        "Schreib hier (im Hauptchat), um eine neue Sitzung zu starten. /help listet die Befehle auf."),
     "ev_gone": "Diese Benachrichtigung gibt es nicht mehr.", "ev_no_sessions": "Sitzungen sind nicht verfügbar.",
     "ev_started": "Sitzung gestartet.",
@@ -452,7 +452,7 @@ WORDS["de"].update({
     "alert_cut": "…(gekürzt, öffne es, um alles zu sehen)",
 })
 WORDS["zh"].update({
-    "help": ("<b>Harness Maxxing</b>\n\n"
+    "help": ("<b>Kokpit Hub</b>\n\n"
              "发一条消息（文字、语音、照片或文件）：我会问放在哪个主题，然后 Harness 在这里回答。"
              "<b>回复</b>某个会话的任意一条消息即可继续该会话。所有会话也都在网页界面中，"
              "提醒（服务器、登录、定时任务、智能体）也会发到这里。\n\n"
@@ -463,7 +463,7 @@ WORDS["zh"].update({
              "/model [id] - 选择模型\n"
              "/status - 状态、模型、费用、队列\n\n"
              "<i>/stop、/close、/model 和 /status 作用于你所回复消息的会话，否则作用于你最后发过消息的会话。</i>"),
-    "help_threads": ("<b>Harness Maxxing</b> - 当前位置：{here}\n\n"
+    "help_threads": ("<b>Kokpit Hub</b> - 当前位置：{here}\n\n"
                      "网页界面中每个打开的会话在这里都有自己的话题（同一个对话，双向同步）。"
                      "在会话的话题中发消息即可与 Harness 对话；在主聊天中发消息（或新建话题）即可开始新会话，"
                      "由你选择主题。/close（或在网页界面中归档会话）会关闭它：话题消失，对话保留在网页界面中。\n\n"
@@ -509,9 +509,9 @@ WORDS["zh"].update({
     "private_only": "抱歉，这是私人助手，只回答它的所有者。",
     "link_private": "请在与机器人的私聊中打开链接。",
     "link_who": "无法识别你的身份，请用你的账号重新发送链接。",
-    "linked": ("<b>已关联 Harness Maxxing。</b>\n在这里发消息即可开始会话（我会问放在哪个主题）；"
+    "linked": ("<b>已关联 Kokpit Hub。</b>\n在这里发消息即可开始会话（我会问放在哪个主题）；"
                "回复某条消息即可继续它的会话。提醒也会发到这里。/help 列出所有命令。"),
-    "linked_threads": ("<b>已关联 Harness Maxxing。</b>\n每个打开的会话都有自己的话题。"
+    "linked_threads": ("<b>已关联 Kokpit Hub。</b>\n每个打开的会话都有自己的话题。"
                        "在这里（主聊天）发消息即可开始新会话。/help 列出所有命令。"),
     "ev_gone": "此通知已不存在。", "ev_no_sessions": "会话不可用。",
     "ev_started": "会话已开始。",
@@ -538,7 +538,7 @@ WORDS["zh"].update({
     "alert_cut": "…（已截断，打开查看全部）",
 })
 WORDS["ja"].update({
-    "help": ("<b>Harness Maxxing</b>\n\n"
+    "help": ("<b>Kokpit Hub</b>\n\n"
              "メッセージ（テキスト、ボイスメッセージ、写真、ファイル）を送ってください。どのトピックにするかを"
              "確認してから、Harness がここで回答します。セッションのメッセージに<b>返信</b>すると、そのセッションを"
              "続けられます。すべてのセッションは Web UI にもあり、アラート（サーバー、サインイン、定期ジョブ、"
@@ -551,7 +551,7 @@ WORDS["ja"].update({
              "/status - 状態、モデル、コスト、キュー\n\n"
              "<i>/stop、/close、/model、/status は、返信先メッセージのセッションに作用します。返信でない場合は、"
              "最後に書き込んだセッションに作用します。</i>"),
-    "help_threads": ("<b>Harness Maxxing</b> - 現在地：{here}\n\n"
+    "help_threads": ("<b>Kokpit Hub</b> - 現在地：{here}\n\n"
                      "Web UI で開いているセッションには、ここにそれぞれ専用のスレッドがあります（同じ会話で、"
                      "双方向です）。セッションのスレッドに書くと、そこで Harness と話せます。メインチャットに書く"
                      "（またはスレッドを作成する）と新しいセッションが始まり、トピックを選べます。/close（または "
@@ -600,10 +600,10 @@ WORDS["ja"].update({
     "private_only": "申し訳ありません。これはプライベートなアシスタントで、所有者にのみ応答します。",
     "link_private": "ボットとのプライベートチャットからリンクを開いてください。",
     "link_who": "あなたを確認できませんでした。ご自身のアカウントからもう一度リンクを送信してください。",
-    "linked": ("<b>Harness Maxxing と連携しました。</b>\nここに書くとセッションが始まります（どのトピックにするかを"
+    "linked": ("<b>Kokpit Hub と連携しました。</b>\nここに書くとセッションが始まります（どのトピックにするかを"
                "確認します）。メッセージに返信すると、そのセッションを続けられます。アラートもここに届きます。"
                "/help でコマンドの一覧を表示します。"),
-    "linked_threads": ("<b>Harness Maxxing と連携しました。</b>\n開いているセッションにはそれぞれ専用のスレッドが"
+    "linked_threads": ("<b>Kokpit Hub と連携しました。</b>\n開いているセッションにはそれぞれ専用のスレッドが"
                        "作られます。ここ（メインチャット）に書くと新しいセッションが始まります。/help でコマンドの"
                        "一覧を表示します。"),
     "ev_gone": "この通知はもう存在しません。", "ev_no_sessions": "セッションを利用できません。",
@@ -668,8 +668,8 @@ TOPICS_HELP = ("Telegram refused to create topic threads in this chat, so everyt
                "chat (as in the Simple mode). To get threads (one per session, or an agent's own thread), enable "
                "topics (\"threaded mode\") for your bot in @BotFather (open your bot's settings, \"Threaded Mode\"), "
                "then press \"Retry\" in Settings -> Telegram.")
-CONFLICT_HELP = ("Another program (n8n, Hermes, OpenClaw, a second Harness Maxxing…) is already reading this "
-                 "bot's messages: stop it, or create a bot dedicated to Harness Maxxing with @BotFather.")
+CONFLICT_HELP = ("Another program (n8n, Hermes, OpenClaw, a second Kokpit Hub…) is already reading this "
+                 "bot's messages: stop it, or create a bot dedicated to Kokpit Hub with @BotFather.")
 
 COMMANDS = [
     ("new", "Start a new session"),
@@ -683,15 +683,15 @@ COMMANDS = [
 
 
 LINK_WORDS = {
-    "en": "This link expired or is not valid - create a new one in Harness Maxxing → Settings → Telegram, "
+    "en": "This link expired or is not valid - create a new one in Kokpit Hub → Settings → Telegram, "
           "then open it (or scan its QR code).",
-    "fr": "Ce lien a expiré ou n'est pas valide - créez-en un nouveau dans Harness Maxxing → Réglages → Telegram, "
+    "fr": "Ce lien a expiré ou n'est pas valide - créez-en un nouveau dans Kokpit Hub → Réglages → Telegram, "
           "puis ouvrez-le (ou scannez son QR code).",
-    "es": "Este enlace ha caducado o no es válido: crea uno nuevo en Harness Maxxing → Ajustes → Telegram "
+    "es": "Este enlace ha caducado o no es válido: crea uno nuevo en Kokpit Hub → Ajustes → Telegram "
           "y ábrelo (o escanea su código QR).",
-    "de": "Dieser Link ist abgelaufen oder ungültig - erstelle einen neuen in Harness Maxxing → Einstellungen → "
+    "de": "Dieser Link ist abgelaufen oder ungültig - erstelle einen neuen in Kokpit Hub → Einstellungen → "
           "Telegram und öffne ihn (oder scanne seinen QR-Code).",
-    "zh": "此链接已过期或无效，请在 Harness Maxxing → 设置 → Telegram 中新建一个，然后打开它（或扫描其二维码）。",
-    "ja": "このリンクは期限切れか無効です。Harness Maxxing → 設定 → Telegram で新しいリンクを作成し、"
+    "zh": "此链接已过期或无效，请在 Kokpit Hub → 设置 → Telegram 中新建一个，然后打开它（或扫描其二维码）。",
+    "ja": "このリンクは期限切れか無効です。Kokpit Hub → 設定 → Telegram で新しいリンクを作成し、"
           "開いてください（または QR コードをスキャンしてください）。",
 }

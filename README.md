@@ -23,6 +23,7 @@ programs are not signed, so Windows may warn. Details: [apps/README.md](apps/REA
 
 - One menu: Home, Chat, Work, Mixte, Agents, People, Machines, Local models, Files.
 - Local models first (Ollama, no account needed); nothing is sent to the Harness Maxxing servers.
+- On the server the command is `kokpit` (`kokpit password`, `kokpit update`).
 - Projects and their conversations, linked to a KNO memory vault in one click,
   with a search; a project page offers to clarify it, try an idea or read its sources.
 - Each conversation picks its harness: Claude Code or Codex in Work (Codex on local models), Hermes in Chat.

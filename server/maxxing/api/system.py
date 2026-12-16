@@ -69,7 +69,7 @@ async def get_services():
 def _service_action(name: str, action: str) -> None:
     if name == health.SELF_UNIT:
         if action == "stop":
-            raise _err(400, "refused", "Stopping Harness Maxxing from its own UI would lock you out")
+            raise _err(400, "refused", "Stopping Kokpit Hub from its own UI would lock you out")
         # restart (or start) ourselves: deferred so this response can be sent first
         if mac.is_mac():
             mac.restart_later()
@@ -166,7 +166,7 @@ _ver_lock = threading.Lock()
 
 def _git(*args: str, timeout: float = 10, auth: bool = False) -> str | None:
     from ..cmd_core import git_auth_env
-    tok = config.get_secret("github_update_token") if auth else None   # private repository: same token as `maxxing update`
+    tok = config.get_secret("github_update_token") if auth else None   # private repository: same token as `kokpit update`
     env = git_auth_env(tok, {**os.environ, "GIT_ASKPASS": "true"})
     try:
         r = subprocess.run(["git", "-C", str(config.CODE), *args], capture_output=True, text=True,
@@ -186,7 +186,7 @@ def _refresh_remote() -> None:
                 _ver.update(latest=None, behind=None)
             return
         from ..cmd_core import _current_branch, valid_branch
-        branch = _current_branch()                     # the installed branch, as `maxxing update --check` compares
+        branch = _current_branch()                     # the installed branch, as `kokpit update --check` compares
         if not valid_branch(branch):
             branch = "main"
         if _git("fetch", "--quiet", "origin", "--", branch, timeout=30, auth=True) is not None:
@@ -209,7 +209,7 @@ _local: dict[str, Any] = {"at": 0.0, "sig": None, "commit": None, "custom": None
 
 def _git_sig() -> tuple:
     """Cheap fingerprint of the code clone: HEAD, the branch ref, packed refs, the index. A commit,
-    checkout, rebase or `maxxing custom save` (another process) changes it."""
+    checkout, rebase or `kokpit custom save` (another process) changes it."""
     g = config.CODE / ".git"
     paths = [g / "HEAD", g / "packed-refs", g / "index"]
     try:
@@ -293,7 +293,7 @@ async def version(refresh: bool = False):
 
 
 def _spawn_update(smart: bool = True) -> None:
-    """Start `maxxing update` apart from the server (it restarts it). `smart`: the Update button also opens the
+    """Start `kokpit update` apart from the server (it restarts it). `smart`: the Update button also opens the
     Harness session that applies the upgrade notes; the automatic update does not (nobody is there: `--auto`, the
     notes are announced in the notifications)."""
     from ..cmd_core import update_lock
@@ -455,7 +455,7 @@ _after_task: asyncio.Task | None = None
 
 
 async def _after_update() -> None:
-    """Just updated (marker written by `maxxing update`): verify extensions and customizations, and for the
+    """Just updated (marker written by `kokpit update`): verify extensions and customizations, and for the
     Update button open the upgrade-notes session. Waits a little so the server is fully up."""
     from .. import smartupdate
     await asyncio.sleep(float(os.environ.get("MAXXING_AFTER_UPDATE_DELAY", "15")))

@@ -92,7 +92,7 @@ async def _setup(body: SetupIn, request: Request, response: Response):
         raise HTTPException(409, detail={"error": "already_setup", "message": "Already configured - sign in"})
     if not security.check_setup_token(body.token):
         raise HTTPException(403, detail={"error": "bad_token",
-                                         "message": "Invalid or expired setup link - run `maxxing setup-link` "
+                                         "message": "Invalid or expired setup link - run `kokpit setup-link` "
                                                     "on the server for a fresh one"})
     _check_strength(body.password)
     await asyncio.to_thread(security.set_password, body.password)
@@ -366,7 +366,7 @@ def _alert(request: Request, what: str, loud: bool) -> None:
     ip = security.client_key(request)           # the peer uvicorn trusts (proxy headers only from 127.0.0.1)
     try:
         from ..telegram import gateway
-        gateway.alert(f"Harness Maxxing: {what}\n{ip}\n{ua}", loud=loud)
+        gateway.alert(f"Kokpit Hub: {what}\n{ip}\n{ua}", loud=loud)
     except Exception:
         pass
     try:

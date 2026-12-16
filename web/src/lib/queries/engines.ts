@@ -15,7 +15,8 @@ const engineKeys = {
 }
 
 export function useEngines(enabled = true) {
-  return useQuery({ queryKey: engineKeys.state, queryFn: () => api.get<EnginesState>('/api/engines'), enabled, staleTime: 30_000 })
+  return useQuery({ queryKey: engineKeys.state, queryFn: () => api.get<EnginesState>('/api/engines'), enabled, staleTime: 30_000,
+    select: (s) => ({ ...s, engines: s.engines.filter((e) => e.id !== 'maxxing-code') }) })
 }
 
 /** The active engine's row of the matrix (what the chat offers is read from it, never from its id). */

@@ -41,14 +41,14 @@ Modes (`config.telegram.mode`, see `mode()`)
 
 Notifications (`alert`, `system_alert`, `notify_cron_report`, `feed_notify`, `notify_agent`, `post_alert`) are
 thread-safe and work in any process: inside the server they go through the running gateway; elsewhere (e.g.
-`maxxing cron run`) they are sent directly with a short-lived HTTP client.
+`kokpit cron run`) they are sent directly with a short-lived HTTP client.
 
 State files (state_dir('telegram')):
   state.json  {bot:{id,username,name,has_topics_enabled}, topics_enabled,
                poll_error, poll_error_code (set / cleared by the poller only: 401 -> "token_rejected",
                409 -> "conflict", else "unreachable"), sync_error (thread sync), topics_notice (topics off
                in @BotFather: information, not an error), last_poll_ok + poller_pid (heartbeat of the
-               poller, read by `maxxing telegram status` / doctor from another process),
+               poller, read by `kokpit telegram status` / doctor from another process),
                link:{code, created, expires}|null, refused:[chat_id], last:{sid, at} (last session written to
                from Telegram), health:{issue id: {chat, mid, html, seen}}}
                (`last_error` = older versions; status() still reports it as poll_error or sync_error)
@@ -4030,11 +4030,11 @@ def notify_cron_report(header: str, body: str = "", markdown: bool = True, loud:
 
 
 def send_test() -> dict:
-    """POST /api/telegram/test / `maxxing telegram test` - blocking (call from a worker thread).
+    """POST /api/telegram/test / `kokpit telegram test` - blocking (call from a worker thread).
     Sending only proves the bot can WRITE; what it receives depends on the poller (running, last
     successful getUpdates) and on no webhook being set -> {ok, sent, poller:{running, last_poll_ok,
     last_poll_age, error, error_code}, webhook:{url, pending_updates, last_error}|None, problems:[str]}."""
-    sent = _send_sync(ROOT, ["✅ <b>Harness Maxxing</b> is connected. Write here to talk to Harness."], False)
+    sent = _send_sync(ROOT, ["✅ <b>Kokpit Hub</b> is connected. Write here to talk to Harness."], False)
     st = status()
     webhook = None
     tok = token()

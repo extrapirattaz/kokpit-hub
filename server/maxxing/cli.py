@@ -23,7 +23,7 @@ def cmd_serve(a) -> int:
     from . import logs
     logs.setup()
     if not security.password_is_set():           # the link itself never goes to the journal (readable by admins)
-        print("First run - run `maxxing setup-link` on the server for the one-time setup link", flush=True)
+        print("First run - run `kokpit setup-link` on the server for the one-time setup link", flush=True)
     port = a.port or cfg["port"]
     os.environ["MAXXING_LISTEN_PORT"] = str(port)   # local clients of this server (a turn's MCP servers) follow --port
     from . import proxylisten
@@ -58,7 +58,7 @@ def cmd_setup_link(a) -> int:
     from . import security
     cfg = config.load_config()
     if security.password_is_set() and not a.reset:
-        print("A password is already set. Use `maxxing password` (or --reset to start the setup again).")
+        print("A password is already set. Use `kokpit password` (or --reset to start the setup again).")
         return 1
     if a.reset:
         config.set_secret("password_hash", None)
@@ -88,7 +88,7 @@ def register(name: str, help: str, configure, handler) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    p = argparse.ArgumentParser(prog="maxxing", description="Harness Maxxing " + __version__)
+    p = argparse.ArgumentParser(prog="kokpit", description="Kokpit Hub " + __version__)
     p.add_argument("--version", action="version", version=__version__)
     sub = p.add_subparsers(dest="cmd", required=True)
     s = sub.add_parser("serve", help="run the web server")
