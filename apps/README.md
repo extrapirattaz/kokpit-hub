@@ -15,6 +15,11 @@ Each app is a window on **your** server: it asks for the address once, then show
 - Two editions on Android and Windows. **Complete** (`Kokpit Hub`): Android opens the whole app; on Windows the owner can open the control room instead of the
   member page, with a tick box. **Member** (`Kokpit`, `Kokpit-Membre.apk` / `.exe`): only the member page, never the
   control room. They install side by side and keep their own settings. On Linux: `--owner` with `--change`.
+- Agent on this computer (complete Windows edition): Machines -> *Agent on this computer* runs Claude Code or Codex,
+  when installed on the PC, in a folder picked in the app's own dialog (remembered in `%APPDATA%\KokpitHub\folders.txt`),
+  on a model of the server's Ollama (port 11434 of the server's address). The page can ask for nothing else: only these
+  two programs, only a picked folder, the instructions on stdin. Claude Code edits files without asking but runs no
+  command; Codex works in its Windows sandbox (writes in the folder only). See `apps/windows/src/runner.rs`.
 - The Android app trusts the certificate authorities installed on the phone, for a home server with its own CA.
 - Dictation: the Android app asks for the microphone the first time the page needs it, for its own server only.
 

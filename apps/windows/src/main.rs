@@ -11,6 +11,8 @@ use tao::{
 };
 use wry::{WebContext, WebViewBuilder};
 
+mod runner;
+
 const SETUP: &str = include_str!("setup.html");
 /// The harnesses the home page lists for this computer: (program on the PATH, name shown).
 const HARNESSES: [(&str, &str); 4] = [("claude", "Claude Code"), ("codex", "Codex"), ("opencode", "OpenCode"), ("hermes", "Hermès")];
@@ -26,7 +28,10 @@ fn device_script() -> String {
     let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('<', "\\u003c"));
     let name = env::var("COMPUTERNAME").unwrap_or_default();
     let found: Vec<String> = HARNESSES.iter().filter(|(p, _)| on_path(p)).map(|(_, label)| quote(label)).collect();
-    format!("window.__KOKPIT_DEVICE__={{name:{},os:\"Windows\",harnesses:[{}]}};", quote(&name), found.join(","))
+    // what this app can run here for the owner (runner.rs); the member edition runs nothing
+    let runners: Vec<String> = runner::HARNESSES.iter().filter(|(p, _)| !MEMBER_ONLY && runner::program(p).is_some())
+        .map(|(p, label)| format!("{{id:{},name:{}}}", quote(p), quote(label))).collect();
+    format!("window.__KOKPIT_DEVICE__={{name:{},os:\"Windows\",harnesses:[{}],runners:[{}]}};", quote(&name), found.join(","), runners.join(","))
 }
 /// Built with `--features member`: the limited edition for the people the owner adds.
 const MEMBER_ONLY: bool = cfg!(feature = "member");
@@ -64,6 +69,13 @@ fn folder(variable: &str) -> PathBuf {
     PathBuf::from(env::var_os(variable).unwrap_or_else(|| ".".into())).join(if MEMBER_ONLY { "KokpitMembre" } else { "KokpitHub" })
 }
 
+/// What reaches the window's loop: a server chosen in the setup page, a request of the Hub's page, a script to run in it.
+enum Ev {
+    Open(String),
+    Ask(serde_json::Value),
+    Script(String),
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let saved = folder("APPDATA").join("address.txt");
     let address = fs::read_to_string(&saved)
@@ -71,8 +83,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .and_then(|a| page(&a, !a.trim_end().ends_with("/kokpit/")))
         .filter(|_| !env::args().any(|a| a == "--change"));
 
-    let events = EventLoopBuilder::<String>::with_user_event().build();
+    let events = EventLoopBuilder::<Ev>::with_user_event().build();
     let proxy = events.create_proxy();
+    let back = events.create_proxy();
+    let mut runner = runner::Runner::new(folder("APPDATA").join("folders.txt"));
     let window = WindowBuilder::new()
         .with_title(if MEMBER_ONLY { "Kokpit" } else { "Kokpit Hub" })
         .with_inner_size(LogicalSize::new(1100.0, 780.0))
@@ -84,6 +98,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // the chosen server is the only place the window may go
     let allowed = std::sync::Arc::new(std::sync::Mutex::new(address.as_deref().and_then(origin)));
     let gate = allowed.clone();
+    let hub = allowed.clone();
     let mut context = WebContext::new(Some(folder("LOCALAPPDATA").join("webview")));
     let builder = WebViewBuilder::new_with_web_context(&mut context)
         .with_background_color((26, 23, 20, 255))
@@ -96,13 +111,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         })
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_ipc_handler(move |message| {
-            // only the built-in setup page may choose the server
             if message.uri().scheme_str().is_some_and(|s| s.starts_with("http")) {
+                // the Hub's own page, in the owner edition, may ask to run a harness here (runner.rs)
+                let from_hub = hub.lock().map(|h| h.is_some() && origin(&message.uri().to_string()) == *h).unwrap_or(false);
+                if from_hub && !MEMBER_ONLY {
+                    if let Ok(v) = serde_json::from_str(message.body()) {
+                        let _ = proxy.send_event(Ev::Ask(v));
+                    }
+                }
                 return;
             }
+            // only the built-in setup page may choose the server
             let (owner, text) = message.body().split_once(' ').unwrap_or(("", ""));
             if let Some(url) = page(text, owner == "owner") {
-                let _ = proxy.send_event(url);
+                let _ = proxy.send_event(Ev::Open(url));
             }
         });
     let webview = match &address {
@@ -115,7 +137,21 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
-            Event::UserEvent(url) => {
+            Event::UserEvent(Ev::Script(script)) => {
+                let _ = webview.evaluate_script(&script);
+            }
+            Event::UserEvent(Ev::Ask(message)) => {
+                let host = allowed.lock().ok().and_then(|g| g.clone()).and_then(|o| {
+                    let authority = o.split_once("://")?.1.to_string();
+                    Some(authority.rsplit_once(':').filter(|(_, port)| port.parse::<u16>().is_ok()).map_or(authority.clone(), |(h, _)| h.to_string()))
+                });
+                let back = back.clone();
+                let send = move |v: serde_json::Value| {
+                    let _ = back.send_event(Ev::Script(format!("window.__kokpitRun&&window.__kokpitRun({v})")));
+                };
+                runner.handle(&message, &window, host, send);
+            }
+            Event::UserEvent(Ev::Open(url)) => {
                 if let Some(parent) = saved.parent() {
                     let _ = fs::create_dir_all(parent);
                 }

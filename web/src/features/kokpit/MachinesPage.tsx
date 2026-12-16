@@ -5,6 +5,7 @@ import { useT, type TKey } from '@/i18n'
 import { Badge, Button, Card, EmptyState, Skeleton, StatusDot } from '@/components/ui'
 import { Page, Section } from '@/components/shell/Page'
 import { useMachines, type Machine } from './api'
+import { HereAgent } from './HereAgent'
 
 const ICON: Record<string, LucideIcon> = { server: Server, storage: HardDrive, center: Monitor, phone: Smartphone, other: Monitor }
 
@@ -31,6 +32,9 @@ export default function MachinesPage() {
             {data.machines.map((m) => (
               <MachineCard key={m.key} m={m} />
             ))}
+          </div>
+          <div id="here" className="grid gap-4">
+            <HereAgent />
           </div>
           <Section title={t('kok.machines.sync')} description={t('kok.machines.syncDesc')}>
             {data.sync.length === 0 ? (

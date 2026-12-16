@@ -26,7 +26,7 @@ function Tile({ to, icon: Icon, title, value, detail, tone }: { to: string; icon
 
 declare global {
   /** Set by the Windows app (apps/windows): this computer's name, system and the harnesses on its PATH. */
-  interface Window { __KOKPIT_DEVICE__?: { name: string; os: string; harnesses: string[] } }
+  interface Window { __KOKPIT_DEVICE__?: { name: string; os: string; harnesses: string[]; runners?: { id: string; name: string }[] } }
 }
 
 /** The computer (or phone, or tablet) this page is open on. */
@@ -48,7 +48,14 @@ function HomeMachines() {
   const device = thisDevice(t)
   return (
     <section className="mb-6 grid gap-3" aria-label={t('kok.home.machines')}>
-      <h2 className="text-sm font-medium text-muted-foreground">{t('kok.home.machines')}</h2>
+      <div className="flex items-center justify-between gap-3">
+        <h2 className="text-sm font-medium text-muted-foreground">{t('kok.home.machines')}</h2>
+        {window.__KOKPIT_DEVICE__?.runners?.length ? (
+          <Link to="/machines#here" className="text-sm font-medium text-primary hover:underline">
+            {t('kok.here.open')}
+          </Link>
+        ) : null}
+      </div>
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {(data?.machines || []).map((m) => (
           <MachineCard key={m.key} m={m} harnesses={m.key === 'here' ? here : undefined} />
