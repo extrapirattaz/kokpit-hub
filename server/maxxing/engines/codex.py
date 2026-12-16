@@ -29,6 +29,7 @@ import json
 import math
 import os
 import re
+import shutil
 import signal
 import subprocess
 import sys
@@ -149,14 +150,14 @@ RUST = {("linux", "x64"): "x86_64-unknown-linux-musl", ("linux", "arm64"): "aarc
 
 
 def binary() -> str | None:
-    """The pinned Codex (installed by Harness), MAXXING_CODEX_BIN (tests), else None."""
+    """The pinned Codex (installed by Harness), MAXXING_CODEX_BIN (tests), else the `codex` already on this machine."""
     explicit = os.environ.get("MAXXING_CODEX_BIN")
     if explicit:
         return explicit
     system, arch = helper.machine()
     rust = RUST.get((system, arch), "x86_64-unknown-linux-musl")
     b = home() / "npm" / "node_modules" / "@openai" / f"codex-{system}-{arch}" / "vendor" / rust / "bin" / "codex"
-    return str(b) if b.is_file() else None
+    return str(b) if b.is_file() else shutil.which("codex")   # Kokpit: nothing to download when it is there
 
 
 def env_for(base: dict[str, str]) -> dict[str, str]:
@@ -240,7 +241,9 @@ def profile(run: "helper.Run", model: str) -> tuple[str, dict[str, str]]:
         base = providers.get("ollama")["openai"]
         lines += ['model_provider = "kokpit-ollama"', 'model_providers.kokpit-ollama.name = "Ollama"',
                   f'model_providers.kokpit-ollama.base_url = {_toml(base)}',
-                  'model_providers.kokpit-ollama.wire_api = "responses"']
+                  'model_providers.kokpit-ollama.wire_api = "responses"',
+                  # Kokpit: local means local - no usage statistics or update check to OpenAI either
+                  'analytics.enabled = false', 'feedback.enabled = false', 'check_for_update_on_startup = false']
     secrets: dict[str, str] = {}
     taken: set[str] = set()
     for n, (name, s) in enumerate(helper.servers_of(run).items()):
