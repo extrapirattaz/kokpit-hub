@@ -3,7 +3,7 @@
 import * as React from 'react'
 import { useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { Play, Plus, Save, Trash2 } from 'lucide-react'
+import { Play, Plus, Save, Sparkles, Trash2 } from 'lucide-react'
 import { useT, type TFn } from '@/i18n'
 import { errorMessage } from '@/lib/api'
 import { useWorkspace } from '@/lib/queries'
@@ -52,6 +52,8 @@ export default function MixtePage() {
   const [project, setProject] = React.useState('')
   const [checked, setChecked] = React.useState<{ graph: Plan; waves: string[][] } | null>(null)
   const [note, setNote] = React.useState('')
+  const [task, setTask] = React.useState('')
+  const [drafting, setDrafting] = React.useState(false)
   const projects = (ws?.projects || []).map((p) => p.name)
   const target = projects.includes(project) ? project : projects[0] || ''
 
@@ -126,6 +128,32 @@ export default function MixtePage() {
     >
       <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
         <div className="grid content-start gap-4">
+          <Card className="grid gap-2 p-4">
+            <span className="text-sm font-medium">{t('kok.mixte.agent')}</span>
+            <span className="text-xs text-muted-foreground">{t('kok.mixte.agentDesc')}</span>
+            <Textarea value={task} onChange={(e) => setTask(e.target.value)} rows={3} maxLength={4000} aria-label={t('kok.mixte.agent')} />
+            <Button
+              size="sm"
+              className="justify-self-start"
+              disabled={!task.trim() || drafting}
+              onClick={() =>
+                act(async () => {
+                  setDrafting(true)
+                  try {
+                    const r = await mixteApi.draft(task)
+                    setPlan(r.graph)
+                    setPreset('')
+                    toast.success(t('kok.mixte.agentDone', { model: r.planner }))
+                  } finally {
+                    setDrafting(false)
+                  }
+                })
+              }
+            >
+              <Sparkles />
+              {t('kok.mixte.agentGo')}
+            </Button>
+          </Card>
           <div className="flex flex-wrap items-center gap-3">
             <Input value={plan.name} onChange={(e) => setPlan({ ...plan, name: e.target.value })} maxLength={90} className="max-w-xs" aria-label={t('kok.mixte.planName')} />
             <label className="flex items-center gap-2 text-sm">

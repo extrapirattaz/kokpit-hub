@@ -85,6 +85,7 @@ export const mixteApi = {
   check: (graph: Plan) => api.post<{ graph: Plan; waves: string[][] }>('/api/kokpit/mixte/check', { graph }),
   save: (graph: Plan, replace = false) => api.post<{ id: string; conflict?: boolean }>('/api/kokpit/mixte', { graph, replace }),
   remove: (id: string) => api.del(`/api/kokpit/mixte/${seg(id)}`),
+  draft: (task: string) => api.post<{ planner: string; graph: Plan }>('/api/kokpit/mixte/draft', { task }),
   run: (graph: Plan, topic: string) => api.post<{ session: string }>('/api/kokpit/mixte/run', { graph, topic }),
 }
 export const mixteKey = keys.mixte

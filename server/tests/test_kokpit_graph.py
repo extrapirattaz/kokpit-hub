@@ -17,6 +17,19 @@ def _plan(ultra=False, review_model="opus"):
     ]}
 
 
+def test_the_planner_is_the_biggest_model_that_fits_and_its_answer_is_checked():
+    models = [{"id": "small:8b", "size": 5e9}, {"id": "big:120b", "size": 65e9}, {"id": "huge:q2k", "size": 133e9}]
+    assert kg.planner(models)["id"] == "big:120b" and kg.planner([]) is None
+    assert "ollama/small:8b" in kg.draft_prompt("Écrire un jeu", [{**m, "kind": "text"} for m in models])
+    good = ('Voici : {"name": "Jeu", "nodes": [{"id": "s1", "title": "Code", "model": "ollama/qwen3-coder:30b"}, '
+            '{"id": "s2", "title": "Relire", "model": "ollama/gemma4:31b", "review": true, "after": ["s1"]}]}')
+    assert [n["id"] for n in kg.from_answer(good)["nodes"]] == ["s1", "s2"]
+    with pytest.raises(kg.GraphError, match="no plan"):
+        kg.from_answer("je ne sais pas")
+    with pytest.raises(kg.GraphError, match="review"):          # a plan without a review is refused, as typed ones are
+        kg.from_answer('{"nodes": [{"id": "s1", "title": "Code", "model": "ollama/qwen3:8b"}]}')
+
+
 def test_waves_follow_the_links_and_ultra_runs_readers_together():
     assert kg.waves(kg.clean(_plan())) == [["read"], ["docs"], ["build"], ["check"]]
     assert kg.waves(kg.clean(_plan(ultra=True))) == [["read", "docs"], ["build"], ["check"]]

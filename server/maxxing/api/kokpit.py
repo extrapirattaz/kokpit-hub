@@ -14,10 +14,12 @@ import re
 import time
 from pathlib import Path
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
 
 from .. import config, kokpit_memory, workspace
+from .. import local_models as lm
 from .. import kokpit_access as access
 from .. import kokpit_chat as chat
 from .. import kokpit_graph as graph
@@ -119,6 +121,28 @@ async def mixte_delete(pid: str):
 async def mixte_save(request: Request):
     body = await _body(request, 256 * 1024)
     return await _graph(graph.save, body.get("graph"), body.get("replace") is True)
+
+
+@router.post("/api/kokpit/mixte/draft", dependencies=OWNER)
+async def mixte_draft(request: Request):
+    """The planner agent: the task in words -> a plan made of the installed models, drafted by the biggest one."""
+    task = str((await _body(request, 16 * 1024)).get("task") or "").strip()
+    if not task:
+        raise HTTPException(422, detail={"error": "invalid", "message": "Say what the plan must do"})
+    ids = {m["id"] for m in await chat.text_models() if not m["added"]}
+    models = [m for m in (await lm.discover())["models"] if m["id"] in ids]
+    lead = graph.planner(models)
+    if not lead:
+        raise HTTPException(404, detail={"error": "no_model", "message": "No local model to draft the plan"})
+    body = {"model": lead.get("upstream") or lead["id"], "stream": False, "format": "json",
+            "messages": [{"role": "user", "content": graph.draft_prompt(task, models)}]}
+    try:
+        async with lm.client(httpx.Timeout(600, connect=10)) as client:
+            r = await client.post(f"{lead['base']}/api/chat", json=body)
+        answer = r.json().get("message", {}).get("content", "") if r.status_code == 200 else ""
+    except (httpx.HTTPError, ValueError):
+        answer = ""
+    return {"planner": lead["id"], "graph": await _graph(graph.from_answer, answer)}
 
 
 @router.post("/api/kokpit/mixte/check", dependencies=OWNER)

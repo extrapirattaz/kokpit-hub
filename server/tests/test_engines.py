@@ -746,6 +746,10 @@ def test_an_ephemeral_turn_is_given_what_it_asks_for_and_nothing_else(oc, cx, mx
     run = helper.Run(eng=opencode, spec=spec, cwd=spec.cwd, tid="oneshot-1", model="openrouter/x/y")
     cfg = opencode.config_for(run)
     assert [Path(f).read_text() for f in cfg["instructions"]] == ["Answer in one word.\n\nBe brief."]   # no memory, no skills
+    local = opencode.config_for(helper.Run(eng=opencode, spec=spec, cwd=spec.cwd, tid="oneshot-2",
+                                           model="ollama/qwen3-coder:30b"))
+    assert local["provider"]["ollama"]["models"] == {"qwen3-coder:30b": {"name": "qwen3-coder:30b", "tool_call": True}}
+    assert local["share"] == "disabled" and "provider" not in cfg      # Kokpit: a local model, a local provider only
     rc, evs, _ = _helper("codex", mx, mx["ws"], "hi", ephemeral=True, thread="", only_kinds=[],
                          instructions="Answer in one word.", model="gpt-6-luna")
     prof = _calls(cx)[-1]["profile"]

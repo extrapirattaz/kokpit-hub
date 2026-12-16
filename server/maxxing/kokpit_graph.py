@@ -132,6 +132,43 @@ def _check_review(graph: dict) -> None:
             raise GraphError(f"{r['id']}: reviewed by the model that wrote {', '.join(same)}: pick another model")
 
 
+PLANNER_MAX_BYTES = 70e9            # the biggest local model up to this size drafts the plan (fits the two GPUs)
+
+
+def planner(models: list[dict]) -> dict | None:
+    """The model that drafts a plan: the biggest installed text model that still fits in memory."""
+    fit = [m for m in models if (m.get("size") or 0) <= PLANNER_MAX_BYTES]
+    return max(fit, key=lambda m: m.get("size") or 0, default=None)
+
+
+def draft_prompt(task: str, models: list[dict]) -> str:
+    """What the planner is asked: a plan for `task` made only of the installed models, as JSON."""
+    rows = "\n".join(f"- ollama/{m['id']}: {m['kind']}, {m.get('params') or '?'} parameters, "
+                     f"{round((m.get('size') or 0) / 1e9)} GB" for m in models)
+    return (
+        "You plan work for a team of local AI models. Task of the user:\n" + task.strip()[:4000] +
+        "\n\nInstalled models (use only these exact ids):\n" + rows +
+        "\n\nAnswer with one JSON object only: {\"name\": short plan name in the user's language, \"ultra\": false, "
+        "\"nodes\": [{\"id\": \"s1\", \"title\": short step title, \"model\": one id above, \"kind\": \"session\", "
+        "\"brief\": what this step does, in the user's language, \"readonly\": true when it only reads or searches, "
+        "\"review\": false, \"after\": [ids of the steps it waits for]}]}. Rules: 2 to 8 steps; give each step the "
+        "model best suited to it (coder models for code, vision models for images, the biggest for reasoning); steps "
+        "may search the web; the last step is a review (\"review\": true) placed after all the others, by a model "
+        "of another family than every step it reads.")
+
+
+def from_answer(text: str) -> dict:
+    """The planner's answer as a checked plan, or GraphError."""
+    import json
+    found = re.search(r"\{.*\}", text or "", re.S)
+    if not found:
+        raise GraphError("the planner gave no plan")
+    try:
+        return clean(json.loads(found.group(0)))
+    except ValueError as e:                 # GraphError is a ValueError too: its message is kept
+        raise GraphError(str(e) if isinstance(e, GraphError) else "the planner's plan is not valid JSON") from None
+
+
 def brief(graph: dict) -> str:
     """The message of the session that runs the plan."""
     nodes = {n["id"]: n for n in graph["nodes"]}

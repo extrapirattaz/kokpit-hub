@@ -5,15 +5,15 @@ One self-hosted app for your AI work, on your own server, with local models firs
 
 ## Download
 
-**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.6.0
+**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.7.0
 
 | File | For |
 |---|---|
-| `Kokpit-Hub-0.6.0-complet.apk` | Android 11+, the whole app (owner) |
-| `Kokpit-Hub-0.6.0-membre.apk` | Android 11+, the member page only |
-| `Kokpit-Hub-0.6.0-complet.exe` | Windows 10/11, owner |
-| `Kokpit-Hub-0.6.0-membre.exe` | Windows 10/11, member |
-| `Kokpit-Hub-0.6.0-linux.sh` | Linux |
+| `Kokpit-Hub-0.7.0-complet.apk` | Android 11+, the whole app (owner) |
+| `Kokpit-Hub-0.7.0-membre.apk` | Android 11+, the member page only |
+| `Kokpit-Hub-0.7.0-complet.exe` | Windows 10/11, owner |
+| `Kokpit-Hub-0.7.0-membre.exe` | Windows 10/11, member |
+| `Kokpit-Hub-0.7.0-linux.sh` | Linux |
 | `SHA256SUMS.txt` | Checksums |
 
 Each app is a window on **your** server: it asks for its address once. No account, no third party. The Windows
@@ -26,7 +26,9 @@ programs are not signed, so Windows may warn. Details: [apps/README.md](apps/REA
 - On the server the command is `kokpit` (`kokpit password`, `kokpit update`).
 - Projects and their conversations, linked to a KNO memory vault in one click,
   with a search; a project page offers to clarify it, try an idea or read its sources.
-- Each conversation picks its harness: Claude Code or Codex in Work (Codex on local models), Hermes in Chat.
+- Each conversation picks its harness: Claude Code, Codex or OpenCode in Work (on local models), Hermes in Chat.
+- Mixte: a planner agent turns a task in words into a plan, each step on the installed model that suits it best.
+- The Windows program has the app's icon (the same as on the phone).
 - Dictation with a local Whisper, its language and model next to the microphone.
 - Member page for people you add (`/kokpit/`, any browser): English, French or Czech, a dictation language by the
   microphone and three text sizes.

@@ -736,7 +736,7 @@ def cmd_init(a) -> int:
     if a.quiet:
         return 0
     c = r["config"]
-    print(f"Harness Maxxing {__version__} - init")
+    print(f"Kokpit Hub {__version__} - init")
     line(OK, f"state      {config.STATE}")
     line(OK, f"config     bind {c['bind']}:{c['port']}  tz {c['timezone']}  lang {c['language']}"
              + (f"  url {c['public_url']}" if c["public_url"] else ""))
@@ -1807,7 +1807,7 @@ def cmd_doctor(a) -> int:
         print(json.dumps({"ok": ok, "version": __version__, "state": str(config.STATE),
                           "checks": checks}, indent=2))
         return 0 if ok else 1
-    print(f"Harness Maxxing {__version__} - doctor")
+    print(f"Kokpit Hub {__version__} - doctor")
     for c in checks:
         line(c["level"], c["title"] + (f"  ({c['detail']})" if c["detail"] and c["level"] == OK else ""),
              "" if c["level"] == OK else "; ".join(x for x in (c["detail"], c["fix"]) if x))
@@ -1948,7 +1948,7 @@ def notify_update(info: dict) -> bool:
                 "and say: update.", "info", "system", f"/sessions?path=projects/{update_topic().replace('/', '/topics/')}",
                 dedupe=f"update-{info['latest']}")
     url = (config.load_config().get("public_url") or "").rstrip("/")
-    text = (f"Harness Maxxing {info['latest']} is available (installed: {info['current']}, "
+    text = (f"Kokpit Hub {info['latest']} is available (installed: {info['current']}, "
             f"{info['behind']} new commit(s)).\nOpen the topic {update_topic()}"
             + (f" ({url}/sessions)" if url else "") + " and say: update")
     try:
@@ -1965,7 +1965,7 @@ def cmd_update_check(a) -> int:
     if a.json:
         print(json.dumps(info, indent=2))
         return 0 if info.get("ok") else 1
-    print(f"Harness Maxxing {__version__} - update check")
+    print(f"Kokpit Hub {__version__} - update check")
     if not info.get("ok"):
         line(FAIL, "cannot check for updates", info.get("error", ""))
         return 1
@@ -2149,7 +2149,7 @@ def cmd_update(a) -> int:
     if a.notify or a.json:
         print("--notify and --json only apply to --check", file=sys.stderr)
         return 2
-    print(f"Harness Maxxing {__version__} - update")
+    print(f"Kokpit Hub {__version__} - update")
     if not (config.CODE / ".git").exists():
         line(FAIL, f"{config.CODE} is not a git clone - re-run install.sh")
         return 1
@@ -2254,7 +2254,7 @@ def _update_code(a) -> int:
         if not ok and cannot:                      # nothing the publishers can do: the fix is on this server
             line(FAIL, f"update stopped: the signature of {target[:8]} cannot be checked on this server"
                  f" - nothing changed, {__version__} keeps running", f"{cannot} | {detail} | {_CANNOT_FIX}")
-            _notify(f"Harness Maxxing update stopped: this server cannot check the signature of {target[:8]} "
+            _notify(f"Kokpit Hub update stopped: this server cannot check the signature of {target[:8]} "
                     f"({cannot}). Nothing changed.")
             return 1
         if not ok:
@@ -2264,7 +2264,7 @@ def _update_code(a) -> int:
                  f"{SIGNERS} (SSH keys; one of your own: git config gpg.ssh.allowedSignersFile) ; nothing to do on your "
                  "side, the update goes through once the publishers sign it ; to turn the check off: "
                  "update_verify_signature false in config.json")
-            _notify(f"Harness Maxxing update stopped: the new version {target[:8]} is not signed by a trusted "
+            _notify(f"Kokpit Hub update stopped: the new version {target[:8]} is not signed by a trusted "
                     "key (update_verify_signature). Nothing changed.")
             return 1
         line(OK, detail)
@@ -2379,7 +2379,7 @@ def _update_code(a) -> int:
                   "\n  # adapt each conflicting file so the customization still does what CUSTOMIZATIONS.md says"
                   "\n  git add <files> && GIT_EDITOR=true git rebase --continue      # repeat until done"
                   "\n  maxxing update --resume")
-            _notify(f"Harness Maxxing {info['target_version'] or 'update'}: your customizations need to be adapted "
+            _notify(f"Kokpit Hub {info['target_version'] or 'update'}: your customizations need to be adapted "
                     f"before updating (nothing changed). Open the topic {update_topic()} and say: update")
             return 3
         line(OK, f"{len(mine)} customization(s) carried over onto the new version")
@@ -2493,7 +2493,7 @@ def _update_finish(a, old: str) -> int:
     if code != 0 or not _healthy(new_version):
         line(FAIL, "the new version does not start" if code == 0 else "restart failed", out.strip()[-300:])
         _rollback(old, "health", restart=True, target=new, target_version=new_version)
-        _notify(f"Harness Maxxing {new_version} did not start and was rolled back - nothing lost. "
+        _notify(f"Kokpit Hub {new_version} did not start and was rolled back - nothing lost. "
                 f"Open the topic {update_topic()} and say: update")
         return 4
     line(OK, f"service {SERVICE} restarted ({new_version} answers)")
@@ -2538,7 +2538,7 @@ def _deps_background_update() -> None:
     """After a healthy restart: the other components of deps.toml move to this release's versions in a background
     unit (downloads can take minutes; each is checked, installed next to the old one, then switched)."""
     if _no_systemd():
-        line(INFO, "external components: run `maxxing deps update` to move them to this release's versions")
+        line(INFO, "external components: run `kokpit deps update` to move them to this release's versions")
         return
     log = config.STATE / "logs" / "deps-update.log"
     code, out = run(["systemd-run", "--quiet", "--collect", "--unit", f"maxxing-deps-update-{int(time.time())}",
@@ -2569,7 +2569,7 @@ def cmd_update_with_harness(a) -> int:
     simple -> the usual update; otherwise the "Update with Harness" session is opened, unattended (it adapts the
     changes, then updates, or says in the notifications what blocks)."""
     from . import auto_update, smartupdate
-    print(f"Harness Maxxing {__version__} - update with Harness")
+    print(f"Kokpit Hub {__version__} - update with Harness")
     rep = smartupdate.preflight(a.branch)
     if not rep.get("ok"):
         line(FAIL, "cannot check", rep.get("error", ""))
@@ -2595,7 +2595,7 @@ def cmd_update_preflight(a) -> int:
     if a.json:
         print(json.dumps(rep, indent=2, default=str))
         return 0 if rep.get("ok") else 1
-    print(f"Harness Maxxing {__version__} - update preflight (nothing is changed)")
+    print(f"Kokpit Hub {__version__} - update preflight (nothing is changed)")
     if not rep.get("ok"):
         line(FAIL, "cannot check", rep.get("error", ""))
         return 1
@@ -2644,7 +2644,7 @@ def cmd_update_verify(a) -> int:
     if a.json:
         print(json.dumps(rep, indent=2, default=str))
         return 0 if rep["ok"] else 1
-    print(f"Harness Maxxing {__version__} - verification")
+    print(f"Kokpit Hub {__version__} - verification")
     for x in rep["extensions"]:
         if x.get("skipped"):
             line(INFO, f"extension {x['id']}: turned off")
@@ -2956,7 +2956,7 @@ def cmd_uninstall(a) -> int:
     if not _confirm(f"Remove {what}?", a.yes):
         print("Aborted.")
         return 1
-    print("Harness Maxxing - uninstall")
+    print("Kokpit Hub - uninstall")
     try:
         changed = (config.STATE / "install-manifest").read_text().splitlines()
     except OSError:

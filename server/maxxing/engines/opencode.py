@@ -27,6 +27,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import signal
 import sqlite3
 import subprocess
@@ -39,14 +40,14 @@ from maxxing.engines import contract, helper, mcp_bridge, skills
 ID, LABEL = "opencode", "OpenCode"
 # key providers it accepts (providers.KEY_PROVIDERS): their ids are the ones OpenCode knows them by
 PROVIDERS = ("openrouter", "anthropic", "openai", "mistral", "xai", "alibaba", "moonshotai", "deepseek",
-             "kimi-code-plan-global", "alibaba-coding-plan")
+             "kimi-code-plan-global", "alibaba-coding-plan", "ollama")
 CREDENTIAL_ENV = ("OPENCODE_API_KEY",)                # its own sign-in variable: no other engine gets it
 # What Harness supports with this engine today (the keys: engines/__init__.py; docs/dev/ENGINES.md section 3)
 CAPS: dict = {
     "vendor": "open source (MIT)", "status": "beta", "rules": "sandbox", "auth": ["api_key"], "resume": True, "steer": True,
     "inject": False, "aside": False, "plan_mode": False, "approvals": False, "modes": ["bypass", "sandbox"],
     "sandbox": "harness", "memory": "injected", "skills": True, "mcp": True, "cost": "reported", "quotas":
-    False, "effort": [], "models": "provider", "images": False, "thinking": True, "agents": True, "oneshot": True, "via": [],
+    False, "effort": [], "models": "provider", "images": False, "thinking": True, "agents": True, "oneshot": True, "via": ["ollama"],
     "subagents": False, "ask_user": False, "voice": True,
 }
 FORWARDED_ENV = ("MAXXING_OPENCODE_BIN", "FAKE_OPENCODE_DIR")   # what the runner unit receives (the binary, the test double)
@@ -113,7 +114,11 @@ def binary() -> str | None:
     if explicit:
         return explicit
     b = home() / "npm" / "node_modules" / platform_package() / "bin" / "opencode"
-    return str(b) if b.is_file() else None
+    if b.is_file():
+        return str(b)
+    # Kokpit: the OpenCode already on this machine (PATH, or the one the earlier Kokpit installed)
+    kept = Path.home() / ".local" / "opt" / "kokpit-harnesses" / "opencode" / "opencode"
+    return shutil.which("opencode") or (str(kept) if kept.is_file() else None)
 
 
 def env_for(base: dict[str, str]) -> dict[str, str]:
@@ -189,6 +194,15 @@ def config_for(run: "helper.Run") -> dict:
         cfg["permissions"] = permissions
     if servers:
         cfg["mcp"] = {"servers": servers}
+    model = getattr(run, "model", "") or model_of(spec)
+    if model.startswith("ollama/"):                      # this server's Ollama: nothing leaves the machine, no key
+        from maxxing import providers
+        name = model.removeprefix("ollama/")
+        cfg["provider"] = {"ollama": {"npm": "@ai-sdk/openai-compatible", "name": "Ollama",
+                                      "options": {"baseURL": providers.get("ollama")["openai"]},
+                                      "models": {name: {"name": name, "tool_call": True}}}}
+        cfg["share"] = "disabled"                        # Kokpit: local means local, no shared links
+        cfg["autoupdate"] = False
     return cfg
 
 

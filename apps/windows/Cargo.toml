@@ -1,6 +1,6 @@
 [package]
 name = "kokpit"
-version = "0.6.0"
+version = "0.7.0"
 edition = "2021"
 publish = false
 description = "A window on a Kokpit Hub server"
@@ -8,6 +8,9 @@ description = "A window on a Kokpit Hub server"
 [dependencies]
 tao = "0.38"
 wry = "0.58"
+
+[build-dependencies]
+winresource = "0.1"
 
 [features]
 member = []   # the member edition: never opens the control room, keeps its own settings

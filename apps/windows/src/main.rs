@@ -7,7 +7,7 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
-    window::WindowBuilder,
+    window::{Icon, WindowBuilder},
 };
 use wry::{WebContext, WebViewBuilder};
 
@@ -61,6 +61,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_title(if MEMBER_ONLY { "Kokpit" } else { "Kokpit Hub" })
         .with_inner_size(LogicalSize::new(1100.0, 780.0))
         .with_min_inner_size(LogicalSize::new(360.0, 480.0))
+        // the same icon as the .exe, in the title bar and the taskbar (64x64 RGBA from make_icon.py)
+        .with_window_icon(Icon::from_rgba(include_bytes!("../icon.rgba").to_vec(), 64, 64).ok())
         .build(&events)?;
 
     // the chosen server is the only place the window may go
