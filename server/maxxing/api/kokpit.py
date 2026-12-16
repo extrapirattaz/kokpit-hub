@@ -250,7 +250,8 @@ async def _transcribe(request: Request, member: dict) -> dict:
                 out.write(chunk)
         if not size:
             raise HTTPException(422, detail={"error": "invalid", "message": "No audio"})
-        heard = await asyncio.to_thread(voice.transcribe_file, tmp, None, "local", (), None, VOICE_SECONDS)
+        lang = request.query_params.get("lang")          # checked by voice: "auto" or an ISO code
+        heard = await asyncio.to_thread(voice.transcribe_file, tmp, lang, "local", (), None, VOICE_SECONDS)
         return {"text": heard["text"]}
     except voice.VoiceError as e:
         raise HTTPException(e.status, detail={"error": e.code, "message": e.message}) from None

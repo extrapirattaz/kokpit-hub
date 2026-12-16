@@ -117,12 +117,12 @@ def test_dictation_is_local_capped_and_for_members_only(client, mx, monkeypatch)
 
     def heard(src, language=None, engine=None, among=(), model=None, max_seconds=0):
         with open(src, "rb") as f:
-            seen.update(engine=engine, max_seconds=max_seconds, data=f.read())
+            seen.update(language=language, engine=engine, max_seconds=max_seconds, data=f.read())
         return {"text": "bonjour"}
     monkeypatch.setattr(voice, "transcribe_file", heard)
-    r = c.post("/kokpit/api/transcribe", content=b"audio")
+    r = c.post("/kokpit/api/transcribe?lang=cs", content=b"audio")
     assert r.status_code == 200 and r.json() == {"text": "bonjour"}
-    assert seen == {"engine": "local", "max_seconds": kokpit.VOICE_SECONDS, "data": b"audio"}
+    assert seen == {"language": "cs", "engine": "local","max_seconds": kokpit.VOICE_SECONDS, "data": b"audio"}
     assert c.post("/kokpit/api/transcribe", content=b"").status_code == 422
     kokpit._hearing.add(member["id"])
     assert c.post("/kokpit/api/transcribe", content=b"audio").status_code == 429

@@ -35,6 +35,9 @@
       <aside id="side">
         <button type="button" id="newChat" class="primary" data-t="newChat"></button>
         <div id="list"></div>
+        <label class="row"><span class="muted" data-t="textSize"></span><select id="textSize">
+          <option value="16px" data-t="normal"></option><option value="19px" data-t="large"></option><option value="22px" data-t="huge"></option>
+        </select></label>
         <button type="button" id="forget" class="danger" data-t="forget"></button>
       </aside>
       <main>
@@ -51,6 +54,9 @@
           <div class="row spread">
             <span class="muted" data-t="localOnly"></span>
             <div class="row">
+              <label class="row"><span class="muted" data-t="voiceLang"></span><select id="voiceLang">
+                <option value="fr">Français</option><option value="cs">Čeština</option><option value="en">English</option><option value="auto">Auto</option>
+              </select></label>
               <button type="button" id="mic" data-t="dictate" aria-pressed="false" hidden></button>
               <button type="button" id="stop" data-t="stop" hidden></button>
               <button class="primary" id="sendButton" data-t="send"></button>

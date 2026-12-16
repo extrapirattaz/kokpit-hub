@@ -27,6 +27,8 @@ programs are not signed, so Windows may warn. Details: [apps/README.md](apps/REA
   with a search; a project page offers to clarify it, try an idea or read its sources.
 - Each conversation picks its harness: Claude Code or Codex in Work (Codex on local models), Hermes in Chat.
 - Dictation with a local Whisper, its language and model next to the microphone.
+- Member page for people you add (`/kokpit/`, any browser): English, French or Czech, a dictation language by the
+  microphone and three text sizes.
 
 Project notes: [docs/kokpit](docs/kokpit/ROADMAP.md). Guides, tours, starter packs, newsletters and extension
 widgets of the original were removed. Everything below this line is the original Harness Maxxing page.

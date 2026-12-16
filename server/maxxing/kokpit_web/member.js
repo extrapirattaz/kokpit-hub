@@ -1,6 +1,6 @@
 "use strict";
 // A member's page. Everything shown comes through textContent: model output is never HTML.
-const FR = (navigator.language || "").toLowerCase().startsWith("fr");
+const LANG = ["fr", "cs"].find((l) => (navigator.language || "").toLowerCase().startsWith(l)) || "en";
 const T = {
   pairHelp: ["Ask the owner of this server for a pairing code.", "Demande un code d’association au propriétaire de ce serveur."],
   code: ["Pairing code", "Code d’association"], deviceName: ["Name of this device", "Nom de cet appareil"],
@@ -20,8 +20,24 @@ const T = {
   hearing: ["Transcribing…", "Transcription…"],
   queued: ["Waiting for the AI, place", "En attente de l’IA, place"], minutes: ["min today", "min aujourd’hui"],
   tooBig: ["Documents are too large (200,000 characters at most, 5 files).", "Documents trop gros (200 000 caractères et 5 fichiers au plus)."],
+  voiceLang: ["Dictation", "Dictée"], textSize: ["Text size", "Taille du texte"], normal: ["Normal", "Normal"],
+  large: ["Large", "Grand"], huge: ["Largest", "Très grand"],
 };
-const t = (k) => (T[k] || [k, k])[FR ? 1 : 0];
+const CS = {
+  pairHelp: "Požádej správce serveru o párovací kód.", code: "Párovací kód", deviceName: "Název zařízení",
+  pairButton: "Spárovat zařízení", conversations: "Konverzace", newChat: "Nová konverzace",
+  forget: "Zrušit spárování", model: "Model", adviser: "Poradce", documents: "Dokumenty",
+  write: "Napiš zprávu", send: "Odeslat", stop: "Zastavit",
+  localOnly: "Místní model na tomto serveru. Může se mýlit.", chat: "Chat", work: "Práce", code_: "Kód",
+  advisers: "Poradci", ideas: "Nápady", reading: "Čtení", planning: "Plánování", writing: "Kritika textu",
+  models: "Průvodce modely", noModel: "Zatím není povolený žádný model: požádej správce.",
+  noFeature: "Správce ti vše vypnul.", tokens: "tokenů dnes", hide: "Odebrat ze seznamu",
+  confirmForget: "Zrušit spárování tohoto zařízení?", dictate: "Diktovat", listening: "Ukončit diktování",
+  hearing: "Přepisuji…", queued: "Čekám na AI, pořadí", minutes: "min dnes",
+  tooBig: "Dokumenty jsou příliš velké (nejvýše 200 000 znaků a 5 souborů).",
+  voiceLang: "Diktování", textSize: "Velikost textu", normal: "Normální", large: "Velký", huge: "Největší",
+};
+const t = (k) => (LANG === "cs" && CS[k]) || (T[k] || [k, k])[LANG === "fr" ? 1 : 0];
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, ...kids) => {
   const n = Object.assign(document.createElement(tag), props);
@@ -210,7 +226,18 @@ async function start() {
   else $("error").textContent = t("noFeature");
 }
 
-document.documentElement.lang = FR ? "fr" : "en";
+document.documentElement.lang = LANG;
+// choices kept on this device: dictation language and text size
+function remembered(id, key, initial, apply) {
+  const box = $(id);
+  box.value = localStorage.getItem(key) || initial;
+  box.onchange = () => { localStorage.setItem(key, box.value); apply(box.value); };
+  apply(box.value);
+}
+remembered("voiceLang", "kokpit-voice-lang", LANG, () => {});
+remembered("textSize", "kokpit-text-size", "16px", (px) => {
+  document.documentElement.style.fontSize = document.body.style.fontSize = px;
+});
 document.querySelectorAll("[data-t]").forEach((n) => { n.textContent = t(n.dataset.t); });
 document.querySelectorAll("[data-t-placeholder]").forEach((n) => { n.placeholder = t(n.dataset.tPlaceholder); n.ariaLabel = n.placeholder; });
 $("pairForm").onsubmit = async (e) => {
@@ -247,7 +274,7 @@ async function dictate() {
     micLabel("hearing");
     $("mic").disabled = true;
     try {
-      const r = await fetch("/kokpit/api/transcribe", { method: "POST", headers: { "X-Kokpit": "1", "Content-Type": type },
+      const r = await fetch("/kokpit/api/transcribe?lang=" + $("voiceLang").value, { method: "POST", headers: { "X-Kokpit": "1", "Content-Type": type },
                                                          body: new Blob(parts, { type }) });
       const data = await r.json().catch(() => ({}));
       if (!r.ok) throw new Error(data.message || r.statusText);
