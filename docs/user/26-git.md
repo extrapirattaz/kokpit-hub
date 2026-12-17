@@ -78,8 +78,10 @@ The repository must be inside the files root (`/root` by default): the same fold
 The server's clones need nothing. For your GitHub account, add a token:
 
 1. On GitHub: Settings -> Developer settings -> **Fine-grained tokens** -> Generate new token
-   (github.com/settings/personal-access-tokens). Repository access: all repositories; permissions: **Contents**,
-   **Metadata** and **Pull requests**, read-only.
+   (github.com/settings/personal-access-tokens). Repository access: all repositories. To see everything,
+   read-only: **Metadata**, **Contents**, **Pull requests**, **Checks**, **Commit statuses** and **Actions**. To
+   comment, approve and merge as well: **Contents** and **Pull requests** in read and write (**Actions** in write
+   to rerun a check).
 2. In Harness Maxxing: **Settings -> Keys** -> add it, for example as `GITHUB_TOKEN`.
 
 **Every GitHub token of the vault is used, whatever its name** (`GITHUB_TOKEN`, `GITHUB_PAT_BLOG`...), plus the one of
