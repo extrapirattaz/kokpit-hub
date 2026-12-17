@@ -95,6 +95,19 @@ impl Runner {
                     send(json!({"id": id, "kind": "end", "code": -1, "error": e}));
                 }
             }
+            // a synced folder's files (files.rs): only in a folder picked here, away from the window's thread
+            "scan" | "read" | "write" | "move" => {
+                let Some(dir) = msg["dir"].as_str().filter(|d| self.folders.iter().any(|f| f == d)).map(String::from) else {
+                    return send(json!({"id": id, "kind": "reply", "error": "folder not chosen here"}));
+                };
+                let (op, msg) = (msg["op"].as_str().unwrap_or_default().to_string(), msg.clone());
+                thread::spawn(move || {
+                    send(match crate::files::handle(&op, &dir, &msg) {
+                        Ok(v) => json!({"id": id, "kind": "reply", "ok": v}),
+                        Err(e) => json!({"id": id, "kind": "reply", "error": e}),
+                    })
+                });
+            }
             "stop" => {
                 if let Some(pid) = self.runs.lock().ok().and_then(|r| r.get(&id).copied()) {
                     // the whole tree: an npm .cmd starts node, which starts the harness

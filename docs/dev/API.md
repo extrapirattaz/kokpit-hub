@@ -1503,3 +1503,11 @@ described in [../kokpit/MEMBERS.md](../kokpit/MEMBERS.md).
 | POST | `/api/kokpit/members/{mid}/code` | – | `{code, expires_in}` (one use) |
 | DELETE | `/api/kokpit/devices/{did}` | – | `{ok}` |
 | PUT | `/api/kokpit/pause` | `{paused}` | `{ok}` (every member) |
+| GET | `/api/kokpit/sync?device=` | – | `[{id, dir, folder, skip, files, at}]`: the folders of that computer kept the same as a server folder (kokpit_sync.py) |
+| POST | `/api/kokpit/sync` | `{device, dir}` | the pair; its server folder `~/Kokpit-PC/<device>/<name>` is made |
+| DELETE | `/api/kokpit/sync/{pid}` | – | `{ok}`; both folders stay |
+| POST | `/api/kokpit/sync/{pid}/plan` | `{files:{path:[size, ms]}}` | the pair and `actions:[{op: up·down·conflict·trash-pc·trash-srv·big, path, pc, srv, to?, as?}]` |
+| GET | `/api/kokpit/sync/{pid}/file?path=` | – | `{data (base64), srv:[size, ms]}` |
+| PUT | `/api/kokpit/sync/{pid}/file` | `{path, data, pc, srv (expected, null = none)}` | `{srv}` · `409 changed` |
+| POST | `/api/kokpit/sync/{pid}/done` | `{path, pc, srv}` (both null: dropped) | `{ok}` |
+| POST | `/api/kokpit/sync/{pid}/trash` | `{path, to (.kokpit-corbeille/…), srv}` | `{ok}` · `409 changed` |

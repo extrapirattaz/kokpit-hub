@@ -7,21 +7,13 @@ import { useT } from '@/i18n'
 import { Badge, Button, Card, Select, Textarea } from '@/components/ui'
 import { Section } from '@/components/shell/Page'
 import { useTalk } from './api'
-
-type AppMsg = { id: string; kind: 'folders' | 'start' | 'out' | 'err' | 'end'; folders?: string[]; path?: string | null; text?: string; code?: number; error?: string }
-declare global {
-  interface Window {
-    /** The Windows app's channel (wry). */
-    ipc?: { postMessage(message: string): void }
-    __kokpitRun?: (m: AppMsg) => void
-  }
-}
+import { ask, newId, onAppMessage, useAppFolders } from './appBridge'
 
 type Line = { kind: 'text' | 'tool' | 'note' | 'error'; text: string }
 type Run = { id: string; harness: string; model: string; dir: string; prompt: string; lines: Line[]; err: string[]; state: 'running' | 'done' | 'failed'; code?: number }
-type Store = { runs: Run[]; folders: string[]; picked?: string }
+type Store = { runs: Run[] }
 
-let store: Store = { runs: [], folders: [] }
+let store: Store = { runs: [] }
 const subscribers = new Set<() => void>()
 const set = (next: Partial<Store>) => {
   store = { ...store, ...next }
@@ -32,8 +24,6 @@ const subscribe = (f: () => void) => {
   return () => void subscribers.delete(f)
 }
 const patch = (id: string, f: (r: Run) => Run) => set({ runs: store.runs.map((r) => (r.id === id ? f(r) : r)) })
-const ask = (m: Record<string, unknown>) => window.ipc?.postMessage(JSON.stringify(m))
-const newId = () => `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 
 type Event = {
   type?: string
@@ -72,15 +62,16 @@ export function readLine(harness: string, text: string): Line[] {
 }
 
 if (typeof window !== 'undefined' && window.ipc)
-  window.__kokpitRun = (m) => {
-    if (m.kind === 'folders') return set({ folders: m.folders || [], ...(m.path ? { picked: m.path } : {}) })
+  onAppMessage((m) => {
     const run = store.runs.find((r) => r.id === m.id)
     if (!run) return
-    if (m.kind === 'out') patch(m.id, (r) => ({ ...r, lines: [...r.lines, ...readLine(r.harness, m.text || '')] }))
-    else if (m.kind === 'err') patch(m.id, (r) => ({ ...r, err: [...r.err, m.text || ''].slice(-20) }))
+    const text = typeof m.text === 'string' ? m.text : ''
+    const code = typeof m.code === 'number' ? m.code : -1
+    if (m.kind === 'out') patch(m.id, (r) => ({ ...r, lines: [...r.lines, ...readLine(r.harness, text)] }))
+    else if (m.kind === 'err') patch(m.id, (r) => ({ ...r, err: [...r.err, text].slice(-20) }))
     else if (m.kind === 'end')
-      patch(m.id, (r) => ({ ...r, state: m.code === 0 ? 'done' : 'failed', code: m.code, err: m.error ? [...r.err, m.error] : r.err }))
-  }
+      patch(m.id, (r) => ({ ...r, state: code === 0 ? 'done' : 'failed', code, err: m.error ? [...r.err, m.error] : r.err }))
+  })
 
 // the models that answer tools well through these harnesses come first (tried with both on 16/12/2026)
 const PREFERRED = ['gpt-oss:120b', 'gpt-oss:20b']
@@ -89,7 +80,8 @@ export function HereAgent() {
   const t = useT()
   const app = window.__KOKPIT_DEVICE__
   const runners = app?.runners || []
-  const { runs, folders, picked } = useSyncExternalStore(subscribe, () => store)
+  const { runs } = useSyncExternalStore(subscribe, () => store)
+  const { list: folders, picked } = useAppFolders()
   const { data: talk } = useTalk()
   const models = (talk?.models || []).filter((m) => (m.machine || 'here') === 'here').map((m) => m.id)
   const [harness, setHarness] = useState(runners[0]?.id || '')

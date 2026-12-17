@@ -43,6 +43,7 @@ ROUTERS = [
     "feed",
     "hooks",
     "kokpit",
+    "kokpit_sync",
     "packs",
     "skills",
     "git",

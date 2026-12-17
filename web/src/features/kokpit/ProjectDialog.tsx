@@ -10,14 +10,14 @@ import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogH
 import type { Project } from '@/lib/types'
 import { useFolders, useKno, useKnoConnect, useProjectLink } from './api'
 
-export function NewProjectDialog({ onClose, onCreated }: { onClose: () => void; onCreated: (topicPath: string) => void }) {
+export function NewProjectDialog({ onClose, onCreated, name: startName = '', folder: startFolder = '' }: { onClose: () => void; onCreated: (topicPath: string) => void; name?: string; folder?: string }) {
   const t = useT()
   const qc = useQueryClient()
   const { data: kno } = useKno()
   const connect = useKnoConnect()
-  const [name, setName] = React.useState('')
+  const [name, setName] = React.useState(startName)
   const [knoId, setKnoId] = React.useState('')
-  const [folder, setFolder] = React.useState('')
+  const [folder, setFolder] = React.useState(startFolder)
   const [browse, setBrowse] = React.useState(false)
   const [busy, setBusy] = React.useState(false)
   const [err, setErr] = React.useState('')

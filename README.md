@@ -5,15 +5,15 @@ One self-hosted app for your AI work, on your own server, with local models firs
 
 ## Download
 
-**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.9.0
+**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.10.0
 
 | File | For |
 |---|---|
-| `Kokpit-Hub-0.9.0-complet.apk` | Android 11+, the whole app (owner) |
-| `Kokpit-Hub-0.9.0-membre.apk` | Android 11+, the member page only |
-| `Kokpit-Hub-0.9.0-complet.exe` | Windows 10/11, owner |
-| `Kokpit-Hub-0.9.0-membre.exe` | Windows 10/11, member |
-| `Kokpit-Hub-0.9.0-linux.sh` | Linux |
+| `Kokpit-Hub-0.10.0-complet.apk` | Android 11+, the whole app (owner) |
+| `Kokpit-Hub-0.10.0-membre.apk` | Android 11+, the member page only |
+| `Kokpit-Hub-0.10.0-complet.exe` | Windows 10/11, owner |
+| `Kokpit-Hub-0.10.0-membre.exe` | Windows 10/11, member |
+| `Kokpit-Hub-0.10.0-linux.sh` | Linux |
 | `SHA256SUMS.txt` | Checksums |
 
 Each app is a window on **your** server: it asks for its address once. No account, no third party. The Windows
@@ -27,6 +27,9 @@ programs are not signed, so Windows may warn. Details: [apps/README.md](apps/REA
   With models on several machines, Chat shows where each one runs.
 - In the Windows app, Machines -> Agent on this computer: Claude Code or Codex, installed on the PC, works in a folder
   you pick there, on a model of the server (its Ollama). Nothing goes to Anthropic or OpenAI; Stop ends the whole run.
+- In the Windows app, Machines -> Folders kept in sync: a folder of the PC and its copy on the server stay the same both
+  ways, in the background while the app is open. A server project can work in the copy (one button creates it);
+  what it changes comes back to the PC. Nothing is deleted: a removed file goes to `.kokpit-corbeille`.
 - Local models first (Ollama, no account needed); nothing is sent to the Harness Maxxing servers.
 - On the server the command is `kokpit` (`kokpit password`, `kokpit update`).
 - Projects and their conversations, linked to a KNO memory vault in one click,

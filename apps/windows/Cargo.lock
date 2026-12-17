@@ -1097,8 +1097,9 @@ dependencies = [
 
 [[package]]
 name = "kokpit"
-version = "0.8.0"
+version = "0.10.0"
 dependencies = [
+ "base64",
  "rfd",
  "serde_json",
  "tao",

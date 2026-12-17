@@ -22,6 +22,8 @@ window.addEventListener('vite:preloadError', (e) => {
   if (reloadForUpdate()) e.preventDefault()
 })
 initPWA()
+// The Windows app: the folders of this computer kept the same as server folders, in the background
+if (window.ipc && window.__KOKPIT_DEVICE__?.sync) void import('./features/kokpit/FolderSync').then((m) => m.startSync())
 // A language change loads its dictionary (useT re-renders once it is there); the active one is loaded before the
 // first render, so a French UI never flashes English.
 useUI.subscribe((s) => void loadLanguage(s.language))

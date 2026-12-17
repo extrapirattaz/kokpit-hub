@@ -26,7 +26,7 @@ function Tile({ to, icon: Icon, title, value, detail, tone }: { to: string; icon
 
 declare global {
   /** Set by the Windows app (apps/windows): this computer's name, system and the harnesses on its PATH. */
-  interface Window { __KOKPIT_DEVICE__?: { name: string; os: string; harnesses: string[]; runners?: { id: string; name: string }[] } }
+  interface Window { __KOKPIT_DEVICE__?: { name: string; os: string; harnesses: string[]; runners?: { id: string; name: string }[]; sync?: boolean } }
 }
 
 /** The computer (or phone, or tablet) this page is open on. */

@@ -20,6 +20,16 @@ Each app is a window on **your** server: it asks for the address once, then show
   on a model of the server's Ollama (port 11434 of the server's address). The page can ask for nothing else: only these
   two programs, only a picked folder, the instructions on stdin. Claude Code edits files without asking but runs no
   command; Codex works in its Windows sandbox (writes in the folder only). See `apps/windows/src/runner.rs`.
+- Folders kept in sync (complete Windows edition): Machines -> *Folders kept in sync with the server*, one switch per
+  picked folder. Its copy is `~/Kokpit-PC/<computer>/<folder>` on the server. Every 15 s while the app is open, each
+  side gets what changed on the other. Rules:
+  - a file removed on one side is moved to `.kokpit-corbeille/<date>/` on the other, never deleted;
+  - changed on both sides: the PC keeps the server's version beside it, `name (serveur YYYYmmdd-HHMMSS).ext`;
+  - files over 32 MB, links and the folders `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `target` stay
+    out; the page shows how many files were left out;
+  - the app reads and writes only inside a folder picked in its own dialog (`apps/windows/src/files.rs`); the
+    server only inside `~/Kokpit-PC` (`server/maxxing/kokpit_sync.py`).
+  Turning the switch off stops the sync and keeps both copies.
 - The Android app trusts the certificate authorities installed on the phone, for a home server with its own CA.
 - Dictation: the Android app asks for the microphone the first time the page needs it, for its own server only.
 

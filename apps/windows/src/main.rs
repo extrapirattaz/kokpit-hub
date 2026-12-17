@@ -11,6 +11,7 @@ use tao::{
 };
 use wry::{WebContext, WebViewBuilder};
 
+mod files;
 mod runner;
 
 const SETUP: &str = include_str!("setup.html");
@@ -31,7 +32,9 @@ fn device_script() -> String {
     // what this app can run here for the owner (runner.rs); the member edition runs nothing
     let runners: Vec<String> = runner::HARNESSES.iter().filter(|(p, _)| !MEMBER_ONLY && runner::program(p).is_some())
         .map(|(p, label)| format!("{{id:{},name:{}}}", quote(p), quote(label))).collect();
-    format!("window.__KOKPIT_DEVICE__={{name:{},os:\"Windows\",harnesses:[{}],runners:[{}]}};", quote(&name), found.join(","), runners.join(","))
+    // sync: this app can keep a folder here the same as a server folder (files.rs); not the member edition
+    format!("window.__KOKPIT_DEVICE__={{name:{},os:\"Windows\",harnesses:[{}],runners:[{}],sync:{}}};", quote(&name), found.join(","),
+            runners.join(","), !MEMBER_ONLY)
 }
 /// Built with `--features member`: the limited edition for the people the owner adds.
 const MEMBER_ONLY: bool = cfg!(feature = "member");
