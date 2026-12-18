@@ -7,11 +7,13 @@ use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
     event_loop::{ControlFlow, EventLoopBuilder},
-    window::{Icon, WindowBuilder},
+    platform::windows::WindowExtWindows,
+    window::{Icon, UserAttentionType, WindowBuilder},
 };
 use wry::{WebContext, WebViewBuilder};
 
 mod files;
+mod notify;
 mod runner;
 
 const SETUP: &str = include_str!("setup.html");
@@ -72,11 +74,13 @@ fn folder(variable: &str) -> PathBuf {
     PathBuf::from(env::var_os(variable).unwrap_or_else(|| ".".into())).join(if MEMBER_ONLY { "KokpitMembre" } else { "KokpitHub" })
 }
 
-/// What reaches the window's loop: a server chosen in the setup page, a request of the Hub's page, a script to run in it.
+/// What reaches the window's loop: a server chosen in the setup page, a request of the Hub's page, a script to run in it,
+/// a click on one of its notifications.
 enum Ev {
     Open(String),
     Ask(serde_json::Value),
     Script(String),
+    Clicked,
 }
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -136,12 +140,38 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => builder.with_html(SETUP),
     }
     .build(&window)?;
+    // the page of the last notification, opened when one is clicked (only the owner edition gets them)
+    let mut notified = String::new();
+    let clicks = std::sync::Mutex::new(events.create_proxy());
+    notify::listen(window.hwnd(), move || {
+        if let Ok(p) = clicks.lock() {
+            let _ = p.send_event(Ev::Clicked);
+        }
+    });
 
     events.run(move |event, _, flow| {
         *flow = ControlFlow::Wait;
         match event {
             Event::UserEvent(Ev::Script(script)) => {
                 let _ = webview.evaluate_script(&script);
+            }
+            // the page sends every piece of news (inside WebView2 it cannot tell a minimized window): shown only when
+            // the window is not in front, the page's banner says it otherwise
+            Event::UserEvent(Ev::Ask(message)) if message["op"] == "notify" => {
+                if window.is_focused() && !window.is_minimized() {
+                    return;
+                }
+                let text = |k: &str| message[k].as_str().unwrap_or_default().to_string();
+                notified = text("url");
+                notify::show(window.hwnd(), "Kokpit Hub", &text("title"), &text("body"));
+                window.request_user_attention(Some(UserAttentionType::Informational));
+            }
+            Event::UserEvent(Ev::Clicked) => {
+                window.set_minimized(false);
+                window.set_visible(true);
+                window.set_focus();
+                let open = serde_json::json!({"kind": "open", "path": notified});
+                let _ = webview.evaluate_script(&format!("window.__kokpitRun&&window.__kokpitRun({open})"));
             }
             Event::UserEvent(Ev::Ask(message)) => {
                 let host = allowed.lock().ok().and_then(|g| g.clone()).and_then(|o| {
@@ -164,7 +194,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 let _ = webview.load_url(&url);
             }
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *flow = ControlFlow::Exit,
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                notify::remove(window.hwnd());
+                *flow = ControlFlow::Exit
+            }
             _ => {}
         }
     })

@@ -77,6 +77,14 @@ export function useMachines() {
   return useQuery({ queryKey: keys.machines, queryFn: () => api.get<MachinesOverview>('/api/kokpit/machines'), refetchInterval: 30_000 })
 }
 
+export function useNameMachine() {
+  return useMut(({ key, ...b }: { key: string; label?: string; role?: string }) => api.put(`/api/kokpit/machines/${seg(key)}`, b), { invalidate: [keys.machines] })
+}
+
+export function useForgetMachine() {
+  return useMut((key: string) => api.del(`/api/kokpit/machines/${seg(key)}`), { invalidate: [keys.machines] })
+}
+
 export function useMixte() {
   return useQuery({ queryKey: keys.mixte, queryFn: () => api.get<{ presets: { id: string; name: string }[]; models: string[] }>('/api/kokpit/mixte') })
 }

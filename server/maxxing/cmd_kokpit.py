@@ -15,7 +15,7 @@ def _configure(p) -> None:
     n = sub.add_parser("machine", help="name a machine and give it a role (the dashboard's Machines)")
     n.add_argument("key", help="here, a device id or name, or the host of a server added in Local models")
     n.add_argument("--label")
-    n.add_argument("--role", choices=("server", "storage", "center", "phone", "other"))
+    n.add_argument("--role", choices=("server", "storage", "center", "datacenter", "vps", "phone", "other"))  # = kokpit_machines.ROLES
     s = sub.add_parser("sync", help="show or set the user systemd units shown as synchronisations")
     s.add_argument("units", nargs="*")
 

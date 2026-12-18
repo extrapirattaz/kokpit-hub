@@ -772,7 +772,8 @@ MANAGER_NOTE = ("You run as a Harness Maxxing agent, in a conversation with your
                 "result shows in this flow. Questions, research and small tasks are done here. Your memory.md is "
                 "yours. You may change your own role (CLAUDE.md, in your folder), your memory, and your schedules and "
                 "triggers with `maxxing agents` on yourself (`show`, `set`, `cron`, `webhook`, `watch`, `after`, `later`, "
-                "`on`, `off`; never edit agent.json by hand; run each `maxxing` command alone on its line, without "
+                "`on`, `off`; a schedule: `maxxing agents cron {path} --schedule \"0 8 * * *\" --prompt \"what to do\"`; "
+                "never edit agent.json by hand; run each `maxxing` command alone on its line, without "
                 "pipe, `;` or `&&`). A safety setting (sandbox, domains, keys, permission mode, approvals, trusting "
                 "outside events, writable folders, rules, tool lists, mailboxes, the Harness Browser (`set "
                 "browser.enabled=true`: on, with its project's profile; `browser.profile=<id>` another profile, "
@@ -786,6 +787,36 @@ MANAGER_NOTE = ("You run as a Harness Maxxing agent, in a conversation with your
                 "versioned), not by editing CLAUDE.md by hand.")
 
 
+# Kokpit: skills an agent writes and improves itself (as the Hermes agent does). They live in skills/<name>/SKILL.md of
+# its own folder: its .claude/ is walled (agent_guard.locked_paths), so the catalogue goes in its turn's instructions.
+SKILLS_DIR = "skills"
+SKILLS_NOTE = ("Your skills make you better at every run. A skill is a procedure you wrote for one kind of task you "
+               "do: `skills/<name>/SKILL.md` in your folder, starting with a front matter (`name:`, and `description:` "
+               "saying when to use it), then the steps, the commands that work, the sources, the format the owner "
+               "wants and the traps. Before a task, read the skill that matches. After a task where you found a way "
+               "that will serve again, write a new skill or improve the one you used, in the same turn. When a "
+               "detail changes (the owner corrects you, a source moved, a step failed), fix every skill it touches. "
+               "Keep each skill short and true; merge two that overlap.")
+
+
+def own_skills(path: str) -> dict[str, dict]:
+    """{name: {description, path}} of the skills the agent wrote (skills/<name>/SKILL.md of its folder)."""
+    from .engines import skills as eskills
+    return eskills.scan([folder(path) / SKILLS_DIR])
+
+
+def skills_note(path: str) -> str:
+    sk = own_skills(path)
+    lines = [f"- {n}: {v['description']} ({v['path']})" for n, v in sorted(sk.items())[:60]]
+    return SKILLS_NOTE + ("\nYour skills now:\n" + "\n".join(lines) if lines else "\nYou have no skill yet.")
+
+
+def _plan(path: str, jobs: list[dict]) -> dict:
+    """Its skills and the next run of its schedules (Kokpit's home shows them)."""
+    nxt = [j["next_run"] for j in jobs if j.get("topic_path") == path and isinstance(j.get("next_run"), (int, float))]
+    return {"skills": sorted(own_skills(path)), "next_run": min(nxt) if nxt else None}
+
+
 def schedule_zone_note() -> str:
     """Schedules (`maxxing agents cron`) run in the configured time zone (crons.tz), not the server's clock."""
     z = config.load_config().get("timezone") or "UTC"
@@ -796,8 +827,16 @@ def schedule_zone_note() -> str:
 # A new agent (no role yet): its first conversation sets it up with the owner.
 MANAGER_NEW = ("You are a new agent: you have no role yet. Your owner tells you your job, often as a brief (My job / "
                "When / Results / Never without me; […] = left to fill in). In this same turn, set yourself up "
-               "completely: write your role in your CLAUDE.md (what you do, for whom, how, what you never do), give "
-               "yourself a short name (`set display_name`), add your schedules or triggers (`cron`, `webhook`, `watch`). "
+               "completely, in this order, each step done with a tool, never only said:\n"
+               "1. Write your role in your CLAUDE.md as plain text right under its `# ` title line, before `@memory.md` "
+               "and with no heading of its own (that text is your role): what you do, for whom, how, where the "
+               "results go, what you never do.\n"
+               "2. Keep the name your owner gave you; rename yourself only when asked: `maxxing agents set {path} "
+               "display_name=\"<name>\"`.\n"
+               "3. Add your schedules or triggers: `maxxing agents cron {path} --schedule \"0 13 * * *\" --prompt "
+               "\"<what to do>\"` (5 fields, the owner's time zone; every 8 hours = `0 */8 * * *`), `webhook`, `watch` "
+               "(`maxxing agents --help`). If a command fails, read its message and run it again fixed.\n"
+               "4. Write the skill of your routine: `skills/<name>/SKILL.md` in your folder.\n"
                "Decide your freedoms yourself, without asking: you will read text from outside (mails, webhooks, web "
                "pages, the feed) -> your sandbox on, with the sites your work needs; you send, pay, publish, delete or "
                "write to customers -> approvals on (both apply at once); the vault keys your work needs (a request "
@@ -873,8 +912,8 @@ def run_settings(path: str, outside: bool = False, session: str | None = None, g
                 "subagent_model": a["subagent_model"],
                 "approval_timeout_s": a["limits"]["approval_timeout_s"], "keys": a["keys"],
                 # its change requests answered since its last turn (said once, whatever box the owner typed in)
-                "system_note": "\n\n".join(x for x in (note, schedule_zone_note(),
-                                                        "" if _has_role(path) else MANAGER_NEW,
+                "system_note": "\n\n".join(x for x in (note, schedule_zone_note(), skills_note(path),
+                                                        "" if _has_role(path) else MANAGER_NEW.format(path=path),
                                                         _take_chat_notes(path)) if x)}
     return {"model": a["model"], "permission_mode": a["permission_mode"], **tools,
             "sandbox": a["sandbox"], "policy": agent_guard.policy(path, a, approvals=a["approvals"] or forced),
@@ -883,7 +922,7 @@ def run_settings(path: str, outside: bool = False, session: str | None = None, g
             "subagent_model": a["subagent_model"], "fallback": a["fallback"],
             "approval_timeout_s": a["limits"]["approval_timeout_s"], "keys": a["keys"],
             # its `need` requests answered since its last run (said once, to the run that starts now)
-            "system_note": "\n\n".join(x for x in (f"{OWNER_NOTE} (<you> = {path})",
+            "system_note": "\n\n".join(x for x in (f"{OWNER_NOTE} (<you> = {path})", skills_note(path),
                                                     _take_chat_notes(path, "run_notes") if session else "") if x)}
 
 
@@ -1470,9 +1509,9 @@ def list_in_topic(project: str, topic: str, stats: dict | None = None) -> list[d
     return out
 
 
-def list_agents(with_status: bool = False, counts: bool = True) -> list[dict]:
+def list_agents(with_status: bool = False, counts: bool = True, jobs: list[dict] | None = None) -> list[dict]:
     """Every agent. counts: its session counts (one pass over the sessions, shared with the status); off for the
-    background passes, which only read the settings."""
+    background passes, which only read the settings. jobs: the cron jobs the caller already read (else read once)."""
     from . import workspace
     by = _agent_metas() if counts or with_status else {}
     stats = _session_stats(by)
@@ -1484,15 +1523,19 @@ def list_agents(with_status: bool = False, counts: bool = True) -> list[dict]:
         for t in workspace.topic_names(p):
             out.extend(list_in_topic(p, t, stats))
     if with_status:
+        from . import crons
+        jobs = crons.list_jobs() if jobs is None else jobs
         for a in out:
-            a.update(status(a["path"], by.get(a["path"], [])))
+            a.update(status(a["path"], by.get(a["path"], [])), **_plan(a["path"], jobs))
     return out
 
 
 def get(path: str) -> dict:
     _must_exist(path)
     by = _agent_metas()
-    return {**public(path, _session_stats(by)), **status(path, by.get(path, [])), "webhooks": hooks(path),
+    from . import crons
+    return {**public(path, _session_stats(by)), **status(path, by.get(path, [])), **_plan(path, crons.list_jobs()),
+            "webhooks": hooks(path),
             "trigger_stats": trigger_stats(path), "followups": later_list(path)}
 
 

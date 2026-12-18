@@ -5,15 +5,15 @@ One self-hosted app for your AI work, on your own server, with local models firs
 
 ## Download
 
-**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.11.0
+**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.12.0
 
 | File | For |
 |---|---|
-| `Kokpit-Hub-0.11.0-complet.apk` | Android 11+, the whole app (owner) |
-| `Kokpit-Hub-0.11.0-membre.apk` | Android 11+, the member page only |
-| `Kokpit-Hub-0.11.0-complet.exe` | Windows 10/11, owner |
-| `Kokpit-Hub-0.11.0-membre.exe` | Windows 10/11, member |
-| `Kokpit-Hub-0.11.0-linux.sh` | Linux |
+| `Kokpit-Hub-0.12.0-complet.apk` | Android 11+, the whole app (owner) |
+| `Kokpit-Hub-0.12.0-membre.apk` | Android 11+, the member page only |
+| `Kokpit-Hub-0.12.0-complet.exe` | Windows 10/11, owner |
+| `Kokpit-Hub-0.12.0-membre.exe` | Windows 10/11, member |
+| `Kokpit-Hub-0.12.0-linux.sh` | Linux |
 | `SHA256SUMS.txt` | Checksums |
 
 Each app is a window on **your** server: it asks for its address once. No account, no third party. The Windows
@@ -22,8 +22,15 @@ programs are not signed, so Windows may warn. Details: [apps/README.md](apps/REA
 ## What it does
 
 - One menu: Home, Chat, Work, Mixte, Agents, People, Machines, Local models, Files, Git.
-- Home lists your machines: the AI server (graphics cards, models, harnesses), the NAS or a VPS you name with
-  `kokpit kokpit machine HOST --label NAME --role storage`, and the computer you use (its harnesses, in the Windows app).
+- Agents you make in one click: Home -> **Create an agent**, pick its brain (a local model), where it lives and what it
+  may reach (the Internet, read only, the browser, asking before acting, each paired device). It starts with no goal:
+  give it its mission ("every day at 1 pm, check my machines and send me a security report") and it writes its own
+  role, its schedule and its skills, then improves a skill each time a detail changes. Home shows each agent, whether
+  it is working, its next run and its skills; make as many as you want. Its memory is KNO, as for every conversation.
+- Home lists your machines: the AI server (graphics cards, models, harnesses), the NAS, a data center machine or a VPS
+  (Hostinger or any other), and the computer you use (its harnesses, in the Windows app). Machines -> **Add a
+  machine** takes an address, a name and a role; the pencil of a card renames it, changes its role or takes it off the
+  list (`kokpit kokpit machine HOST --label NAME --role vps` does the same).
   With models on several machines, Chat shows where each one runs.
 - In the Windows app, Machines -> Agent on this computer: Claude Code or Codex, installed on the PC, works in a folder
   you pick there, on a model of the server (its Ollama). Nothing goes to Anthropic or OpenAI; Stop ends the whole run.
@@ -34,6 +41,10 @@ programs are not signed, so Windows may warn. Details: [apps/README.md](apps/REA
   requests: conversation, files with their diff and line comments, checks with their logs, approve, ask for changes,
   merge or close. Add a GitHub token in Settings -> Keys; the Git page lists the rights it needs (read-only to see,
   read and write to comment, approve and merge). The token stays on your server.
+- Agents write to you: when an agent answers or a notification arrives, a banner in the app, or a system notification
+  when it is not in front (Windows app: in the notification area; Android app: checked about every 15 minutes, even
+  closed; a click opens the page). Silent agents never ring; Settings -> Alerts turns it off. No push service: only
+  your server is asked.
 - Local models first (Ollama, no account needed); nothing is sent to the Harness Maxxing servers.
 - On the server the command is `kokpit` (`kokpit password`, `kokpit update`).
 - Projects and their conversations, linked to a KNO memory vault in one click,

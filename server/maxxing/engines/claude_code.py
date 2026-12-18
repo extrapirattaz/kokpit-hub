@@ -663,6 +663,11 @@ def native_rules(rule: str) -> list[str]:
     return [f"{t}({arg})" if arg else t for t in KIND_TOOLS.get(kind, ())]
 
 
+# Harness runs every schedule (crons.py, `maxxing cron` / `maxxing agents cron`): Claude Code's own fire only while
+# its process lives and expire after 7 days, so a turn never gets them (a daily agent made one that would stop)
+OWN_SCHEDULERS = ("CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger")
+
+
 def _native_all(rules_: list[str]) -> list[str]:
     out: list[str] = []
     for r in rules_ or []:
@@ -1033,8 +1038,8 @@ class Driver(C.Engine):
         b += ["--effort", spec.effort] if spec.effort else []
         if spec.tools_free:
             b += ["--allowedTools", ",".join(_native_all(spec.tools_free))]
-        if spec.tools_off:
-            b += ["--disallowedTools", ",".join(_native_all(spec.tools_off))]
+        off = _native_all(spec.tools_off)
+        b += ["--disallowedTools", ",".join(off + [t for t in OWN_SCHEDULERS if t not in off])]
         if spec.budget_usd is not None:                  # Claude Code stops the turn itself once it is spent
             b += ["--max-budget-usd", _usd(spec.budget_usd)]
         for d in spec.add_dirs:

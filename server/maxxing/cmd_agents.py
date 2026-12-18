@@ -287,7 +287,8 @@ def _print_fire(path: str, r: dict, as_json: bool) -> int:
 
 def _list(a) -> int:
     from . import agent_guard, agents
-    rows = agents.list_agents(with_status=True)
+    jobs = agents.cron_jobs()                       # one read of the jobs, not one per agent
+    rows = agents.list_agents(with_status=True, jobs=jobs)
     if agent_guard.sandboxed_turn():                # a sandboxed agent sees who it can hand work to, nothing more
         rows = [{"path": x["path"], "display_name": x["display_name"]} for x in rows]
         if a.json:
@@ -307,7 +308,7 @@ def _list(a) -> int:
     if not rows:
         print("No agent yet.")
         return 0
-    per_agent = Counter(j.get("topic_path") for j in agents.cron_jobs())   # one read of the jobs, not one per agent
+    per_agent = Counter(j.get("topic_path") for j in jobs)
     for x in rows:
         crons = per_agent[x["path"]]
         feeds = sum(1 for t in x["triggers"] if t["kind"] == "feed")

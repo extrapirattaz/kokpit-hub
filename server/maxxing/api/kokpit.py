@@ -24,6 +24,7 @@ from .. import kokpit_access as access
 from .. import kokpit_chat as chat
 from .. import kokpit_graph as graph
 from .. import kokpit_machines as machines
+from .. import kokpit_news as news
 from .. import kokpit_projects as projects
 from ..security import client_key, is_https, require_auth
 
@@ -86,6 +87,31 @@ async def owner_overview():
 @router.get("/api/kokpit/machines", dependencies=OWNER)
 async def owner_machines():
     return await machines.overview()
+
+
+@router.put("/api/kokpit/machines/{key}", dependencies=OWNER)
+async def name_machine(key: str, request: Request):
+    """Name a machine and give it a role; an IP or a host name not seen yet is added (a NAS, a VPS...)."""
+    body = await _body(request, 4096)
+    label, role = body.get("label"), body.get("role")
+    if (label is not None and not isinstance(label, str)) or (role is not None and not isinstance(role, str)):
+        raise HTTPException(422, detail={"error": "invalid", "message": "label and role are text"})
+    try:
+        return await asyncio.to_thread(machines.set_label, key, label, role)
+    except ValueError as e:
+        raise HTTPException(422, detail={"error": str(e), "message": f"A name of 1 to 120 characters, a role among {', '.join(machines.ROLES)}"}) from None
+
+
+@router.delete("/api/kokpit/machines/{key}", dependencies=OWNER)
+async def forget_machine(key: str):
+    await asyncio.to_thread(machines.forget, key)
+    return {"ok": True}
+
+
+@router.get("/api/kokpit/news", dependencies=OWNER)
+async def owner_news(since: float = 0):
+    """Unread notifications and new agent answers since `since` (the `now` of the last look): the apps ring."""
+    return await asyncio.to_thread(news.since, since)
 
 
 # ---- Mixte: the plan graph ---------------------------------------------------------------------

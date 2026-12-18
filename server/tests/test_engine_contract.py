@@ -208,7 +208,8 @@ def test_a_fresh_turn_of_claude_code_is_one_stream_json_command(mx, monkeypatch)
     assert _flag(a, "--model") == ["sonnet"] and _flag(a, "--effort") == ["high"]
     assert _flag(a, "--input-format") == ["stream-json"]
     assert _flag(a, "--session-id") == ["11111111-1111-1111-1111-111111111111"] and "--resume" not in a
-    for absent in ("--allowedTools", "--disallowedTools", "--max-budget-usd", "--add-dir", "--strict-mcp-config",
+    assert _flag(a, "--disallowedTools") == [",".join(claude_code.OWN_SCHEDULERS)]   # Harness runs the schedules
+    for absent in ("--allowedTools", "--max-budget-usd", "--add-dir", "--strict-mcp-config",
                    "--mcp-config", "--permission-prompt-tool", "--agents"):
         assert absent not in a
     assert plan.env["MAXXING_SESSION"] == "s1" and plan.env["OTHER"] == "no"      # the spec's env is added
@@ -231,7 +232,7 @@ def test_a_resumed_turn_with_everything_asked_for(mx, monkeypatch):
     assert _flag(a, "--append-system-prompt") == ["NOTE"]                       # background_agents: no foreground rule
     assert json.loads(_flag(a, "--agents")[0]) == {"helper": {"description": "d", "prompt": "p"}}
     assert _flag(a, "--allowedTools") == ["mcp__maxxing-browser,Read"]          # one flag only
-    assert _flag(a, "--disallowedTools") == ["Bash,mcp__github__delete"]
+    assert _flag(a, "--disallowedTools") == [",".join(["Bash", "mcp__github__delete", *claude_code.OWN_SCHEDULERS])]
     assert _flag(a, "--max-budget-usd") == ["1.50"] and _flag(a, "--add-dir") == ["/extra", "/extra2"]
     assert "--strict-mcp-config" in a and _flag(a, "--mcp-config") == ["/f/one.json", "/f/two.json"]
     assert a.index("--strict-mcp-config") < a.index("--mcp-config")

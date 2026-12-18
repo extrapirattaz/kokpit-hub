@@ -27,6 +27,7 @@ export function AlertsSection() {
   const notifyDone = useUI((s) => s.notifyDone)
   const notifySound = useUI((s) => s.notifySound)
   const notifyTeam = useUI((s) => s.notifyTeam)
+  const notifyAgents = useUI((s) => s.notifyAgents)
   const { data: settings } = useSettings()
   const badgePulse = useUI((s) => s.badgePulse)
   const setNotify = useUI((s) => s.setNotify)
@@ -59,6 +60,17 @@ export function AlertsSection() {
         <div className="divide-y">
           <SettingRow label={t('notify.done')} description={t('notify.doneDesc')} htmlFor="mx-notify-done">
             <Switch id="mx-notify-done" checked={notifyDone} onCheckedChange={(v) => void toggleDone(v)} />
+          </SettingRow>
+          {/* the Kokpit apps (Windows: window.ipc, Android) ring by themselves: only a browser asks */}
+          <SettingRow label={t('notify.agents')} description={t('notify.agentsDesc')} htmlFor="mx-notify-agents">
+            <span className="flex items-center gap-3">
+              {notifyAgents && perm === 'default' && !window.ipc && (
+                <Button variant="outline" size="sm" onClick={() => void ask()}>
+                  {t('notify.allow')}
+                </Button>
+              )}
+              <Switch id="mx-notify-agents" checked={notifyAgents} onCheckedChange={(v) => setNotify({ notifyAgents: v })} />
+            </span>
           </SettingRow>
           {settings?.team_page && (
             <SettingRow label={t('team.notifySetting')} description={t('team.notifySettingDesc')} htmlFor="mx-notify-team">

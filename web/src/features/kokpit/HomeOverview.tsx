@@ -7,6 +7,7 @@ import { useEngines, useWorkspace } from '@/lib/queries'
 import { Card, StatusDot } from '@/components/ui'
 import { useKno, useMachines, usePeople, useTalk, type Machine } from './api'
 import { MachineCard } from './MachinesPage'
+import { HomeAgents } from './AgentMaker'
 
 function Tile({ to, icon: Icon, title, value, detail, tone }: { to: string; icon: LucideIcon; title: string; value: string; detail: string; tone?: 'ok' | 'warn' | 'idle' }) {
   return (
@@ -99,6 +100,7 @@ export function HomeOverview() {
           tone={kno?.connected ? 'ok' : 'idle'}
         />
       </div>
+      <HomeAgents />
       <HomeMachines />
     </>
   )

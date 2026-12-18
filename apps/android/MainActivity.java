@@ -26,9 +26,11 @@ import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 
 /** A window on one Kokpit Hub server: asks its address once, then shows the whole app (the
- *  member edition: the member page). No native bridge. */
+ *  member edition: the member page). No native bridge: the page never calls the app; Watch rings for the owner. */
 public class MainActivity extends Activity {
-    private static final int PICK = 1, MIC = 2;
+    private static final int PICK = 1, MIC = 2, NOTIFY = 3;
+    /** The app is on screen: its page shows the news itself, Watch stays quiet. */
+    static volatile boolean onScreen;
     private WebView web;
     private ValueCallback<Uri[]> picking;
     private PermissionRequest hearing;
@@ -111,12 +113,44 @@ public class MainActivity extends Activity {
         });
 
         if (saved().isEmpty()) ask("");
-        else web.loadUrl(page());
+        else web.loadUrl(opened(getIntent()));
+        if (!memberOnly()) watch();
     }
 
     /** The whole app, or the member page in the member edition. */
     private String page() {
         return saved() + (memberOnly() ? "/kokpit/" : "/");
+    }
+
+    /** The page a tapped notification names (a path of the server only), else the usual page. */
+    private String opened(Intent intent) {
+        String path = intent == null ? null : intent.getStringExtra("open");
+        return path != null && path.startsWith("/") && !path.startsWith("//") && !memberOnly() ? saved() + path : page();
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        if (!saved().isEmpty() && intent.getStringExtra("open") != null) web.loadUrl(opened(intent));
+    }
+
+    /** The owner's news (Watch) every 15 minutes or so, even with the app closed; asks once to show notifications. */
+    private void watch() {
+        android.content.SharedPreferences prefs = getPreferences(MODE_PRIVATE);
+        if (android.os.Build.VERSION.SDK_INT >= 33 && !prefs.getBoolean("askedNotify", false)
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            prefs.edit().putBoolean("askedNotify", true).apply();
+            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, NOTIFY);
+        }
+        try {
+            android.app.job.JobScheduler jobs = getSystemService(android.app.job.JobScheduler.class);
+            if (jobs.getPendingJob(Watch.JOB) == null)
+                jobs.schedule(new android.app.job.JobInfo.Builder(Watch.JOB, new android.content.ComponentName(this, Watch.class))
+                        .setPeriodic(15 * 60 * 1000L).setRequiredNetworkType(android.app.job.JobInfo.NETWORK_TYPE_ANY)
+                        .setPersisted(true).build());
+        } catch (RuntimeException e) {
+            android.util.Log.w("Kokpit", "news check not scheduled: " + e);   // the window works without it
+        }
     }
 
     /** The member edition (built with --member) only opens the member page. */
@@ -186,13 +220,18 @@ public class MainActivity extends Activity {
 
     static String fingerprint(SslCertificate certificate) {
         try {
-            byte[] sum = java.security.MessageDigest.getInstance("SHA-256").digest(certificate.getX509Certificate().getEncoded());
-            StringBuilder out = new StringBuilder();
-            for (byte b : sum) out.append(out.length() > 0 ? ":" : "").append(String.format("%02X", b));
-            return out.toString();
+            return fingerprint(certificate.getX509Certificate().getEncoded());
         } catch (Exception e) {
             return null;
         }
+    }
+
+    /** SHA-256 of a certificate, as AA:BB:... (the form kept in "pin"). */
+    static String fingerprint(byte[] der) throws java.security.NoSuchAlgorithmException {
+        byte[] sum = java.security.MessageDigest.getInstance("SHA-256").digest(der);
+        StringBuilder out = new StringBuilder();
+        for (byte b : sum) out.append(out.length() > 0 ? ":" : "").append(String.format("%02X", b));
+        return out.toString();
     }
 
     private void trust(String print, boolean changed) {
@@ -264,8 +303,138 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        onScreen = true;
+    }
+
+    @Override
     protected void onPause() {
+        onScreen = false;
         CookieManager.getInstance().flush();
+        // Watch follows the page's switch (Réglages → Alertes), which lives in the page's storage
+        if (!memberOnly()) web.evaluateJavascript("(function(){try{return JSON.parse(localStorage['mx-ui']).state.notifyAgents!==false}"
+                + "catch(e){return true}})()", on -> getSharedPreferences("watch", MODE_PRIVATE).edit().putBoolean("off", "false".equals(on)).apply());
         super.onPause();
+    }
+
+    /** What reached the owner since the last look (GET /api/kokpit/news: an agent's answer, a notification), as
+     *  system notifications, while the app is closed or in the background. Android runs it about every 15 minutes
+     *  (later when the phone sleeps). Only the chosen server is asked, with the app's own sign-in and the
+     *  certificate the person trusted; no push service is involved. */
+    public static class Watch extends android.app.job.JobService {
+        static final int JOB = 1, RING_MAX = 3, READ_MAX = 1 << 20;
+
+        @Override
+        public boolean onStartJob(android.app.job.JobParameters params) {
+            android.content.SharedPreferences app = getSharedPreferences("MainActivity", MODE_PRIVATE);
+            String server = app.getString("server", ""), pin = app.getString("pin", "");
+            String cookie = server.isEmpty() ? null : CookieManager.getInstance().getCookie(server);  // on the main thread
+            if (cookie == null) return false;
+            new Thread(() -> {
+                try {
+                    look(server, pin, cookie);
+                } catch (Exception e) {
+                    android.util.Log.i("Kokpit", "news: " + e);   // the server is away: the next look
+                }
+                jobFinished(params, false);
+            }).start();
+            return true;
+        }
+
+        @Override
+        public boolean onStopJob(android.app.job.JobParameters params) {
+            return true;
+        }
+
+        private void look(String server, String pin, String cookie) throws Exception {
+            android.content.SharedPreferences mine = getSharedPreferences("watch", MODE_PRIVATE);
+            String since = mine.getString("since", "0");
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(server + "/api/kokpit/news?since="
+                    + Uri.encode(since)).openConnection();
+            if (c instanceof javax.net.ssl.HttpsURLConnection && !pin.isEmpty()) pinned((javax.net.ssl.HttpsURLConnection) c, pin);
+            c.setRequestProperty("Cookie", cookie);
+            c.setInstanceFollowRedirects(false);    // the sign-in cookie never follows a redirect elsewhere
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(30000);
+            try {
+                if (c.getResponseCode() != 200) return;
+                java.io.ByteArrayOutputStream body = new java.io.ByteArrayOutputStream();
+                try (java.io.InputStream in = c.getInputStream()) {
+                    byte[] buf = new byte[8192];
+                    for (int n; (n = in.read(buf)) > 0 && body.size() < READ_MAX; ) body.write(buf, 0, n);
+                }
+                org.json.JSONObject news = new org.json.JSONObject(body.toString("UTF-8"));
+                org.json.JSONArray items = news.getJSONArray("items");
+                // the first look only gives the date: old news never ring
+                if (!"0".equals(since) && !onScreen && !mine.getBoolean("off", false))
+                    for (int i = Math.max(0, items.length() - RING_MAX); i < items.length(); i++) ring(items.getJSONObject(i));
+                mine.edit().putString("since", news.get("now").toString()).apply();
+            } finally {
+                c.disconnect();
+            }
+        }
+
+        private void ring(org.json.JSONObject item) {
+            boolean fr = getResources().getConfiguration().getLocales().get(0).getLanguage().equals("fr");
+            android.app.NotificationManager nm = getSystemService(android.app.NotificationManager.class);
+            nm.createNotificationChannel(new android.app.NotificationChannel("news", fr ? "Agents et notifications"
+                    : "Agents and notifications", android.app.NotificationManager.IMPORTANCE_DEFAULT));
+            String key = item.optString("key"), title = item.optString("title"), body = item.optString("body");
+            int id = key.hashCode();
+            Intent open = new Intent(this, MainActivity.class).putExtra("open", item.optString("url", "/"))
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            int icon = getResources().getIdentifier("notify", "drawable", getPackageName());
+            nm.notify(id, new android.app.Notification.Builder(this, "news")
+                    .setSmallIcon(icon != 0 ? icon : getApplicationInfo().icon).setColor(0xFFE8A33D)
+                    .setContentTitle(title).setContentText(body).setStyle(new android.app.Notification.BigTextStyle().bigText(body))
+                    .setContentIntent(android.app.PendingIntent.getActivity(this, id, open,
+                            android.app.PendingIntent.FLAG_IMMUTABLE | android.app.PendingIntent.FLAG_UPDATE_CURRENT))
+                    .setAutoCancel(true).build());
+        }
+
+        /** The server's own certificate, trusted once in the app (its fingerprint, "pin"), is accepted as the
+         *  WebView accepts it; any other one must be trusted by the phone. */
+        private static void pinned(javax.net.ssl.HttpsURLConnection c, String pin) throws Exception {
+            javax.net.ssl.TrustManagerFactory f = javax.net.ssl.TrustManagerFactory.getInstance(javax.net.ssl.TrustManagerFactory.getDefaultAlgorithm());
+            f.init((java.security.KeyStore) null);
+            javax.net.ssl.X509TrustManager phone = (javax.net.ssl.X509TrustManager) f.getTrustManagers()[0];
+            javax.net.ssl.X509TrustManager trust = new javax.net.ssl.X509TrustManager() {
+                @Override
+                public void checkClientTrusted(java.security.cert.X509Certificate[] chain, String auth) throws java.security.cert.CertificateException {
+                    phone.checkClientTrusted(chain, auth);
+                }
+
+                @Override
+                public void checkServerTrusted(java.security.cert.X509Certificate[] chain, String auth) throws java.security.cert.CertificateException {
+                    if (chain.length > 0 && ours(chain[0], pin)) return;
+                    phone.checkServerTrusted(chain, auth);
+                }
+
+                @Override
+                public java.security.cert.X509Certificate[] getAcceptedIssuers() {
+                    return phone.getAcceptedIssuers();
+                }
+            };
+            javax.net.ssl.SSLContext tls = javax.net.ssl.SSLContext.getInstance("TLS");
+            tls.init(null, new javax.net.ssl.TrustManager[]{trust}, null);
+            c.setSSLSocketFactory(tls.getSocketFactory());
+            javax.net.ssl.HostnameVerifier usual = javax.net.ssl.HttpsURLConnection.getDefaultHostnameVerifier();
+            c.setHostnameVerifier((host, session) -> {
+                try {
+                    return ours(session.getPeerCertificates()[0], pin) || usual.verify(host, session);
+                } catch (Exception e) {
+                    return false;
+                }
+            });
+        }
+
+        private static boolean ours(java.security.cert.Certificate cert, String pin) {
+            try {
+                return pin.equals(fingerprint(cert.getEncoded()));
+            } catch (Exception e) {
+                return false;
+            }
+        }
     }
 }

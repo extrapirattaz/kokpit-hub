@@ -39,8 +39,13 @@ def folders(cwd: str) -> list[Path]:
 
 def found(cwd: str) -> dict[str, dict]:
     """{name: {description, path}} of every skill the session's folder sees."""
+    return scan(folders(cwd))
+
+
+def scan(dirs: list[Path]) -> dict[str, dict]:
+    """{name: {description, path}} of the `<dir>/<skill>/SKILL.md` files, the later folder winning on a name."""
     out: dict[str, dict] = {}
-    for d in folders(cwd):
+    for d in dirs:
         try:
             entries = sorted(d.iterdir())
         except OSError:

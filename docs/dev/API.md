@@ -748,6 +748,7 @@ Agent  = {path, project, topic, name (folder slug), display_name, description, a
           rules: [{tool: "shell"|"write"|"edit"|"fetch"|"*", match, reason}], subagent: bool,
           created, session_count, archived_count, running, unread}
 Status = {cost_today: number (USD, sessions of the agent today), runs_last_hour: int, last_run: AgentMessage|null
+          skills: [name] (the procedures it wrote in `<agent>/skills/<name>/SKILL.md`, listed to each of its turns), next_run: epoch|null (its soonest cron job),
           (last result or skip), failed_seen: bool (that last run failed and was marked as read: `seen` `errors`, or its "run failed" feed event read), running_now: int, running_sessions: [{id, title, started}],
           thread_unread: int (results after the last `seen`), waiting: int (approval requests pending),
           alerts: int (its open, unread feed alerts other than requests: failed run, budget, runs/h, broken trigger)}
@@ -1491,6 +1492,9 @@ described in [../kokpit/MEMBERS.md](../kokpit/MEMBERS.md).
 |---|---|---|---|
 | GET | `/api/kokpit` | – | `{members:[{id, name, paused, features, models, daily_tokens, used_today, priority, hours, daily_minutes, minutes_today, activity, devices}], paused_all, features, models, added}` |
 | GET | `/api/kokpit/machines` | – | `{local_models, machines:[{key, kind, label, role, online, os?, ram_gb?, gpus?, servers:[{source, ok, count}]}], sync:[{unit, state}]}` |
+| PUT | `/api/kokpit/machines/{key}` | `{label, role}` (`role` among server, storage, center, datacenter, vps, phone, other) | `{ok}`: adds or renames a machine (an IP address or a host name, checked on ports 22, 443 and 80) · `422` · owner only |
+| DELETE | `/api/kokpit/machines/{key}` | – | `{ok}`: takes a declared machine off the list (nothing is done on the machine) · owner only |
+| GET | `/api/kokpit/news?since=` | – | `{now, items:[{key, at, title, body, url}]}` oldest first, at most 20: the unread notifications and the answers of the agents (not silent) newer than `since`, the `now` of the last look; `since` absent or 0 gives only `now`. `url` is always a page of the Hub (kokpit_news.py). The apps turn them into system notifications |
 | GET | `/api/kokpit/mixte` | – | `{presets:[{id, name, updated}], models:[id]}` (Mixte plans, kokpit_graph.py) |
 | GET | `/api/kokpit/mixte/{id}` | – | `{id, name, graph, updated}` |
 | DELETE | `/api/kokpit/mixte/{id}` | – | `{ok}` |

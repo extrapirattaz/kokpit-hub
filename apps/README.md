@@ -30,6 +30,15 @@ Each app is a window on **your** server: it asks for the address once, then show
   - the app reads and writes only inside a folder picked in its own dialog (`apps/windows/src/files.rs`); the
     server only inside `~/Kokpit-PC` (`server/maxxing/kokpit_sync.py`).
   Turning the switch off stops the sync and keeps both copies.
+- Agents write to you (complete editions): an agent's answer or a new notification shows as a system notification
+  when the app is not in front, and a click opens its page. The page asks the server (`GET /api/kokpit/news`); no
+  push service is involved.
+  - Windows: in the notification area, while the app is open and its window minimized or behind another.
+  - Android: a background check about every 15 minutes (later when the phone sleeps), even with the app closed, with
+    the app's own sign-in and the certificate you trusted. Android 13+ asks once for the right to notify. Several
+    notifications are bundled by Android: open the bundle to reach one page.
+  - Settings -> Alerts -> *Messages from agents and notifications* turns it off (Android takes it into account when you
+    leave the app). See `apps/windows/src/notify.rs` and `MainActivity.Watch`.
 - The Android app trusts the certificate authorities installed on the phone, for a home server with its own CA.
 - Dictation: the Android app asks for the microphone the first time the page needs it, for its own server only.
 

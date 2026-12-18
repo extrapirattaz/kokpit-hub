@@ -13,6 +13,7 @@ import { startIdlePrefetch } from '@/lib/prefetchIdle'
 import { ConnectionBanner } from './ConnectionBanner'
 import { useAuthState, useSettings } from '@/lib/queries'
 import { useDoneNotifier } from '@/features/notify/useDoneNotifier'
+import { useNewsNotifier } from '@/features/notify/useNewsNotifier'
 import { useUI } from '@/stores/ui'
 import { useTeamUI } from '@/features/team/store'
 import { withGroups } from '@/i18n'
@@ -218,6 +219,7 @@ export function AppShell() {
   useBootReadyWhenIdle()
   usePrefetch()
   useDoneNotifier()
+  useNewsNotifier()
   const main = React.useRef<HTMLElement>(null)
   useScrollReset(main)
   useMobileViewport()

@@ -1097,12 +1097,13 @@ dependencies = [
 
 [[package]]
 name = "kokpit"
-version = "0.11.0"
+version = "0.12.0"
 dependencies = [
  "base64",
  "rfd",
  "serde_json",
  "tao",
+ "windows",
  "winresource",
  "wry",
 ]

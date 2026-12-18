@@ -84,6 +84,7 @@ def parse(argv: list[str]) -> dict:
                   "--system-prompt": "system_prompt", "--append-system-prompt": "append_system_prompt",
                   "--mcp-config": "mcp_config", "--permission-prompt-tool": "permission_prompt_tool",
                   "--max-budget-usd": "max_budget", "--effort": "effort", "--allowedTools": "allowed_tools",
+                  "--disallowedTools": "disallowed_tools",
                   "--add-dir": "add_dir"}
     for a in it:
         if a in ("-p", "--print"):

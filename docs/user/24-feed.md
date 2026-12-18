@@ -19,6 +19,10 @@ important e-mails, any script's result - in one place instead of chat messages.
   round level icon and up to three lines of text (**Show more** / **Show less**). At the top right: **All /
   Unread**, **Mark all as read** (for the source shown) and the settings. The choice is kept in the address
   (`/feed?source=<source>`, `?pending=1`, `?unread=1`), so a link opens the same view.
+- **System notifications**: when something new arrives (and when an agent answers, unless it is silent), a banner in
+  the app, or a notification of the system when the app is not in front: the browser's, the Windows app's in the
+  notification area, the Android app's (checked about every 15 minutes, even closed). A click opens the page. Only
+  your server is asked, no push service. Settings -> Alerts -> **Messages from agents and notifications** turns it off.
 - **Telegram** (optional): the bot posts in the thread **Notifications** by itself - no Claude, instant.
   Under each message, **Ask Harness** opens a session about it, and **Open** follows its link.
 

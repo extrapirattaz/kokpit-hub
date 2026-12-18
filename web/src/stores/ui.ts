@@ -64,6 +64,8 @@ type UIState = {
   notifyDone: boolean
   /** Notifications panel next to the dashboard widgets (wide screens). */
   feedPanel: boolean
+  /** Notification when an agent answers or a notification arrives (features/notify/useNewsNotifier.ts). */
+  notifyAgents: boolean
   /** Notification for a new Team message (a chat that is not on screen, not muted). */
   notifyTeam: boolean
   /** Team chats as Messenger-style bubbles at the bottom right of every page (off: Team opens its page). */
@@ -95,7 +97,7 @@ type UIState = {
   setSecondBarWidth: (w: number | null) => void
   setLayout: (l: Layout) => void
   setPresentation: (on: boolean) => void
-  setNotify: (p: Partial<Pick<UIState, 'notifyDone' | 'notifyTeam' | 'teamBubbles' | 'agentPreview' | 'notifySound' | 'badgePulse'>>) => void
+  setNotify: (p: Partial<Pick<UIState, 'notifyDone' | 'notifyAgents' | 'notifyTeam' | 'teamBubbles' | 'agentPreview' | 'notifySound' | 'badgePulse'>>) => void
   setFeedPanel: (v: boolean) => void
   adoptLook: (look: Look) => void
 }
@@ -133,6 +135,7 @@ export const useUI = create<UIState>()(
       presentation: false,
       presentationShot: false,
       notifyDone: false,
+      notifyAgents: true,
       notifyTeam: true,
       teamBubbles: true,
       agentPreview: false,

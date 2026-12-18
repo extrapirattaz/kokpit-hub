@@ -18,7 +18,7 @@ from urllib.parse import urlsplit
 from . import config
 from . import local_models as lm
 
-ROLES = ("server", "storage", "center", "phone", "other")
+ROLES = ("server", "storage", "center", "datacenter", "vps", "phone", "other")
 UNIT_RE = re.compile(r"^[A-Za-z0-9@_][A-Za-z0-9@._-]{0,79}\Z")    # never starts with "-": not an option
 DEFAULT_SYNC = ("kno-sync",)
 HERE = "here"
@@ -47,6 +47,13 @@ def set_label(key: str, label: str | None, role: str | None) -> dict:
         entry["role"] = role
     config.update_config(kokpit_machines={**current, key: entry})
     return entry
+
+
+def forget(key: str) -> None:
+    """Drop the name and role given to a machine (a declared one leaves the list; the others keep their own name)."""
+    current = labels()
+    current.pop(key.strip().lower(), None)
+    config.replace_config(kokpit_machines=current)        # update_config would merge the key back
 
 
 def sync_units() -> list[str]:

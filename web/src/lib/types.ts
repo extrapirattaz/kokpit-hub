@@ -206,6 +206,10 @@ export type Agent = {
   waiting?: number
   /** its other open, unread alerts in the Notifications (failed run, budget, runs per hour, broken trigger) */
   alerts?: number
+  /** Kokpit: the skills it wrote itself (skills/<name>/SKILL.md of its folder) */
+  skills?: string[]
+  /** Kokpit: the next run of its schedules (seconds), null = none */
+  next_run?: number | null
 }
 /** A ready-made agent of the gallery (GET /api/agents/templates): fills the creation form. */
 export type AgentTemplate = {
