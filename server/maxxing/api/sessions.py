@@ -154,7 +154,7 @@ async def list_sessions(path: str | None = None, archived: int | None = Query(No
     rows = await _call(service.list_sessions, path.strip("/") if path is not None else None, arch)
     if path is None:                    # Jarvis's sessions live on its page (unless its setting shows them)
         from .. import jarvis
-        rows = [s for s in rows if not jarvis.hides(s.get("path"))]
+        rows = [s for s in rows if not jarvis.hides(s.get("path")) and not s.get("chat_tools")]
     # Plain JSON data: a JSONResponse skips FastAPI's jsonable_encoder walk (~11 ms for 300 sessions), same body.
     return JSONResponse(rows)
 

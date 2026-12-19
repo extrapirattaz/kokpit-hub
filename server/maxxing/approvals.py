@@ -509,6 +509,16 @@ def _signature() -> Any:
         return None
 
 
+EPHEMERAL_DENY = "Refused: this chat runs in a sandbox. Work in your own folder (the current directory) only."
+
+
+def _ephemeral(sid: str) -> bool:
+    """A Chat with tools (Talk page): no one answers its approvals."""
+    from .sessions import store
+    m = store.read(sid) if sid else None
+    return bool(m and m.get("chat_tools"))
+
+
 def _running(sid: str) -> bool:
     from .sessions import store
     m = store.read(sid) if sid else None
@@ -544,6 +554,13 @@ def scan(force: bool = False) -> bool:
             continue
         _seen[rid] = str(st)
         changed = True
+        if st == "pending" and _ephemeral(str(d.get("session") or "")):
+            try:                                # nobody watches an ephemeral Chat: leaving its sandbox is refused
+                decide(rid, "deny", EPHEMERAL_DENY, by="auto")
+            except ApprovalError as e:
+                log.warning("ephemeral chat approval %s not refused (next pass): %s", rid, e)
+                _seen.pop(rid, None)
+            continue
         if st == "pending":
             _post(d, "approval", short(str(d.get("tool") or ""), d.get("input"), tool_kind(d)), status="pending")
             _feed_new(d)

@@ -2,12 +2,12 @@
 // nickname, a priority in the queue, allowed hours, minutes and tokens a day, the features and the models allowed,
 // and their devices. Everything stays on this server (kokpit.db).
 import * as React from 'react'
-import { KeyRound, Pause, Play, Plus, ShieldCheck, Smartphone, Sparkles, Trash2, UsersRound } from 'lucide-react'
+import { KeyRound, Pause, Play, Plus, ShieldCheck, Smartphone, Trash2, UsersRound } from 'lucide-react'
 import { useLang, useT, type TKey } from '@/i18n'
-import { Badge, Button, Card, Checkbox, EmptyState, Input, Select, Skeleton, Textarea, confirm } from '@/components/ui'
+import { Badge, Button, Card, Checkbox, EmptyState, Input, Select, Skeleton, confirm } from '@/components/ui'
 import { Page } from '@/components/shell/Page'
 import { fmtRelative } from '@/lib/format'
-import { useAddMember, useNewCode, usePatchMember, usePauseAll, usePeople, useRemoveAdviser, useRemoveMember, useRevokeDevice, useSaveAdviser, type Adviser, type Member, type MemberChanges, type PeopleOverview } from './api'
+import { useAddMember, useNewCode, usePatchMember, usePauseAll, usePeople, useRemoveMember, useRevokeDevice, type Member, type MemberChanges, type PeopleOverview } from './api'
 
 type Role = 'admin' | 'user'
 const MIN_PW: Record<Role, number> = { admin: 12, user: 8 }
@@ -71,7 +71,6 @@ export default function PeoplePage() {
           ))}
         </div>
       )}
-      {data && <Advisers list={data.advisers} />}
     </Page>
   )
 }
@@ -289,59 +288,5 @@ function Subset({ label, all, value, items, empty, onChange }: {
         {items.length === 0 && empty && <p className="text-xs text-muted-foreground">{empty}</p>}
       </div>
     </Row>
-  )
-}
-
-/** The advisers everyone may ask (People -> each person chooses which): the built-in ones and the owner's own. */
-function Advisers({ list }: { list: Adviser[] }) {
-  const t = useT()
-  const save = useSaveAdviser()
-  const remove = useRemoveAdviser()
-  const [editing, setEditing] = React.useState<{ id: string; name: string; prompt: string; isNew: boolean } | null>(null)
-  const slug = (n: string) => n.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
-  return (
-    <section className="mt-8 grid gap-3" data-testid="kok-advisers">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 className="flex items-center gap-2 text-[15px] font-semibold"><Sparkles className="size-4" />{t('kok.advisers.title')}</h2>
-          <p className="text-sm text-muted-foreground">{t('kok.advisers.desc')}</p>
-        </div>
-        <Button size="sm" variant="outline" onClick={() => setEditing({ id: '', name: '', prompt: '', isNew: true })}>
-          <Plus />
-          {t('kok.advisers.add')}
-        </Button>
-      </div>
-      {editing && (
-        <Card className="grid gap-3 p-4">
-          <Input value={editing.name} maxLength={40} placeholder={t('kok.advisers.name')} aria-label={t('kok.advisers.name')}
-            onChange={(e) => setEditing({ ...editing, name: e.target.value, id: editing.isNew ? slug(e.target.value) : editing.id })} />
-          <Textarea value={editing.prompt} maxLength={4000} rows={4} placeholder={t('kok.advisers.prompt')} aria-label={t('kok.advisers.prompt')}
-            onChange={(e) => setEditing({ ...editing, prompt: e.target.value })} />
-          <div className="flex gap-2">
-            <Button size="sm" loading={save.isPending} disabled={!editing.id || !editing.name.trim() || editing.prompt.trim().length < 10}
-              onClick={() => save.mutate({ id: editing.id, name: editing.name.trim(), prompt: editing.prompt }, { onSuccess: () => setEditing(null) })}>
-              {t('common.save')}
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>{t('common.cancel')}</Button>
-          </div>
-        </Card>
-      )}
-      <div className="grid gap-2 md:grid-cols-2">
-        {list.map((a) => (
-          <Card key={a.id} className="flex items-start justify-between gap-3 p-3">
-            <button type="button" className="min-w-0 text-left" onClick={() => setEditing({ id: a.id, name: a.name, prompt: a.prompt, isNew: false })}>
-              <div className="flex items-center gap-2 text-sm font-medium">{a.name}{a.builtin && <Badge variant="muted">{t('kok.advisers.builtin')}</Badge>}</div>
-              <p className="line-clamp-2 text-xs text-muted-foreground">{a.prompt}</p>
-            </button>
-            <Button size="sm" variant="ghost" aria-label={t('kok.advisers.remove')} title={t('kok.advisers.remove')}
-              onClick={async () => {
-                if (await confirm({ title: t('kok.advisers.remove'), description: t('kok.advisers.removeDesc'), destructive: true })) remove.mutate(a.id)
-              }}>
-              <Trash2 />
-            </Button>
-          </Card>
-        ))}
-      </div>
-    </section>
   )
 }

@@ -56,7 +56,7 @@ export type Plan = { name: string; ultra: boolean; nodes: PlanNode[] }
 export type ChatSummary = { id: string; mode: string; adviser: string; title: string; updated: number }
 export type ChatMessage = { role: 'user' | 'assistant'; content: string; model: string; created: number }
 export type Chat = { id: string; mode: string; adviser: string; title: string; messages: ChatMessage[] }
-export type TalkOverview = { chats: ChatSummary[]; advisers: { id: string; name: string }[]; models: { id: string; loaded: boolean; machine?: string }[]; features: string[]; /** The server has the Hermes agent. */ hermes?: boolean }
+export type TalkOverview = { chats: ChatSummary[]; advisers: { id: string; name: string }[]; models: { id: string; loaded: boolean; machine?: string }[]; features: string[]; /** The server can run a sandbox: Chat with tools and Internet. */ tools?: boolean }
 
 const keys = { people: ['kokpit', 'people'] as const, machines: ['kokpit', 'machines'] as const, mixte: ['kokpit', 'mixte'] as const, talk: ['kokpit', 'talk'] as const }
 
@@ -157,6 +157,15 @@ export const talkKey = keys.talk
 export type TalkLine = { delta?: string; queued?: number; done?: boolean; error?: string; message?: string }
 
 /** Sends one message and reads the answer as it is written (JSON lines: {delta} | {queued} | {done} | {error}). */
+/** Chat with tools and Internet: a sandbox on the server, removed (conversation included) once closed. */
+export const toolsChat = {
+  send: (text: string, sid: string) => api.post<{ sid: string }>('/api/kokpit/talk-tools', { text, sid }),
+  read: (sid: string) => api.get<{ state: string; answer: string; error: string | null }>(`/api/kokpit/talk-tools/${seg(sid)}`),
+  // keepalive: still sent when the page is being closed
+  close: (sid: string) =>
+    fetch(`/api/kokpit/talk-tools/${seg(sid)}`, { method: 'DELETE', headers: { 'X-Maxxing': '1' }, credentials: 'same-origin', keepalive: true }).catch(() => undefined),
+}
+
 export async function sendTalk(id: string, text: string, model: string, onLine: (line: TalkLine) => void, signal: AbortSignal, harness = '') {
   const res = await fetch(`/api/kokpit/talk/${seg(id)}/messages`, {
     method: 'POST',

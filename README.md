@@ -5,15 +5,15 @@ One self-hosted app for your AI work, on your own server, with local models firs
 
 ## Download
 
-**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.13.1
+**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.14.0
 
 | File | For |
 |---|---|
-| `Kokpit-Hub-0.13.1-complet.apk` | Android 11+, the whole app (owner and administrators) |
-| `Kokpit-Hub-0.13.1-membre.apk` | Android 11+, the member app (sign in with the account an administrator made) |
-| `Kokpit-Hub-0.13.1-complet.exe` | Windows 10/11, owner and administrators |
-| `Kokpit-Hub-0.13.1-membre.exe` | Windows 10/11, member |
-| `Kokpit-Hub-0.13.1-linux.sh` | Linux |
+| `Kokpit-Hub-0.14.0-complet.apk` | Android 11+, the whole app (owner and administrators) |
+| `Kokpit-Hub-0.14.0-membre.apk` | Android 11+, the member app (sign in with the account an administrator made) |
+| `Kokpit-Hub-0.14.0-complet.exe` | Windows 10/11, owner and administrators |
+| `Kokpit-Hub-0.14.0-membre.exe` | Windows 10/11, member |
+| `Kokpit-Hub-0.14.0-linux.sh` | Linux |
 | `SHA256SUMS.txt` | Checksums |
 
 iPhone and iPad: open the server's address in Safari, then Share -> **Add to Home Screen**.
@@ -46,17 +46,23 @@ the Internet behind HTTPS.
 
 ## What it does
 
-- One menu: Home, Chat, Work, Mixte, Agents, People, Machines, Local models, Files, Git.
+- One menu: Home, Chat, Work, Mixte, Agents, Advisers, People, Machines, Local models, Files, Git.
+- Chat is a plain chat with a local model. **Tools & Internet**, under the message box, turns it into an ephemeral
+  chat: the model searches the web, runs commands and makes files in a sandbox (every right inside, read only
+  everywhere else); a new chat, another page or closing the app deletes the sandbox and the conversation, not even
+  kept in the trash. Nothing stays on the computer.
+- Advisers has its own menu: create, change and delete advisers, tick who may talk to each one (everyone, nobody or
+  person by person), and talk to them.
 - Accounts: the first start creates the administrator account (a name, an e-mail kept on your server only, nothing is
   ever sent to it, and a password). People adds other accounts with a name and a password: **administrators** (several
   are allowed) sign in to the whole app with their name; **users** get the member page, with what an administrator
   allows them (Chat, Work, Code, Advisers, models, transcription models, advisers one by one, hours, minutes, tokens).
-  Administrators create, change and delete advisers there, and talk to them in Chat.
 - First start: after the account, choose the folder shared by every computer (the PC's own folder too, in the Windows
   app) and connect KNO, so the models write their notes there, signed with the model, the conversation, the mode and
   the goal.
-- Work, under the message box: **Temporary environment** gives the session a folder of its own with every right in it,
-  deleted when the session is; without it the session works on the server itself. **Allow everything** lifts every
+- Work, under the message box, next to the model: **On the computer** (the session works on the server itself, in its
+  project) or, with one click, **Sandbox**: a folder of its own with every right in it, everything else read only,
+  deleted with the session (the way a chatbot's work mode does it). **Allow everything** lifts every
   limit until you turn it off: no permission asked, no wall around the project, and root commands (which a one-time
   `sudo` line, shown by the app, makes possible). Off, the model judges its commands itself and `sudo` is refused.
 - Automatic agent (Settings -> General): the model may schedule its own checks and write to you later, when it finds an
@@ -70,6 +76,8 @@ the Internet behind HTTPS.
   give it its mission ("every day at 1 pm, check my machines and send me a security report") and it writes its own
   role, its schedule and its skills, then improves a skill each time a detail changes. Home shows each agent, whether
   it is working, its next run and its skills; make as many as you want. Its memory is KNO, as for every conversation.
+  Under its message box, an on/off **Allow everything** switch lets it act without limit (root commands too) until
+  you turn it off; a run started by outside text (webhook, e-mail) never gets it, and the agent cannot turn it on itself.
 - Home lists your machines: the AI server (graphics cards, models, harnesses), the NAS, a data center machine or a VPS
   (Hostinger or any other), and the computer you use (its harnesses, in the Windows app). Machines -> **Add a
   machine** takes an address, a name and a role; the pencil of a card renames it, changes its role or takes it off the

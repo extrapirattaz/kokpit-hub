@@ -95,9 +95,9 @@ REMOTE_NOTE = ("This session runs on the server {server}, in the folder {dir} (o
 ENGINE_REFUSED = ("{label} cannot do {why}, and Harness never runs it on another engine. Change this session's setting "
                   "(permission mode, plan mode, the agent's settings) or switch Harness to an engine that can "
                   "(Settings -> Engine).")
-TOPIC_SANDBOX_ERROR = ("The sandbox of this topic cannot run on this server: run `maxxing agents sandbox-setup` as root, or "
+TOPIC_SANDBOX_ERROR = ("The sandbox of this topic cannot run on this server: run `kokpit agents sandbox-setup` as root, or "
                        "choose another permission mode for the topic (missing: ")
-SANDBOX_ERROR = ("The agent's sandbox cannot run on this server: run `maxxing agents sandbox-setup` as root, or turn the "
+SANDBOX_ERROR = ("The agent's sandbox cannot run on this server: run `kokpit agents sandbox-setup` as root, or turn the "
                  "sandbox off in the agent settings (missing: ")
 BUDGET_ERROR = "Daily budget of the agent reached: turn stopped (Agent settings -> Limits)."
 CRON_BUDGET_ERROR = "Run budget of {usd} $ reached: turn stopped (the job's Budget per run, Settings -> Crons)."
@@ -119,6 +119,10 @@ def subagent_model(agent: dict, cfg: dict, model: str) -> str:
     return v if config.MODEL_RE.fullmatch(v) else ""      # config.json edited by hand or restored: never a NUL
 
 
+# a temporary environment (Work's sandbox, Chat's tools): where the model may write, said up front
+BOX_NOTE = ("You work in a sandbox: your folder is {box} (the current directory). Write and run everything there; any "
+            "other place (/tmp, the home folder) is read only and a write there is refused. Files the user attached are "
+            "in its inbox/ folder. The whole sandbox is deleted afterwards.")
 # what "Allow everything" (a session's `full_access`) lets through; off, these are refused before they run
 ROOT_COMMANDS = ("sudo", "su", "pkexec", "doas", "runas")
 
@@ -572,7 +576,8 @@ class Runner:
         if agent.get("manager") and not plan:           # the owner's conversation with an agent: like a session of
             # its topic, not the mode of its runs (the agent folder's path would give the agent's own mode back)
             mode = effective_mode({**meta, "permission_mode": "", "path": agents.topic_of(meta.get("path") or "")}, cfg)
-        if meta.get("full_access") and not meta.get("temp_box") and not plan:
+        full = bool(meta.get("full_access") or agent.get("full_access"))    # the conversation's switch or the agent's
+        if full and not meta.get("temp_box") and not plan:
             mode = "bypass"                             # "Allow everything": no wall around the topic either
         approval = ""                                   # the agent asks before risky tools: Allow / Deny in the UI
                                                         # (the MCP config of Harness's approval tool)
@@ -584,7 +589,7 @@ class Runner:
         if mode == "sandbox" and not box:
             mode = "acceptEdits"
         policy = spawn.base_policy(cfg).merged(agent.get("policy"))
-        if not meta.get("full_access"):                 # "Allow everything" off: the model judges, but never as root
+        if not full:                                    # "Allow everything" off: the model judges, but never as root
             policy = policy.merged(C.Policy(deny=[rules.shell(f"{c}:*") for c in ROOT_COMMANDS]))
         if box:                                         # the topic's sandbox: what leaves it is asked to the owner
             from maxxing import agent_guard
@@ -707,9 +712,10 @@ class Runner:
             """The turn as the engine's driver gets it (engines/contract.py)."""
             hint = "\n\n".join(x for x in (mcp.hint, spawn.CRON_SILENT if item.get("silent_ok") else "", copy,
                                            memory) if x)
-            system = "\n\n".join(x for x in (spawn.RECALL, spawn.LANGUAGE, kokpit_memory.note(cfg),
+            eph = bool(meta.get("chat_tools"))         # an ephemeral Chat: nothing told to keep notes anywhere
+            system = "\n\n".join(x for x in (spawn.RECALL, spawn.LANGUAGE, "" if eph else kokpit_memory.note(cfg),
                                              kokpit_memory.auto_note(cfg) if not agent else "",
-                                             kokpit_memory.who_note(
+                                             "" if eph else kokpit_memory.who_note(
                                                  cfg, str(model), self.sid, str(meta.get("title") or ""),
                                                  f"agent {agent.get('name') or ''}".strip() if agent
                                                  else "work, temporary sandbox" if meta.get("temp_box")
@@ -718,6 +724,7 @@ class Runner:
                                              # a local model only: the owner's contacts never leave the network
                                              kokpit_memory.about_note(cfg) if str(model).startswith("ollama/")
                                              else "",
+                                             BOX_NOTE.format(box=meta["temp_box"]) if meta.get("temp_box") else "",
                                              agent.get("system_note"), hint,
                                              BROWSER_NOTE.format(tools=self.driver.mcp_tools(BROWSER_MCP)) if web
                                              else "", DEVICES_NOTE.format(tools=self.driver.mcp_tools(DEVICES_MCP))

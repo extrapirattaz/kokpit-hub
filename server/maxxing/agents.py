@@ -635,6 +635,8 @@ def clean(data: Any, strict: bool = False, own: str = "") -> dict:
             "trust_outside": bool(d.get("trust_outside")), "keys": _clean_keys(d.get("keys"), strict),
             # sandbox: off when missing (agents made before it existed); create() sets it
             "sandbox": bool(d.get("sandbox")), "domains": _clean_domains(d.get("domains"), strict),
+            # full_access: "Allow everything" - its turns act without limit (root commands too), until turned off
+            "full_access": bool(d.get("full_access")),
             "writable": _clean_writable(d.get("writable"), strict), "rules": _clean_rules(d.get("rules"), strict),
             "subagent": bool(d.get("subagent")), "mail": _clean_mail(d.get("mail"), strict),
             # chat_model: the model of the owner's conversation ("" = `model`)
@@ -761,7 +763,7 @@ OWNER_NOTE = ("You run as a Harness Maxxing agent. Your memory.md is yours: keep
 # schedules directly (`maxxing agents set|cron|webhook|watch|on|off` on itself); a change of what keeps it safe
 # (SECURITY_FIELDS, SECURITY_LIMITS) waits for the owner's OK (request_change). Its runs keep their own rules.
 SECURITY_FIELDS = ("sandbox", "domains", "keys", "permission_mode", "approvals", "trust_outside", "writable", "rules",
-                   "allowed_tools", "disallowed_tools", "mail", "subagent", "browser", "devices", "mcp")
+                   "allowed_tools", "disallowed_tools", "mail", "subagent", "browser", "devices", "mcp", "full_access")
 SECURITY_LIMITS = ("usd_per_day", "runs_per_hour", "timeout_s")
 
 MANAGER_NOTE = ("You run as a Harness Maxxing agent, in a conversation with your owner: you are the manager of this "
@@ -886,6 +888,9 @@ def run_settings(path: str, outside: bool = False, session: str | None = None, g
             a = {**a, "writable": list(a["writable"]) + agent_rooms.turn_writable(group)}
             outside = outside or bool(session and agent_rooms.turn_outside(group, session))
     forced = outside and not a["trust_outside"]
+    full = a["full_access"] and not forced     # "Allow everything": no sandbox, nothing asked (never for outside text)
+    if full:
+        a = {**a, "sandbox": False, "approvals": False}
     # pre-allowed tools never ask: in a turn started by outside text they would skip the approvals it gets
     tools: dict = {"tools_free": list(a["allowed_tools"]) if not forced else [],
                    "tools_off": list(a["disallowed_tools"]), "budget_usd": None}
@@ -911,6 +916,7 @@ def run_settings(path: str, outside: bool = False, session: str | None = None, g
         note = MANAGER_NOTE.format(box=MANAGER_BOX if box else MANAGER_FREE, path=path)
         return {"model": a["chat_model"] or a["model"], "permission_mode": a["permission_mode"], **tools,
                 "sandbox": False, "policy": policy, "approvals": False, "approvals_forced": False, "manager": True,
+                "full_access": full,
                 "subagent_model": a["subagent_model"],
                 "approval_timeout_s": a["limits"]["approval_timeout_s"], "keys": a["keys"],
                 # its change requests answered since its last turn (said once, whatever box the owner typed in)
@@ -919,6 +925,7 @@ def run_settings(path: str, outside: bool = False, session: str | None = None, g
                                                         _take_chat_notes(path)) if x)}
     return {"model": a["model"], "permission_mode": a["permission_mode"], **tools,
             "sandbox": a["sandbox"], "policy": agent_guard.policy(path, a, approvals=a["approvals"] or forced),
+            "full_access": full,
             "approvals": a["approvals"] or forced, "approvals_forced": forced and not a["approvals"],
             "outside_forced": forced,               # started by outside text: no tool is pre-allowed (browser, devices)
             "subagent_model": a["subagent_model"], "fallback": a["fallback"],
@@ -1494,8 +1501,8 @@ def public(path: str, stats: dict | None = None) -> dict:
     return {"path": path, "project": p[0], "topic": p[1], "name": p[2], "display_name": a["name"] or p[2],
             "description": workspace.read_description(folder(path)), **{k: a[k] for k in (
                 "avatar", "enabled", "model", "permission_mode", "allowed_tools", "disallowed_tools", "telegram",
-                "silent", "approvals", "trust_outside", "keys", "sandbox", "domains", "writable", "rules", "subagent",
-                "chat_model", "subagent_model", "fallback", "mail", "browser", "devices", "mcp", "limits", "triggers",
+                "silent", "approvals", "trust_outside", "keys", "sandbox", "full_access", "domains", "writable", "rules",
+                "subagent", "chat_model", "subagent_model", "fallback", "mail", "browser", "devices", "mcp", "limits", "triggers",
                 "created")}, "broken": bool(a.get("broken")),
             "session_count": st.get("sessions", 0), "archived_count": st.get("archived", 0),
             "running": st.get("running", 0), "unread": 0 if a["silent"] else st.get("unread", 0)}

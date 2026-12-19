@@ -1013,7 +1013,7 @@ def prepare(spec) -> tuple[Box, str]:
         return box, ""
     missing = available()
     if missing:
-        return box, ("The sandbox cannot run on this server: run `maxxing agents sandbox-setup` as root (missing: "
+        return box, ("The sandbox cannot run on this server: run `kokpit agents sandbox-setup` as root (missing: "
                      + ", ".join(missing) + ").")
     m = os.uname().machine.lower()
     if m not in ARCHES:

@@ -1375,7 +1375,7 @@ def check_permissions() -> Check | None:
     if st["ok"]:
         return _c("permissions", OK, "sessions work in a sandbox by default (full access: per topic)", "")
     return _c("permissions", FAIL, f"the sandbox cannot start: {', '.join(st['missing'])} - sessions stop",
-              "", "maxxing agents sandbox-setup   (as root)")
+              "", "kokpit agents sandbox-setup   (as root)")
 
 
 def check_agent_sandbox() -> Check | None:
@@ -1391,7 +1391,7 @@ def check_agent_sandbox() -> Check | None:
     if st["ok"]:
         return _c("agent-sandbox", OK, f"agents' sandbox ready ({len(boxed)} sandboxed)", "")
     return _c("agent-sandbox", FAIL, f"agents' sandbox missing: {', '.join(st['missing'])} - their runs stop",
-              ", ".join(boxed[:5]), "maxxing agents sandbox-setup   (as root)")
+              ", ".join(boxed[:5]), "kokpit agents sandbox-setup   (as root)")
 
 
 def _version_tuple(v: str) -> tuple[int, ...]:

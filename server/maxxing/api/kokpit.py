@@ -540,12 +540,18 @@ async def _owner() -> dict:
             "daily_tokens": 0, "used_today": 0, "priority": 1, "hours": "", "daily_minutes": 0, "minutes_today": 0}
 
 
+_swept = {"at": 0.0}
+
+
 @router.get("/api/kokpit/talk", dependencies=OWNER)
 async def talk_overview():
+    if time.time() - _swept["at"] > 3600:        # an ephemeral Chat nobody closed: also swept when the page opens
+        _swept["at"] = time.time()
+        await asyncio.to_thread(_tools_sweep)
     me = await _owner()
     return {"chats": await _run(access.chats, OWNER_ID), "advisers": chat.adviser_list(),
             "models": [{"id": m["id"], "loaded": m["loaded"], "machine": m["machine"]} for m in await chat.text_models()],
-            "features": me["features"], "hermes": bool(await _run(chat.hermes_bin))}
+            "features": me["features"], "tools": (await _run(_sandbox_ok))}
 
 
 @router.post("/api/kokpit/talk", dependencies=OWNER)
@@ -585,6 +591,85 @@ async def talk_send(cid: str, request: Request):
                              chat.answer(OWNER_ID, cid, content, title, model, lambda: me),
                              media_type="application/x-ndjson",
                              headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+
+
+def _sandbox_ok() -> bool:
+    from .. import agent_guard                   # not at import: it loads the engines (test_kokpit_memory)
+    return bool(agent_guard.available()["ok"])
+
+
+# ---- Chat with tools and Internet: a Work turn in a temporary environment, nothing kept ---------------------
+TOOLS_STALE_S = 12 * 3600          # an ephemeral Chat left open (page closed) goes after this much idle time
+
+
+def _tools_error(e: Exception) -> HTTPException:
+    return HTTPException(getattr(e, "status", 500), detail={"error": getattr(e, "code", "error"),
+                                                             "message": getattr(e, "message", str(e))})
+
+
+def _tools_session(sid: str) -> dict:
+    from ..sessions import service
+    s = service.get_session(sid)
+    if not s or not s.get("chat_tools"):
+        raise HTTPException(404, detail={"error": "not_found", "message": "Chat not found"})
+    return s
+
+
+def _tools_sweep() -> None:
+    """The ephemeral Chats nobody closed (a page shut mid-chat): gone for good once idle long enough."""
+    from ..sessions import service
+    now = time.time()
+    for s in service.list_sessions():
+        if s.get("chat_tools") and s.get("state") != "running" and now - float(s.get("updated") or 0) > TOOLS_STALE_S:
+            try:
+                service.delete_session(s["id"], forever=True)
+            except service.SessionError:         # gone meanwhile: nothing left to do
+                pass
+
+
+@router.post("/api/kokpit/talk-tools", dependencies=OWNER)
+async def talk_tools_send(request: Request):
+    """{text, sid?}: the first message opens a temporary environment (sandbox with every right inside, any public
+    site, nothing written outside); the next ones go on in it. Answers: {sid}; read them with GET."""
+    from ..sessions import service
+    body = await _body(request, 64 * 1024)
+    text, sid = body.get("text"), body.get("sid") or ""
+    if not isinstance(text, str) or not text.strip() or not isinstance(sid, str):
+        raise HTTPException(422, detail={"error": "invalid", "message": "A message is needed"})
+    if not (await _run(_sandbox_ok)):
+        raise HTTPException(409, detail={"error": "no_sandbox", "message": "The sandbox cannot run on this server"})
+    try:
+        if sid:
+            await asyncio.to_thread(_tools_session, sid)
+            await asyncio.to_thread(service.send_message, sid, text, [], "web")
+            return {"sid": sid}
+        await asyncio.to_thread(_tools_sweep)
+        s = await asyncio.to_thread(lambda: service.create_session(
+            "", message=text, title=" ".join(text.split())[:60], source="web", push=False, temp_box=True,
+            chat_tools=True))
+        return {"sid": s["id"]}
+    except service.SessionError as e:
+        raise _tools_error(e) from None
+
+
+@router.get("/api/kokpit/talk-tools/{sid}", dependencies=OWNER)
+async def talk_tools_read(sid: str):
+    """{state, answer}: the answer of the last turn once it ended ("" while it runs)."""
+    from ..sessions import service
+    s = await asyncio.to_thread(_tools_session, sid)
+    running = s.get("state") == "running" or bool(s.get("queue"))
+    answer = "" if running else (await asyncio.to_thread(service.ended_turn_text, sid) or s.get("last_text") or "")
+    return {"state": "running" if running else s.get("state") or "idle", "answer": answer,
+            "error": s.get("error")}
+
+
+@router.delete("/api/kokpit/talk-tools/{sid}", dependencies=OWNER)
+async def talk_tools_close(sid: str):
+    """Closing the Chat: its environment and its conversation go, nothing kept (not even in the trash)."""
+    from ..sessions import service
+    await asyncio.to_thread(_tools_session, sid)
+    await asyncio.to_thread(service.delete_session, sid, True)
+    return {"ok": True}
 
 
 @router.post("/api/kokpit/talk-transcribe", dependencies=OWNER)

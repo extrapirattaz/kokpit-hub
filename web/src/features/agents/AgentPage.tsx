@@ -48,6 +48,7 @@ import { BrowserWindow } from '@/features/browser/BrowserWindow'
 import { bringBackDraft, insertAtCaret, useAttachments, useDraftText, withQuote } from './attach'
 import { agentDraftKey } from '@/lib/drafts'
 import { VoiceButton } from '@/features/voice/VoiceButton'
+import { FullAccessToggle } from '@/features/kokpit/WorkToggles'
 import { VoiceCall } from '@/features/voice/VoiceCall'
 import { MessageBox, StopButton, TuckedCard, TuckedHead } from '@/features/composer/MessageBox'
 import { AttachmentStrip, useMessageMenu, VoiceNote } from '@/pages/sessions/Items'
@@ -949,6 +950,7 @@ function Composer({ agent: a, replyTo, onCancelReply, onSend, ref }: { agent: Ag
   const run = useRunAgent()
   const fresh = useNewAgentChat()
   const patchSession = usePatchSession()
+  const patchAgent = usePatchAgent()
   const compact = useCompactSession()
   // Model and effort, as in a session: those of its conversation once there is one (changed for its next turns);
   // before, the pick for the next one - the agent's model unless one is picked (a change of its settings wins again).
@@ -1113,12 +1115,16 @@ function Composer({ agent: a, replyTo, onCancelReply, onSend, ref }: { agent: Ag
       onFiles={files.add}
       attachTestId="agent-attach"
       toolbar={
-        showModel ? (
-          <>
-            <ModelPicker chosen={model} defaultModel={setting || undefined} real={chat?.real_model} contextTokens={chat?.context_tokens} onChange={onModel} effort={effort} onEffort={onEffort} />
-            <CompactGauge tokens={chat?.context_tokens} window={chat?.context_window} model={model || chat?.model} realModel={chat?.real_model} />
-          </>
-        ) : null
+        <>
+          {showModel && (
+            <>
+              <ModelPicker chosen={model} defaultModel={setting || undefined} real={chat?.real_model} contextTokens={chat?.context_tokens} onChange={onModel} effort={effort} onEffort={onEffort} />
+              <CompactGauge tokens={chat?.context_tokens} window={chat?.context_window} model={model || chat?.model} realModel={chat?.real_model} />
+            </>
+          )}
+          {/* "Allow everything" for this agent: its conversation and its runs, until turned off */}
+          <FullAccessToggle asSwitch on={!!a.full_access} onChange={(on) => patchAgent.mutate({ path: a.path, full_access: on })} />
+        </>
       }
       actions={
         <>

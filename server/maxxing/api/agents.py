@@ -112,6 +112,7 @@ class AgentIn(BaseModel):
     limits: Optional[Limits] = None
     triggers: Optional[list[Trigger]] = None
     sandbox: Optional[bool] = None
+    full_access: Optional[bool] = None        # "Allow everything": its turns act without limit, root commands too
     domains: Optional[list[str]] = Field(default=None, max_length=50)
     writable: Optional[list[str]] = Field(default=None, max_length=20)
     rules: Optional[list[Rule]] = Field(default=None, max_length=20)

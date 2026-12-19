@@ -1,24 +1,27 @@
-// Talk (/chat): the owner talks with the local models, like the members do from their phone, without tools: Chat,
-// Work, Code or an adviser. The conversations stay on this server (kokpit.db); dictation goes to the local Whisper.
+// Chat (/chat): the owner talks with the local models, the plain model and nothing else; "Tools and Internet" turns
+// a chat into an ephemeral one in a sandbox (searches, commands, files) that leaves nothing once closed.
+// Advisers (/advisers, `advisers`): the same page, the conversations with an adviser and the advisers themselves.
+// The conversations stay on this server (kokpit.db); dictation goes to the local Whisper.
 import * as React from 'react'
 import { useSearchParams } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, MessageCirclePlus, Square, Trash2 } from 'lucide-react'
-import { useLang, useT, type TKey } from '@/i18n'
+import { ArrowUp, Globe, MessageCirclePlus, Square, Trash2 } from 'lucide-react'
+import { useLang, useT } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { fmtRelative } from '@/lib/format'
-import { Button, EmptyState, Select, Spinner, Textarea, confirm, toast } from '@/components/ui'
+import { Button, EmptyState, Select, Spinner, Textarea, Tooltip, confirm, toast } from '@/components/ui'
 import { Markdown } from '@/components/ui/markdown'
+import { api } from '@/lib/api'
 import { PageHeader } from '@/components/shell/Page'
 import { PageList } from '@/components/shell/PageList'
 import { VoiceButton } from '@/features/voice/VoiceButton'
-import { sendTalk, talkKey, useHideTalk, useMachines, useNewTalk, useTalk, useTalkChat, type ChatMessage } from './api'
+import { sendTalk, talkKey, toolsChat, useHideTalk, useMachines, useNewTalk, useTalk, useTalkChat, type ChatMessage } from './api'
+import { AdvisersManager, useAdviserName } from './AdvisersManager'
 
-const MODES = ['chat', 'work', 'code'] as const
 const MODEL_KEY = 'kokpit-talk-model'
-const HARNESS_KEY = 'kokpit-talk-harness'
+const POLL_MS = 1500
 
-export default function TalkPage() {
+export default function TalkPage({ advisers = false }: { advisers?: boolean }) {
   const t = useT()
   const lang = useLang()
   const qc = useQueryClient()
@@ -27,11 +30,15 @@ export default function TalkPage() {
   const { data: talk } = useTalk()
   const { data: chat } = useTalkChat(id)
   const create = useNewTalk()
+  const nameOf = useAdviserName()
   const hide = useHideTalk()
-  const [mode, setMode] = React.useState<string>('chat')
-  const [adviser, setAdviser] = React.useState('')
+  const [adviser, setAdviser] = React.useState(() => params.get('a') || '')
   const [model, setModel] = React.useState(() => localStorage.getItem(MODEL_KEY) || '')
-  const [picked, setPicked] = React.useState(() => localStorage.getItem(HARNESS_KEY) || '')
+  // the ephemeral chat with tools: only in this page's memory, its sandbox closed with it
+  const [tools, setTools] = React.useState(false)
+  const [eph, setEph] = React.useState<{ sid: string; messages: ChatMessage[] } | null>(null)
+  const ephSid = React.useRef('')
+  const ephGen = React.useRef(0)            // a chat closed while its first message is on the way
   const [text, setText] = React.useState('')
   const [live, setLive] = React.useState<ChatMessage[]>([])
   const [waiting, setWaiting] = React.useState<number | null>(null)
@@ -43,9 +50,28 @@ export default function TalkPage() {
   const { data: machines } = useMachines()
   const several = new Set(models.map((m) => m.machine || 'here')).size > 1
   const where = (key = 'here') => machines?.machines.find((x) => x.key === key)?.label || key
-  const harness = picked === 'hermes' && talk?.hermes ? 'hermes' : ''
-  const ready = !!(harness || chosen)
-  const messages = [...(chat?.messages || []), ...live]
+  const list = (talk?.advisers || []).filter(Boolean)
+  const pickedAdviser = advisers ? (list.some((a) => a.id === adviser) ? adviser : '') : ''
+  const ready = tools ? !!talk?.tools : !!chosen && (!advisers || !!id || !!pickedAdviser)
+  const chats = (talk?.chats || []).filter((c) => (c.mode === 'advisers') === advisers)
+  const messages = tools ? [...(eph?.messages || []), ...live] : [...(chat?.messages || []), ...live]
+
+  // closing the ephemeral chat: its sandbox and its conversation go (also when the page goes away)
+  const closeEph = React.useCallback(() => {
+    ephGen.current += 1
+    if (ephSid.current) void toolsChat.close(ephSid.current)
+    ephSid.current = ''
+    setEph(null)
+  }, [])
+  React.useEffect(() => {
+    // a real close only: an app sent to the background (kept in the back/forward cache) keeps its chat
+    const hide = (e: PageTransitionEvent) => !e.persisted && closeEph()
+    window.addEventListener('pagehide', hide)
+    return () => {
+      window.removeEventListener('pagehide', hide)
+      closeEph()
+    }
+  }, [closeEph])
 
   React.useEffect(() => {
     end.current?.scrollIntoView({ block: 'end' })
@@ -54,16 +80,54 @@ export default function TalkPage() {
   // the lines being written belong to the chat on screen: another chat starts without them
   const open = (c: string | null) => {
     setLive([])
+    closeEph()
+    if (c) setTools(false)
     setParams(c ? { c } : {}, { replace: false })
+  }
+
+  async function sendTools(body: string) {
+    setText('')
+    setBusy(true)
+    const user: ChatMessage = { role: 'user', content: body, model: '', created: Date.now() / 1000 }
+    setLive([user, { role: 'assistant', content: '', model: t('work.box.label'), created: Date.now() / 1000 }])
+    const abort = new AbortController()
+    stop.current = abort
+    let answer = ''
+    const gen = ephGen.current
+    try {
+      const { sid } = await toolsChat.send(body, ephSid.current)
+      if (gen !== ephGen.current) return void toolsChat.close(sid)     // closed meanwhile: its sandbox goes too
+      ephSid.current = sid
+      abort.signal.addEventListener('abort', () => void api.post(`/api/sessions/${sid}/stop`).catch(() => undefined))
+      for (;;) {
+        await new Promise((r) => setTimeout(r, POLL_MS))
+        if (abort.signal.aborted || ephSid.current !== sid) break
+        const r = await toolsChat.read(sid)
+        if (r.state === 'running') continue
+        answer = r.answer || r.error || ''
+        break
+      }
+      if (ephSid.current === sid) {
+        const reply: ChatMessage[] = answer ? [{ role: 'assistant', content: answer, model: t('work.box.label'), created: Date.now() / 1000 }] : []
+        setEph((e) => ({ sid, messages: [...(e?.messages || []), user, ...reply] }))
+      }
+    } catch (e) {
+      toast.error(t('kok.talk.failed'), (e as Error).message)
+    } finally {
+      setBusy(false)
+      stop.current = null
+      setLive([])
+    }
   }
 
   async function send() {
     const body = text.trim()
     if (!body || !ready || busy) return
+    if (tools) return sendTools(body)
     let cid = id
     if (!cid) {
       try {
-        cid = (await create.mutateAsync({ mode: adviser ? 'advisers' : mode, adviser })).id   // an adviser has its own mode
+        cid = (await create.mutateAsync({ mode: advisers ? 'advisers' : 'chat', adviser: pickedAdviser })).id
       } catch {
         return                                   // already shown by the mutation
       }
@@ -73,7 +137,7 @@ export default function TalkPage() {
     setBusy(true)
     setLive([
       { role: 'user', content: body, model: '', created: Date.now() / 1000 },
-      { role: 'assistant', content: '', model: harness || chosen, created: Date.now() / 1000 },
+      { role: 'assistant', content: '', model: chosen, created: Date.now() / 1000 },
     ])
     const abort = new AbortController()
     stop.current = abort
@@ -91,7 +155,6 @@ export default function TalkPage() {
           if (line.error) toast.error(t('kok.talk.failed'), line.message)
         },
         abort.signal,
-        harness,
       )
     } catch (e) {
       if ((e as Error).name !== 'AbortError') toast.error(t('kok.talk.failed'), (e as Error).message)
@@ -106,7 +169,7 @@ export default function TalkPage() {
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PageList id="chat" label={t('nav.chat')}>
+      <PageList id={advisers ? 'advisers' : 'chat'} label={t(advisers ? 'nav.advisers' : 'nav.chat')}>
         <div className="p-2">
           <Button variant="outline" className="w-full justify-start" onClick={() => open(null)}>
             <MessageCirclePlus />
@@ -114,7 +177,7 @@ export default function TalkPage() {
           </Button>
         </div>
         <ul className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
-          {(talk?.chats || []).map((c) => (
+          {chats.map((c) => (
             <li key={c.id} className="group relative">
               <button
                 type="button"
@@ -124,7 +187,7 @@ export default function TalkPage() {
               >
                 <span className="truncate pr-6 font-medium">{c.title === 'New conversation' ? t('kok.talk.untitled') : c.title}</span>
                 <span className="text-xs text-muted-foreground">
-                  {t(`kok.feature.${c.mode}` as TKey)} · {fmtRelative(c.updated, lang)}
+                  {advisers && `${nameOf(list.find((a) => a.id === c.adviser) || { id: c.adviser, name: c.adviser })} · `}{fmtRelative(c.updated, lang)}
                 </span>
               </button>
               <button
@@ -143,11 +206,17 @@ export default function TalkPage() {
           ))}
         </ul>
       </PageList>
-      <PageHeader title={chat ? (chat.title === 'New conversation' ? t('kok.talk.untitled') : chat.title) : t('nav.chat')} description={t('kok.talk.desc')} />
+      <PageHeader
+        title={chat && !tools ? (chat.title === 'New conversation' ? t('kok.talk.untitled') : chat.title) : t(advisers ? 'nav.advisers' : 'nav.chat')}
+        description={t(tools ? 'kok.talk.toolsDesc' : advisers ? 'kok.advisers.pageDesc' : 'kok.talk.desc')}
+      />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto grid w-full max-w-3xl gap-5 px-4 py-6">
-          {messages.length === 0 ? (
-            <EmptyState title={t('kok.talk.empty')} description={models.length ? t('kok.talk.emptyDesc') : t('kok.talk.noModel')} />
+          {messages.length === 0 && advisers && !id ? (
+            <AdvisersManager onTalk={(a) => (setAdviser(a), setParams({ a }))} />
+          ) : messages.length === 0 ? (
+            <EmptyState title={t(tools ? 'kok.talk.toolsEmpty' : 'kok.talk.empty')}
+              description={tools ? t('kok.talk.toolsDesc') : models.length ? t('kok.talk.emptyDesc') : t('kok.talk.noModel')} />
           ) : (
             messages.map((m, i) =>
               m.role === 'user' ? (
@@ -183,29 +252,33 @@ export default function TalkPage() {
               }
             }}
           />
-          {harness === 'hermes' && <p className="px-1 text-xs text-muted-foreground">{t('kok.talk.hermesNote')}</p>}
+          {tools && <p className="px-1 text-xs text-muted-foreground">{t('kok.talk.toolsNote')}</p>}
           <div className="flex min-w-0 flex-wrap items-center gap-2">
-            {!id && (
-              <Select value={mode} onValueChange={setMode} aria-label={t('kok.talk.mode')} className="h-8 w-24 shrink-0 sm:w-32" options={MODES.map((m) => ({ value: m, label: t(`kok.feature.${m}` as TKey) }))} />
+            {advisers && !id && (
+              <Select value={pickedAdviser} onValueChange={setAdviser} aria-label={t('kok.talk.adviser')} placeholder={t('kok.talk.adviser')}
+                className="h-8 w-36 shrink-0 sm:w-44" options={list.map((a) => ({ value: a.id, label: nameOf(a) }))} />
             )}
-            {!id && !!talk?.advisers.length && (
-              <Select value={adviser || 'none'} onValueChange={(v) => setAdviser(v === 'none' ? '' : v)} aria-label={t('kok.talk.adviser')} className="h-8 w-32 shrink-0 sm:w-40"
-                options={[{ value: 'none', label: t('kok.talk.noAdviser') }, ...talk.advisers.map((a) => ({ value: a.id, label: a.name }))]} />
-            )}
-            {talk?.hermes && (
-              <Select
-                value={harness || 'direct'}
-                onValueChange={(v) => {
-                  setPicked(v)
-                  localStorage.setItem(HARNESS_KEY, v)
-                }}
-                aria-label={t('kok.talk.harness')}
-                className="h-8 w-28 shrink-0 sm:w-36"
-                options={[{ value: 'direct', label: t('kok.talk.direct') }, { value: 'hermes', label: 'Hermès' }]}
-              />
+            {!advisers && (
+              <Tooltip content={t(talk?.tools ? 'kok.talk.toolsTip' : 'kok.talk.toolsOff')}>
+                <button
+                  type="button"
+                  aria-pressed={tools}
+                  disabled={!talk?.tools || busy}
+                  data-testid="chat-tools"
+                  onClick={() => {
+                    if (tools) closeEph()
+                    else if (id) open(null)
+                    setTools(!tools)
+                  }}
+                  className={cn('inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50',
+                    tools ? 'bg-primary/12 text-primary hover:bg-primary/20' : 'text-muted-foreground hover:bg-accent hover:text-foreground')}
+                >
+                  <Globe className="size-3.5" /> {t('kok.talk.tools')}
+                </button>
+              </Tooltip>
             )}
             <Select
-              disabled={!!harness}
+              disabled={tools}
               value={chosen}
               onValueChange={(v) => {
                 setModel(v)

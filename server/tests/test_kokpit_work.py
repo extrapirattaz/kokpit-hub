@@ -96,3 +96,40 @@ def test_models_on_disk_are_listed_too(tmp_path, monkeypatch):
                      "comfyui/diffusion_models/wan2.1_t2v.safetensors": "video", "hf/microsoft/TRELLIS-image-large": "3d",
                      "hf/coqui/XTTS-v2": "tts", "piper/fr_FR-siwis-medium": "tts", "whisper/ggml-large-v3": "transcript"}
     assert all(m["server"] == lm.DISK and m["size"] == 10 for m in lm.disk_models())
+
+
+def test_a_chat_with_tools_is_a_sandbox_that_leaves_nothing(client, mx, monkeypatch):
+    runner, service, store = _sessions()
+    from maxxing import trash
+    monkeypatch.setenv("MAXXING_SANDBOX_CHECK", "0")
+    monkeypatch.setattr(runner.Runner, "start_turn", lambda *a, **k: None, raising=False)
+    assert client.post("/api/kokpit/talk-tools", json={"text": " "}).status_code == 422
+    sid = client.post("/api/kokpit/talk-tools", json={"text": "Unzip this"}).json()["sid"]
+    meta = store.read(sid)
+    box = Path(meta["temp_box"])
+    assert meta["chat_tools"] and meta["permission_mode"] == "sandbox" and box.is_dir()
+    assert sid not in [s["id"] for s in client.get("/api/sessions").json()]       # not in the Work list
+    r = client.get(f"/api/kokpit/talk-tools/{sid}").json()
+    assert set(r) == {"state", "answer", "error"}
+    work = client.post("/api/sessions", json={"path": ""}).json()["id"]         # a Work conversation is not one
+    assert client.get(f"/api/kokpit/talk-tools/{work}").status_code == 404
+    before = len(trash.list_items(purge=False))
+    assert client.delete(f"/api/kokpit/talk-tools/{sid}").json() == {"ok": True}
+    assert not box.exists() and store.read(sid) is None
+    assert len(trash.list_items(purge=False)) == before                       # not even in the trash
+
+
+def test_allow_everything_of_an_agent_reaches_its_turns_but_not_outside_text(client, topic):
+    from maxxing import agents
+    assert client.put("/api/settings", json={"agents_page": True}).status_code == 200
+    a = client.post("/api/agents", json={"topic_path": topic, "name": "updates"}).json()
+    assert a["full_access"] is False and agents.run_settings(a["path"])["full_access"] is False
+    p = a["path"].split("/")
+    url = f"/api/agents/{p[1]}/{p[3]}/{p[5]}"
+    assert client.patch(url, json={"full_access": True}).json()["full_access"] is True
+    assert client.patch(url, json={"sandbox": True, "approvals": True}).status_code == 200
+    run = agents.run_settings(a["path"])
+    assert run["full_access"] is True and run["sandbox"] is False and run["approvals"] is False
+    assert agents.run_settings(a["path"], outside=True)["full_access"] is False      # a webhook never gets it
+    assert "full_access" in agents.SECURITY_FIELDS                                   # the agent cannot give it itself
+

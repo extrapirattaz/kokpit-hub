@@ -1498,6 +1498,9 @@ described in [../kokpit/MEMBERS.md](../kokpit/MEMBERS.md).
 | POST | `/kokpit/api/login` | `{name, password, device?}` | `{ok}` and the member cookie (`kk_device`), as a pairing would · `401` · `429` after too many wrong passwords |
 | PUT | `/api/kokpit/advisers/{aid}` | `{name, prompt}` | the adviser · `422` |
 | DELETE | `/api/kokpit/advisers/{aid}` | – | `{ok}`: a built-in one is hidden, not deleted |
+| POST | `/api/kokpit/talk-tools` | `{text, sid?}` | `{sid}`: Chat with tools and Internet. The first message opens a temporary environment (a Work session with `temp_box`, `chat_tools`: not in `GET /api/sessions`); the next ones go on in it. Leaving the sandbox is refused at once (no one answers its approvals) · `409 no_sandbox` · `422` |
+| GET | `/api/kokpit/talk-tools/{sid}` | – | `{state, answer, error}`: `answer` is the last turn's text once it ended (`""` while `running`) · `404` for any other session |
+| DELETE | `/api/kokpit/talk-tools/{sid}` | – | `{ok}`: the sandbox and the conversation go for good (not into the trash); one left open goes after 12 h idle |
 | GET | `/api/kokpit/sync/shared` | – | `{path, exists}`: the folder shared by every computer (`kokpit_shared`, default `~/Kokpit-Partage`) |
 | PUT | `/api/kokpit/sync/shared` | `{path}` (absolute, no `..`) | `{path, exists}`; the folder is made · `422` |
 | DELETE | `/api/kokpit/machines/{key}` | – | `{ok}`: takes a declared machine off the list (nothing is done on the machine) · owner only |

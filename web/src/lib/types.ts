@@ -133,6 +133,8 @@ export type AgentSandboxStatus = { ok: boolean; missing: string[] }
 export type AgentImportResult = Agent & { ignored: string[] }
 /** An agent = a folder projects/<p>/topics/<t>/agents/<name>/ (CLAUDE.md = its role, memory.md, agent.json). */
 export type Agent = {
+  /** "Allow everything": its turns act without limit (root commands too), until turned off */
+  full_access?: boolean
   /** answer of a save only: its first outside source (webhook, feed, mailbox) turned its sandbox on */
   sandbox_auto?: boolean
   /** projects/<p>/topics/<t>/agents/<name>: also a session path */
@@ -350,6 +352,7 @@ export type AgentInput = {
   approvals?: boolean
   trust_outside?: boolean
   keys?: string[]
+  full_access?: boolean
   sandbox?: boolean
   domains?: string[]
   writable?: string[]

@@ -47,6 +47,7 @@ const routes: RouteObject[] = [
           { path: 'mixte', lazy: page(() => import('./features/kokpit/MixtePage'), ['kokpit']) },
           // the list of agents + the selected agent / one of its runs (the session column needs the files texts)
           { path: 'agents/*', lazy: page(() => import('./features/agents/AgentsLayout'), ['agents', 'tasks', 'files']) },
+          { path: 'advisers', lazy: page(() => import('./features/kokpit/AdvisersPage'), ['kokpit', 'composer']) },
           { path: 'people', lazy: page(() => import('./features/kokpit/PeoplePage'), ['kokpit']) },
           { path: 'machines', lazy: page(() => import('./features/kokpit/MachinesPage'), ['kokpit']) },
           { path: 'local-models', lazy: page(() => import('./features/localModels/LocalModelsPage'), ['local']) },

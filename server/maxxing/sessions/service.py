@@ -201,7 +201,7 @@ def public(meta: dict, exits_waiting: dict[str, dict] | None = None) -> dict:
             "browser_exit": _exit_waiting(m["id"]) if exits_waiting is None else exits_waiting.get(m["id"]),
             "device_asks": _devices_waiting(m["id"]), "compact_tokens": _own_compact(m),
             "engine": _thread_engine(m), "temp_box": m.get("temp_box") or None,
-            "full_access": bool(m.get("full_access"))}
+            "full_access": bool(m.get("full_access")), "chat_tools": bool(m.get("chat_tools"))}
 
 
 def _own_compact(m: dict) -> int | None:
@@ -399,7 +399,7 @@ def create_session(path: str, message: str | None = None, title: str | None = No
                    effort: str | None = None, worktree: dict | None = None, call: str | None = None,
                    sender: dict | None = None, shown: str | None = None, push: bool = True,
                    budget_usd: float | None = None, mcp_loaded: list[str] | None = None, harness: str = "",
-                   temp_box: bool = False, full_access: bool = False) -> dict:
+                   temp_box: bool = False, full_access: bool = False, chat_tools: bool = False) -> dict:
     """Its turns run on the active engine of the moment (Settings -> Engine), unless `harness` names another one.
     `mcp_loaded`: MCP servers loaded in every turn of it (an agent's pinned servers, agents.py; `maxxing mcp load`).
     `budget_usd`: a scheduled job's cap per run (runner.py); `push`: False = this session never rings the phones (Mobile notifications, api/push.py).
@@ -411,7 +411,8 @@ def create_session(path: str, message: str | None = None, title: str | None = No
     `ref`, `call`: as send_message's, for the first message.
     `temp_box`: a temporary environment: the turns work in a folder of their own, with every right there and none
     outside (agent_guard.temp_policy); the folder goes when the session is archived or deleted.
-    `full_access`: "Allow everything" (update_session) from the first turn."""
+    `full_access`: "Allow everything" (update_session) from the first turn.
+    `chat_tools`: a Chat with tools and Internet (Talk page): left out of the Work list, gone for good once closed."""
     try:
         p = workspace.normalize_path(path)
         workspace.topic_dir(p)
@@ -435,6 +436,8 @@ def create_session(path: str, message: str | None = None, title: str | None = No
         meta["harness"] = harness
     if full_access:
         meta["full_access"] = True
+    if chat_tools:
+        meta["chat_tools"] = True
     if temp_box:
         meta["temp_box"] = str(_make_box(meta["id"]))
         meta["permission_mode"] = "sandbox"
@@ -985,17 +988,19 @@ def sweep_boxes() -> int:
     return gone
 
 
-def delete_session(sid: str) -> None:
-    """Moves the session to the trash (Settings -> Trash restores it)."""
+def delete_session(sid: str, forever: bool = False) -> None:
+    """Moves the session to the trash (Settings -> Trash restores it); `forever`: nothing kept (an ephemeral Chat)."""
     m = _require(sid)
-    drop_box(m)
-    if m.get("state") == "running":
+    if m.get("state") == "running":                  # the turn first: its folder goes once nothing runs in it
         stop(sid)
+    drop_box(m)
     if m.get("worktree"):
         from .. import worktrees
         worktrees.on_delete(m)
     from .. import trash
-    trash.trash_session(sid)
+    dest = trash.trash_session(sid)
+    if forever:
+        trash.delete(dest.name)
     _models_seen.pop(sid, None)
     opened.forget(sid)
     bus.invalidate("sessions", "workspace")

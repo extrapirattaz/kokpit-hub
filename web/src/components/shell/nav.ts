@@ -1,5 +1,5 @@
 // Primary navigation — single source for the sidebar, the mobile tab bar, the palette and shortcuts.
-import { Bot, Boxes, FolderKanban, FolderOpen, GitBranch, LayoutDashboard, MessageCircle, Server, Settings, UsersRound, Workflow, type LucideIcon } from 'lucide-react'
+import { Bot, Boxes, FolderKanban, FolderOpen, GitBranch, LayoutDashboard, MessageCircle, Server, Settings, Sparkles, UsersRound, Workflow, type LucideIcon } from 'lucide-react'
 import type { TKey } from '@/i18n'
 import * as React from 'react'
 import { NamedIcon } from '@/components/ui/icon'
@@ -64,6 +64,7 @@ export const NAV: NavItem[] = [
   { to: '/sessions', label: 'nav.sessions', icon: FolderKanban, key: 's', group: 'main' },
   { to: '/mixte', label: 'nav.mixte', icon: Workflow, key: 'x', group: 'main' },
   { to: '/agents', label: 'nav.agents', icon: Bot, key: 'a', group: 'main' },
+  { to: '/advisers', label: 'nav.advisers', icon: Sparkles, key: 'v', group: 'main' },
   { to: '/people', label: 'nav.people', icon: UsersRound, key: 'p', group: 'main' },
   { to: '/machines', label: 'nav.machines', icon: Server, key: 'm', group: 'main' },
   { to: '/local-models', label: 'nav.localModels', icon: Boxes, key: 'l', group: 'main' },

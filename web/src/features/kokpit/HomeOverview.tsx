@@ -5,7 +5,7 @@ import { FolderKanban, MessageCircle, Server, UsersRound, type LucideIcon } from
 import { useT, type TFn } from '@/i18n'
 import { useEngines, useWorkspace } from '@/lib/queries'
 import { Card, StatusDot } from '@/components/ui'
-import { useKno, useMachines, usePeople, useTalk, type Machine } from './api'
+import { useKno, useMachines, usePeople, type Machine } from './api'
 import { MachineCard } from './MachinesPage'
 import { HomeAgents } from './AgentMaker'
 
@@ -44,8 +44,7 @@ function HomeMachines() {
   const t = useT()
   const { data } = useMachines()
   const { data: engines } = useEngines()
-  const { data: talk } = useTalk()
-  const here = [...(engines?.engines || []).filter((e) => e.installed).map((e) => e.label), ...(talk?.hermes ? ['Hermès'] : [])]
+  const here = (engines?.engines || []).filter((e) => e.installed).map((e) => e.label)
   const device = thisDevice(t)
   return (
     <section className="mb-6 grid gap-3" aria-label={t('kok.home.machines')}>
