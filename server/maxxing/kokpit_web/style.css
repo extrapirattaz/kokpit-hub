@@ -48,19 +48,44 @@ aside { width: 16rem; border-right: 1px solid var(--border); background: var(--s
 #list .item { display: flex; gap: .3rem; }
 #list .item button:first-child { flex: 1; min-width: 0; text-align: left; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: transparent; }
 #list .item button[aria-current="true"] { border-color: var(--accent); background: var(--surface-2); }
+/* a conversation as in the chat apps people know: answers in plain text across the page, your messages in a bubble,
+   one rounded box to write in with its buttons inside */
+header.top { display: flex; align-items: center; gap: .6rem; }
+header.top .who { flex: 1; min-width: 0; flex-wrap: nowrap; }
+header.top .who .muted { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#tabs button { border-radius: 999px; min-height: 2.1rem; padding: .3rem .9rem; }
+.icon { display: inline-grid; place-items: center; min-width: 2.6rem; min-height: 2.6rem; padding: 0; border-radius: 999px; }
+.icon.round { min-width: 2.4rem; min-height: 2.4rem; }
 main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
-#messages { flex: 1; overflow-y: auto; padding: 1rem; display: flex; flex-direction: column; gap: .8rem; }
-.msg { align-self: flex-start; max-width: min(46rem, 100%); padding: .6rem .85rem; border-radius: 12px; border: 1px solid var(--border); background: var(--surface); white-space: pre-wrap; overflow-wrap: anywhere; }
-.msg.user { align-self: flex-end; background: var(--surface-2); }
-.msg pre { font: .86rem/1.45 var(--code); background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: .6rem; overflow-x: auto; white-space: pre; }
-.composer { border-top: 1px solid var(--border); padding: .6rem 1rem 1rem; background: var(--surface); }
-.composer textarea { width: 100%; resize: vertical; min-height: 3.2rem; max-height: 40vh; }
-.composer select, .composer input[type="file"] { max-width: 14rem; }
+#messages { flex: 1; overflow-y: auto; padding: 1rem; display: flex; flex-direction: column; gap: 1.1rem; width: 100%; max-width: 50rem; margin: 0 auto; }
+#messages:empty::before { content: attr(data-empty); margin: auto; font: 600 1.5rem/1.3 var(--title); color: var(--muted); text-align: center; }
+.msg { align-self: stretch; padding: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
+.msg.user { align-self: flex-end; max-width: 85%; background: var(--surface-2); padding: .55rem .95rem; border-radius: 20px; }
+.msg pre { font: .86rem/1.45 var(--code); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: .7rem; overflow-x: auto; white-space: pre; }
+.composer { padding: .4rem 1rem calc(.7rem + env(safe-area-inset-bottom)); width: 100%; max-width: 50rem; margin: 0 auto; }
+.composer .opts { gap: .4rem; margin-bottom: .3rem; }
+.composer .opts select { min-height: 2rem; padding: .2rem .7rem; border-radius: 999px; background: var(--surface); max-width: 60vw; font-size: .9rem; }
+.composer .error { min-height: 0; }
+.box { display: flex; align-items: flex-end; gap: .3rem; background: var(--surface-2); border: 1px solid var(--border); border-radius: 26px; padding: .35rem; }
+.box:focus-within { border-color: var(--accent); }
+.box textarea { flex: 1; min-width: 0; border: 0; background: transparent; resize: none; min-height: 2.6rem; max-height: 40vh; padding: .55rem .3rem; line-height: 1.4; }
+.box textarea:focus-visible { outline: none; }
+.box .icon:not(.primary) { border: 0; background: transparent; }
+#attach { cursor: pointer; position: relative; }
+#attach[data-n]:not([data-n=""])::after { content: attr(data-n); position: absolute; top: 0; right: 0; min-width: 1.1rem; height: 1.1rem; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: .7rem; display: grid; place-items: center; }
+.sr { position: absolute; width: 1px; height: 1px; opacity: 0; overflow: hidden; }
+.foot { margin-top: .35rem; font-size: .8rem; }
+.foot select { min-height: 1.8rem; padding: .1rem .5rem; font-size: .8rem; }
 .menu { display: none; }
 @media (max-width: 46rem) {
-  .menu { display: inline-block; }
-  aside { position: fixed; inset: 0 25% 0 0; z-index: 2; box-shadow: 0 0 40px #0008; transform: translateX(-110%); visibility: hidden; }
+  .menu { display: inline-grid; }
+  header.top { padding: .4rem .5rem; }
+  header.top .who { display: none; }
+  #tabs { flex: 1; justify-content: center; flex-wrap: nowrap; overflow-x: auto; }
+  aside { position: fixed; inset: 0 18% 0 0; z-index: 2; box-shadow: 0 0 40px #0008; transform: translateX(-110%); visibility: hidden; padding-top: max(.6rem, env(safe-area-inset-top)); }
   aside.open { transform: none; visibility: visible; }
+  .composer { padding-inline: .6rem; }
+  .foot > .muted { display: none; }
 }
 @media (prefers-reduced-motion: no-preference) { aside { transition: transform .18s ease, visibility .18s; } }
 

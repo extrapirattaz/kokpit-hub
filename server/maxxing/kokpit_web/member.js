@@ -24,6 +24,7 @@ const T = {
   large: ["Large", "Grand"], huge: ["Largest", "Très grand"],
   orLogin: ["Or sign in with the account the owner made for you.", "Ou connecte-toi avec le compte que le propriétaire t’a créé."],
   account: ["Account name", "Nom du compte"], password: ["Password", "Mot de passe"], loginButton: ["Sign in", "Se connecter"],
+  hello: ["How can I help?", "Comment puis-je t’aider ?"],
 };
 const CS = {
   pairHelp: "Požádej správce serveru o párovací kód.", code: "Párovací kód", deviceName: "Název zařízení",
@@ -39,7 +40,7 @@ const CS = {
   tooBig: "Dokumenty jsou příliš velké (nejvýše 200 000 znaků a 5 souborů).",
   voiceLang: "Diktování", textSize: "Velikost textu", normal: "Normální", large: "Velký", huge: "Největší",
   orLogin: "Nebo se přihlas účtem, který ti správce vytvořil.", account: "Název účtu", password: "Heslo",
-  loginButton: "Přihlásit se",
+  loginButton: "Přihlásit se", hello: "Jak ti mohu pomoci?",
 };
 const t = (k) => (LANG === "cs" && CS[k]) || (T[k] || [k, k])[LANG === "fr" ? 1 : 0];
 const $ = (id) => document.getElementById(id);
@@ -49,6 +50,14 @@ const el = (tag, props = {}, ...kids) => {
   return n;
 };
 const state = { me: null, mode: "", chat: null, abort: null };
+const svg = (d) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  menu: svg('<path d="M4 7h16M4 12h16M4 17h10"/>'), plus: svg('<path d="M12 5v14M5 12h14"/>'),
+  mic: svg('<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>'),
+  stop: svg('<rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor"/>'),
+  wait: svg('<path d="M6 12h.01M12 12h.01M18 12h.01"/>'), send: svg('<path d="M12 19V5M5 12l7-7 7 7"/>'),
+  clip: svg('<path d="M21 11.5l-8.6 8.6a5 5 0 0 1-7.1-7.1l8.6-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l7.9-7.9"/>'),
+};
 
 async function api(method, path, body) {
   const r = await fetch("/kokpit/api/" + path, {
@@ -125,7 +134,7 @@ async function setMode(mode) {
   state.mode = mode;
   state.chat = null;
   [...$("tabs").children].forEach((b) => { b.ariaPressed = String(b.dataset.mode === mode); });
-  $("adviserBox").hidden = mode !== "advisers";
+  $("adviser").hidden = mode !== "advisers";
   $("messages").replaceChildren();
   $("error").textContent = state.me.models.length ? "" : t("noModel");
   await refreshList();
@@ -190,8 +199,8 @@ async function send(event) {
     });
     if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || r.statusText);
     bubble("user", text + docs.map((d) => `\n\n[Attached document: ${d.name.replace(/\]/g, ")")}]\n<<<\n\n>>>`).join(""));
-    $("text").value = "";
-    $("files").value = "";
+    $("text").value = ""; $("text").style.height = "";
+    $("files").value = ""; $("attach").dataset.n = "";
     const node = bubble("assistant", "");
     let buffer = "", answer = "";
     const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
@@ -243,6 +252,15 @@ remembered("textSize", "kokpit-text-size", "16px", (px) => {
   document.documentElement.style.fontSize = document.body.style.fontSize = px;
 });
 document.querySelectorAll("[data-t]").forEach((n) => { n.textContent = t(n.dataset.t); });
+// icon buttons: their name is a label, their face a fixed icon of this file (never text from the server)
+document.querySelectorAll("[data-t-label]").forEach((n) => { n.ariaLabel = n.title = t(n.dataset.tLabel); });
+for (const [id, icon] of [["menu", "menu"], ["newChatTop", "plus"], ["mic", "mic"], ["stop", "stop"], ["sendButton", "send"]]) $(id).innerHTML = ICON[icon];
+$("attach").insertAdjacentHTML("afterbegin", ICON.clip);
+$("files").onchange = () => { $("attach").dataset.n = $("files").files.length || ""; };
+$("newChatTop").onclick = () => $("newChat").click();
+$("messages").dataset.empty = t("hello");
+const grow = () => { const x = $("text"); x.style.height = "auto"; x.style.height = Math.min(x.scrollHeight, innerHeight * 0.4) + "px"; };
+$("text").addEventListener("input", grow);
 document.querySelectorAll("[data-t-placeholder]").forEach((n) => { n.placeholder = t(n.dataset.tPlaceholder); n.ariaLabel = n.placeholder; });
 $("pairForm").onsubmit = async (e) => {
   e.preventDefault();
@@ -266,7 +284,12 @@ $("stop").onclick = () => state.abort?.abort();
 // Dictation: recorded here, transcribed by the server's local Whisper, added to the message (two minutes at most).
 const MIC_LIMIT_MS = 115000;           // the server takes 130 s at most
 let recorder = null;
-function micLabel(key) { $("mic").textContent = t(key); $("mic").setAttribute("aria-pressed", String(key === "listening")); }
+function micLabel(key) {
+  const mic = $("mic");
+  mic.innerHTML = ICON[key === "listening" ? "stop" : key === "hearing" ? "wait" : "mic"];
+  mic.ariaLabel = mic.title = t(key);
+  mic.setAttribute("aria-pressed", String(key === "listening"));
+}
 async function dictate() {
   if (recorder) { recorder.stop(); return; }
   $("error").textContent = "";

@@ -5,19 +5,21 @@ One self-hosted app for your AI work, on your own server, with local models firs
 
 ## Download
 
-**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.13.0
+**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.13.1
 
 | File | For |
 |---|---|
-| `Kokpit-Hub-0.13.0-complet.exe` | Windows 10/11, owner and administrators |
-| `Kokpit-Hub-0.13.0-membre.exe` | Windows 10/11, member |
-| `Kokpit-Hub-0.13.0-linux.sh` | Linux |
+| `Kokpit-Hub-0.13.1-complet.apk` | Android 11+, the whole app (owner and administrators) |
+| `Kokpit-Hub-0.13.1-membre.apk` | Android 11+, the member app (sign in with the account an administrator made) |
+| `Kokpit-Hub-0.13.1-complet.exe` | Windows 10/11, owner and administrators |
+| `Kokpit-Hub-0.13.1-membre.exe` | Windows 10/11, member |
+| `Kokpit-Hub-0.13.1-linux.sh` | Linux |
 | `SHA256SUMS.txt` | Checksums |
 
-The Android apps of [0.12.0](https://github.com/extrapirattaz/kokpit-hub/releases/tag/kokpit-v0.12.0) work with this
-server; the new phone app comes in the next version.
+iPhone and iPad: open the server's address in Safari, then Share -> **Add to Home Screen**.
 
-Each app is a window on **your** server: it asks for its address once. No account, no third party. The Windows
+Each app is a window on **your** server: it asks for its address once, then you sign in with an account of that
+server. No third party. The Windows
 programs are not signed, so Windows may warn. Details: [apps/README.md](apps/README.md).
 
 ## Install the server

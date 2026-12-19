@@ -43,6 +43,9 @@ A new password or a new role signs out every device of that person.
 
 ## What a member can do
 
+On a phone the page looks like the chat apps people know: the conversations behind the menu button, a new
+conversation with **+**, one rounded box to write in with its buttons inside (documents, dictation, send).
+
 - **Chat**, **Work** (with attached text documents) and **Code** (a programming assistant) with a local model.
 - **Advisers**: ideas, reading, planning (always ends with a review), writing critic, model guide, and those the
   administrators add.

@@ -2230,7 +2230,7 @@ banner() {
   echo
   box_rule ╭ ╮
   box_row ""
-  box_row "$C_G$C_B✔  Harness Maxxing is installed$C_0  $C_D($took)$C_0"
+  box_row "$C_G$C_B✔  Kokpit Hub is installed   $C_0  $C_D($took)$C_0"
   box_row ""
   if [ "$ACCESS" = local ] && is_wsl && ! ssh_connection >/dev/null 2>&1; then
     box_row "Open it in the browser of this PC (Windows reaches it at"
@@ -2251,11 +2251,11 @@ banner() {
       box_row "$C_W$C_B$link$C_0"
       box_row ""
       box_row "$C_Y!$C_0 $C_D""One-time link, valid 1 hour: whoever opens it first owns$C_0"
-      box_row "$C_D""  this server. Expired or lost? run: maxxing setup-link$C_0" ;;
+      box_row "$C_D""  this server. Expired or lost? run: kokpit setup-link $C_0" ;;
     *)
       box_row "Already set up - sign in at:"
       box_row "$C_W$C_B${PUBLIC_URL:-http://127.0.0.1:$PORT}$C_0"
-      box_row "$C_D""Password lost? run: maxxing password$C_0" ;;
+      box_row "$C_D""Password lost? run: kokpit password $C_0" ;;
   esac
   if [ "${FW_ON:-0}" = 0 ] && [ "$USERMODE" = 0 ]; then
     box_row ""
@@ -2265,16 +2265,16 @@ banner() {
   box_row ""
   if [ "${TOOLS_BG:-0}" = 1 ]; then
     box_row "$C_D""Tools (browser, video, voice model) are installing in the$C_0"
-    box_row "$C_D""background - maxxing deps list shows them.$C_0"
+    box_row "$C_D""background - kokpit deps list shows them. $C_0"
     box_row ""
   fi
-  box_row "The web onboarding then connects your engine, your first project,"
-  box_row "Telegram, voice and the memory backup."
+  box_row "Then create the administrator account; the first start asks"
+  box_row "for the folder shared by your computers and connects KNO."
   box_row ""
   box_rule ╰ ╯
   echo
-  printf '  %smaxxing doctor%s   check everything      %smaxxing update%s   update\n' "$C_C" "$C_0" "$C_C" "$C_0"
-  printf '  %smaxxing status%s   summary               %smaxxing --help%s   all commands\n' "$C_C" "$C_0" "$C_C" "$C_0"
+  printf '  %skokpit doctor%s    check everything      %skokpit update%s    update\n' "$C_C" "$C_0" "$C_C" "$C_0"
+  printf '  %skokpit status%s    summary               %skokpit --help%s    all commands\n' "$C_C" "$C_0" "$C_C" "$C_0"
   echo
   rm -f "$STATE_DIR/logs/install-init.log"
 }
