@@ -199,22 +199,9 @@ section() { printf '\n  %s◆%s %s%s%s\n' "$C_A" "$C_0" "$C_B" "$*" "$C_0"; }
 fmt_secs() { local s=$1; if [ "$s" -ge 60 ]; then printf '%d min %02d s' $((s / 60)) $((s % 60)); else printf '%d s' "$s"; fi; }
 
 logo() {
-  local lines=(
-'███╗   ███╗ █████╗ ██╗  ██╗██╗  ██╗██╗███╗   ██╗ ██████╗ '
-'████╗ ████║██╔══██╗╚██╗██╔╝╚██╗██╔╝██║████╗  ██║██╔════╝ '
-'██╔████╔██║███████║ ╚███╔╝  ╚███╔╝ ██║██╔██╗ ██║██║  ███╗'
-'██║╚██╔╝██║██╔══██║ ██╔██╗  ██╔██╗ ██║██║╚██╗██║██║   ██║'
-'██║ ╚═╝ ██║██║  ██║██╔╝ ██╗██╔╝ ██╗██║██║ ╚████║╚██████╔╝'
-'╚═╝     ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝  ╚═╝╚═╝╚═╝  ╚═══╝ ╚═════╝ ')
   echo
-  if [ "$FANCY" = 1 ] && [ "$(tput cols 2>/dev/null || echo 80)" -ge 64 ]; then
-    printf '  %s%sH A R N E S S%s\n' "$C_B" "$C_C" "$C_0"
-    local i
-    for i in "${!lines[@]}"; do printf '  \033[38;5;%sm%s%s\n' "${BLUES[$i]}" "${lines[$i]}" "$C_0"; done
-  else
-    printf '  %sHARNESS MAXXING%s\n' "$C_B" "$C_0"
-  fi
-  printf '  %sThe control room for Claude Code on your own server%s\n' "$C_D" "$C_0"
+  printf '  %sKOKPIT HUB%s\n' "$C_B" "$C_0"
+  printf '  %sYour AI control room, on your own machine, local models first%s\n' "$C_D" "$C_0"
 }
 
 # step_begin "Title" - numbered step; its output is captured and shown once it ends, a spinner runs meanwhile
