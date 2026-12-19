@@ -102,7 +102,8 @@ the Internet behind HTTPS.
 - On the server the command is `kokpit` (`kokpit password`, `kokpit update`).
 - Projects and their conversations, linked to a KNO memory vault in one click,
   with a search; a project page offers to clarify it, try an idea or read its sources.
-- Each conversation picks its harness: Claude Code, Codex or OpenCode in Work (on local models), Hermes in Chat.
+- Each Work conversation picks its harness: Claude Code, Codex or OpenCode (on local models). Chat answers with the
+  local model alone, or, with Tools & Internet, in a sandbox with the Work harness.
 - Mixte: a planner agent turns a task in words into a plan, each step on the installed model that suits it best.
 - The Windows program has the app's icon (the same as on the phone).
 - Dictation with a local Whisper, its language and model next to the microphone.
