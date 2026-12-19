@@ -29,7 +29,7 @@ def test_wsl_gets_local_access_without_a_question(tmp_path):
 
 
 def test_the_windows_script_runs_the_same_installer_as_root_with_systemd_on():
-    assert "raw.githubusercontent.com/makushingu/harness-maxxing/$Branch/install.sh" in PS1
+    assert "raw.githubusercontent.com/extrapirattaz/kokpit-hub/$Branch/install.sh" in PS1
     assert "systemd=true" in PS1 and "/etc/wsl.conf" in PS1
     assert "--exec bash -c" in PS1 and " -- bash" not in PS1.split("# Settings")[1]   # one parsing only: no shell in between
     conf = next(line for line in PS1.splitlines() if line.strip().startswith("$conf ="))
@@ -55,4 +55,4 @@ def test_windows_uninstall_script_undoes_the_installer():
     assert "maxxing uninstall" in un and "Unregister-ScheduledTask" in un and "--unregister" in un
     assert "wsl-install.json" in un and "wsl-install.json" in PS1
     assert "--proto '=https' --tlsv1.2" in PS1
-    assert '"stable"' in PS1.split("HM_BRANCH) {")[1][:80]
+    assert '"kokpit"' in PS1.split("HM_BRANCH) {")[1][:80]

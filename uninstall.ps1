@@ -1,6 +1,6 @@
 # Removes Harness Maxxing from Windows (installed by install.ps1, through WSL 2). Each step asks first.
 #
-#   irm https://raw.githubusercontent.com/makushingu/harness-maxxing/stable/uninstall.ps1 | iex
+#   irm https://raw.githubusercontent.com/extrapirattaz/kokpit-hub/kokpit/uninstall.ps1 | iex
 #
 # What it does:
 #   1. removes Harness Maxxing from its WSL distribution (maxxing uninstall: the service, the code, the commands);

@@ -19,8 +19,8 @@
 set -euo pipefail
 
 PORT="${PORT:-8787}"
-BRANCH="${BRANCH:-stable}"
-REPO="${REPO:-makushingu/harness-maxxing}"
+BRANCH="${BRANCH:-kokpit}"
+REPO="${REPO:-extrapirattaz/kokpit-hub}"
 SOURCE_DIR="${SOURCE_DIR:-}"
 TOOLS="${TOOLS:-1}"
 CLAUDE_TOKEN="${CLAUDE_TOKEN:-}"

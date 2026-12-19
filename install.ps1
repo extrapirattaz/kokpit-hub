@@ -1,6 +1,6 @@
 # Harness Maxxing on Windows, through WSL 2 (the Linux that ships with Windows 10 and 11).
 #
-#   irm https://raw.githubusercontent.com/makushingu/harness-maxxing/stable/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/extrapirattaz/kokpit-hub/kokpit/install.ps1 | iex
 #
 # What it does, each step only when it is not done yet:
 #   1. turns WSL on (once, needs an administrator PowerShell and a restart of Windows);
@@ -14,7 +14,7 @@
 #
 # Settings (environment variables, all optional):
 #   $env:HM_DISTRO = "Ubuntu-24.04"   the WSL distribution to install into (created when missing)
-#   $env:HM_BRANCH = "stable"         the branch to install (beta = the test channel)
+#   $env:HM_BRANCH = "kokpit"         the branch to install
 #   $env:HM_KEEPALIVE = "0"           no task at sign-in (start it yourself: wsl -d <distro>)
 # Remove: the uninstall.ps1 next to this file (same address, uninstall.ps1): removes Harness Maxxing from the distribution,
 #         the scheduled task, and, only when you say yes, the distribution this script created.
@@ -23,9 +23,9 @@ $ErrorActionPreference = "Stop"
 $env:WSL_UTF8 = "1"                    # wsl.exe answers in UTF-16 otherwise
 
 $Distro = if ($env:HM_DISTRO) { $env:HM_DISTRO } else { "Ubuntu-24.04" }
-$Branch = if ($env:HM_BRANCH) { $env:HM_BRANCH } else { "stable" }
+$Branch = if ($env:HM_BRANCH) { $env:HM_BRANCH } else { "kokpit" }
 $TaskName = "Harness Maxxing (WSL)"
-$Raw = "https://raw.githubusercontent.com/makushingu/harness-maxxing/$Branch/install.sh"
+$Raw = "https://raw.githubusercontent.com/extrapirattaz/kokpit-hub/$Branch/install.sh"
 
 function Say($text) { Write-Host "  $text" }
 function Ok($text) { Write-Host "  + $text" -ForegroundColor Green }

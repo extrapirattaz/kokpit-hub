@@ -20,6 +20,28 @@ server; the new phone app comes in the next version.
 Each app is a window on **your** server: it asks for its address once. No account, no third party. The Windows
 programs are not signed, so Windows may warn. Details: [apps/README.md](apps/README.md).
 
+## Install the server
+
+Kokpit Hub runs on your own machine: nothing goes to a cloud, accounts and passwords stay in its own database.
+One command, then open the link it prints and create the administrator account.
+
+On Linux (Ubuntu, Debian, Fedora, Arch) or macOS, in a terminal (as root for a server, or as a normal user):
+
+```bash
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/extrapirattaz/kokpit-hub/kokpit/install.sh | bash
+```
+
+On Windows 10/11 (it uses WSL 2), in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/extrapirattaz/kokpit-hub/kokpit/install.ps1 | iex
+```
+
+Then install the app of each computer or phone from the table above and give it the server's address. Updates:
+`kokpit update` on the server (or Settings -> Updates). The installer asks how the app is reached: **local** (your
+home network only) or **Tailscale** (your own devices only) keep it out of the Internet's reach; **domain** puts it on
+the Internet behind HTTPS.
+
 ## What it does
 
 - One menu: Home, Chat, Work, Mixte, Agents, People, Machines, Local models, Files, Git.

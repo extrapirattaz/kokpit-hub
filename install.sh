@@ -25,7 +25,7 @@
 #    curl --proto '=https' --tlsv1.2 -fsSL https://get.harness-maxxing.com | ACCESS=domain DOMAIN=ui.example.com ASSUME_YES=1 bash
 #  Variables (default):
 #    LICENSE (optional: an Enterprise key, recorded - or later in Settings -> License)  LICENSE_API (https://api.harness-maxxing.com)
-#    REPO (makushingu/harness-maxxing)  BRANCH (stable)  GH_TOKEN (private fork or mirror only)  INSTALL_DIR (/opt/claude-maxxing)
+#    REPO (extrapirattaz/kokpit-hub)  BRANCH (kokpit)  GH_TOKEN (private fork or mirror only)  INSTALL_DIR (/opt/claude-maxxing)
 #    WORKSPACE (/root/maxxing)  STATE_DIR (/var/lib/claude-maxxing)  PORT (8787)
 #    ACCESS (domain|tailscale|local)  DOMAIN  ASSUME_YES (0)
 #    TIMEZONE (system zone - also chosen later in the web onboarding, which switches the system clock)
@@ -63,8 +63,8 @@ if [ "$(uname -s 2>/dev/null)" = Darwin ] && [ "${MAXXING_INSTALL_LIB:-0}" != 1 
   [ -z "${BASH_SOURCE[0]:-}" ] || _mac="$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd)/install-macos.sh"
   if [ -z "$_mac" ] || [ ! -f "$_mac" ]; then
     _mac=$(mktemp "${TMPDIR:-/tmp}/hm-install-macos.XXXXXX")
-    curl --proto '=https' --tlsv1.2 -fsSL "https://raw.githubusercontent.com/${REPO:-makushingu/harness-maxxing}/${BRANCH:-stable}/install-macos.sh" -o "$_mac" \
-      || { echo "could not download the macOS installer (branch ${BRANCH:-stable})" >&2; exit 1; }
+    curl --proto '=https' --tlsv1.2 -fsSL "https://raw.githubusercontent.com/${REPO:-extrapirattaz/kokpit-hub}/${BRANCH:-kokpit}/install-macos.sh" -o "$_mac" \
+      || { echo "could not download the macOS installer (branch ${BRANCH:-kokpit})" >&2; exit 1; }
   fi
   exec bash "$_mac" "$@" </dev/null
 fi
@@ -79,9 +79,9 @@ cd /                          # never run from a directory another user controls
 unset BASH_ENV ENV CDPATH PYTHONPATH PYTHONHOME PYTHONSTARTUP LD_PRELOAD LD_LIBRARY_PATH NODE_OPTIONS GIT_DIR GIT_WORK_TREE \
   GIT_CONFIG_PARAMETERS GIT_CONFIG_COUNT 2>/dev/null || true
 
-REPO="${REPO:-makushingu/harness-maxxing}"
-# every install follows `stable` (published versions); an Enterprise key changes nothing there (2.0.0a88)
-BRANCH="${BRANCH:-stable}"
+REPO="${REPO:-extrapirattaz/kokpit-hub}"
+# Kokpit Hub: every install follows the `kokpit` branch of its own repository (its releases are tagged there)
+BRANCH="${BRANCH:-kokpit}"
 GH_TOKEN="${GH_TOKEN:-}"
 LICENSE="${LICENSE:-}"
 LICENSE_API="${LICENSE_API:-https://api.harness-maxxing.com}"
