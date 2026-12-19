@@ -29,14 +29,14 @@ A new password or a new role signs out every device of that person.
 | Control | Effect |
 |---|---|
 | Pause (one person or everyone) | every request is refused at once |
-| Features: Chat, Work, Code, Advisers | a switched-off feature is refused by the server, not just hidden |
+| Features: Chat, Work, Code, Advisers, Work with tools | a switched-off feature is refused by the server, not just hidden. **Work with tools** (off by default) is the person's **Sandbox** tab: the Work model searches the web, runs commands and makes files in a sandbox of its own, read only everywhere else; a new conversation, another tab or leaving the page deletes it, conversation included |
 | Models | only ticked models can be called. "All" leaves out servers you typed in (they may be paid or remote); Ollama's `cloud` models are never offered |
 | Tokens a day | the model is asked for no more than what is left; `0` means no limit |
 | Nickname | the name shown to you and on their page |
 | Priority, 1 to 5 | when several people ask at once, the server answers two at a time (one per GPU); the others wait by priority, then by arrival, and see their place |
 | Allowed hours | outside `HH:MM-HH:MM` (it may cross midnight) every request is refused; empty means any time |
 | Minutes a day | each minute with their page in front, or an answer running, counts once; refused when used up; `0` means no limit |
-| Advisers | the built-in advisers and those the administrators write (People -> Advisers: a name and how it answers); each person may be limited to some of them |
+| Advisers | the built-in advisers and those the administrators write (the Advisers menu: a name and how it answers); each person may be limited to some of them |
 | Transcription models | the Whisper models a person may pick for dictation; none ticked: the server's own choice |
 | Revoke a device | that device must pair again |
 | Remove a person | their devices are unpaired; their conversations are kept in the database |

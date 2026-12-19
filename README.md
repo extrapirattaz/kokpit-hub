@@ -5,15 +5,15 @@ One self-hosted app for your AI work, on your own server, with local models firs
 
 ## Download
 
-**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.14.0
+**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.14.1
 
 | File | For |
 |---|---|
-| `Kokpit-Hub-0.14.0-complet.apk` | Android 11+, the whole app (owner and administrators) |
-| `Kokpit-Hub-0.14.0-membre.apk` | Android 11+, the member app (sign in with the account an administrator made) |
-| `Kokpit-Hub-0.14.0-complet.exe` | Windows 10/11, owner and administrators |
-| `Kokpit-Hub-0.14.0-membre.exe` | Windows 10/11, member |
-| `Kokpit-Hub-0.14.0-linux.sh` | Linux |
+| `Kokpit-Hub-0.14.1-complet.apk` | Android 11+, the whole app (owner and administrators) |
+| `Kokpit-Hub-0.14.1-membre.apk` | Android 11+, the member app (sign in with the account an administrator made) |
+| `Kokpit-Hub-0.14.1-complet.exe` | Windows 10/11, owner and administrators |
+| `Kokpit-Hub-0.14.1-membre.exe` | Windows 10/11, member |
+| `Kokpit-Hub-0.14.1-linux.sh` | Linux |
 | `SHA256SUMS.txt` | Checksums |
 
 iPhone and iPad: open the server's address in Safari, then Share -> **Add to Home Screen**.
@@ -56,7 +56,8 @@ the Internet behind HTTPS.
 - Accounts: the first start creates the administrator account (a name, an e-mail kept on your server only, nothing is
   ever sent to it, and a password). People adds other accounts with a name and a password: **administrators** (several
   are allowed) sign in to the whole app with their name; **users** get the member page, with what an administrator
-  allows them (Chat, Work, Code, Advisers, models, transcription models, advisers one by one, hours, minutes, tokens).
+  allows them (Chat, Work, Code, Advisers, **Work with tools** - always in a sandbox deleted with the conversation -,
+  models, transcription models, advisers one by one, hours, minutes, tokens).
 - First start: after the account, choose the folder shared by every computer (the PC's own folder too, in the Windows
   app) and connect KNO, so the models write their notes there, signed with the model, the conversation, the mode and
   the goal.

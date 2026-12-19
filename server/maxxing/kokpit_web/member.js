@@ -25,6 +25,10 @@ const T = {
   orLogin: ["Or sign in with the account the owner made for you.", "Ou connecte-toi avec le compte que le propriétaire t’a créé."],
   account: ["Account name", "Nom du compte"], password: ["Password", "Mot de passe"], loginButton: ["Sign in", "Se connecter"],
   hello: ["How can I help?", "Comment puis-je t’aider ?"],
+  tools: ["Sandbox", "Bac à sable"],
+  toolsNote: ["Work with tools in a sandbox: it can search the web, run commands and make files there. Everything is deleted when you start a new conversation or leave.",
+    "Travail avec outils dans un bac à sable : il peut chercher sur Internet, lancer des commandes et créer des fichiers dedans. Tout est effacé à la nouvelle conversation ou quand tu pars."],
+  working: ["Working in its sandbox…", "Travaille dans son bac à sable…"],
 };
 const CS = {
   pairHelp: "Požádej správce serveru o párovací kód.", code: "Párovací kód", deviceName: "Název zařízení",
@@ -40,7 +44,9 @@ const CS = {
   tooBig: "Dokumenty jsou příliš velké (nejvýše 200 000 znaků a 5 souborů).",
   voiceLang: "Diktování", textSize: "Velikost textu", normal: "Normální", large: "Velký", huge: "Největší",
   orLogin: "Nebo se přihlas účtem, který ti správce vytvořil.", account: "Název účtu", password: "Heslo",
-  loginButton: "Přihlásit se", hello: "Jak ti mohu pomoci?",
+  loginButton: "Přihlásit se", hello: "Jak ti mohu pomoci?", tools: "Pískoviště",
+  toolsNote: "Práce s nástroji v pískovišti: může hledat na internetu, spouštět příkazy a vytvářet soubory. Vše se smaže s novou konverzací nebo po odchodu.",
+  working: "Pracuje ve svém pískovišti…",
 };
 const t = (k) => (LANG === "cs" && CS[k]) || (T[k] || [k, k])[LANG === "fr" ? 1 : 0];
 const $ = (id) => document.getElementById(id);
@@ -49,7 +55,13 @@ const el = (tag, props = {}, ...kids) => {
   n.append(...kids);
   return n;
 };
-const state = { me: null, mode: "", chat: null, abort: null };
+const state = { me: null, mode: "", chat: null, abort: null, box: "" };   // box: the open sandbox (tools)
+const TOOLS_POLL_MS = 2000;
+// leaving the sandbox (new conversation, other tab, page closed): it is deleted with all it holds
+function closeBox() {
+  if (state.box) fetch("/kokpit/api/tools/" + state.box, { method: "DELETE", headers: { "X-Kokpit": "1" }, keepalive: true }).catch(() => {});
+  state.box = "";
+}
 const svg = (d) => `<svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${d}</svg>`;
 const ICON = {
   menu: svg('<path d="M4 7h16M4 12h16M4 17h10"/>'), plus: svg('<path d="M12 5v14M5 12h14"/>'),
@@ -131,17 +143,21 @@ async function refreshMe() {
 }
 
 async function setMode(mode) {
+  if (mode !== state.mode) closeBox();
   state.mode = mode;
   state.chat = null;
+  $("model").hidden = mode === "tools";               // the sandbox works with the server's Work model
+  $("attach").hidden = mode === "tools";
+  $("toolsNote").hidden = mode !== "tools";
   [...$("tabs").children].forEach((b) => { b.ariaPressed = String(b.dataset.mode === mode); });
   $("adviser").hidden = mode !== "advisers";
   $("messages").replaceChildren();
-  $("error").textContent = state.me.models.length ? "" : t("noModel");
+  $("error").textContent = state.me.models.length || mode === "tools" ? "" : t("noModel");
   await refreshList();
 }
 
 async function refreshList() {
-  const chats = (await api("GET", "chats")).filter((c) => c.mode === state.mode);
+  const chats = state.mode === "tools" ? [] : (await api("GET", "chats")).filter((c) => c.mode === state.mode);
   $("list").replaceChildren(...chats.map((c) => el("div", { className: "item" },
     el("button", { type: "button", textContent: c.title, ariaCurrent: String(c.id === state.chat?.id),
       onclick: () => openChat(c.id).catch(fail) }),
@@ -175,10 +191,43 @@ async function documents() {
   return Promise.all(files.map(async (f) => ({ name: f.name, text: await f.text() })));
 }
 
+// Work with tools: one message at a time in the member's sandbox; the answer is read when its turn ends
+async function sendTools(text) {
+  const box = state.box;
+  bubble("user", text);
+  $("text").value = ""; $("text").style.height = "";
+  const node = bubble("assistant", t("working"));
+  const r = await api("POST", "tools", { text, sid: box });
+  if (state.abort?.signal.aborted) { state.box = r.sid; closeBox(); return; }
+  state.box = r.sid;
+  for (;;) {
+    await new Promise((ok) => setTimeout(ok, TOOLS_POLL_MS));
+    if (state.abort?.signal.aborted || state.box !== r.sid) { if (state.box === r.sid) closeBox(); node.textContent = ""; return; }
+    const got = await api("GET", "tools/" + r.sid);
+    if (got.state === "running") continue;
+    rich(node, got.answer || got.error || "");
+    node.scrollIntoView({ block: "end" });
+    return;
+  }
+}
+
 async function send(event) {
   event.preventDefault();
   if (state.abort) return;
   const text = $("text").value.trim();
+  if (state.mode === "tools") {
+    if (!text) return;
+    $("error").textContent = "";
+    state.abort = new AbortController();
+    $("sendButton").disabled = true;
+    $("stop").hidden = false;
+    try { await sendTools(text); } catch (e) { fail(e); } finally {
+      state.abort = null;
+      $("sendButton").disabled = false;
+      $("stop").hidden = true;
+    }
+    return;
+  }
   const model = $("model").value;
   if (!text || !model) { if (!model) $("error").textContent = t("noModel"); return; }
   $("error").textContent = "";
@@ -324,7 +373,8 @@ async function dictate() {
   micLabel("listening");
 }
 if (navigator.mediaDevices && window.MediaRecorder) { $("mic").hidden = false; $("mic").onclick = dictate; }
-$("newChat").onclick = () => { state.chat = null; $("messages").replaceChildren(); drawer(false); $("text").focus(); };
+addEventListener("pagehide", (e) => { if (!e.persisted) closeBox(); });
+$("newChat").onclick = () => { closeBox(); state.chat = null; $("messages").replaceChildren(); drawer(false); $("text").focus(); };
 $("menu").onclick = () => drawer(!$("side").classList.contains("open"));
 $("forget").onclick = async () => {
   if (!confirm(t("confirmForget"))) return;

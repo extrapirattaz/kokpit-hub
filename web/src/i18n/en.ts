@@ -6743,6 +6743,7 @@ export const en = {
   'kok.feature.work': "Work",
   'kok.feature.code': "Code",
   'kok.feature.advisers': "Advisers",
+  'kok.feature.tools': "Work with tools (sandbox)",
   'kok.machines.desc': "This server, the paired computers and the model servers.",
   'kok.machines.refresh': "Refresh",
   'kok.machines.localOff': "Local models are off: only paired devices are listed.",

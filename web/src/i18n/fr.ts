@@ -6725,6 +6725,7 @@ export const fr: Record<keyof typeof en, string> = {
   'kok.feature.work': "Travail",
   'kok.feature.code': "Code",
   'kok.feature.advisers': "Conseillers",
+  'kok.feature.tools': "Travail avec outils (bac à sable)",
   'kok.machines.desc': "Ce serveur, les ordinateurs associés et les serveurs de modèles.",
   'kok.machines.refresh': "Actualiser",
   'kok.machines.localOff': "Les modèles locaux sont coupés : seuls les appareils associés sont listés.",

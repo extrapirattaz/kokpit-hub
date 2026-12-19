@@ -410,7 +410,7 @@ async def chats(member: dict = Depends(_member)):
 async def new_chat(request: Request, member: dict = Depends(_member)):
     body = await _body(request, 4096)
     mode, adviser = body.get("mode"), body.get("adviser") or ""
-    if mode not in access.FEATURES or not isinstance(adviser, str) \
+    if mode not in access.CHAT_MODES or not isinstance(adviser, str) \
             or (adviser not in chat.all_advisers() if mode == "advisers" else adviser != ""):
         raise HTTPException(422, detail={"error": "invalid", "message": "Unknown mode or adviser"})
     await _run(access.check, member, mode)
@@ -558,7 +558,7 @@ async def talk_overview():
 async def talk_new(request: Request):
     body = await _body(request, 4096)
     mode, adviser = body.get("mode") or "chat", body.get("adviser") or ""
-    if mode not in access.FEATURES or not isinstance(adviser, str) \
+    if mode not in access.CHAT_MODES or not isinstance(adviser, str) \
             or (adviser not in chat.all_advisers() if mode == "advisers" else adviser != ""):
         raise HTTPException(422, detail={"error": "invalid", "message": "Unknown mode or adviser"})
     return await _run(access.new_chat, OWNER_ID, mode, adviser)
@@ -607,10 +607,12 @@ def _tools_error(e: Exception) -> HTTPException:
                                                              "message": getattr(e, "message", str(e))})
 
 
-def _tools_session(sid: str) -> dict:
-    from ..sessions import service
+def _tools_session(sid: str, who: str = "") -> dict:
+    """An ephemeral Chat of `who` (a member's id; "" = the owner's): any other session is "not found"."""
+    from ..sessions import service, store
     s = service.get_session(sid)
-    if not s or not s.get("chat_tools"):
+    m = store.read(sid) if s else None
+    if not s or not s.get("chat_tools") or str((m or {}).get("chat_member") or "") != who:
         raise HTTPException(404, detail={"error": "not_found", "message": "Chat not found"})
     return s
 
@@ -627,8 +629,7 @@ def _tools_sweep() -> None:
                 pass
 
 
-@router.post("/api/kokpit/talk-tools", dependencies=OWNER)
-async def talk_tools_send(request: Request):
+async def _tools_send(request: Request, who: str = "") -> dict:
     """{text, sid?}: the first message opens a temporary environment (sandbox with every right inside, any public
     site, nothing written outside); the next ones go on in it. Answers: {sid}; read them with GET."""
     from ..sessions import service
@@ -640,36 +641,67 @@ async def talk_tools_send(request: Request):
         raise HTTPException(409, detail={"error": "no_sandbox", "message": "The sandbox cannot run on this server"})
     try:
         if sid:
-            await asyncio.to_thread(_tools_session, sid)
+            await asyncio.to_thread(_tools_session, sid, who)
             await asyncio.to_thread(service.send_message, sid, text, [], "web")
             return {"sid": sid}
         await asyncio.to_thread(_tools_sweep)
         s = await asyncio.to_thread(lambda: service.create_session(
             "", message=text, title=" ".join(text.split())[:60], source="web", push=False, temp_box=True,
-            chat_tools=True))
+            chat_tools=True, chat_member=who))
         return {"sid": s["id"]}
     except service.SessionError as e:
         raise _tools_error(e) from None
 
 
-@router.get("/api/kokpit/talk-tools/{sid}", dependencies=OWNER)
-async def talk_tools_read(sid: str):
+async def _tools_read(sid: str, who: str = "") -> dict:
     """{state, answer}: the answer of the last turn once it ended ("" while it runs)."""
     from ..sessions import service
-    s = await asyncio.to_thread(_tools_session, sid)
+    s = await asyncio.to_thread(_tools_session, sid, who)
     running = s.get("state") == "running" or bool(s.get("queue"))
     answer = "" if running else (await asyncio.to_thread(service.ended_turn_text, sid) or s.get("last_text") or "")
     return {"state": "running" if running else s.get("state") or "idle", "answer": answer,
             "error": s.get("error")}
 
 
-@router.delete("/api/kokpit/talk-tools/{sid}", dependencies=OWNER)
-async def talk_tools_close(sid: str):
+async def _tools_close(sid: str, who: str = "") -> dict:
     """Closing the Chat: its environment and its conversation go, nothing kept (not even in the trash)."""
     from ..sessions import service
-    await asyncio.to_thread(_tools_session, sid)
+    await asyncio.to_thread(_tools_session, sid, who)
     await asyncio.to_thread(service.delete_session, sid, True)
     return {"ok": True}
+
+
+@router.post("/api/kokpit/talk-tools", dependencies=OWNER)
+async def talk_tools_send(request: Request):
+    return await _tools_send(request)
+
+
+@router.get("/api/kokpit/talk-tools/{sid}", dependencies=OWNER)
+async def talk_tools_read(sid: str):
+    return await _tools_read(sid)
+
+
+@router.delete("/api/kokpit/talk-tools/{sid}", dependencies=OWNER)
+async def talk_tools_close(sid: str):
+    return await _tools_close(sid)
+
+
+# a member's Work with tools (feature `tools`): the same sandbox, only theirs to read and close
+@router.post("/kokpit/api/tools")
+async def member_tools_send(request: Request, member: dict = Depends(_member)):
+    await _run(access.check, member, "tools")
+    return await _tools_send(request, member["id"])
+
+
+@router.get("/kokpit/api/tools/{sid}")
+async def member_tools_read(sid: str, member: dict = Depends(_member)):
+    await _run(access.check, member, "tools")
+    return await _tools_read(sid, member["id"])
+
+
+@router.delete("/kokpit/api/tools/{sid}")
+async def member_tools_close(sid: str, member: dict = Depends(_member)):
+    return await _tools_close(sid, member["id"])
 
 
 @router.post("/api/kokpit/talk-transcribe", dependencies=OWNER)

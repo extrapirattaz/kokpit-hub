@@ -21,7 +21,9 @@ from zoneinfo import ZoneInfo
 
 from . import config
 
-FEATURES = ("chat", "work", "code", "advisers")
+CHAT_MODES = ("chat", "work", "code", "advisers")    # the modes of a conversation kept in kokpit.db
+# tools: Work with tools, always in a sandbox that goes with the conversation (api/kokpit.py, talk-tools)
+FEATURES = (*CHAT_MODES, "tools")
 CODE_TTL = 15 * 60
 CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ"   # no 0/O, 1/I/L, U
 SEEN_EVERY = 60

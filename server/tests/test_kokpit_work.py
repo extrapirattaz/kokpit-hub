@@ -133,3 +133,22 @@ def test_allow_everything_of_an_agent_reaches_its_turns_but_not_outside_text(cli
     assert agents.run_settings(a["path"], outside=True)["full_access"] is False      # a webhook never gets it
     assert "full_access" in agents.SECURITY_FIELDS                                   # the agent cannot give it itself
 
+
+def test_a_member_works_with_tools_only_in_a_sandbox_of_their_own(client, mx, monkeypatch):
+    from test_kokpit_access import _add, _device
+    runner, service, store = _sessions()
+    monkeypatch.setenv("MAXXING_SANDBOX_CHECK", "0")
+    sam = _device(client, _add(client)["id"])
+    assert sam.post("/kokpit/api/tools", json={"text": "hi"}).status_code == 403        # not allowed by default
+    ann_id = _add(client, "Ann", features=["chat", "tools"])["id"]
+    ann = _device(client, ann_id)
+    sid = ann.post("/kokpit/api/tools", json={"text": "Unzip this"}).json()["sid"]
+    meta = store.read(sid)
+    assert meta["chat_member"] == ann_id and meta["chat_tools"] and meta["permission_mode"] == "sandbox"
+    bob = _device(client, _add(client, "Bob", features=["tools"])["id"])
+    assert bob.get(f"/kokpit/api/tools/{sid}").status_code == 404                      # another member's
+    assert client.get(f"/api/kokpit/talk-tools/{sid}").status_code == 404             # not the owner's either
+    assert set(ann.get(f"/kokpit/api/tools/{sid}").json()) == {"state", "answer", "error"}
+    assert ann.delete(f"/kokpit/api/tools/{sid}").json() == {"ok": True} and store.read(sid) is None
+    assert client.post("/api/kokpit/talk", json={"mode": "tools"}).status_code == 422   # never a kept chat
+

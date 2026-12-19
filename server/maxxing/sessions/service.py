@@ -399,7 +399,8 @@ def create_session(path: str, message: str | None = None, title: str | None = No
                    effort: str | None = None, worktree: dict | None = None, call: str | None = None,
                    sender: dict | None = None, shown: str | None = None, push: bool = True,
                    budget_usd: float | None = None, mcp_loaded: list[str] | None = None, harness: str = "",
-                   temp_box: bool = False, full_access: bool = False, chat_tools: bool = False) -> dict:
+                   temp_box: bool = False, full_access: bool = False, chat_tools: bool = False,
+                   chat_member: str = "") -> dict:
     """Its turns run on the active engine of the moment (Settings -> Engine), unless `harness` names another one.
     `mcp_loaded`: MCP servers loaded in every turn of it (an agent's pinned servers, agents.py; `maxxing mcp load`).
     `budget_usd`: a scheduled job's cap per run (runner.py); `push`: False = this session never rings the phones (Mobile notifications, api/push.py).
@@ -412,7 +413,8 @@ def create_session(path: str, message: str | None = None, title: str | None = No
     `temp_box`: a temporary environment: the turns work in a folder of their own, with every right there and none
     outside (agent_guard.temp_policy); the folder goes when the session is archived or deleted.
     `full_access`: "Allow everything" (update_session) from the first turn.
-    `chat_tools`: a Chat with tools and Internet (Talk page): left out of the Work list, gone for good once closed."""
+    `chat_tools`: a Chat with tools and Internet (Talk page): left out of the Work list, gone for good once closed;
+    `chat_member`: the member whose Work it is ("" = the owner's)."""
     try:
         p = workspace.normalize_path(path)
         workspace.topic_dir(p)
@@ -438,6 +440,8 @@ def create_session(path: str, message: str | None = None, title: str | None = No
         meta["full_access"] = True
     if chat_tools:
         meta["chat_tools"] = True
+        if chat_member:
+            meta["chat_member"] = chat_member
     if temp_box:
         meta["temp_box"] = str(_make_box(meta["id"]))
         meta["permission_mode"] = "sandbox"

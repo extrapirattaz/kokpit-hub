@@ -29,6 +29,7 @@ button.primary, button[aria-pressed="true"] { background: var(--accent); border-
 button.primary:hover:not(:disabled) { background: var(--accent-hover); }
 button.danger { color: var(--danger); }
 .muted { color: var(--muted); font-size: .9rem; }
+.note { margin: 0 0 .4rem; font-size: .85rem; }
 .error { color: var(--danger); min-height: 1.5rem; margin: .3rem 0; }
 .row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
 .spread { justify-content: space-between; }
