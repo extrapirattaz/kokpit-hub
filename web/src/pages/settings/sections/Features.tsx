@@ -33,9 +33,6 @@ export function FeaturesSection() {
     <Skeleton className="h-36" />
   ) : (
     <div className="divide-y [&>*:first-child]:pt-0">
-      <SettingRow label={t('features.maxxing')} description={t('features.maxxingDesc')} htmlFor="ft-maxxing">
-        <Switch id="ft-maxxing" checked={!!s.maxxing_mode} onCheckedChange={(v) => save.mutate({ maxxing_mode: v })} />
-      </SettingRow>
       <SettingRow label={<>{t('features.tabs')}<BrowserBadge /></>} description={t('features.tabsDesc')} htmlFor="ft-tabs">
         <Switch id="ft-tabs" checked={tabs} onCheckedChange={(v) => useSessionsUI.getState().setTabs(v)} />
       </SettingRow>

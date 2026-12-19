@@ -16,6 +16,11 @@ router = APIRouter(prefix="/api/kokpit/sync", dependencies=[Depends(require_auth
 class PairIn(BaseModel):
     device: str
     dir: str
+    shared: bool = False             # the shared folder of every computer, not a folder of its own
+
+
+class SharedIn(BaseModel):
+    path: str
 
 
 class PlanIn(BaseModel):
@@ -55,7 +60,19 @@ async def pairs(device: str):
 
 @router.post("")
 async def add(body: PairIn):
-    return await _call(sync.add, body.device, body.dir)
+    return await _call(sync.add, body.device, body.dir, body.shared)
+
+
+@router.get("/shared")
+async def shared():
+    p = sync.shared_root()
+    return {"path": str(p), "exists": p.is_dir()}
+
+
+@router.put("/shared")
+async def set_shared(body: SharedIn):
+    p = await _call(sync.set_shared, body.path)
+    return {"path": str(p), "exists": True}
 
 
 @router.delete("/{pid}")

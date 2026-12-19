@@ -18,12 +18,15 @@ import { RegionFields } from '@/features/general/RegionFields'
 import { SettingRow } from '@/features/common'
 import { usePermission } from '@/pages/settings/sections/Notifications'
 import { useAbout, useSaveAbout, type About } from '@/features/kokpit/api'
+import { KnoStep, ShareStep } from './KokpitSteps'
 
-// Kokpit: the language, who you are (kept on this server), and done. No engine sign-in, no starter pack, no tour.
-type StepId = 'language' | 'profile' | 'done'
+// Kokpit: the language, who you are (kept on this server), the folder shared by every computer, KNO, and done.
+type StepId = 'language' | 'profile' | 'share' | 'kno' | 'done'
 const STEPS: { id: StepId; label: TKey; optional?: boolean }[] = [
   { id: 'language', label: 'onb.step.language' },
   { id: 'profile', label: 'onb.step.profile', optional: true },
+  { id: 'share', label: 'onb.step.share', optional: true },
+  { id: 'kno', label: 'onb.step.kno', optional: true },
   { id: 'done', label: 'onb.step.done' },
 ]
 const LS_KEY = 'mx-onboarding-step'
@@ -85,7 +88,7 @@ export default function OnboardingPage() {
           <nav aria-label={t('onb.progress')} className="max-md:hidden">
             <ol className="grid gap-1">
               {STEPS.map((s, i) => {
-                const done = s.id === 'language' ? idx > 0 : s.id !== 'done' && stepDone(s.id, onboarding)
+                const done = s.id !== 'done' && (idx > i || stepDone(s.id, onboarding))   // passed, or saved on the server
                 const active = i === idx
                 return (
                   <li key={s.id}>
@@ -122,6 +125,18 @@ export default function OnboardingPage() {
           <div className="animate-in">
             {current === 'language' && <LanguageStep onNext={next} />}
             {current === 'profile' && <ProfileStep onNext={next} onBack={back} />}
+            {current === 'share' && (
+              <ShareStep
+                header={<StepHeader step="share" title={t('onb.share.title')} description={t('onb.share.desc')} />}
+                footer={(go, busy, disabled) => <StepFooter onBack={back} onNext={() => void Promise.resolve(go()).then(next, () => undefined)} loading={busy} nextDisabled={disabled} onSkip={next} />}
+              />
+            )}
+            {current === 'kno' && (
+              <KnoStep
+                header={<StepHeader step="kno" title={t('onb.kno.title')} description={t('onb.kno.desc')} />}
+                footer={() => <StepFooter onBack={back} onNext={next} />}
+              />
+            )}
             {current === 'done' && <DoneStep onBack={back} onboarding={onboarding} />}
           </div>
         </main>

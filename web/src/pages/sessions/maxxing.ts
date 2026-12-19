@@ -111,8 +111,8 @@ export const useMaxxing = create<MaxxingState>()(
 /** Settings -> Features -> Maxxing mode (beta, off by default): the switch, the meter, the driver and Alt+M exist only
  *  when it is on. */
 export function useMaxxingEnabled() {
-  const { data } = useSettings()
-  return !!data?.maxxing_mode
+  useSettings()
+  return false   // Kokpit Hub has no Focus mode (the switch left Settings in 0.13.0)
 }
 
 /** A session that, once finished, comes to the front: not archived, not a scheduled job nobody asked to hear about. */

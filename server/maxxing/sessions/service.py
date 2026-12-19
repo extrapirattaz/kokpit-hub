@@ -200,7 +200,8 @@ def public(meta: dict, exits_waiting: dict[str, dict] | None = None) -> dict:
             "browser_asks": _browser_waiting(m["id"]),
             "browser_exit": _exit_waiting(m["id"]) if exits_waiting is None else exits_waiting.get(m["id"]),
             "device_asks": _devices_waiting(m["id"]), "compact_tokens": _own_compact(m),
-            "engine": _thread_engine(m)}
+            "engine": _thread_engine(m), "temp_box": m.get("temp_box") or None,
+            "full_access": bool(m.get("full_access"))}
 
 
 def _own_compact(m: dict) -> int | None:
@@ -397,7 +398,8 @@ def create_session(path: str, message: str | None = None, title: str | None = No
                    client_id: str | None = None, silent_ok: bool = False, ref: str | None = None,
                    effort: str | None = None, worktree: dict | None = None, call: str | None = None,
                    sender: dict | None = None, shown: str | None = None, push: bool = True,
-                   budget_usd: float | None = None, mcp_loaded: list[str] | None = None, harness: str = "") -> dict:
+                   budget_usd: float | None = None, mcp_loaded: list[str] | None = None, harness: str = "",
+                   temp_box: bool = False, full_access: bool = False) -> dict:
     """Its turns run on the active engine of the moment (Settings -> Engine), unless `harness` names another one.
     `mcp_loaded`: MCP servers loaded in every turn of it (an agent's pinned servers, agents.py; `maxxing mcp load`).
     `budget_usd`: a scheduled job's cap per run (runner.py); `push`: False = this session never rings the phones (Mobile notifications, api/push.py).
@@ -406,7 +408,10 @@ def create_session(path: str, message: str | None = None, title: str | None = No
     `sender`, `shown`: as send_message's, for the first message.
     `auto_title`: `title` was made from the first message by the caller (Telegram) - still worth a short title.
     `silent_ok`: a scheduled job that reports every run - its turn may answer [SILENT] (runner, spawn.CRON_SILENT).
-    `ref`, `call`: as send_message's, for the first message."""
+    `ref`, `call`: as send_message's, for the first message.
+    `temp_box`: a temporary environment: the turns work in a folder of their own, with every right there and none
+    outside (agent_guard.temp_policy); the folder goes when the session is archived or deleted.
+    `full_access`: "Allow everything" (update_session) from the first turn."""
     try:
         p = workspace.normalize_path(path)
         workspace.topic_dir(p)
@@ -428,6 +433,12 @@ def create_session(path: str, message: str | None = None, title: str | None = No
                           permission_mode=permission_mode)
     if harness:
         meta["harness"] = harness
+    if full_access:
+        meta["full_access"] = True
+    if temp_box:
+        meta["temp_box"] = str(_make_box(meta["id"]))
+        meta["permission_mode"] = "sandbox"
+        files = _into_box(meta, files)
     if not push:
         meta["push"] = False
     if budget_usd:
@@ -530,9 +541,9 @@ def send_message(sid: str, text: str, attachments: list[str] | None = None, sour
     `sender`: who sent it when it is neither the owner nor a session's turn (relay) - {kind, title?, path?, session?},
     kind = cron | agent | feed | mail | group | manual | cli | github | system (shown as a card, runner._sender).
     `shown`: the part of the text for the owner, when the rest is instructions for Claude (the card shows it)."""
-    _require(sid)
+    cur = _require(sid)
     _owner_budget(source)
-    files = _check_attachments(attachments)
+    files = _into_box(cur, _check_attachments(attachments))
     audio = _check_voice(voice_path)
     if not (text or "").strip() and not files and not audio:
         raise SessionError(400, "empty", "Empty message")
@@ -874,7 +885,8 @@ def _signal(pid: int, sig: int) -> None:
 def update_session(sid: str, title: str | None = None, model: str | None = None,
                    archived: bool | None = None, notify: bool | None = None,
                    plan_mode: bool | None = None, favorite: bool | None = None,
-                   path: str | None = None, effort: str | None = None, push: bool | None = None) -> dict:
+                   path: str | None = None, effort: str | None = None, push: bool | None = None,
+                   full_access: bool | None = None) -> dict:
     cur = _require(sid)
     if model is not None:
         model = _check_model(model)
@@ -895,6 +907,7 @@ def update_session(sid: str, title: str | None = None, model: str | None = None,
             m["archived"] = bool(archived)
             if archived:
                 m["archived_at"] = time.time()       # the age the nightly clean-up counts from (archive_keep_days)
+                drop_box(m)
             else:
                 m.pop("archived_at", None)
         if notify is not None:
@@ -907,6 +920,8 @@ def update_session(sid: str, title: str | None = None, model: str | None = None,
             m["plan_mode"] = bool(plan_mode)
             if not plan_mode:
                 m["plan_ready"] = False
+        if full_access is not None:              # "Allow everything": root commands too, until turned off
+            m["full_access"] = bool(full_access)
     if renamed and cur.get("worktree"):
         from .. import worktrees
         worktrees.rename_for_title(sid, title.strip()[:120])
@@ -927,9 +942,53 @@ def approve_plan(sid: str, text: str = "") -> dict:
     return {"queued": queued, "session": get_session(sid)}
 
 
+BOXES = ".kokpit-boxes"          # under the workspace: the files page lists them, the sandbox reads them back
+
+
+def _make_box(sid: str) -> Path:
+    box = Path(config.workspace()) / BOXES / sid
+    box.mkdir(parents=True, mode=0o700, exist_ok=True)
+    return box
+
+
+def _into_box(meta: dict, files: list[str]) -> list[str]:
+    """Attachments of a temporary environment: copied into it (the uploads folder stays out of its sight)."""
+    box = meta.get("temp_box")
+    if not box or not files:
+        return files
+    inbox = Path(box) / "inbox"
+    inbox.mkdir(exist_ok=True)
+    out = []
+    for f in files:
+        dest = inbox / Path(f).name
+        shutil.copyfile(f, dest)
+        out.append(str(dest))
+    return out
+
+
+def drop_box(m: dict) -> None:
+    """The temporary environment of a session goes, with everything in it (only a folder under BOXES)."""
+    box = Path(str(m.get("temp_box") or ""))
+    root = Path(config.workspace()) / BOXES
+    if m.get("temp_box") and root in box.parents and not box.is_symlink():
+        shutil.rmtree(box, ignore_errors=True)
+
+
+def sweep_boxes() -> int:
+    """Nightly: the boxes of sessions gone, archived or in the trash."""
+    root, gone = Path(config.workspace()) / BOXES, 0
+    for box in (root.iterdir() if root.is_dir() else []):
+        m = store.read(box.name) or {}
+        if not m or m.get("archived"):
+            drop_box({"temp_box": str(box)})
+            gone += 1
+    return gone
+
+
 def delete_session(sid: str) -> None:
     """Moves the session to the trash (Settings -> Trash restores it)."""
     m = _require(sid)
+    drop_box(m)
     if m.get("state") == "running":
         stop(sid)
     if m.get("worktree"):

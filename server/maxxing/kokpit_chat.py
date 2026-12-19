@@ -109,8 +109,20 @@ async def _turn(mid: str, priority: int, current: Callable[[], dict]) -> AsyncIt
         raise
 
 
-def adviser_list() -> list[dict]:
-    return [{"id": k, "name": v[0]} for k, v in ADVISERS.items()]
+def all_advisers() -> dict[str, tuple[str, str, bool]]:
+    """{id: (name, instructions, built in)}: the built-in ones the owner kept, then his own (same id: his wins)."""
+    own, gone = access.advisers_state()
+    out = {k: (v[0], v[1], True) for k, v in ADVISERS.items() if k not in gone}
+    out.update({k: (v["name"], v["prompt"], False) for k, v in own.items()
+                if isinstance(v, dict) and isinstance(v.get("name"), str) and isinstance(v.get("prompt"), str)})
+    return out
+
+
+def adviser_list(member: dict | None = None) -> list[dict]:
+    """The advisers a member may ask (all of them, with their instructions, for the owner)."""
+    allowed = None if member is None else member.get("advisers")
+    return [{"id": k, "name": v[0], "prompt": v[1] if member is None else "", "builtin": v[2]}
+            for k, v in all_advisers().items() if allowed is None or k in allowed]
 
 
 OWNER = "owner"                         # the member id of the owner's own Talk (api/kokpit.py)
@@ -118,7 +130,8 @@ OWNER = "owner"                         # the member id of the owner's own Talk 
 
 def system_prompt(mode: str, adviser: str) -> str:
     if mode == "advisers":
-        return f"{ADVISERS[adviser][1]} {LANGUAGE} {DATA}"
+        found = all_advisers().get(adviser)
+        return f"{found[1] if found else MODES['chat']} {LANGUAGE} {DATA}"
     return MODES[mode]
 
 

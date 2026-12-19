@@ -102,6 +102,7 @@ import { useTermUI } from '@/features/terminal/store'
 import type { TermPlace } from '@/features/terminal/TermDrawer'
 import { absTopicDir, fileQuote, findAgent, fmtCost, placeOptions, topicLabel, topicPathOf } from './util'
 import { AgentAvatarIcon } from '@/features/agents/Avatar'
+import { FullAccessToggle, TempBoxToggle } from '@/features/kokpit/WorkToggles'
 import { CONTENT_MIME, contentDragLeave, contentDragOver, contentDrop, useContentDrag, type Dropped } from './contentDrag'
 
 export type ColumnVariant = 'column' | 'solo' | 'mobile'
@@ -986,6 +987,8 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
                   <ModelPicker chosen={session.model} real={session.real_model} contextTokens={session.context_tokens} onChange={actions.model} effort={session.effort || ''} onEffort={actions.effort} />
                   <CompactGauge tokens={session.context_tokens} window={session.context_window} model={session.model} realModel={session.real_model} setting={session.compact_tokens} />
                   {session.plan_mode && <PlanChip session={session} />}
+                  {session.temp_box && <TempBoxToggle on folder={session.temp_box} />}
+                  <FullAccessToggle on={!!session.full_access} onChange={(on) => patch.mutate({ id: sid, full_access: on })} />
                   <VoiceCall sid={sid} running={running} queueCount={session.queue || 0} onSend={(text, atts, call) => onSend(text, atts, undefined, undefined, call)} onStop={onStop} />
                 </>
               ) : (
@@ -1322,6 +1325,8 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
   const [model, setModel] = React.useState('')
   const [effort, setEffort] = React.useState<Effort | ''>('')
   const [planMode, setPlanMode] = React.useState(false)
+  const [tempBox, setTempBox] = React.useState(false)
+  const [fullAccess, setFullAccess] = React.useState(false)
   const copy = useNewCopy(col.path, hasTask(`new:${col.path}`))
   const eng = useActiveEngine()
   const planOk = !eng.caps || eng.caps.plan_mode
@@ -1355,7 +1360,7 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
   // The first message (or voice note) creates the session, which then takes the column.
   const start = async (body: { message?: string; client_id?: string; attachments?: string[]; voice?: string }, pending: Parameters<ReturnType<typeof usePending.getState>['add']>[1]) => {
     try {
-      const s = await create.mutateAsync({ path: col.path, title: title.trim() || undefined, model: model || undefined, effort: (eng.caps?.effort.length !== 0 && effort) || undefined, plan_mode: (planOk && planMode) || undefined, worktree: copy.value, harness: harness.pick, ...body })
+      const s = await create.mutateAsync({ path: col.path, title: title.trim() || undefined, model: model || undefined, effort: (eng.caps?.effort.length !== 0 && effort) || undefined, plan_mode: (planOk && planMode) || undefined, worktree: copy.value, harness: harness.pick, temp_box: tempBox || undefined, full_access: fullAccess || undefined, ...body })
       made.current = s.id
       const task = takeTask(`new:${col.path}`, body.message || '')
       if (task) void api.post(`/api/tasks/${seg(task)}/session`, { session: s.id }).catch(() => undefined)   // the task follows this session
@@ -1464,6 +1469,8 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
           toolbar={
             <>
               <ModelPicker chosen={model} onChange={setModel} effort={effort} onEffort={setEffort} />
+              <TempBoxToggle on={tempBox} onChange={setTempBox} />
+              <FullAccessToggle on={fullAccess} onChange={setFullAccess} />
               {/* plan mode (`/plan`) shows once on, as in a session: a click turns it off */}
               {planOk && planMode && (
                 <Tooltip content={t('plan.chipTip')}>

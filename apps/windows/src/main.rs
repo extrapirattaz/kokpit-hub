@@ -14,6 +14,7 @@ use wry::{WebContext, WebViewBuilder};
 
 mod files;
 mod notify;
+mod pc;
 mod runner;
 
 const SETUP: &str = include_str!("setup.html");
@@ -35,8 +36,9 @@ fn device_script() -> String {
     let runners: Vec<String> = runner::HARNESSES.iter().filter(|(p, _)| !MEMBER_ONLY && runner::program(p).is_some())
         .map(|(p, label)| format!("{{id:{},name:{}}}", quote(p), quote(label))).collect();
     // sync: this app can keep a folder here the same as a server folder (files.rs); not the member edition
-    format!("window.__KOKPIT_DEVICE__={{name:{},os:\"Windows\",harnesses:[{}],runners:[{}],sync:{}}};", quote(&name), found.join(","),
-            runners.join(","), !MEMBER_ONLY)
+    // admin: this app runs with the administrator's rights ("Allow everything" on this computer, pc.rs)
+    format!("window.__KOKPIT_DEVICE__={{name:{},os:\"Windows\",harnesses:[{}],runners:[{}],sync:{},admin:{}}};", quote(&name),
+            found.join(","), runners.join(","), !MEMBER_ONLY, !MEMBER_ONLY && pc::is_admin())
 }
 /// Built with `--features member`: the limited edition for the people the owner adds.
 const MEMBER_ONLY: bool = cfg!(feature = "member");
@@ -106,7 +108,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let allowed = std::sync::Arc::new(std::sync::Mutex::new(address.as_deref().and_then(origin)));
     let gate = allowed.clone();
     let hub = allowed.clone();
-    let mut context = WebContext::new(Some(folder("LOCALAPPDATA").join("webview")));
+    // WebView2 cannot share its folder between an administrator's process and a normal one: each has its own
+    let mut context = WebContext::new(Some(folder("LOCALAPPDATA").join(if pc::is_admin() { "webview-admin" } else { "webview" })));
     let builder = WebViewBuilder::new_with_web_context(&mut context)
         .with_background_color((26, 23, 20, 255))
         .with_initialization_script(&device_script())
@@ -172,6 +175,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 window.set_focus();
                 let open = serde_json::json!({"kind": "open", "path": notified});
                 let _ = webview.evaluate_script(&format!("window.__kokpitRun&&window.__kokpitRun({open})"));
+            }
+            // "Allow everything" on this computer: this app starts again as administrator, or back as the user
+            Event::UserEvent(Ev::Ask(message)) if message["op"] == "elevate" || message["op"] == "normal" => {
+                if pc::restart(message["op"] == "elevate") {
+                    notify::remove(window.hwnd());
+                    *flow = ControlFlow::Exit;
+                    return;
+                }
+                let no = serde_json::json!({"id": message["id"], "kind": "reply", "error": "refused"});
+                let _ = webview.evaluate_script(&format!("window.__kokpitRun&&window.__kokpitRun({no})"));
             }
             Event::UserEvent(Ev::Ask(message)) => {
                 let host = allowed.lock().ok().and_then(|g| g.clone()).and_then(|o| {

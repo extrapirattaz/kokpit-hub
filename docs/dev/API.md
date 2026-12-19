@@ -1492,7 +1492,14 @@ described in [../kokpit/MEMBERS.md](../kokpit/MEMBERS.md).
 |---|---|---|---|
 | GET | `/api/kokpit` | – | `{members:[{id, name, paused, features, models, daily_tokens, used_today, priority, hours, daily_minutes, minutes_today, activity, devices}], paused_all, features, models, added}` |
 | GET | `/api/kokpit/machines` | – | `{local_models, machines:[{key, kind, label, role, online, os?, ram_gb?, gpus?, servers:[{source, ok, count}]}], sync:[{unit, state}]}` |
-| PUT | `/api/kokpit/machines/{key}` | `{label, role}` (`role` among server, storage, center, datacenter, vps, phone, other) | `{ok}`: adds or renames a machine (an IP address or a host name, checked on ports 22, 443 and 80) · `422` · owner only |
+| PUT | `/api/kokpit/machines/{key}` | `{label, role, note?}` (`role` among server, storage, center, datacenter, vps, phone, other; `note`: what it is for, 200 characters) | `{ok}`: adds or renames a machine (an IP address or a host name, checked on ports 22, 443 and 80) · `422` · owner only |
+| GET | `/api/kokpit/full-access` | – | `{user, root_ready, is_root, setup, undo}`: whether "Allow everything" can run root commands (`sudo -n true`), and the one-time line that allows it (`/etc/sudoers.d/kokpit-full-access`) and the one that takes it back |
+| GET | `/api/kokpit/advisers` | – | `{advisers:[{id, name, prompt, builtin}]}`: built-in and written by the administrators |
+| POST | `/kokpit/api/login` | `{name, password, device?}` | `{ok}` and the member cookie (`kk_device`), as a pairing would · `401` · `429` after too many wrong passwords |
+| PUT | `/api/kokpit/advisers/{aid}` | `{name, prompt}` | the adviser · `422` |
+| DELETE | `/api/kokpit/advisers/{aid}` | – | `{ok}`: a built-in one is hidden, not deleted |
+| GET | `/api/kokpit/sync/shared` | – | `{path, exists}`: the folder shared by every computer (`kokpit_shared`, default `~/Kokpit-Partage`) |
+| PUT | `/api/kokpit/sync/shared` | `{path}` (absolute, no `..`) | `{path, exists}`; the folder is made · `422` |
 | DELETE | `/api/kokpit/machines/{key}` | – | `{ok}`: takes a declared machine off the list (nothing is done on the machine) · owner only |
 | GET | `/api/kokpit/news?since=` | – | `{now, items:[{key, at, title, body, url}]}` oldest first, at most 20: the unread notifications and the answers of the agents (not silent) newer than `since`, the `now` of the last look; `since` absent or 0 gives only `now`. `url` is always a page of the Hub (kokpit_news.py). The apps turn them into system notifications |
 | GET | `/api/kokpit/mixte` | – | `{presets:[{id, name, updated}], models:[id]}` (Mixte plans, kokpit_graph.py) |
@@ -1501,14 +1508,14 @@ described in [../kokpit/MEMBERS.md](../kokpit/MEMBERS.md).
 | POST | `/api/kokpit/mixte` | `{graph, replace?}` | `{id, name, updated}` or `{conflict, id, name}`; 422 when the plan is refused |
 | POST | `/api/kokpit/mixte/check` | `{graph}` | `{graph, waves:[[step id]]}`; 422 with the reason |
 | POST | `/api/kokpit/mixte/run` | `{graph, topic}` | `{session, path}`: a session that runs the plan (kokpit-advisor rules) |
-| POST | `/api/kokpit/members` | `{name}` | the new member |
-| PATCH | `/api/kokpit/members/{mid}` | `{name?, paused?, features?, models? (null = all local), daily_tokens? (0 = no limit)}` | the member · `422` |
+| POST | `/api/kokpit/members` | `{name, password?, role? (admin, user)}` | the new member; a password has 12 characters or more for an admin (who needs one), 8 for a user |
+| PATCH | `/api/kokpit/members/{mid}` | `{name?, paused?, features?, models? (null = all local), daily_tokens? (0 = no limit), role?, password?, advisers? (null = all), voice_models? (null = all)}` | the member · `422`; a new role or password signs out every device |
 | DELETE | `/api/kokpit/members/{mid}` | – | `{ok}`; devices unpaired, conversations kept |
 | POST | `/api/kokpit/members/{mid}/code` | – | `{code, expires_in}` (one use) |
 | DELETE | `/api/kokpit/devices/{did}` | – | `{ok}` |
 | PUT | `/api/kokpit/pause` | `{paused}` | `{ok}` (every member) |
 | GET | `/api/kokpit/sync?device=` | – | `[{id, dir, folder, skip, files, at}]`: the folders of that computer kept the same as a server folder (kokpit_sync.py) |
-| POST | `/api/kokpit/sync` | `{device, dir}` | the pair; its server folder `~/Kokpit-PC/<device>/<name>` is made |
+| POST | `/api/kokpit/sync` | `{device, dir, shared?}` | the pair; its server folder `~/Kokpit-PC/<device>/<name>` is made, or the shared folder when `shared` |
 | DELETE | `/api/kokpit/sync/{pid}` | – | `{ok}`; both folders stay |
 | POST | `/api/kokpit/sync/{pid}/plan` | `{files:{path:[size, ms]}}` | the pair and `actions:[{op: up·down·conflict·trash-pc·trash-srv·big, path, pc, srv, to?, as?}]` |
 | GET | `/api/kokpit/sync/{pid}/file?path=` | – | `{data (base64), srv:[size, ms]}` |

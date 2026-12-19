@@ -72,6 +72,8 @@ class CreateIn(_Text):
     voice: str | None = None          # absolute path of a voice message sent directly (transcribed afterwards)
     client_id: str | None = Field(None, pattern=CLIENT_ID_RE)   # the sender's id for the first message (see MessageIn)
     worktree: WorktreeIn | None = None                    # work on a separate copy (Code mode, worktrees.py)
+    temp_box: bool = False                                # Work in a temporary environment, removed afterwards
+    full_access: bool = False                             # "Allow everything" from the first message
 
 
 class PatchIn(_Text):
@@ -84,6 +86,7 @@ class PatchIn(_Text):
     favorite: bool | None = None
     path: str | None = None           # move to another topic (idle sessions only)
     plan_mode: bool | None = None
+    full_access: bool | None = None   # "Allow everything": root commands too (sudo...), until turned off
 
 
 class AskIn(_Text):
@@ -167,7 +170,8 @@ async def create_session(body: CreateIn):
     return await _call(service.create_session, body.path, message=body.message, title=body.title,
                        model=body.model, effort=body.effort, attachments=body.attachments, source="web",
                        plan_mode=body.plan_mode, voice_path=body.voice, client_id=body.client_id, worktree=wt,
-                       push=body.push, harness=body.harness)
+                       push=body.push, harness=body.harness, temp_box=body.temp_box,
+                       full_access=body.full_access)
 
 
 def _remember_copy(w: WorktreeIn) -> None:
@@ -214,7 +218,7 @@ async def get_session(sid: str):
 async def patch_session(sid: str, body: PatchIn):
     return await _call(service.update_session, sid, title=body.title, model=body.model, effort=body.effort,
                        archived=body.archived, notify=body.notify, plan_mode=body.plan_mode,
-                       favorite=body.favorite, path=body.path, push=body.push)
+                       favorite=body.favorite, path=body.path, push=body.push, full_access=body.full_access)
 
 
 @router.post("/sessions/{sid}/ask")

@@ -222,6 +222,7 @@ export function Models({ st, models, title, empty, codeFilter }: { st: LocalMode
             <div key={m.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2.5">
               <span className="min-w-0 font-mono text-[13px] [overflow-wrap:anywhere]">{m.id}</span>
               <Badge variant="muted">{m.source}</Badge>
+              {m.server === 'disk' && <Badge variant="outline" title={m.path}>{t('local.models.onDisk')}</Badge>}
               {m.code && <Badge variant="muted">{t('local.use.code')}</Badge>}
               {m.used && <Badge variant="outline">{t('local.models.used')}</Badge>}
               {m.loaded && <Badge variant="success">{t('local.models.loaded')}</Badge>}

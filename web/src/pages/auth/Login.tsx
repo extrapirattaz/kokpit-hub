@@ -6,7 +6,7 @@ import { qk, useLogin } from '@/lib/queries'
 import { errorMessage, isApiError } from '@/lib/api'
 import { safeNext } from '@/lib/utils'
 import { useT } from '@/i18n'
-import { Button, CodeBlock, FormField, SecretInput } from '@/components/ui'
+import { Button, CodeBlock, FormField, Input, SecretInput } from '@/components/ui'
 import { TwoFactorWait } from '@/features/auth/TwoFactorWait'
 import type { TwoFactorChallenge } from '@/lib/types'
 import { AuthLayout } from './AuthLayout'
@@ -16,6 +16,7 @@ export default function LoginPage() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
   const [password, setPassword] = React.useState('')
+  const [name, setName] = React.useState('')
   const [error, setError] = React.useState<string | null>(null)
   const [throttled, setThrottled] = React.useState<string | null>(null)
   const [challenge, setChallenge] = React.useState<TwoFactorChallenge | null>(null)
@@ -37,7 +38,7 @@ export default function LoginPage() {
     setError(null)
     setThrottled(null)
     login.mutate(
-      { password },
+      { password, name: name.trim() || undefined },
       {
         onSuccess: (r) => {
           if (r.two_factor) {
@@ -84,6 +85,9 @@ export default function LoginPage() {
             <span>{throttled}</span>
           </div>
         )}
+        <FormField label={t('login.account')} hint={t('login.accountHint')}>
+          <Input value={name} onChange={(e) => setName(e.target.value)} autoComplete="username" name="username" maxLength={40} />
+        </FormField>
         <FormField label={t('login.password')} error={error || undefined}>
           <SecretInput ref={input} value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" autoFocus name="password" />
         </FormField>

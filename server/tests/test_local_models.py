@@ -338,7 +338,7 @@ def test_the_page_says_what_each_model_does(on, localai):
     sugg = {x["name"]: x for x in s["suggestions"]}
     assert sugg["llama3.2:3b"]["installed"] and sugg["sd-1.5-ggml"]["installed"] and sugg["nomic-embed-text"]["installed"]
     assert not sugg["qwen3:4b"]["installed"]
-    assert {x["kind"] for x in s["suggestions"]} == set(lm.KINDS) - {"video"}
+    assert {x["kind"] for x in s["suggestions"]} == set(lm.KINDS) - {"video", "3d"}
     assert lm.suggestions(4.0, set())[0]["fits"] and not [x for x in lm.suggestions(4.0, set()) if x["name"] == "qwen3:8b"][0]["fits"]
     assert "install" not in s and "pulls" not in s                 # installing is a session's job, never this API
 

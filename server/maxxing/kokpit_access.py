@@ -31,7 +31,13 @@ MAX_STORED = 20_000_000                              # characters of conversatio
 PRIORITIES = range(1, 6)                             # 1: answered first when several people wait
 HOURS = re.compile(r"^([01]\d|2[0-3]):[0-5]\d-([01]\d|2[0-3]):[0-5]\d$")
 COLUMNS = {"priority": "INTEGER NOT NULL DEFAULT 3", "hours": "TEXT NOT NULL DEFAULT ''",
-           "daily_minutes": "INTEGER NOT NULL DEFAULT 0"}   # added after the first release: older databases get them
+           "daily_minutes": "INTEGER NOT NULL DEFAULT 0",   # added after the first release: older databases get them
+           "role": "TEXT NOT NULL DEFAULT 'user'", "password": "TEXT NOT NULL DEFAULT ''",
+           "advisers": "TEXT", "voice_models": "TEXT"}     # NULL: every adviser / every dictation model
+ROLES = ("admin", "user")       # an admin signs in to the whole app like the owner; a user gets the member page
+MIN_PASSWORD = {"admin": 12, "user": 8}
+ADVISER_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
+MAX_ADVISERS = 50
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, name TEXT NOT NULL, paused INTEGER NOT NULL DEFAULT 0,
@@ -138,7 +144,9 @@ def _member(row: sqlite3.Row) -> dict:
             "features": json.loads(row["features"]),
             "models": None if row["models"] is None else json.loads(row["models"]),
             "daily_tokens": row["daily_tokens"], "priority": row["priority"], "hours": row["hours"],
-            "daily_minutes": row["daily_minutes"]}
+            "daily_minutes": row["daily_minutes"], "role": row["role"], "has_password": bool(row["password"]),
+            "advisers": None if row["advisers"] is None else json.loads(row["advisers"]),
+            "voice_models": None if row["voice_models"] is None else json.loads(row["voice_models"])}
 
 
 def _require(c: sqlite3.Connection, mid: str) -> sqlite3.Row:
@@ -148,21 +156,58 @@ def _require(c: sqlite3.Connection, mid: str) -> sqlite3.Row:
     return row
 
 
-def add_member(name: str) -> dict:
-    """A new member may chat and ask the advisers; no model is allowed until the owner ticks one."""
+def _unique(c: sqlite3.Connection, name: str, mid: str = "") -> None:
+    """Accounts sign in by name: two people never share one (case and accents as typed)."""
+    if c.execute("SELECT 1 FROM members WHERE removed=0 AND id!=? AND lower(name)=lower(?)", (mid, name)).fetchone():
+        raise Refused(409, "name_taken", "Another account already has this name")
+
+
+def _password(value: object, role: str) -> str:
+    from .security import hash_password
+    if not isinstance(value, str) or len(value) < MIN_PASSWORD[role] or len(value) > 200:
+        raise Refused(422, "weak_password", f"Use at least {MIN_PASSWORD[role]} characters")
+    return hash_password(value)
+
+
+def add_member(name: str, password: object = None, role: object = "user") -> dict:
+    """A new account may chat and ask the advisers; no model is allowed until the owner ticks one. With a password,
+    it signs in by name (an admin to the whole app); without one, its devices pair with a one-time code."""
+    if role not in ROLES:
+        raise Refused(422, "invalid", f"role: among {', '.join(ROLES)}")
+    stored = "" if password in (None, "") else _password(password, str(role))
+    if role == "admin" and not stored:
+        raise Refused(422, "weak_password", "An admin account needs a password")
     with db() as c:
         if c.execute("SELECT COUNT(*) FROM members WHERE removed=0").fetchone()[0] >= MAX_MEMBERS:
             raise Refused(409, "too_many", f"At most {MAX_MEMBERS} members")
+        _unique(c, _name(name))
         mid = secrets.token_hex(8)
-        c.execute("INSERT INTO members(id, name, features, models, daily_tokens, created) VALUES(?,?,?,?,?,?)",
-                  (mid, _name(name), json.dumps(["chat", "advisers"]), "[]", 200_000, int(time.time())))
+        c.execute("INSERT INTO members(id, name, features, models, daily_tokens, created, role, password) "
+                  "VALUES(?,?,?,?,?,?,?,?)",
+                  (mid, _name(name), json.dumps(["chat", "advisers"]), "[]", 200_000, int(time.time()), role,
+                   stored))
         return _member(_require(c, mid))
+
+
+def _names(value: object, what: str) -> str | None:
+    """None: all of them; a list: these only."""
+    if value is None:
+        return None
+    if not isinstance(value, list) or len(value) > 500 or any(not isinstance(x, str) or len(x) > 200 for x in value):
+        raise Refused(422, "invalid", f"{what}: a list of names, or null for all of them")
+    return json.dumps(value)
 
 
 def update_member(mid: str, changes: dict) -> dict:
     sets: dict[str, object] = {}
     if "name" in changes:
         sets["name"] = _name(changes["name"])
+    if "role" in changes and changes["role"] not in ROLES:
+        raise Refused(422, "invalid", f"role: among {', '.join(ROLES)}")
+    if "advisers" in changes:
+        sets["advisers"] = _names(changes["advisers"], "advisers")
+    if "voice_models" in changes:
+        sets["voice_models"] = _names(changes["voice_models"], "voice_models")
     if "paused" in changes:
         sets["paused"] = int(changes["paused"] is True)
     if "features" in changes:
@@ -196,10 +241,103 @@ def update_member(mid: str, changes: dict) -> dict:
             raise Refused(422, "invalid", "daily_minutes: 0 (no limit) to 1440")
         sets["daily_minutes"] = n
     with db() as c:
-        _require(c, mid)
+        row = _require(c, mid)
+        if "name" in sets:
+            _unique(c, str(sets["name"]), mid)
+        role = changes.get("role", row["role"])
+        if "role" in changes:
+            sets["role"] = role
+        if changes.get("password") not in (None, ""):
+            sets["password"] = _password(changes["password"], role)
+        if role == "admin" and not (sets.get("password") or row["password"]):
+            raise Refused(422, "weak_password", "An admin account needs a password")
         for key, value in sets.items():            # keys are the fixed names above, never the client's
             c.execute(f"UPDATE members SET {key}=? WHERE id=?", (value, mid))
+        if "password" in sets or "role" in sets:   # a new password or role: every device signs in again
+            c.execute("DELETE FROM devices WHERE member=?", (mid,))
         return _member(_require(c, mid))
+
+
+def _by_password(name: object, password: object) -> sqlite3.Row | None:
+    """The account behind a name and its password; None when either is wrong (scrypt runs either way)."""
+    from .security import verify_password
+    if not isinstance(name, str) or not isinstance(password, str) or len(password) > 200:
+        return None
+    with db() as c:
+        row = c.execute("SELECT * FROM members WHERE removed=0 AND lower(name)=lower(?) AND password!=''",
+                        (" ".join(name.split())[:40],)).fetchone()
+    stored = row["password"] if row else "scrypt$16384$8$1$" + "00" * 16 + "$" + "00" * 32   # same time when unknown
+    return row if verify_password(password, stored) and row is not None else None
+
+
+def login(name: object, password: object, device_name: object) -> str:
+    """A device token for an account that signs in by name and password (the member page)."""
+    row = _by_password(name, password)
+    if row is None:
+        raise Refused(401, "bad_password", "Wrong name or password")
+    token, now = secrets.token_urlsafe(32), int(time.time())
+    with db() as c:
+        c.execute("INSERT INTO devices(id, member, name, token, created, seen) VALUES(?,?,?,?,?,?)",
+                  (secrets.token_hex(8), row["id"], " ".join(str(device_name or "").split())[:60] or "Device",
+                   _hash(token), now, now))
+    return token
+
+
+def admin_login(name: object, password: object) -> dict | None:
+    """The admin account behind a name and password, when it may sign in now (not paused)."""
+    row = _by_password(name, password)
+    if row is None or row["role"] != "admin" or row["paused"]:
+        return None
+    return _member(row)
+
+
+# ---- advisers: the built-in ones (kokpit_chat.ADVISERS) and the owner's own ----------------------
+def _setting(c: sqlite3.Connection, key: str, default: object) -> object:
+    row = c.execute("SELECT value FROM settings WHERE key=?", (key,)).fetchone()
+    try:
+        return json.loads(row["value"]) if row else default
+    except ValueError:
+        return default
+
+
+def _put(c: sqlite3.Connection, key: str, value: object) -> None:
+    c.execute("INSERT INTO settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+              (key, json.dumps(value)))
+
+
+def advisers_state() -> tuple[dict, list]:
+    """(the owner's advisers {id: {name, prompt}}, the ids of the built-in ones he removed)."""
+    with db() as c:
+        own, gone = _setting(c, "advisers", {}), _setting(c, "advisers_removed", [])
+    return (own if isinstance(own, dict) else {}), (gone if isinstance(gone, list) else [])
+
+
+def save_adviser(aid: object, name: object, prompt: object) -> dict:
+    if not isinstance(aid, str) or not ADVISER_ID.match(aid):
+        raise Refused(422, "invalid", "id: lowercase letters, digits and dashes")
+    if not isinstance(prompt, str) or not 10 <= len(prompt.strip()) <= 4000:
+        raise Refused(422, "invalid", "prompt: 10 to 4000 characters")
+    with db() as c:
+        own = _setting(c, "advisers", {})
+        own = own if isinstance(own, dict) else {}
+        if aid not in own and len(own) >= MAX_ADVISERS:
+            raise Refused(409, "too_many", f"At most {MAX_ADVISERS} advisers")
+        own[aid] = {"name": _name(name), "prompt": prompt.strip()}
+        _put(c, "advisers", own)
+        gone = [g for g in _setting(c, "advisers_removed", []) if g != aid]
+        _put(c, "advisers_removed", gone)
+    return {"id": aid, **own[aid]}
+
+
+def remove_adviser(aid: str) -> None:
+    """The owner's own one goes; a built-in one is only hidden (it comes back if saved again)."""
+    with db() as c:
+        own = _setting(c, "advisers", {})
+        own = own if isinstance(own, dict) else {}
+        own.pop(aid, None)
+        _put(c, "advisers", own)
+        gone = _setting(c, "advisers_removed", [])
+        _put(c, "advisers_removed", sorted({*(gone if isinstance(gone, list) else []), aid}))
 
 
 def remove_member(mid: str) -> None:
@@ -308,6 +446,11 @@ def check(member: dict, feature: str, model: str | None = None) -> None:
         raise Refused(403, "blocked", f"The owner did not allow {feature!r}")
     if model is not None and member["models"] is not None and model not in member["models"]:
         raise Refused(403, "blocked", "The owner did not allow this model")
+
+
+def check_adviser(member: dict, adviser: str) -> None:
+    if member.get("advisers") is not None and adviser not in member["advisers"]:
+        raise Refused(403, "blocked", "The owner did not allow this adviser")
 
 
 def tokens_left(member: dict) -> int | None:

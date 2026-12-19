@@ -33,14 +33,20 @@ fn name_ok(s: &str, max: usize, extra: &str) -> bool {
 }
 
 /// The command line of a run, never with the instructions in it. No quote nor % in it: a .cmd goes through cmd.exe.
-pub fn args(harness: &str, model: &str) -> Option<Vec<&'static str>> {
+/// `full` ("Allow everything"): no permission asked and no sandbox; otherwise edits in its folder only.
+pub fn args(harness: &str, model: &str, full: bool) -> Option<Vec<&'static str>> {
     name_ok(model, 120, "._:/-").then_some(())?;
     match harness {
-        "claude" => Some(vec!["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "acceptEdits",
-                              "--setting-sources", "project", "--model"]),
-        "codex" => Some(vec!["exec", "--oss", "--local-provider", "ollama", "--json", "--skip-git-repo-check", "--ephemeral",
-                             "--sandbox", "workspace-write", "--ignore-user-config", "--ignore-rules",
-                             "-c", "approval_policy=never", "-c", "windows.sandbox=unelevated", "-m"]),
+        "claude" => {
+            let mode: &[&'static str] = if full { &["--dangerously-skip-permissions"] } else { &["--permission-mode", "acceptEdits"] };
+            Some([&["-p", "--output-format", "stream-json", "--verbose"][..], mode, &["--setting-sources", "project", "--model"]].concat())
+        }
+        "codex" => {
+            let sandbox: &[&'static str] = if full { &["--sandbox", "danger-full-access"] }
+                                           else { &["--sandbox", "workspace-write", "-c", "windows.sandbox=unelevated"] };
+            Some([&["exec", "--oss", "--local-provider", "ollama", "--json", "--skip-git-repo-check", "--ephemeral",
+                    "--ignore-user-config", "--ignore-rules", "-c", "approval_policy=never"][..], sandbox, &["-m"]].concat())
+        }
         _ => None,
     }
 }
@@ -90,6 +96,10 @@ impl Runner {
                 }
                 send(json!({"id": id, "kind": "folders", "folders": self.folders, "path": path}))
             }
+            // this computer for the Machines page (pc.rs): a few seconds of PowerShell, away from the window's thread
+            "pcinfo" => {
+                thread::spawn(move || send(json!({"id": id, "kind": "reply", "ok": crate::pc::info()})));
+            }
             "run" => {
                 if let Err(e) = self.run(&id, msg, host, send.clone()) {
                     send(json!({"id": id, "kind": "end", "code": -1, "error": e}));
@@ -122,7 +132,7 @@ impl Runner {
     fn run<S: Fn(Value) + Send + Clone + 'static>(&self, id: &str, msg: &Value, host: Option<String>, send: S) -> Result<(), String> {
         let (harness, model) = (msg["harness"].as_str().unwrap_or_default(), msg["model"].as_str().unwrap_or_default());
         let dir = msg["dir"].as_str().filter(|d| self.folders.iter().any(|f| f == d)).ok_or("folder not chosen here")?;
-        let fixed = args(harness, model).ok_or("unknown harness or model")?;
+        let fixed = args(harness, model, msg["full"].as_bool().unwrap_or(false)).ok_or("unknown harness or model")?;
         let host = host.ok_or("no server")?;
         let exe = program(harness).ok_or("harness not installed")?;
         if self.runs.lock().map(|r| r.len() >= RUNS_MAX || r.contains_key(id)).unwrap_or(true) {
@@ -171,15 +181,21 @@ mod tests {
 
     #[test]
     fn only_known_harnesses_and_plain_model_names() {
-        assert!(args("claude", "gpt-oss:120b").is_some() && args("codex", "huihui_ai/gemma-4-abliterated:31b").is_some());
+        assert!(args("claude", "gpt-oss:120b", false).is_some() && args("codex", "huihui_ai/gemma-4-abliterated:31b", false).is_some());
         for bad in ["", "-x", "a b", "a\"b", "a%PATH%", "a&calc", &"m".repeat(121)] {
-            assert!(args("claude", bad).is_none(), "{bad}");
+            assert!(args("claude", bad, false).is_none(), "{bad}");
         }
-        assert!(args("powershell", "gpt-oss:120b").is_none());
+        assert!(args("powershell", "gpt-oss:120b", true).is_none());
         // a .cmd harness goes through cmd.exe: nothing it would read as quotes or variables
-        for h in ["claude", "codex"] {
-            assert!(args(h, "m").unwrap().iter().all(|a| !a.contains(['"', '%', '&', '|', '^'])));
+        for (h, full) in [("claude", false), ("codex", false), ("claude", true), ("codex", true)] {
+            assert!(args(h, "m", full).unwrap().iter().all(|a| !a.contains(['"', '%', '&', '|', '^'])));
         }
+        // "Allow everything": no permission asked, no sandbox; the model name still comes last
+        let claude = args("claude", "m", true).unwrap();
+        assert!(claude.contains(&"--dangerously-skip-permissions") && !claude.contains(&"acceptEdits") && claude.last() == Some(&"--model"));
+        let codex = args("codex", "m", true).unwrap();
+        assert!(codex.contains(&"danger-full-access") && !codex.contains(&"workspace-write") && codex.last() == Some(&"-m"));
+        assert!(args("codex", "m", false).unwrap().contains(&"workspace-write"));
     }
 
     #[test]

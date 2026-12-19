@@ -8,6 +8,7 @@ user systemd units (`kokpit_sync_services`, default kno-sync).
 from __future__ import annotations
 
 import asyncio
+import os
 import platform
 import re
 import shutil
@@ -33,7 +34,10 @@ def labels() -> dict:
     return {str(k): v for k, v in raw.items() if isinstance(v, dict)} if isinstance(raw, dict) else {}
 
 
-def set_label(key: str, label: str | None, role: str | None) -> dict:
+NOTE_MAX = 200                       # what the machine is for, in the owner's words
+
+
+def set_label(key: str, label: str | None, role: str | None, note: str | None = None) -> dict:
     key = key.strip().lower()
     if not key or len(key) > 120:
         raise ValueError("bad_key")
@@ -45,6 +49,8 @@ def set_label(key: str, label: str | None, role: str | None) -> dict:
         entry["label"] = label.strip()[:40]
     if role is not None:
         entry["role"] = role
+    if note is not None:
+        entry["note"] = " ".join(note.split())[:NOTE_MAX]
     config.update_config(kokpit_machines={**current, key: entry})
     return entry
 
@@ -89,6 +95,43 @@ def gpus() -> list[dict]:
             found.append({"name": parts[0], "used_mb": int(float(parts[1])), "total_mb": int(float(parts[2])),
                           "busy": int(float(parts[3]))})
     return found
+
+
+def _meminfo() -> dict[str, int]:
+    out = {}
+    with open("/proc/meminfo", encoding="ascii") as f:
+        for line in f:
+            k, _, v = line.partition(":")
+            out[k] = int(v.split()[0]) * 1024
+    return out
+
+
+def stats(path: str = "/") -> dict:
+    """This server's load now: processor (load average over its cores), memory, disk of `path`, time up. Linux
+    only (/proc); elsewhere what the standard library gives."""
+    out: dict = {}
+    cpus = os.cpu_count() or 1
+    try:
+        out["cpu"] = min(100, round(os.getloadavg()[0] / cpus * 100))
+    except (OSError, AttributeError):
+        pass
+    try:
+        mem = _meminfo()
+        out["ram_used_gb"] = round((mem["MemTotal"] - mem["MemAvailable"]) / 1e9, 1)
+        out["ram_total_gb"] = round(mem["MemTotal"] / 1e9, 1)
+    except (OSError, KeyError, ValueError):
+        pass
+    try:
+        d = shutil.disk_usage(path)
+        out["disk_used_gb"], out["disk_total_gb"] = round(d.used / 1e9), round(d.total / 1e9)
+    except OSError:
+        pass
+    try:
+        with open("/proc/uptime", encoding="ascii") as f:
+            out["up_s"] = int(float(f.read().split()[0]))
+    except (OSError, ValueError, IndexError):
+        pass
+    return out
 
 
 def sync_state() -> list[dict]:
@@ -154,12 +197,14 @@ async def overview() -> dict:
     devices = await asyncio.to_thread(_devices)
     machines = _group(found["servers"], devices)
     here = machines[HERE]
-    here.update(name=socket.gethostname(), **lm.machine(), gpus=await asyncio.to_thread(gpus))
+    here.update(name=socket.gethostname(), **lm.machine(), gpus=await asyncio.to_thread(gpus),
+                stats=await asyncio.to_thread(stats, str(config.files_root())))
     named = labels()
     await _declared(machines, named)
     for m in machines.values():
         entry = named.get(m["key"].lower()) or named.get(str(m.get("name", "")).lower()) or {}
         m["label"] = entry.get("label") or m.get("name") or m["key"]
         m["role"] = entry.get("role") or ("server" if m["key"] == HERE else "other")
-    return {"local_models": lm.enabled(), "machines": list(machines.values()),
+        m["note"] = entry.get("note") or ""
+    return {"local_models": lm.enabled(), "machines": list(machines.values()), "labels": named,
             "sync": await asyncio.to_thread(sync_state)}

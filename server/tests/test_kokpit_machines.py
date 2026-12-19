@@ -1,6 +1,8 @@
 """Machines: model servers grouped by machine, names and roles, synchronisations, and the owner-only route."""
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -66,3 +68,17 @@ def test_machines_route_is_owner_only(client):
     data = r.json()
     assert data["machines"][0]["key"] == "here" and data["machines"][0]["role"] == "server"
     assert isinstance(data["sync"], list)
+
+
+def test_a_machine_keeps_what_it_is_for(mx):
+    km.set_label("nas.local", "NAS", "storage", "  Photos  and\nbackups ")
+    assert km.labels()["nas.local"]["note"] == "Photos and backups"
+    km.set_label("nas.local", "NAS", None)                   # no note given: the old one stays
+    assert km.labels()["nas.local"]["note"] == "Photos and backups"
+
+
+def test_this_servers_load_is_measured(tmp_path):
+    s = km.stats(str(tmp_path))
+    assert s["disk_total_gb"] >= s["disk_used_gb"] >= 0
+    if Path("/proc/meminfo").exists():
+        assert 0 < s["ram_used_gb"] <= s["ram_total_gb"] and 0 <= s["cpu"] <= 100 and s["up_s"] > 0

@@ -793,9 +793,11 @@ SKILLS_DIR = "skills"
 SKILLS_NOTE = ("Your skills make you better at every run. A skill is a procedure you wrote for one kind of task you "
                "do: `skills/<name>/SKILL.md` in your folder, starting with a front matter (`name:`, and `description:` "
                "saying when to use it), then the steps, the commands that work, the sources, the format the owner "
-               "wants and the traps. Before a task, read the skill that matches. After a task where you found a way "
-               "that will serve again, write a new skill or improve the one you used, in the same turn. When a "
-               "detail changes (the owner corrects you, a source moved, a step failed), fix every skill it touches. "
+               "wants and the traps. Before a task, read the skill that matches. After each task, decide in one "
+               "line whether it taught you something: a way that will serve again -> write a new skill or improve "
+               "the one you used, in the same turn; a detail that changed (the owner corrects you, a source moved, "
+               "a step failed) -> fix every skill it touches. A simple request that went as your skills say teaches "
+               "nothing: leave them as they are. When your job itself changed, update your role in CLAUDE.md too. "
                "Keep each skill short and true; merge two that overlap.")
 
 

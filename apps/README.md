@@ -20,6 +20,13 @@ Each app is a window on **your** server: it asks for the address once, then show
   on a model of the server's Ollama (port 11434 of the server's address). The page can ask for nothing else: only these
   two programs, only a picked folder, the instructions on stdin. Claude Code edits files without asking but runs no
   command; Codex works in its Windows sandbox (writes in the folder only). See `apps/windows/src/runner.rs`.
+  - **Allow everything** (remembered on this PC): Claude Code with `--dangerously-skip-permissions`, Codex with
+    `danger-full-access`. It has the rights of the app.
+  - **Restart as administrator** starts the app again elevated (Windows asks you; ShellExecute `runas`); **Back to
+    normal user** starts it again through Explorer. The elevated app keeps its own WebView data
+    (`%LOCALAPPDATA%\KokpitHub\webview-admin`), so you sign in once there. See `apps/windows/src/pc.rs`.
+- This computer on the Machines page (complete Windows edition): its processor, memory, fixed disks, uptime (one
+  PowerShell call, CIM) and NVIDIA graphics cards (`nvidia-smi`), read each time the page asks.
 - Folders kept in sync (complete Windows edition): Machines -> *Folders kept in sync with the server*, one switch per
   picked folder. Its copy is `~/Kokpit-PC/<computer>/<folder>` on the server. Every 15 s while the app is open, each
   side gets what changed on the other. Rules:

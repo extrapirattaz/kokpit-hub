@@ -45,14 +45,20 @@ GATEWAY = "/api/local-models/v1"
 PROBE_PORTS = {8080: "LocalAI / llama.cpp", 1234: "LM Studio", 9931: "llama.cpp", 8000: "vLLM / Speaches", 8090: "LocalAI"}
 # What a model does (`kind`), from the capabilities a server reports (LocalAI's /v1/models/capabilities, Ollama's
 # /api/show): the first match wins, a model with capabilities but none of these is a text model.
-KINDS = ("text", "vision", "embeddings", "image", "transcript", "tts", "video")
+KINDS = ("text", "vision", "embeddings", "image", "transcript", "tts", "video", "3d")
 CAP_KIND = (("video", "video"), ("image", "image"), ("upscale", "image"), ("transcript", "transcript"),
             ("tts", "tts"), ("sound_generation", "tts"), ("embeddings", "embeddings"), ("embedding", "embeddings"),
             ("rerank", "embeddings"), ("vision", "vision"))
 # Speech models by name, for servers that do not say what a model does (vLLM, Speaches, LM Studio...).
 STT_WORDS = ("whisper", "parakeet", "canary", "voxtral", "moonshine", "sensevoice", "granite-speech", "transcribe",
              "stt-", "-stt", "asr-", "-asr")
-TTS_WORDS = ("piper", "kokoro", "tts", "bark", "chatterbox", "orpheus", "vibevoice")
+TTS_WORDS = ("piper", "kokoro", "tts", "bark", "chatterbox", "orpheus", "vibevoice", "parler", "fish-speech",
+             "styletts", "zonos", "cosyvoice", "melotts", "rvc", "voice-clone", "sesame/csm", "dia-1")
+IMAGE_WORDS = ("stable-diffusion", "sd-1.5", "sdxl", "sd3", "flux", "z-image", "qwen-image", "hidream", "kolors",
+               "pixart", "auraflow", "lumina", "playground-v", "chroma", "illustrious", "pony", "realesrgan",
+               "esrgan", "controlnet", "lora")
+VIDEO_WORDS = ("video", "ltx-", "ltxv", "wan2", "wan-2", "hunyuanvideo", "cogvideo", "mochi", "animatediff", "svd")
+THREE_D_WORDS = ("trellis", "hunyuan3d", "triposr", "triposg", "stable-fast-3d", "sf3d", "instantmesh", "zero123")
 CODE_WORDS = ("coder", "code", "codestral", "devstral", "starcoder")
 LIST_TTL = 5.0
 HARNESS = "harness/"                 # the voice models of Harness itself (voice.py, tts.py), served by the gateway too
@@ -315,9 +321,11 @@ def kind_of(model_id: str, caps: list[str] | None = None) -> str:
         return "transcript"
     if any(w in n for w in TTS_WORDS):
         return "tts"
-    if any(w in n for w in ("video", "ltx-", "wan2")):
+    if any(w in n for w in THREE_D_WORDS):
+        return "3d"
+    if any(w in n for w in VIDEO_WORDS):
         return "video"
-    if any(w in n for w in ("stable-diffusion", "sd-1.5", "sdxl", "flux", "z-image")):
+    if any(w in n for w in IMAGE_WORDS):
         return "image"
     if any(w in n for w in ("llava", "-vl", "vl:", "vision", "moondream", "minicpm-v")):
         return "vision"
@@ -432,11 +440,13 @@ async def discover(fresh: bool = False) -> dict:
     async with client(httpx.Timeout(4.0, connect=0.8), devs) as cl:
         results = await asyncio.gather(_ollama(cl), *[_openai(cl, b, s) for b, s in probes + added])
         on_devices = await asyncio.gather(*[_device(cl, d) for d in devs], return_exceptions=True)
+        comfy = await _comfy_api(cl)
     for i, (srv, found) in enumerate(zip(devs, on_devices)):    # one odd device never hides every other model
         if isinstance(found, BaseException):
             log.warning("local models: device %s: %r", srv.get("device"), found)
             on_devices[i] = None
     own_voice = await asyncio.to_thread(harness_models)
+    on_disk = await asyncio.to_thread(disk_models)
     info, models = results[0]
     seen = {m["id"] for m in models}
     servers = [{"source": "Ollama", "base": info["url"], "ok": info["running"], "count": len(models),
@@ -461,6 +471,16 @@ async def discover(fresh: bool = False) -> dict:
     if own_voice:
         models += own_voice
         servers.append({"source": "Harness", "base": "", "ok": True, "count": len(own_voice), "added": False})
+    if comfy is not None:
+        mine = [m for m in comfy if m["id"] not in seen]
+        seen.update(m["id"] for m in mine)
+        models += mine
+        servers.append({"source": "ComfyUI", "base": COMFY_URL, "ok": True, "count": len(mine), "added": False})
+    for source in dict.fromkeys(m["source"] for m in on_disk):
+        mine = [m for m in on_disk if m["source"] == source and m["id"] not in seen]
+        seen.update(m["id"] for m in mine)
+        models += mine
+        servers.append({"source": source, "base": "", "ok": True, "count": len(mine), "added": False, "disk": True})
     data = {"ollama": info, "models": models, "servers": servers}
     _cache.update(at=time.monotonic(), data=data)
     return data
@@ -487,12 +507,125 @@ async def route(model: str) -> dict | None:
             _rescanned = time.monotonic()
         models = (await discover(fresh))["models"]
         for m in models:
-            if m["id"] == model:
+            if m["id"] == model and m["server"] != DISK:     # a file on disk: no server to send the request to
                 return m
     if model in AUDIO_ALIASES:
         own = [m for m in models if m["server"] == "harness" and m["kind"] == AUDIO_ALIASES[model]]
         return next((m for m in own if m["used"]), own[-1] if own else None)
     return None
+
+
+# ---- models on disk: files no server lists (ComfyUI's folders, the Hugging Face cache, voices, Whisper) --------------
+# Listed so the page shows everything this machine holds; they are not served by the gateway (no server to send to).
+DISK = "disk"
+WEIGHTS = (".safetensors", ".ckpt", ".pt", ".pth", ".gguf", ".onnx", ".bin", ".sft")
+DISK_MAX = 2000                       # files listed at most: a huge folder never slows the page down
+COMFY_KIND = {"clip_vision": "vision", "text_encoders": "image", "clip": "image", "vae": "image",
+              "upscale_models": "image", "controlnet": "image", "loras": "image", "checkpoints": "image",
+              "diffusion_models": "image", "unet": "image", "embeddings": "image"}
+
+
+COMFY_URL = "http://127.0.0.1:8188"
+
+
+async def _comfy_api(client: httpx.AsyncClient) -> list[dict] | None:
+    """A running ComfyUI (its own /models listing): the same names as its folders on disk. None when none answers."""
+    async def listing(url: str) -> list | None:
+        try:
+            r = await client.get(url)
+            data = r.json() if r.status_code == 200 else None
+        except (httpx.HTTPError, ValueError):
+            return None
+        return data if isinstance(data, list) else None
+    folders = await listing(f"{COMFY_URL}/models")
+    if folders is None:
+        return None
+    out: list[dict] = []
+    for folder in [f for f in folders if isinstance(f, str) and f in COMFY_KIND][:30]:
+        files = await listing(f"{COMFY_URL}/models/{folder}")
+        for name in files if isinstance(files, list) else []:
+            if isinstance(name, str) and len(out) < DISK_MAX:
+                guess = kind_of(f"{folder}/{name}")
+                out.append(_model(f"comfyui/{folder}/{name}", "ComfyUI", COMFY_URL, DISK,
+                                  guess if guess != "text" else COMFY_KIND[folder], family=folder))
+    return out
+
+
+def _comfy_roots() -> list[Path]:
+    home = Path.home()
+    cands = [os.environ.get("COMFYUI_PATH") or "", home / "ComfyUI", "/opt/ComfyUI", "/srv/ComfyUI"]
+    try:
+        cands += [d / "ComfyUI" for d in home.iterdir() if d.is_dir() and not d.name.startswith(".")]
+    except OSError:
+        pass
+    out: list[Path] = []
+    for c in cands:
+        m = Path(c) / "models" if c else None
+        if m and m.is_dir() and m.resolve() not in out:
+            out.append(m.resolve())
+    return out
+
+
+def _hf_hubs() -> list[Path]:
+    home = Path.home()
+    cands = [os.environ.get("HF_HUB_CACHE") or "", Path(os.environ["HF_HOME"]) / "hub" if os.environ.get("HF_HOME")
+             else "", home / ".cache" / "huggingface" / "hub"]
+    out: list[Path] = []
+    for c in cands:
+        if c and Path(c).is_dir() and Path(c).resolve() not in out:
+            out.append(Path(c).resolve())
+    return out
+
+
+def _size(folder: Path) -> int:
+    total = 0
+    for f in folder.rglob("*"):
+        try:
+            total += f.stat().st_size if f.is_file() and not f.is_symlink() else 0
+        except OSError:
+            pass
+    return total
+
+
+def disk_models() -> list[dict]:
+    """Model files found on this machine's disk. `path`: where the file or folder is."""
+    out: list[dict] = []
+    try:
+        for root in _comfy_roots():
+            for folder in sorted(p for p in root.iterdir() if p.is_dir()):
+                for f in sorted(folder.rglob("*")):
+                    if len(out) >= DISK_MAX:
+                        return out
+                    if f.is_file() and f.suffix.lower() in WEIGHTS:
+                        rel = f.relative_to(folder).as_posix()
+                        guess = kind_of(f"{folder.name}/{rel}")
+                        out.append(_model(f"comfyui/{folder.name}/{rel}", "ComfyUI", "", DISK,
+                                          guess if guess not in ("text",) else COMFY_KIND.get(folder.name, "image"),
+                                          size=f.stat().st_size, family=folder.name, path=str(f)))
+        for hub in _hf_hubs():
+            for d in sorted(hub.glob("models--*")):
+                if len(out) >= DISK_MAX:
+                    return out
+                name = d.name[len("models--"):].replace("--", "/")
+                out.append(_model(f"hf/{name}", "Hugging Face", "", DISK, kind_of(name), size=_size(d / "blobs"),
+                                  family=name.split("/")[0], path=str(d)))
+        home = Path.home()
+        for d in (home / ".local/share/piper-voices", home / "piper-voices", home / ".local/share/piper"):
+            for f in sorted(d.rglob("*.onnx")) if d.is_dir() else []:
+                out.append(_model(f"piper/{f.stem}", "Piper", "", DISK, "tts", size=f.stat().st_size, family="piper",
+                                  path=str(f)))
+        for d in (home / ".local/share/tts", home / ".cache/tts"):        # Coqui TTS (XTTS...)
+            for m in sorted(p for p in d.iterdir() if p.is_dir()) if d.is_dir() else []:
+                out.append(_model(f"coqui/{m.name}", "Coqui TTS", "", DISK, "tts", size=_size(m), family="coqui",
+                                  path=str(m)))
+        for d in (home / "whisper.cpp/models", home / ".cache/whisper"):  # whisper.cpp, openai-whisper
+            for f in sorted(d.glob("*")) if d.is_dir() else []:
+                if f.is_file() and f.suffix in (".bin", ".pt"):
+                    out.append(_model(f"whisper/{f.stem}", "Whisper", "", DISK, "transcript", size=f.stat().st_size,
+                                      family="whisper", path=str(f)))
+    except OSError as e:                                 # an unreadable folder: what was found stays listed
+        log.warning("local models on disk: %r", e)
+    return out
 
 
 # ---- the voice models of Harness (dictation: voice.py, reading aloud: tts.py), listed and served like the others ----

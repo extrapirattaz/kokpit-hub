@@ -55,6 +55,14 @@ def _configure(p) -> None:
     g.add_argument("--off", dest="enabled", action="store_false")
     r.add_argument("--if-updated", type=float, default=None,
                    help="refuse when the job changed since this `updated` stamp (from `cron show`)")
+    r = sub.add_parser("add", help="a follow-up of this conversation: it runs here again and writes only when "
+                                   "there is something new (answering [SILENT] otherwise)")
+    r.add_argument("--name", required=True)
+    w = r.add_mutually_exclusive_group(required=True)
+    w.add_argument("--schedule", help="cron expression, e.g. '0 9 * * *' (every day at 9)")
+    w.add_argument("--once-at", dest="once_at", help="one run, e.g. 2026-12-24T09:00")
+    r.add_argument("--prompt", required=True, help="what to check, and what to tell the person when it changed")
+    r.add_argument("--session", default=None, help="conversation id (default: $MAXXING_SESSION, this one)")
     r = sub.add_parser("delete", help="remove jobs (kept in `cron deleted`, back with `cron restore`)")
     r.add_argument("ids", nargs="+")
 
@@ -122,7 +130,7 @@ def _handler(a) -> int:
         print(f"crontab synced ({len(crons.managed_lines(crons._load_raw()))} managed lines, "
               f"{len(text.splitlines())} lines total)")
         return 0
-    if a.cron_cmd in ("show", "edit", "delete"):
+    if a.cron_cmd in ("show", "edit", "delete", "add"):
         return _manage(a, crons)
     zone = crons.tz()
     if a.cron_cmd == "deleted":
@@ -167,8 +175,31 @@ def _handler(a) -> int:
     return 0
 
 
+def _add(a, crons) -> int:
+    """A follow-up: runs in the same conversation (reuse_session), rings the person only with news."""
+    import json
+    from .sessions import store
+    sid = a.session or os.environ.get("MAXXING_SESSION") or ""
+    meta = store.read(sid) if sid and store.is_valid_id(sid) else None
+    if meta is None:
+        print("no conversation: give --session <id> (inside a conversation, $MAXXING_SESSION)", file=sys.stderr)
+        return 2
+    fields = {"name": a.name, "kind": "claude", "topic_path": meta.get("path") or "", "prompt": a.prompt,
+              "reuse_session": True, "notify": "always", "model": meta.get("model") or ""}
+    fields.update({"schedule": a.schedule} if a.schedule else {"once_at": a.once_at, "delete_after": True})
+    try:
+        job = crons.create_job(fields)          # writes the crontab too
+    except crons.CronError as e:
+        print(f"refused: {e}", file=sys.stderr)
+        return 2
+    print(json.dumps({"id": job["id"], "name": job["name"], "schedule": job.get("schedule") or job.get("once_at")}))
+    return 0
+
+
 def _manage(a, crons) -> int:
     import json
+    if a.cron_cmd == "add":
+        return _add(a, crons)
     if a.cron_cmd == "delete":
         bad = 0
         for cid in a.ids:

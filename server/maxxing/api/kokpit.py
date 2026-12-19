@@ -81,7 +81,8 @@ async def owner_overview():
         m["activity"] = chat.activity(m["id"])
     return {"members": members, "paused_all": await _run(access.paused_all),
             "features": list(access.FEATURES), "models": [m["id"] for m in models],
-            "added": [m["id"] for m in models if m["added"]]}
+            "added": [m["id"] for m in models if m["added"]],
+            "voice_models": _voice_models({"voice_models": None}), "advisers": chat.adviser_list()}
 
 
 @router.get("/api/kokpit/machines", dependencies=OWNER)
@@ -93,11 +94,11 @@ async def owner_machines():
 async def name_machine(key: str, request: Request):
     """Name a machine and give it a role; an IP or a host name not seen yet is added (a NAS, a VPS...)."""
     body = await _body(request, 4096)
-    label, role = body.get("label"), body.get("role")
-    if (label is not None and not isinstance(label, str)) or (role is not None and not isinstance(role, str)):
-        raise HTTPException(422, detail={"error": "invalid", "message": "label and role are text"})
+    label, role, note = body.get("label"), body.get("role"), body.get("note")
+    if any(v is not None and not isinstance(v, str) for v in (label, role, note)):
+        raise HTTPException(422, detail={"error": "invalid", "message": "label, role and note are text"})
     try:
-        return await asyncio.to_thread(machines.set_label, key, label, role)
+        return await asyncio.to_thread(machines.set_label, key, label, role, note)
     except ValueError as e:
         raise HTTPException(422, detail={"error": str(e), "message": f"A name of 1 to 120 characters, a role among {', '.join(machines.ROLES)}"}) from None
 
@@ -106,6 +107,34 @@ async def name_machine(key: str, request: Request):
 async def forget_machine(key: str):
     await asyncio.to_thread(machines.forget, key)
     return {"ok": True}
+
+
+SUDOERS = "/etc/sudoers.d/kokpit-full-access"
+
+
+def _full_access() -> dict:
+    """"Allow everything" on this server: root commands need sudo without a password, which only the owner can turn
+    on, once, in a terminal (the app never asks for or keeps his password)."""
+    import getpass
+    import shutil
+    import subprocess
+    user = getpass.getuser()
+    ready = False
+    if shutil.which("sudo"):
+        try:
+            ready = subprocess.run(["sudo", "-n", "true"], capture_output=True, timeout=5).returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            ready = False
+    line = f"{user} ALL=(ALL) NOPASSWD: ALL"
+    return {"user": user, "root_ready": ready, "is_root": user == "root",
+            "setup": f"echo '{line}' | sudo tee {SUDOERS} >/dev/null && sudo chmod 440 {SUDOERS} && "
+                     f"sudo visudo -cf {SUDOERS}",
+            "undo": f"sudo rm {SUDOERS}"}
+
+
+@router.get("/api/kokpit/full-access", dependencies=OWNER)
+async def full_access():
+    return await asyncio.to_thread(_full_access)
 
 
 @router.get("/api/kokpit/news", dependencies=OWNER)
@@ -185,7 +214,25 @@ async def mixte_run(request: Request):
 
 @router.post("/api/kokpit/members", dependencies=OWNER)
 async def owner_add(request: Request):
-    return await _run(access.add_member, (await _body(request, 4096)).get("name"))
+    body = await _body(request, 4096)
+    return await _run(access.add_member, body.get("name"), body.get("password"), body.get("role") or "user")
+
+
+@router.get("/api/kokpit/advisers", dependencies=OWNER)
+async def owner_advisers():
+    return {"advisers": await asyncio.to_thread(chat.adviser_list)}
+
+
+@router.put("/api/kokpit/advisers/{aid}", dependencies=OWNER)
+async def owner_save_adviser(aid: str, request: Request):
+    body = await _body(request, 16 * 1024)
+    return await _run(access.save_adviser, aid, body.get("name"), body.get("prompt"))
+
+
+@router.delete("/api/kokpit/advisers/{aid}", dependencies=OWNER)
+async def owner_remove_adviser(aid: str):
+    await _run(access.remove_adviser, aid)
+    return {"ok": True}
 
 
 @router.patch("/api/kokpit/members/{mid}", dependencies=OWNER)
@@ -252,6 +299,32 @@ async def pair(request: Request):
     return response
 
 
+@router.post("/kokpit/api/login")
+async def member_login(request: Request):
+    """An account with a password signs in by name: the same cookie as a paired device."""
+    _csrf(request)
+    body = await _body(request, 4096)
+    ip, now = client_key(request), time.time()
+    _bad_codes[:] = [(t, a) for t, a in _bad_codes if now - t < PAIR_WINDOW]
+    if len(_bad_codes) >= PAIR_TOTAL or sum(a == ip for _, a in _bad_codes) >= PAIR_PER_IP:
+        raise HTTPException(429, detail={"error": "slow_down", "message": "Too many wrong passwords: wait 15 minutes"})
+    attempt = (now, ip)
+    _bad_codes.append(attempt)                   # same budget as the codes: guessing one or the other costs the same
+    wrong = False
+    try:
+        token = await asyncio.to_thread(access.login, body.get("name"), body.get("password"), body.get("device"))
+    except access.Refused as e:
+        wrong = e.code == "bad_password"
+        raise _http(e) from None
+    finally:
+        if not wrong and attempt in _bad_codes:
+            _bad_codes.remove(attempt)
+    response = JSONResponse({"ok": True})
+    response.set_cookie(COOKIE, token, max_age=COOKIE_MAX_AGE, httponly=True, samesite="strict",
+                        secure=is_https(request), path="/kokpit")
+    return response
+
+
 @router.post("/kokpit/api/forget")
 async def forget(request: Request):
     _csrf(request)
@@ -265,9 +338,21 @@ async def forget(request: Request):
 async def me(member: dict = Depends(_member)):
     models = [{"id": m["id"], "loaded": m["loaded"]} for m in await chat.models_of(member)]
     return {"name": member["name"], "features": member["features"], "models": models,
-            "advisers": chat.adviser_list(), "used_today": member["used_today"],
+            "advisers": chat.adviser_list(member), "voice_models": _voice_models(member),
+            "used_today": member["used_today"],
             "daily_tokens": member["daily_tokens"], "minutes_today": member["minutes_today"],
             "daily_minutes": member["daily_minutes"], "hours": member["hours"]}
+
+
+def _voice_models(member: dict) -> list[str]:
+    """The downloaded Whisper models this member may pick for dictation (none listed: the server's own choice)."""
+    from .. import voice
+    try:
+        have = [m for m in voice.MODELS if voice.model_present(m)]
+    except Exception:  # noqa: BLE001 - dictation not installed: nothing to pick
+        return []
+    allowed = member.get("voice_models")
+    return [m for m in have if allowed is None or m in allowed]
 
 
 @router.get("/kokpit/api/ping")
@@ -301,7 +386,13 @@ async def _transcribe(request: Request, member: dict) -> dict:
         if not size:
             raise HTTPException(422, detail={"error": "invalid", "message": "No audio"})
         lang = request.query_params.get("lang")          # checked by voice: "auto" or an ISO code
-        heard = await asyncio.to_thread(voice.transcribe_file, tmp, lang, "local", (), None, VOICE_SECONDS)
+        model = request.query_params.get("model") or None    # one the owner allowed this person, else his own
+        if member.get("voice_models") is not None and model not in member["voice_models"]:
+            allowed = [m for m in member["voice_models"] if voice.model_present(m)]
+            if model is not None or not allowed:
+                raise HTTPException(403, detail={"error": "blocked", "message": "The owner did not allow this model"})
+            model = allowed[0]
+        heard = await asyncio.to_thread(voice.transcribe_file, tmp, lang, "local", (), model, VOICE_SECONDS)
         return {"text": heard["text"]}
     except voice.VoiceError as e:
         raise HTTPException(e.status, detail={"error": e.code, "message": e.message}) from None
@@ -320,9 +411,11 @@ async def new_chat(request: Request, member: dict = Depends(_member)):
     body = await _body(request, 4096)
     mode, adviser = body.get("mode"), body.get("adviser") or ""
     if mode not in access.FEATURES or not isinstance(adviser, str) \
-            or (adviser not in chat.ADVISERS if mode == "advisers" else adviser != ""):
+            or (adviser not in chat.all_advisers() if mode == "advisers" else adviser != ""):
         raise HTTPException(422, detail={"error": "invalid", "message": "Unknown mode or adviser"})
     await _run(access.check, member, mode)
+    if mode == "advisers":
+        await _run(access.check_adviser, member, adviser)
     return await _run(access.new_chat, member["id"], mode, adviser)
 
 
@@ -460,7 +553,7 @@ async def talk_new(request: Request):
     body = await _body(request, 4096)
     mode, adviser = body.get("mode") or "chat", body.get("adviser") or ""
     if mode not in access.FEATURES or not isinstance(adviser, str) \
-            or (adviser not in chat.ADVISERS if mode == "advisers" else adviser != ""):
+            or (adviser not in chat.all_advisers() if mode == "advisers" else adviser != ""):
         raise HTTPException(422, detail={"error": "invalid", "message": "Unknown mode or adviser"})
     return await _run(access.new_chat, OWNER_ID, mode, adviser)
 

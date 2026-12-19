@@ -38,6 +38,31 @@ def note(cfg: dict | None = None) -> str:
     return NOTES.get(provider(cfg), "")
 
 
+AUTO_AGENT = ("You are an automatic agent: when a request will need looking at again later (new releases of the "
+              "programs you updated, a price, a long job, a date), plan your own follow-up in this conversation with "
+              "`kokpit cron add --name NAME --schedule 'MIN HOUR * * *' --prompt 'WHAT TO CHECK'` (`--once-at "
+              "2026-12-24T09:00` for one run). In a follow-up run, answer exactly [SILENT] when nothing changed; "
+              "otherwise write the person a short message saying what is new and what you propose (the app rings "
+              "them). Plan one only when it helps, never twice for the same thing, and remove it once done "
+              "(`kokpit cron delete ID`). Say in your answer when you planned one.")
+
+
+def auto_note(cfg: dict) -> str:
+    """Settings -> General -> Automatic agent (config `auto_agent`): conversations plan their own follow-ups."""
+    return AUTO_AGENT if cfg.get("auto_agent") else ""
+
+
+def who_note(cfg: dict, model: str, sid: str, title: str, mode: str) -> str:
+    """With KNO as memory: how this turn signs what it writes there, so the vault shows which model wrote it, from
+    which conversation, in which mode and for what (Taz, 19/12/2026)."""
+    if provider(cfg) != "kno":
+        return ""
+    goal = " ".join(str(title or "").split())[:120] or "not named yet"
+    return (f"When you write to KNO (kno_write_note, kno_log, kno_handoff), sign as agent `kokpit-hub` with model "
+            f"`{model}`, and say where it comes from: conversation {goal!r} ({sid[:8]}), mode {mode}. Put the goal "
+            f"of the conversation in the `why` of kno_log.")
+
+
 def _swap(claude_md: Path, top: Path, old: bytes, new: bytes) -> bool:
     """Replaces the lines that are exactly `old`, keeping line endings. Never follows a file out of `top`."""
     try:

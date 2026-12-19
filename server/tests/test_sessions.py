@@ -6,7 +6,7 @@ import time
 import pytest
 
 from maxxing.engines import claude_code
-from maxxing.sessions import normalize, service, store
+from maxxing.sessions import normalize, runner, service, store
 
 from conftest import all_events, wait_for, wait_idle
 
@@ -389,7 +389,9 @@ def test_topic_permission_deny_rules_and_turn_env(client, topic, mx):
     assert "--dangerously-skip-permissions" in c["argv"]
     # folder settings stay out of Claude's reach even with the protection off (a topic could relax its own mode)
     rules = json.loads(c["argv"][c["argv"].index("--settings") + 1])["permissions"]["deny"]
-    assert rules == [f"Edit(/{config.workspace()}/**/.maxxing.json)", f"Edit(/{config.workspace()}/infra.json)"]
+    # and root commands stay refused until the conversation's "Allow everything" is on (runner.ROOT_COMMANDS)
+    assert rules == [f"Edit(/{config.workspace()}/**/.maxxing.json)", f"Edit(/{config.workspace()}/infra.json)",
+                     *[f"Bash({c}:*)" for c in runner.ROOT_COMMANDS]]
     assert c["env"]["CLAUDE_CODE_AUTO_COMPACT_WINDOW"] is None
     assert c["env"]["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] is None
     config.update_config(claude_deny=["Bash(rm -rf /*)"])

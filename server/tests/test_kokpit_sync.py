@@ -130,3 +130,17 @@ def test_the_same_folder_name_twice_gets_two_folders(client, mx, monkeypatch):
     b = client.post("/api/kokpit/sync", json={"device": "PC-1", "dir": "D:\\Notes"}).json()
     again = client.post("/api/kokpit/sync", json={"device": "PC-1", "dir": "C:\\a\\Notes"}).json()
     assert a["folder"].endswith("/Notes") and b["folder"].endswith("/Notes-2") and again["id"] == a["id"]
+
+
+def test_every_computer_shares_one_folder(mx, monkeypatch):
+    import pytest
+    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
+    with pytest.raises(sync.SyncError):
+        sync.set_shared("relative/folder")
+    shared = sync.set_shared(str(mx["tmp"] / "Partage"))
+    assert shared.is_dir() and sync.shared_root() == shared
+    a = sync.add("pc-a", "C:/Users/a/Partage", shared=True)
+    b = sync.add("pc-b", "D:/Partage", shared=True)
+    own = sync.add("pc-a", "C:/Users/a/Partage")                  # the same folder, not shared: a pair of its own
+    assert a["folder"] == b["folder"] == str(shared) and a["shared"] and b["shared"]
+    assert own["id"] != a["id"] and own["folder"] != str(shared) and not own["shared"]

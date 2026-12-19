@@ -6,12 +6,23 @@ computer, limited to what the owner switched on.
 ## Set up
 
 1. Turn on local models: Settings -> Features -> Local models, then install a model (Ollama).
-2. Open `https://<your server>/kokpit/admin` while signed in.
-3. Add a person, switch on their features, tick their models, set their daily token limit.
-4. Press **New pairing code**. On their device, open `https://<your server>/kokpit/` (or one of the
-   [apps](../../apps/README.md)) and type the code. It works once, for 15 minutes.
+2. Open **People** in the app (or `https://<your server>/kokpit/admin`) while signed in.
+3. Add a person: a name, a password and a role. Switch on their features, tick their models, set their daily token
+   limit.
+4. On their device, open `https://<your server>/kokpit/` (or one of the [apps](../../apps/README.md)) and sign in with
+   the name and the password. Without a password, press **New pairing code** and type the code there instead: it works
+   once, for 15 minutes.
 
 A new person gets Chat and Advisers, **no model until you tick one**, and 200,000 tokens a day.
+
+## Roles
+
+| Role | Signs in | Gets |
+|---|---|---|
+| Administrator | on the app's own sign-in page: their name, then their password | the whole app, like the first account: they add, change and block people too. Several administrators are allowed; each needs a password of 12 characters or more (8 for a user) |
+| User | on the member page | only what an administrator allows them (below) |
+
+A new password or a new role signs out every device of that person.
 
 ## What the owner controls
 
@@ -25,13 +36,16 @@ A new person gets Chat and Advisers, **no model until you tick one**, and 200,00
 | Priority, 1 to 5 | when several people ask at once, the server answers two at a time (one per GPU); the others wait by priority, then by arrival, and see their place |
 | Allowed hours | outside `HH:MM-HH:MM` (it may cross midnight) every request is refused; empty means any time |
 | Minutes a day | each minute with their page in front, or an answer running, counts once; refused when used up; `0` means no limit |
+| Advisers | the built-in advisers and those the administrators write (People -> Advisers: a name and how it answers); each person may be limited to some of them |
+| Transcription models | the Whisper models a person may pick for dictation; none ticked: the server's own choice |
 | Revoke a device | that device must pair again |
 | Remove a person | their devices are unpaired; their conversations are kept in the database |
 
 ## What a member can do
 
 - **Chat**, **Work** (with attached text documents) and **Code** (a programming assistant) with a local model.
-- **Advisers**: ideas, reading, planning (always ends with a review), writing critic, model guide.
+- **Advisers**: ideas, reading, planning (always ends with a review), writing critic, model guide, and those the
+  administrators add.
 
 These are conversations with a model. A member gets **no agent, no tool, no terminal, no file of the server, no memory
 of the owner, no cloud model**. Real agent sessions for members are deliberately not offered: a session loads the

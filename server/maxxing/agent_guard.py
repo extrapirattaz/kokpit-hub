@@ -580,6 +580,17 @@ def topic_policy(path: str, cwd: str = "") -> Policy:
         + [rules.edit(m) for m in memory])
 
 
+def temp_policy(box: str) -> Policy:
+    """A Work conversation in a temporary environment (sessions.service, `temp_box`): every right inside its own
+    folder, which goes away with the conversation; nothing written anywhere else, the server's secrets and the home
+    folder unseen (as a topic's sandbox), any site reachable. Nothing is retried outside."""
+    secrets = secret_paths()
+    return Policy(
+        walled=True, retry_outside=False, auto_shell=True, outside=[],
+        hidden=secrets + [p for p in home_wall() if p not in secrets], read=read_back(), write=[box], read_only=[],
+        deny=_deny_secrets(secrets), allow=[rules.fetch("*"), "web_search"])
+
+
 def _deny_secrets(paths: list[str]) -> list[str]:
     """Read and edit deny rules of secret / private paths (a folder: all it holds)."""
     out: list[str] = []

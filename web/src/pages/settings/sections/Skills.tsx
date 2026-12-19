@@ -3,7 +3,7 @@
 // every update, so only open them). Changes go through Claude: "Edit with Claude" / "New skill" open a session draft.
 import * as React from 'react'
 import { useNavigate } from 'react-router'
-import { Eye, MoreHorizontal, Plus, Search, Share2, Sparkles, WandSparkles } from 'lucide-react'
+import { Eye, MoreHorizontal, Plus, Search, Sparkles, WandSparkles } from 'lucide-react'
 import { useSkills, type Skill } from '@/lib/queries'
 import { useT } from '@/i18n'
 import { Badge, Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, EmptyState, Input, Skeleton , useContextMenu } from '@/components/ui'
@@ -36,9 +36,6 @@ function SkillRow({ s }: { s: Skill }) {
     <>
       <DropdownMenuItem onSelect={() => navigate(draftUrl(topicOf(s, harness), t('skills.editPrompt', { name: s.name, path: s.path })))}>
         <WandSparkles /> {t('skills.edit')}
-      </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => navigate(draftUrl(harness, t('skills.publishPrompt', { name: s.name, path: s.path })))}>
-        <Share2 /> {t('skills.publish')}
       </DropdownMenuItem>
     </>
   )

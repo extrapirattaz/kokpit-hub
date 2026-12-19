@@ -22,6 +22,8 @@ const T = {
   tooBig: ["Documents are too large (200,000 characters at most, 5 files).", "Documents trop gros (200 000 caractères et 5 fichiers au plus)."],
   voiceLang: ["Dictation", "Dictée"], textSize: ["Text size", "Taille du texte"], normal: ["Normal", "Normal"],
   large: ["Large", "Grand"], huge: ["Largest", "Très grand"],
+  orLogin: ["Or sign in with the account the owner made for you.", "Ou connecte-toi avec le compte que le propriétaire t’a créé."],
+  account: ["Account name", "Nom du compte"], password: ["Password", "Mot de passe"], loginButton: ["Sign in", "Se connecter"],
 };
 const CS = {
   pairHelp: "Požádej správce serveru o párovací kód.", code: "Párovací kód", deviceName: "Název zařízení",
@@ -36,6 +38,8 @@ const CS = {
   hearing: "Přepisuji…", queued: "Čekám na AI, pořadí", minutes: "min dnes",
   tooBig: "Dokumenty jsou příliš velké (nejvýše 200 000 znaků a 5 souborů).",
   voiceLang: "Diktování", textSize: "Velikost textu", normal: "Normální", large: "Velký", huge: "Největší",
+  orLogin: "Nebo se přihlas účtem, který ti správce vytvořil.", account: "Název účtu", password: "Heslo",
+  loginButton: "Přihlásit se",
 };
 const t = (k) => (LANG === "cs" && CS[k]) || (T[k] || [k, k])[LANG === "fr" ? 1 : 0];
 const $ = (id) => document.getElementById(id);
@@ -53,7 +57,7 @@ async function api(method, path, body) {
   });
   const data = await r.json().catch(() => ({}));
   if (!r.ok) {
-    if (r.status === 401 && path !== "pair") showPair();
+    if (r.status === 401 && path !== "pair" && path !== "login") showPair();
     throw Object.assign(new Error(data.message || r.statusText), { status: r.status });
   }
   return data;
@@ -114,7 +118,7 @@ async function refreshMe() {
   const chosen = $("model").value || localStorage.getItem("kokpit-model");
   $("model").replaceChildren(...me.models.map((m) => el("option", { value: m.id, textContent: m.id })));
   if (me.models.some((m) => m.id === chosen)) $("model").value = chosen;
-  $("adviser").replaceChildren(...me.advisers.map((a) => el("option", { value: a.id, textContent: t(a.id) })));
+  $("adviser").replaceChildren(...me.advisers.map((a) => el("option", { value: a.id, textContent: T[a.id] ? t(a.id) : a.name })));     // an adviser an administrator wrote keeps its name
 }
 
 async function setMode(mode) {
@@ -247,6 +251,14 @@ $("pairForm").onsubmit = async (e) => {
     await api("POST", "pair", { code: $("code").value, name: $("deviceName").value });
     location.reload();                 // lets the Android app save the new cookie at once
   } catch (err) { $("pairError").textContent = err.message; }
+};
+$("loginForm").onsubmit = async (e) => {
+  e.preventDefault();
+  $("loginError").textContent = "";
+  try {
+    await api("POST", "login", { name: $("loginName").value, password: $("loginPassword").value, device: $("deviceName").value });
+    location.reload();
+  } catch (err) { $("loginError").textContent = err.message; }
 };
 $("composer").onsubmit = send;
 $("text").onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("composer").requestSubmit(); };

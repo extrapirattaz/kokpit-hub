@@ -15,6 +15,8 @@ export default function SetupPage() {
   const urlToken = params.get('token') || ''
   const [token, setToken] = React.useState(urlToken)
   const [password, setPassword] = React.useState('')
+  const [name, setName] = React.useState('')
+  const [email, setEmail] = React.useState('')
   const [confirm, setConfirm] = React.useState('')
   const [errors, setErrors] = React.useState<{ password?: string; confirm?: string; token?: string; form?: string }>({})
   const setup = useSetup()
@@ -26,7 +28,7 @@ export default function SetupPage() {
     setErrors(v)
     if (Object.keys(v).length) return
     setup.mutate(
-      { token: token.trim(), password },
+      { token: token.trim(), password, name: name.trim(), email: email.trim() },
       {
         onSuccess: () => navigate('/welcome', { replace: true }),
         onError: (err) =>
@@ -58,6 +60,12 @@ export default function SetupPage() {
             <CodeBlock inline code="kokpit setup-link" />
           </div>
         )}
+        <FormField label={t('setup.name')} hint={t('setup.nameHint')}>
+          <Input value={name} onChange={(e) => setName(e.target.value)} autoComplete="nickname" maxLength={32} autoFocus={!!urlToken} />
+        </FormField>
+        <FormField label={t('setup.email')} hint={t('setup.emailHint')}>
+          <Input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" maxLength={120} />
+        </FormField>
         <NewPasswordFields password={password} confirm={confirm} onPassword={setPassword} onConfirm={setConfirm} errors={errors} autoFocus={!!urlToken} />
         {errors.form && (
           <p role="alert" className="text-[13px] text-destructive">

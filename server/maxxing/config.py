@@ -125,6 +125,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "engine": "claude-code",           # Settings -> Engine: THE engine of the whole of Harness (engines.active)
     "engines": {},                     # per engine settings: {<engine id>: {"model", "small_model", "favorites"}}
     "providers": {},                   # Settings -> Providers: {"openrouter": {"key": "<vault entry>"}}
+    "auto_agent": False,               # Settings -> General: an automatic agent plans its own follow-ups
     "local_models_feature": False,     # Settings -> Features: Local models (Ollama & co. behind one address and API keys)
     "local_models_backends": [],       # its OpenAI-compatible servers added by hand (base URLs, local_models.py)
     "jarvis_feature": False,           # Settings -> Features: Jarvis (one assistant who runs Harness: jarvis.py)

@@ -20,6 +20,13 @@
       <p class="error" id="pairError" role="alert"></p>
       <button class="primary" data-t="pairButton"></button>
     </form>
+    <p class="muted" data-t="orLogin"></p>
+    <form id="loginForm" class="pair-form">
+      <label><span data-t="account"></span><input id="loginName" autocomplete="username" required maxlength="60"></label>
+      <label><span data-t="password"></span><input id="loginPassword" type="password" autocomplete="current-password" required maxlength="200"></label>
+      <p class="error" id="loginError" role="alert"></p>
+      <button class="primary" data-t="loginButton"></button>
+    </form>
   </section>
 
   <div id="app" class="app" hidden>

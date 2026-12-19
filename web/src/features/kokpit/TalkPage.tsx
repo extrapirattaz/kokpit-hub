@@ -29,6 +29,7 @@ export default function TalkPage() {
   const create = useNewTalk()
   const hide = useHideTalk()
   const [mode, setMode] = React.useState<string>('chat')
+  const [adviser, setAdviser] = React.useState('')
   const [model, setModel] = React.useState(() => localStorage.getItem(MODEL_KEY) || '')
   const [picked, setPicked] = React.useState(() => localStorage.getItem(HARNESS_KEY) || '')
   const [text, setText] = React.useState('')
@@ -62,7 +63,7 @@ export default function TalkPage() {
     let cid = id
     if (!cid) {
       try {
-        cid = (await create.mutateAsync({ mode, adviser: '' })).id
+        cid = (await create.mutateAsync({ mode: adviser ? 'advisers' : mode, adviser })).id   // an adviser has its own mode
       } catch {
         return                                   // already shown by the mutation
       }
@@ -186,6 +187,10 @@ export default function TalkPage() {
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {!id && (
               <Select value={mode} onValueChange={setMode} aria-label={t('kok.talk.mode')} className="h-8 w-24 shrink-0 sm:w-32" options={MODES.map((m) => ({ value: m, label: t(`kok.feature.${m}` as TKey) }))} />
+            )}
+            {!id && !!talk?.advisers.length && (
+              <Select value={adviser || 'none'} onValueChange={(v) => setAdviser(v === 'none' ? '' : v)} aria-label={t('kok.talk.adviser')} className="h-8 w-32 shrink-0 sm:w-40"
+                options={[{ value: 'none', label: t('kok.talk.noAdviser') }, ...talk.advisers.map((a) => ({ value: a.id, label: a.name }))]} />
             )}
             {talk?.hermes && (
               <Select

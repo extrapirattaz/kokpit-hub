@@ -16,10 +16,13 @@ router = APIRouter(prefix="/api/auth", tags=["auth"], dependencies=[Depends(secu
 class SetupIn(BaseModel):
     token: str
     password: str
+    name: str = ""          # the owner's pseudo (Settings -> Profile)
+    email: str = ""         # optional, kept on this server only: nothing is ever sent to it
 
 
 class LoginIn(BaseModel):
     password: str
+    name: str = ""          # empty: the owner; else an admin account made in People (kokpit_access)
 
 
 class TwoFactorIn(BaseModel):
@@ -97,8 +100,20 @@ async def _setup(body: SetupIn, request: Request, response: Response):
     _check_strength(body.password)
     await asyncio.to_thread(security.set_password, body.password)
     security.clear_setup_token()
+    await asyncio.to_thread(_save_owner, body.name, body.email)
     await asyncio.to_thread(security.set_cookie, response, request)
     return {"ok": True}
+
+
+def _save_owner(name: str, email: str) -> None:
+    """The first account: its pseudo and e-mail, kept where Settings -> Profile and the AIs read them."""
+    name = " ".join(name.replace("<", "").replace(">", "").split())[:32]
+    email = email.strip()[:120] if "@" in email and len(email.split()) == 1 else ""
+    cfg = config.load_config()
+    profile = cfg.get("profile") if isinstance(cfg.get("profile"), dict) else {}
+    about = cfg.get("about") if isinstance(cfg.get("about"), dict) else {}
+    config.update_config(**({"profile": {**profile, "name": name}} if name else {}),
+                         **({"about": {**about, "email": email}} if email else {}))
 
 
 _SCRYPT_SLOTS = asyncio.Semaphore(2)          # scrypt is slow on purpose: off the event loop, 2 at a time
@@ -122,7 +137,12 @@ async def login(body: LoginIn, request: Request, response: Response):
     if refusal == "global":
         raise HTTPException(429, detail={"error": "throttled",
                                          "message": "Too many sign-in attempts on this server - try again in a few seconds"})
-    ok = await _verify(body.password)
+    if body.name.strip():                         # an admin account: the same sign-in as the owner's
+        from .. import kokpit_access
+        async with _SCRYPT_SLOTS:
+            ok = await asyncio.to_thread(kokpit_access.admin_login, body.name, body.password) is not None
+    else:
+        ok = await _verify(body.password)
     delay = security.end_attempt(key, ok)
     if ok:
         if twofactor.required() and not trusted:

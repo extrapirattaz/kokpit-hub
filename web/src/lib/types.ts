@@ -18,8 +18,9 @@ export type AuthState = {
   /** Look last chosen in a signed-in browser (null: never): the sign-in page shows it. */
   look: Look | null
 }
-export type SetupBody = { token: string; password: string }
-export type LoginBody = { password: string }
+export type SetupBody = { token: string; password: string; name?: string; email?: string }
+/** `name`: an admin account made in People (empty: the owner) */
+export type LoginBody = { password: string; name?: string }
 /** A sign-in (or turning two-step sign-in on) waiting for an approval in Telegram. */
 export type TwoFactorChallenge = { challenge: string; expires_in: number; methods?: ('telegram' | 'totp')[] }
 export type SecondFactor = { telegram: boolean; totp: boolean; recovery_left: number }
@@ -419,6 +420,10 @@ export type Session = {
   error: string | null
   /** Plan mode: read-only turns ending with a plan the user validates before anything changes. */
   plan_mode: boolean
+  /** Work in a temporary environment: its folder (removed with the session). */
+  temp_box?: string | null
+  /** "Allow everything": root commands too, no wall around the topic. */
+  full_access?: boolean
   /** A plan-mode turn finished: its plan waits for the user's validation. */
   plan_ready: boolean
   /** Tool calls waiting for the user's Allow / Deny (an agent with approvals; GET /api/approvals?session=). */
@@ -481,8 +486,8 @@ export type Approval = {
 }
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 export type Effort = (typeof EFFORTS)[number]
-export type CreateSessionBody = { path: string; message?: string; title?: string; model?: string; /** This conversation's engine. */ harness?: string; effort?: Effort | ''; attachments?: string[]; plan_mode?: boolean; /** false: never rings the phones. */ push?: boolean; /** Absolute path of a voice message sent directly. */ voice?: string; /** This page's id for the first message (see SendMessageBody). */ client_id?: string; /** Work on a separate copy (Code mode). */ worktree?: { repo: string; base?: string; prepare?: string; copy_env?: boolean; remember?: boolean }; }
-export type PatchSessionBody = { title?: string; model?: string; effort?: Effort | ''; archived?: boolean; notify?: boolean; push?: boolean; plan_mode?: boolean; favorite?: boolean; /** Move to another topic (idle sessions only). */ path?: string }
+export type CreateSessionBody = { path: string; message?: string; title?: string; model?: string; /** This conversation's engine. */ harness?: string; effort?: Effort | ''; attachments?: string[]; plan_mode?: boolean; /** false: never rings the phones. */ push?: boolean; /** Absolute path of a voice message sent directly. */ voice?: string; /** This page's id for the first message (see SendMessageBody). */ client_id?: string; /** Work on a separate copy (Code mode). */ worktree?: { repo: string; base?: string; prepare?: string; copy_env?: boolean; remember?: boolean }; temp_box?: boolean; full_access?: boolean }
+export type PatchSessionBody = { title?: string; model?: string; effort?: Effort | ''; archived?: boolean; notify?: boolean; push?: boolean; plan_mode?: boolean; favorite?: boolean; /** Move to another topic (idle sessions only). */ path?: string; full_access?: boolean }
 export type SendMessageBody = { text: string; attachments?: string[]; /** Sent during a voice call, in that language: Claude answers short and easy to say. */ call?: string; /** Absolute path of a voice message sent directly: the server transcribes it, then sends it. */ voice?: string; /** This page's id for the message, found again in `client_ids` of its queue item and its log event (a reload mid-send checks it). */ client_id?: string; /** The @ of the composer: the server tells Claude how to write to each. */ mentions?: Mention[] }
 export type SendMessageResult = { queued: boolean; session: Session }
 /** Who the composer's @ can name (GET /api/sessions/{id}/mentions). */
@@ -1089,6 +1094,8 @@ export type Settings = {
   agents_page?: boolean
   /** Settings -> Features (beta): Maxxing mode on the Sessions page (its switch, meter and Alt+M) */
   maxxing_mode?: boolean
+  /** The AI may write to the owner later by itself (Settings -> General -> Automatic agent). */
+  auto_agent?: boolean
   /** Settings -> Features: the E-mail page (/mail) and its sidebar entry */
   mail_page?: boolean
   /** Settings -> System: CPU priorities (the UI first, then turns, then jobs and `maxxing heavy`), default on */
@@ -2176,9 +2183,12 @@ export interface EngineLogin {
 // ---- Local models (api/local_models.py) ----
 export interface LocalModel {
   id: string
-  server: 'ollama' | 'openai' | 'harness'
+  /** `disk`: a model file found on the disk (ComfyUI, Hugging Face cache, Piper, Coqui, Whisper), not served. */
+  server: 'ollama' | 'openai' | 'harness' | 'disk'
   source: string
   kind: LocalKind
+  /** Where the file or folder is (models found on the disk). */
+  path?: string
   size: number
   family: string
   params: string
@@ -2193,7 +2203,7 @@ export interface LocalModel {
 }
 export interface LocalKey { id: string; name: string; hint: string; default: boolean; created: number; last_used: number | null }
 export interface LocalServer { source: string; base: string; ok: boolean; count: number; added: boolean }
-export type LocalKind = 'text' | 'vision' | 'embeddings' | 'image' | 'transcript' | 'tts' | 'video'
+export type LocalKind = 'text' | 'vision' | 'embeddings' | 'image' | 'transcript' | 'tts' | 'video' | '3d'
 /** A model the Suggestions card offers (installed by a session). */
 export interface LocalSuggestion { name: string; kind: LocalKind; gb: number; use: string; engine: string; fits: boolean; installed: boolean }
 export interface LocalModelsStatus {

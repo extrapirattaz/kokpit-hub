@@ -5,16 +5,17 @@ One self-hosted app for your AI work, on your own server, with local models firs
 
 ## Download
 
-**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.12.0
+**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.13.0
 
 | File | For |
 |---|---|
-| `Kokpit-Hub-0.12.0-complet.apk` | Android 11+, the whole app (owner) |
-| `Kokpit-Hub-0.12.0-membre.apk` | Android 11+, the member page only |
-| `Kokpit-Hub-0.12.0-complet.exe` | Windows 10/11, owner |
-| `Kokpit-Hub-0.12.0-membre.exe` | Windows 10/11, member |
-| `Kokpit-Hub-0.12.0-linux.sh` | Linux |
+| `Kokpit-Hub-0.13.0-complet.exe` | Windows 10/11, owner and administrators |
+| `Kokpit-Hub-0.13.0-membre.exe` | Windows 10/11, member |
+| `Kokpit-Hub-0.13.0-linux.sh` | Linux |
 | `SHA256SUMS.txt` | Checksums |
+
+The Android apps of [0.12.0](https://github.com/extrapirattaz/kokpit-hub/releases/tag/kokpit-v0.12.0) work with this
+server; the new phone app comes in the next version.
 
 Each app is a window on **your** server: it asks for its address once. No account, no third party. The Windows
 programs are not signed, so Windows may warn. Details: [apps/README.md](apps/README.md).
@@ -22,6 +23,24 @@ programs are not signed, so Windows may warn. Details: [apps/README.md](apps/REA
 ## What it does
 
 - One menu: Home, Chat, Work, Mixte, Agents, People, Machines, Local models, Files, Git.
+- Accounts: the first start creates the administrator account (a name, an e-mail kept on your server only, nothing is
+  ever sent to it, and a password). People adds other accounts with a name and a password: **administrators** (several
+  are allowed) sign in to the whole app with their name; **users** get the member page, with what an administrator
+  allows them (Chat, Work, Code, Advisers, models, transcription models, advisers one by one, hours, minutes, tokens).
+  Administrators create, change and delete advisers there, and talk to them in Chat.
+- First start: after the account, choose the folder shared by every computer (the PC's own folder too, in the Windows
+  app) and connect KNO, so the models write their notes there, signed with the model, the conversation, the mode and
+  the goal.
+- Work, under the message box: **Temporary environment** gives the session a folder of its own with every right in it,
+  deleted when the session is; without it the session works on the server itself. **Allow everything** lifts every
+  limit until you turn it off: no permission asked, no wall around the project, and root commands (which a one-time
+  `sudo` line, shown by the app, makes possible). Off, the model judges its commands itself and `sudo` is refused.
+- Automatic agent (Settings -> General): the model may schedule its own checks and write to you later, when it finds an
+  error or something worth knowing.
+- Machines shows every machine with its role, what it is for, its processor, memory, disks, graphics cards and how long
+  it has been on, this computer included (Windows app); a click on the pencil changes its name, role and purpose.
+- Local models finds every model on the server: Ollama and other servers, but also the image, video and 3D models of
+  ComfyUI, the Hugging Face cache and the voice models (Whisper, Piper, Coqui) found on the disk.
 - Agents you make in one click: Home -> **Create an agent**, pick its brain (a local model), where it lives and what it
   may reach (the Internet, read only, the browser, asking before acting, each paired device). It starts with no goal:
   give it its mission ("every day at 1 pm, check my machines and send me a security report") and it writes its own
@@ -34,6 +53,8 @@ programs are not signed, so Windows may warn. Details: [apps/README.md](apps/REA
   With models on several machines, Chat shows where each one runs.
 - In the Windows app, Machines -> Agent on this computer: Claude Code or Codex, installed on the PC, works in a folder
   you pick there, on a model of the server (its Ollama). Nothing goes to Anthropic or OpenAI; Stop ends the whole run.
+  **Allow everything** runs it without permission or sandbox; **Restart as administrator** gives it the rights of an
+  administrator of the PC (Windows asks you first), **Back to normal user** takes them away.
 - In the Windows app, Machines -> Folders kept in sync: a folder of the PC and its copy on the server stay the same both
   ways, in the background while the app is open. A server project can work in the copy (one button creates it);
   what it changes comes back to the PC. Nothing is deleted: a removed file goes to `.kokpit-corbeille`.

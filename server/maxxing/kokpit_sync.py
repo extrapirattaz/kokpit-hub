@@ -43,6 +43,24 @@ def root() -> Path:
     return Path.home() / "Kokpit-PC"
 
 
+def shared_root() -> Path:
+    """The folder every computer keeps the same as this one (chosen at the first start; config `kokpit_shared`)."""
+    return Path(str(config.load_config().get("kokpit_shared") or Path.home() / "Kokpit-Partage"))
+
+
+def set_shared(path: str) -> Path:
+    """Choose the shared folder: an absolute path of this server, made when missing."""
+    p = Path((path or "").strip()).expanduser()
+    if not p.is_absolute() or len(str(p)) > 400 or any(part == ".." for part in p.parts):
+        raise SyncError(422, "invalid", "An absolute folder of this server is needed")
+    try:
+        p.mkdir(parents=True, exist_ok=True)
+    except OSError as e:
+        raise SyncError(409, "io", f"Cannot make {p}: {e.strerror}") from None
+    config.update_config(kokpit_shared=str(p))
+    return p
+
+
 def _label(s: str) -> str:
     """A folder name made of a computer's or a folder's name."""
     return re.sub(r'[\x00-\x1f\\/:*?"<>|]+', "-", s).strip(" .-")[:80] or "dossier"
@@ -93,7 +111,7 @@ def _save(pair: dict) -> None:
 
 def _public(pair: dict) -> dict:
     return {"id": pair["id"], "dir": pair["dir"], "folder": pair["folder"], "skip": list(SKIP),
-            "files": len(pair["files"]), "at": pair["at"]}
+            "files": len(pair["files"]), "at": pair["at"], "shared": bool(pair.get("shared"))}
 
 
 def pairs(device: str) -> list[dict]:
@@ -108,25 +126,27 @@ def pairs(device: str) -> list[dict]:
     return out
 
 
-def add(device: str, folder_there: str) -> dict:
-    """Start keeping `folder_there` (a folder of the computer `device`) the same as a new folder of this server."""
+def add(device: str, folder_there: str, shared: bool = False) -> dict:
+    """Start keeping `folder_there` (a folder of the computer `device`) the same as a new folder of this server, or
+    as the shared folder (`shared`: the same one for every computer)."""
     device, folder_there = (device or "").strip(), (folder_there or "").strip()
     if not device or len(device) > 64 or not folder_there or len(folder_there) > 400:
         raise SyncError(422, "invalid", "A computer and a folder are needed")
-    pid = hashlib.sha256(f"{device}\n{folder_there}".encode()).hexdigest()[:16]
+    pid = hashlib.sha256(f"{device}\n{folder_there}{chr(10) + 'shared' if shared else ''}".encode()).hexdigest()[:16]
     with _lock:
         if _state(pid).exists():
             return _public(_load(pid))
         base = root() / _label(device) / _label(re.split(r"[\\/]", folder_there.rstrip("\\/"))[-1])
         taken = {p["folder"] for p in pairs(device)}
-        here, n = base, 2
-        while str(here) in taken:
+        here, n = (shared_root(), 0) if shared else (base, 2)
+        while not shared and str(here) in taken:
             here, n = base.with_name(f"{base.name}-{n}"), n + 1
         try:
             here.mkdir(parents=True, exist_ok=True)
         except OSError as e:
             raise SyncError(409, "io", f"Cannot make {here}: {e.strerror}") from None
-        pair = {"id": pid, "device": device, "dir": folder_there, "folder": str(here), "files": {}, "at": 0}
+        pair = {"id": pid, "device": device, "dir": folder_there, "folder": str(here), "files": {}, "at": 0,
+                "shared": shared}
         _save(pair)
     return _public(pair)
 

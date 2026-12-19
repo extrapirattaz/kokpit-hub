@@ -2,12 +2,15 @@
 // nickname, a priority in the queue, allowed hours, minutes and tokens a day, the features and the models allowed,
 // and their devices. Everything stays on this server (kokpit.db).
 import * as React from 'react'
-import { KeyRound, Pause, Play, Plus, Smartphone, Trash2, UsersRound } from 'lucide-react'
+import { KeyRound, Pause, Play, Plus, ShieldCheck, Smartphone, Sparkles, Trash2, UsersRound } from 'lucide-react'
 import { useLang, useT, type TKey } from '@/i18n'
-import { Badge, Button, Card, Checkbox, EmptyState, Input, Select, Skeleton, confirm } from '@/components/ui'
+import { Badge, Button, Card, Checkbox, EmptyState, Input, Select, Skeleton, Textarea, confirm } from '@/components/ui'
 import { Page } from '@/components/shell/Page'
 import { fmtRelative } from '@/lib/format'
-import { useAddMember, useNewCode, usePatchMember, usePauseAll, usePeople, useRemoveMember, useRevokeDevice, type Member, type PeopleOverview } from './api'
+import { useAddMember, useNewCode, usePatchMember, usePauseAll, usePeople, useRemoveAdviser, useRemoveMember, useRevokeDevice, useSaveAdviser, type Adviser, type Member, type MemberChanges, type PeopleOverview } from './api'
+
+type Role = 'admin' | 'user'
+const MIN_PW: Record<Role, number> = { admin: 12, user: 8 }
 
 export default function PeoplePage() {
   const t = useT()
@@ -15,6 +18,9 @@ export default function PeoplePage() {
   const pauseAll = usePauseAll()
   const add = useAddMember()
   const [name, setName] = React.useState('')
+  const [password, setPassword] = React.useState('')
+  const [role, setRole] = React.useState<Role>('user')
+  const pwOk = role === 'admin' ? password.length >= MIN_PW.admin : !password || password.length >= MIN_PW.user
   return (
     <Page
       title={t('nav.people')}
@@ -32,11 +38,21 @@ export default function PeoplePage() {
         className="mb-6 flex flex-wrap items-center gap-2"
         onSubmit={(e) => {
           e.preventDefault()
-          if (name.trim()) add.mutate(name.trim(), { onSuccess: () => setName('') })
+          if (name.trim() && pwOk)
+            add.mutate({ name: name.trim(), password: password || undefined, role }, {
+              onSuccess: () => {
+                setName('')
+                setPassword('')
+              },
+            })
         }}
       >
-        <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder={t('kok.people.name')} aria-label={t('kok.people.name')} className="max-w-xs" />
-        <Button type="submit" loading={add.isPending} disabled={!name.trim()}>
+        <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder={t('kok.people.name')} aria-label={t('kok.people.name')} className="max-w-48" />
+        <Input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} maxLength={200}
+          placeholder={t(role === 'admin' ? 'kok.people.passwordAdmin' : 'kok.people.passwordUser')} aria-label={t('kok.people.password')} className="max-w-56" />
+        <Select value={role} onValueChange={(v) => setRole(v as Role)} aria-label={t('kok.people.role')} className="w-44"
+          options={[{ value: 'user', label: t('kok.people.roleUser') }, { value: 'admin', label: t('kok.people.roleAdmin') }]} />
+        <Button type="submit" loading={add.isPending} disabled={!name.trim() || !pwOk}>
           <Plus />
           {t('kok.people.add')}
         </Button>
@@ -55,6 +71,7 @@ export default function PeoplePage() {
           ))}
         </div>
       )}
+      {data && <Advisers list={data.advisers} />}
     </Page>
   )
 }
@@ -82,7 +99,8 @@ function Person({ m, data }: { m: Member; data: PeopleOverview }) {
   const [minutes, setMinutes] = React.useState(String(m.daily_minutes))
   const [tokens, setTokens] = React.useState(String(m.daily_tokens))
   const [shown, setShown] = React.useState('')
-  const set = (changes: Partial<Member>) => patch.mutate({ id: m.id, ...changes })
+  const [pw, setPw] = React.useState('')
+  const set = (changes: MemberChanges) => patch.mutate({ id: m.id, ...changes })
   const all = m.models === null
   const names = [...new Set([...data.models, ...(m.models || [])])]
   const [doing, place] = (m.activity || '').split(' ')
@@ -91,6 +109,7 @@ function Person({ m, data }: { m: Member; data: PeopleOverview }) {
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <h2 className="truncate text-[15px] font-semibold">{m.name}</h2>
+          {m.role === 'admin' && <Badge variant="outline"><ShieldCheck className="size-3" />{t('kok.people.roleAdmin')}</Badge>}
           {m.paused && <Badge variant="warning">{t('kok.people.paused')}</Badge>}
           {doing === 'writing' && <Badge variant="success">{t('kok.people.writing')}</Badge>}
           {doing === 'waiting' && <Badge variant="muted">{t('kok.people.waiting', { place })}</Badge>}
@@ -118,6 +137,19 @@ function Person({ m, data }: { m: Member; data: PeopleOverview }) {
         <Button size="sm" variant="secondary" disabled={!nick.trim() || nick === m.name} onClick={() => set({ name: nick.trim() })}>
           {t('common.save')}
         </Button>
+      </Row>
+
+      <Row label={t('kok.people.account')}>
+        <Select value={m.role} onValueChange={(v) => set({ role: v as Role })} aria-label={t('kok.people.role')} className="w-44"
+          options={[{ value: 'user', label: t('kok.people.roleUser') }, { value: 'admin', label: t('kok.people.roleAdmin') }]} />
+        <Input type="password" autoComplete="new-password" value={pw} onChange={(e) => setPw(e.target.value)} maxLength={200} className="max-w-48"
+          placeholder={t(m.has_password ? 'kok.people.newPassword' : 'kok.people.password')} aria-label={t('kok.people.password')} />
+        <Button size="sm" variant="secondary" disabled={pw.length < MIN_PW[m.role]} onClick={() => patch.mutate({ id: m.id, password: pw }, { onSuccess: () => setPw('') })}>
+          {t('common.save')}
+        </Button>
+        <span className="w-full text-xs text-muted-foreground">
+          {m.role === 'admin' ? t('kok.people.adminHelp', { n: MIN_PW.admin }) : m.has_password ? t('kok.people.userHelp') : t('kok.people.codeOnly')}
+        </span>
       </Row>
 
       <Row label={t('kok.people.priority')}>
@@ -198,6 +230,12 @@ function Person({ m, data }: { m: Member; data: PeopleOverview }) {
         </div>
       </Row>
 
+      <Subset label={t('kok.people.advisers')} all={t('kok.people.allAdvisers')} value={m.advisers}
+        items={data.advisers.map((a) => ({ id: a.id, name: a.name }))} onChange={(v) => set({ advisers: v })} />
+
+      <Subset label={t('kok.people.voiceModels')} all={t('kok.people.allVoice')} value={m.voice_models} empty={t('kok.people.noVoice')}
+        items={data.voice_models.map((v) => ({ id: v, name: `Whisper ${v}` }))} onChange={(v) => set({ voice_models: v })} />
+
       <Row label={t('kok.people.devices')}>
         <ul className="grid w-full gap-1">
           {m.devices.length === 0 && <li className="text-sm text-muted-foreground">{t('kok.people.noDevice')}</li>}
@@ -226,5 +264,84 @@ function Person({ m, data }: { m: Member; data: PeopleOverview }) {
         )}
       </Row>
     </Card>
+  )
+}
+
+/** "All of them" or a ticked subset (advisers, dictation models): null means all, including the ones added later. */
+function Subset({ label, all, value, items, empty, onChange }: {
+  label: string; all: string; value: string[] | null; items: { id: string; name: string }[]; empty?: string; onChange: (v: string[] | null) => void
+}) {
+  const every = value === null
+  return (
+    <Row label={label}>
+      <div className="grid w-full gap-1.5">
+        <label className="flex items-center gap-2 text-sm">
+          <Checkbox checked={every} onCheckedChange={(v) => onChange(v === true ? null : [])} />
+          {all}
+        </label>
+        {items.map((it) => (
+          <label key={it.id} className="flex items-center gap-2 text-sm text-muted-foreground">
+            <Checkbox checked={every || (value || []).includes(it.id)} disabled={every}
+              onCheckedChange={(v) => onChange(v === true ? [...(value || []), it.id] : (value || []).filter((x) => x !== it.id))} />
+            <span className="truncate">{it.name}</span>
+          </label>
+        ))}
+        {items.length === 0 && empty && <p className="text-xs text-muted-foreground">{empty}</p>}
+      </div>
+    </Row>
+  )
+}
+
+/** The advisers everyone may ask (People -> each person chooses which): the built-in ones and the owner's own. */
+function Advisers({ list }: { list: Adviser[] }) {
+  const t = useT()
+  const save = useSaveAdviser()
+  const remove = useRemoveAdviser()
+  const [editing, setEditing] = React.useState<{ id: string; name: string; prompt: string; isNew: boolean } | null>(null)
+  const slug = (n: string) => n.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
+  return (
+    <section className="mt-8 grid gap-3" data-testid="kok-advisers">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="flex items-center gap-2 text-[15px] font-semibold"><Sparkles className="size-4" />{t('kok.advisers.title')}</h2>
+          <p className="text-sm text-muted-foreground">{t('kok.advisers.desc')}</p>
+        </div>
+        <Button size="sm" variant="outline" onClick={() => setEditing({ id: '', name: '', prompt: '', isNew: true })}>
+          <Plus />
+          {t('kok.advisers.add')}
+        </Button>
+      </div>
+      {editing && (
+        <Card className="grid gap-3 p-4">
+          <Input value={editing.name} maxLength={40} placeholder={t('kok.advisers.name')} aria-label={t('kok.advisers.name')}
+            onChange={(e) => setEditing({ ...editing, name: e.target.value, id: editing.isNew ? slug(e.target.value) : editing.id })} />
+          <Textarea value={editing.prompt} maxLength={4000} rows={4} placeholder={t('kok.advisers.prompt')} aria-label={t('kok.advisers.prompt')}
+            onChange={(e) => setEditing({ ...editing, prompt: e.target.value })} />
+          <div className="flex gap-2">
+            <Button size="sm" loading={save.isPending} disabled={!editing.id || !editing.name.trim() || editing.prompt.trim().length < 10}
+              onClick={() => save.mutate({ id: editing.id, name: editing.name.trim(), prompt: editing.prompt }, { onSuccess: () => setEditing(null) })}>
+              {t('common.save')}
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>{t('common.cancel')}</Button>
+          </div>
+        </Card>
+      )}
+      <div className="grid gap-2 md:grid-cols-2">
+        {list.map((a) => (
+          <Card key={a.id} className="flex items-start justify-between gap-3 p-3">
+            <button type="button" className="min-w-0 text-left" onClick={() => setEditing({ id: a.id, name: a.name, prompt: a.prompt, isNew: false })}>
+              <div className="flex items-center gap-2 text-sm font-medium">{a.name}{a.builtin && <Badge variant="muted">{t('kok.advisers.builtin')}</Badge>}</div>
+              <p className="line-clamp-2 text-xs text-muted-foreground">{a.prompt}</p>
+            </button>
+            <Button size="sm" variant="ghost" aria-label={t('kok.advisers.remove')} title={t('kok.advisers.remove')}
+              onClick={async () => {
+                if (await confirm({ title: t('kok.advisers.remove'), description: t('kok.advisers.removeDesc'), destructive: true })) remove.mutate(a.id)
+              }}>
+              <Trash2 />
+            </Button>
+          </Card>
+        ))}
+      </div>
+    </section>
   )
 }

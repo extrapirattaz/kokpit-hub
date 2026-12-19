@@ -5,7 +5,7 @@
 // is in the URL (?tab=images).
 import * as React from 'react'
 import { Link, useSearchParams } from 'react-router'
-import { AudioLines, Boxes, Clapperboard, Cpu, Image, KeyRound, LayoutGrid, MessageSquareText, Mic, ScanEye, Search, Server, Settings2, type LucideIcon } from 'lucide-react'
+import { AudioLines, Box, Boxes, Clapperboard, Cpu, Image, KeyRound, LayoutGrid, MessageSquareText, Mic, ScanEye, Search, Server, Settings2, type LucideIcon } from 'lucide-react'
 import { useT } from '@/i18n'
 import { useLocalModels, useSettings } from '@/lib/queries'
 import type { LocalKind, LocalModelsStatus } from '@/lib/types'
@@ -17,22 +17,22 @@ import { PageList } from '@/components/shell/PageList'
 import { Access, AskSession, Engines, Example, Keys, Models, Suggestions } from './parts'
 
 /** The tabs of a use, and the kind of model each one lists (server: local_models.KINDS). */
-const KIND = { text: 'text', vision: 'vision', search: 'embeddings', images: 'image', dictation: 'transcript', voice: 'tts', video: 'video' } as const satisfies Record<string, LocalKind>
+const KIND = { text: 'text', vision: 'vision', search: 'embeddings', images: 'image', dictation: 'transcript', voice: 'tts', video: 'video', '3d': '3d' } as const satisfies Record<string, LocalKind>
 type KindTab = keyof typeof KIND
 type Tab = 'overview' | KindTab | 'access' | 'engines'
 const KIND_TABS = Object.keys(KIND) as KindTab[]
 const TABS: Tab[] = ['overview', ...KIND_TABS, 'access', 'engines']
 const ICON: Record<Tab, LucideIcon> = {
   overview: LayoutGrid, text: MessageSquareText, vision: ScanEye, search: Search, images: Image, dictation: Mic, voice: AudioLines,
-  video: Clapperboard, access: KeyRound, engines: Server,
+  video: Clapperboard, '3d': Box, access: KeyRound, engines: Server,
 }
 /** The requests "Ask a session" offers on each tab (i18n keys local.ask.<tab>N). */
-const ASKS: Record<KindTab, number> = { text: 2, vision: 1, search: 2, images: 2, dictation: 2, voice: 2, video: 1 }
+const ASKS: Record<KindTab, number> = { text: 2, vision: 1, search: 2, images: 2, dictation: 2, voice: 2, video: 1, '3d': 1 }
 const isKindTab = (t: Tab): t is KindTab => t in KIND
 
 const ofKind = (st: LocalModelsStatus, tab: KindTab) => (st.models || []).filter((m) => m.kind === KIND[tab])
-/** Video only once an engine serves one: nothing installs it here, and a CPU server cannot run it. */
-const shown = (st: LocalModelsStatus | undefined, tab: Tab) => tab !== 'video' || (!!st && ofKind(st, 'video').length > 0)
+/** Video and 3D only once one is found: nothing installs them here, and a CPU server cannot run them. */
+const shown = (st: LocalModelsStatus | undefined, tab: Tab) => (tab !== 'video' && tab !== '3d') || (!!st && ofKind(st, tab).length > 0)
 
 function Nav({ tab, onTab, st }: { tab: Tab; onTab: (t: Tab) => void; st?: LocalModelsStatus }) {
   const t = useT()
@@ -150,12 +150,12 @@ function KindPanel({ st, tab }: { st: LocalModelsStatus; tab: KindTab }) {
   return (
     <div className="grid grid-cols-1 gap-4">
       {(tab === 'dictation' || tab === 'voice') && <HarnessUses st={st} tab={tab} />}
-      {['text', 'vision', 'images', 'video'].includes(tab) && <NoGpu st={st} images={tab === 'images' || tab === 'video'} />}
+      {['text', 'vision', 'images', 'video', '3d'].includes(tab) && <NoGpu st={st} images={tab === 'images' || tab === 'video' || tab === '3d'} />}
       <Models st={st} models={list} title={t('local.models.title')} empty={t('local.models.none')} codeFilter={tab === 'text'} />
       <Suggestions st={st} kinds={[KIND[tab]]} />
       <AskSession st={st} title={t('local.ask.title')} description={t('local.ask.desc')} testid={`local-ask-${tab}`}
         asks={Array.from({ length: ASKS[tab] }, (_, i) => t(`local.ask.${tab}${i + 1}` as 'local.ask.text1'))} />
-      {list.length > 0 && tab !== 'video' && <Example st={st} kind={KIND[tab]} model={(list.find((m) => m.used) || list[0]).id} />}
+      {list.some((m) => m.server !== 'disk') && tab !== 'video' && tab !== '3d' && <Example st={st} kind={KIND[tab]} model={(list.find((m) => m.used) || list.find((m) => m.server !== 'disk') || list[0]).id} />}
     </div>
   )
 }

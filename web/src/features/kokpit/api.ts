@@ -19,8 +19,16 @@ export type Member = {
   minutes_today: number
   devices: Device[]
   activity: string
+  /** admin: signs in to the whole app with its name and password; user: the member page */
+  role: 'admin' | 'user'
+  has_password: boolean
+  /** null: every adviser / every downloaded dictation model */
+  advisers: string[] | null
+  voice_models: string[] | null
 }
-export type PeopleOverview = { members: Member[]; paused_all: boolean; features: string[]; models: string[]; added: string[] }
+export type MemberChanges = Partial<Omit<Member, 'has_password' | 'devices'>> & { password?: string }
+export type Adviser = { id: string; name: string; prompt: string; builtin: boolean }
+export type PeopleOverview = { members: Member[]; paused_all: boolean; features: string[]; models: string[]; added: string[]; voice_models: string[]; advisers: Adviser[] }
 
 export type Machine = {
   key: string
@@ -32,8 +40,15 @@ export type Machine = {
   online: boolean
   gpus?: { name: string; used_mb: number; total_mb: number; busy: number }[]
   servers: { source: string; ok: boolean; count: number }[]
+  /** What it is for, in the owner's words. */
+  note?: string
+  /** Its load now (this server; this computer through the Windows app). */
+  stats?: { cpu?: number; ram_used_gb?: number; ram_total_gb?: number; disk_used_gb?: number; disk_total_gb?: number; up_s?: number }
+  disks?: { name: string; used_gb: number; total_gb: number }[]
+  cpu_name?: string
 }
-export type MachinesOverview = { machines: Machine[]; sync: { unit: string; state: string }[]; local_models: boolean }
+export type MachineLabel = { label?: string; role?: string; note?: string }
+export type MachinesOverview = { machines: Machine[]; sync: { unit: string; state: string }[]; local_models: boolean; labels?: Record<string, MachineLabel> }
 
 export type PlanNode = { id: string; title: string; model: string; kind: 'session' | 'local'; brief: string; readonly: boolean; review: boolean; after: string[] }
 export type Plan = { name: string; ultra: boolean; nodes: PlanNode[] }
@@ -50,11 +65,33 @@ export function usePeople() {
 }
 
 export function usePatchMember() {
-  return useMut(({ id, ...changes }: { id: string } & Partial<Member>) => api.patch<Member>(`/api/kokpit/members/${seg(id)}`, changes), { invalidate: [keys.people] })
+  return useMut(({ id, ...changes }: { id: string } & MemberChanges) => api.patch<Member>(`/api/kokpit/members/${seg(id)}`, changes), { invalidate: [keys.people] })
 }
 
 export function useAddMember() {
-  return useMut((name: string) => api.post<Member>('/api/kokpit/members', { name }), { invalidate: [keys.people] })
+  return useMut((b: { name: string; password?: string; role?: 'admin' | 'user' }) => api.post<Member>('/api/kokpit/members', b), { invalidate: [keys.people] })
+}
+
+const advisersKey = ['kokpit', 'advisers'] as const
+
+export function useAdvisers() {
+  return useQuery({ queryKey: advisersKey, queryFn: () => api.get<{ advisers: Adviser[] }>('/api/kokpit/advisers') })
+}
+
+export function useSaveAdviser() {
+  return useMut(({ id, ...b }: { id: string; name: string; prompt: string }) => api.put<Adviser>(`/api/kokpit/advisers/${seg(id)}`, b), {
+    invalidate: [advisersKey, keys.talk],
+  })
+}
+
+export function useRemoveAdviser() {
+  return useMut((id: string) => api.del(`/api/kokpit/advisers/${seg(id)}`), { invalidate: [advisersKey, keys.talk] })
+}
+
+export type FullAccess = { user: string; root_ready: boolean; is_root: boolean; setup: string; undo: string }
+
+export function useFullAccess(enabled = true) {
+  return useQuery({ queryKey: ['kokpit', 'full-access'], queryFn: () => api.get<FullAccess>('/api/kokpit/full-access'), enabled, staleTime: 15_000 })
 }
 
 export function useRemoveMember() {
@@ -78,7 +115,7 @@ export function useMachines() {
 }
 
 export function useNameMachine() {
-  return useMut(({ key, ...b }: { key: string; label?: string; role?: string }) => api.put(`/api/kokpit/machines/${seg(key)}`, b), { invalidate: [keys.machines] })
+  return useMut(({ key, ...b }: { key: string; label?: string; role?: string; note?: string }) => api.put(`/api/kokpit/machines/${seg(key)}`, b), { invalidate: [keys.machines] })
 }
 
 export function useForgetMachine() {
@@ -165,6 +202,16 @@ const knoKey = ['kokpit', 'kno'] as const
 
 export function useKno() {
   return useQuery({ queryKey: knoKey, queryFn: () => api.get<KnoStatus>('/api/kokpit/kno'), staleTime: 30_000 })
+}
+
+/** The folder every computer keeps the same as this server's (kokpit_sync.shared_root). */
+export type Shared = { path: string; exists: boolean }
+const sharedKey = ['kokpit', 'shared'] as const
+export function useShared() {
+  return useQuery({ queryKey: sharedKey, queryFn: () => api.get<Shared>('/api/kokpit/sync/shared') })
+}
+export function useSetShared() {
+  return useMut((path: string) => api.put<Shared>('/api/kokpit/sync/shared', { path }), { invalidate: [sharedKey] })
 }
 
 export function useKnoConnect() {

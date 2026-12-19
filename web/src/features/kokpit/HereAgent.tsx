@@ -2,12 +2,15 @@
 // a model of the server. The app runs it (apps/windows/src/runner.rs); this page sends the request and shows what the
 // harness prints. The runs live in this module, so they go on while the person looks at another page.
 import { useEffect, useState, useSyncExternalStore } from 'react'
-import { FolderOpen, Play, Square } from 'lucide-react'
+import { FolderOpen, Play, ShieldCheck, Square } from 'lucide-react'
 import { useT } from '@/i18n'
 import { Badge, Button, Card, Select, Textarea } from '@/components/ui'
 import { Section } from '@/components/shell/Page'
 import { useTalk } from './api'
 import { ask, newId, onAppMessage, useAppFolders } from './appBridge'
+import { FullAccessToggle } from './WorkToggles'
+
+const FULL_KEY = 'kokpit-here-full'
 
 type Line = { kind: 'text' | 'tool' | 'note' | 'error'; text: string }
 type Run = { id: string; harness: string; model: string; dir: string; prompt: string; lines: Line[]; err: string[]; state: 'running' | 'done' | 'failed'; code?: number }
@@ -88,6 +91,7 @@ export function HereAgent() {
   const [model, setModel] = useState('')
   const [dir, setDir] = useState('')
   const [prompt, setPrompt] = useState('')
+  const [full, setFull] = useState(() => localStorage.getItem(FULL_KEY) === '1')
   useEffect(() => ask({ op: 'folders', id: newId() }), [])
   const folder = dir || picked || folders[0] || ''
   const chosen = model || PREFERRED.find((m) => models.includes(m)) || models[0] || ''
@@ -96,7 +100,7 @@ export function HereAgent() {
   const start = () => {
     const id = newId()
     set({ runs: [{ id, harness, model: chosen, dir: folder, prompt, lines: [], err: [], state: 'running' }, ...store.runs] })
-    ask({ op: 'run', id, harness, model: chosen, dir: folder, prompt })
+    ask({ op: 'run', id, harness, model: chosen, dir: folder, prompt, full })
     setPrompt('')
   }
   return (
@@ -112,6 +116,14 @@ export function HereAgent() {
           <Select value={chosen} onValueChange={setModel} aria-label={t('kok.here.model')} className="md:w-56" options={models.map((m) => ({ value: m, label: m }))} />
         </div>
         <Textarea value={prompt} onChange={(e) => setPrompt(e.target.value)} placeholder={t('kok.here.prompt')} rows={3} />
+        <div className="flex flex-wrap items-center gap-3 text-sm">
+          <FullAccessToggle server={false} on={full} onChange={(on) => (setFull(on), localStorage.setItem(FULL_KEY, on ? '1' : '0'))} />
+          <span className="text-muted-foreground">{t(app?.admin ? 'kok.here.admin' : 'kok.here.notAdmin')}</span>
+          <Button size="sm" variant="outline" onClick={() => ask({ op: app?.admin ? 'normal' : 'elevate', id: newId() })}>
+            <ShieldCheck />
+            {t(app?.admin ? 'kok.here.toNormal' : 'kok.here.toAdmin')}
+          </Button>
+        </div>
         <Button className="justify-self-end" onClick={start} disabled={!folder || !harness || !chosen || !prompt.trim()}>
           <Play />
           {t('kok.here.run')}

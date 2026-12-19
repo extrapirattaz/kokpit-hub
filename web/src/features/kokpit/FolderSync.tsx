@@ -13,7 +13,7 @@ import { ask, call, newId, useAppFolders } from './appBridge'
 import { NewProjectDialog } from './ProjectDialog'
 
 type Stat = [number, number]
-type Pair = { id: string; dir: string; folder: string; skip: string[]; files: number; at: number }
+type Pair = { id: string; dir: string; folder: string; skip: string[]; files: number; at: number; shared?: boolean }
 type Action = { op: 'up' | 'down' | 'conflict' | 'trash-pc' | 'trash-srv' | 'big'; path: string; pc: Stat | null; srv: Stat | null; to?: string; as?: string }
 type Status = { busy: boolean; at?: number; big: number; errors: string[]; count?: number }
 
@@ -116,6 +116,17 @@ export function startSync() {
   window.setInterval(() => void syncNow(), PERIOD_MS)
 }
 
+/** This page runs in the Windows app of a computer that may keep folders the same as the server's. */
+export const canSync = () => !!window.ipc && !!device()
+
+/** Keep `dir` of this computer the same as the folder shared by every computer. */
+export async function shareFolder(dir: string) {
+  const made = await api.post<Pair>('/api/kokpit/sync', { device: device(), dir, shared: true })
+  set({ pairs: [...store.pairs.filter((p) => p.id !== made.id), made] })
+  void syncNow()
+  return made
+}
+
 export function FolderSync() {
   const t = useT()
   const navigate = useNavigate()
@@ -164,7 +175,7 @@ export function FolderSync() {
               {pair && (
                 <>
                   <p className="text-muted-foreground">
-                    {t('kok.sync.server')} <span className="font-mono text-xs">{pair.folder}</span>
+                    {t(pair.shared ? 'kok.sync.shared' : 'kok.sync.server')} <span className="font-mono text-xs">{pair.folder}</span>
                   </p>
                   <p className="text-muted-foreground">
                     {s?.busy ? t('kok.sync.busy') : s?.at ? t('kok.sync.at', { time: new Date(s.at).toLocaleTimeString(), files: s.count ?? pair.files }) : t('kok.sync.waiting')}

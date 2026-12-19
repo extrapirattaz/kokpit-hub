@@ -119,6 +119,10 @@ def subagent_model(agent: dict, cfg: dict, model: str) -> str:
     return v if config.MODEL_RE.fullmatch(v) else ""      # config.json edited by hand or restored: never a NUL
 
 
+# what "Allow everything" (a session's `full_access`) lets through; off, these are refused before they run
+ROOT_COMMANDS = ("sudo", "su", "pkexec", "doas", "runas")
+
+
 @dataclass
 class Attempt:
     """Outcome of one `claude` process."""
@@ -568,6 +572,8 @@ class Runner:
         if agent.get("manager") and not plan:           # the owner's conversation with an agent: like a session of
             # its topic, not the mode of its runs (the agent folder's path would give the agent's own mode back)
             mode = effective_mode({**meta, "permission_mode": "", "path": agents.topic_of(meta.get("path") or "")}, cfg)
+        if meta.get("full_access") and not meta.get("temp_box") and not plan:
+            mode = "bypass"                             # "Allow everything": no wall around the topic either
         approval = ""                                   # the agent asks before risky tools: Allow / Deny in the UI
                                                         # (the MCP config of Harness's approval tool)
         ask = mode == "ask"                             # the topic's mode `ask`: the same, for any session
@@ -578,6 +584,8 @@ class Runner:
         if mode == "sandbox" and not box:
             mode = "acceptEdits"
         policy = spawn.base_policy(cfg).merged(agent.get("policy"))
+        if not meta.get("full_access"):                 # "Allow everything" off: the model judges, but never as root
+            policy = policy.merged(C.Policy(deny=[rules.shell(f"{c}:*") for c in ROOT_COMMANDS]))
         if box:                                         # the topic's sandbox: what leaves it is asked to the owner
             from maxxing import agent_guard
             if not agent_guard.available()["ok"]:
@@ -586,7 +594,8 @@ class Runner:
                 self._record(Attempt(rc=1, stderr=err), item)
                 return err
             topic = agents.topic_of(meta.get("path") or "") if agent else str(meta.get("path") or "")
-            policy = policy.merged(agent_guard.topic_policy(topic, cwd))
+            policy = policy.merged(agent_guard.temp_policy(cwd) if meta.get("temp_box")
+                                   else agent_guard.topic_policy(topic, cwd))
             if engines.caps(eng)["sandbox"] == "native":    # Harness' own sandbox: nothing is retried outside
                 approval = approval_config(self.sid, "", cfg.get("approval_timeout_s"))
         if agent.get("sandbox"):                        # Claude Code's sandbox; never bypass (domains not enforced)
@@ -699,6 +708,12 @@ class Runner:
             hint = "\n\n".join(x for x in (mcp.hint, spawn.CRON_SILENT if item.get("silent_ok") else "", copy,
                                            memory) if x)
             system = "\n\n".join(x for x in (spawn.RECALL, spawn.LANGUAGE, kokpit_memory.note(cfg),
+                                             kokpit_memory.auto_note(cfg) if not agent else "",
+                                             kokpit_memory.who_note(
+                                                 cfg, str(model), self.sid, str(meta.get("title") or ""),
+                                                 f"agent {agent.get('name') or ''}".strip() if agent
+                                                 else "work, temporary sandbox" if meta.get("temp_box")
+                                                 else "work"),
                                              kokpit_projects.note_of(str(meta.get("path") or "")),
                                              # a local model only: the owner's contacts never leave the network
                                              kokpit_memory.about_note(cfg) if str(model).startswith("ollama/")
@@ -1090,6 +1105,10 @@ class Runner:
 
     @staticmethod
     def _cwd(cfg: dict, meta: dict) -> str | None:
+        if meta.get("temp_box"):                       # a temporary environment: its own folder, nothing else
+            box = Path(meta["temp_box"])
+            box.mkdir(parents=True, mode=0o700, exist_ok=True)
+            return str(box)
         if meta.get("worktree"):                       # a separate copy of the topic's repository (worktrees.py)
             from .. import worktrees
             copy = worktrees.cwd_of(meta)
