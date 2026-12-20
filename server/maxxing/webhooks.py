@@ -189,6 +189,8 @@ def _text(v: Any, n: int, what: str, required: bool = False) -> str:
         v = ""
     if not isinstance(v, str):
         raise _bad("invalid", f"{what}: text expected")
+    if "\x00" in v:
+        raise _bad("invalid", f"{what}: no NUL character")
     v = v.strip()
     if required and not v:
         raise _bad("invalid", f"{what} is required")
@@ -316,7 +318,7 @@ def _clean_action(a: Any, trigger: dict) -> dict:
             raise _bad("invalid", "action.body: raw, json or a template (10000 characters at most)")
         if body == "raw" and trigger["kind"] != "in":
             body = "json"
-        return {"kind": "call", "url": url, "method": _choice((a.get("method") or "POST").upper(), CALL_METHODS, "POST", "action.method"),
+        return {"kind": "call", "url": url, "method": _choice((_text(a.get("method"), 50, "action.method") or "POST").upper(), CALL_METHODS, "POST", "action.method"),
                 "headers": _clean_headers(a.get("headers")), "body": body, "sign": bool(a.get("sign")),
                 "retries": _int(a.get("retries"), 0, MAX_RETRIES, 2, "action.retries"),
                 "timeout_s": _int(a.get("timeout_s"), 1, 60, CALL_TIMEOUT, "action.timeout_s")}
@@ -602,7 +604,7 @@ def call_dir(hid: str, cid: str) -> Path:
 
 def _records(hid: str) -> list[dict]:
     try:
-        lines = _calls_file(hid).read_text(encoding="utf-8").splitlines()
+        lines = _calls_file(hid).read_text(encoding="utf-8", errors="replace").split("\n")   # only \n ends a record (U+2028 may be inside)
     except OSError:
         return []
     out = []
@@ -867,12 +869,14 @@ def receive(token: str, method: str, headers: dict, query: dict, body: bytes,
             payload = {"text": body.decode("utf-8", "replace")}
         event, branch = event_name(t["source"], payload, headers)
         ignored = not _passes(t.get("filter") or {}, event, branch)
-        if not ignored and not dispatcher.has_room(h):
+        if not ignored and not dispatcher.has_room(h, reserve=True):
             if claim:
                 feed.release_delivery(f"wh:{h['id']}", claim)
             return {"status": 503, "json": {"error": "busy", "message": "Too many calls waiting"}, "retry_after": 30}
+        reserved = not ignored
         wait = t["reply"] == "wait" and not ignored
         if wait and not dispatcher.sync_slot(h["id"]):
+            dispatcher.unreserve(h["id"])
             if claim:
                 feed.release_delivery(f"wh:{h['id']}", claim)
             return {"status": 503, "json": {"error": "busy", "message": "Too many callers waiting"}, "retry_after": 10}
@@ -886,8 +890,11 @@ def receive(token: str, method: str, headers: dict, query: dict, body: bytes,
             _changed()
             if ignored:
                 return {"status": 200, "json": {"ok": True, "ignored": True, "call": cid}}
-            dispatcher.submit(h["id"], cid, wait=wait)
+            reserved = False
+            dispatcher.submit(h["id"], cid, wait=wait, reserved=True)
         except BaseException:
+            if reserved:
+                dispatcher.unreserve(h["id"])
             if wait:
                 dispatcher.sync_release(h["id"])
             raise
@@ -915,8 +922,10 @@ def _save_request(hid: str, cid: str, *, method: str, headers: dict, query: dict
         fd.mkdir(exist_ok=True)
         for i, (field, name, data) in enumerate(files[:FILES_MAX]):
             safe = re.sub(r"[^A-Za-z0-9._-]+", "_", os.path.basename(name or "") or f"file{i + 1}").lstrip(".")[:100] or f"file{i + 1}"
-            if (fd / safe).exists():
-                safe = f"{i + 1}-{safe}"
+            base, n = safe, 0
+            while (fd / safe).exists():                   # a sent name may already look like a renamed one (3-a.txt)
+                n += 1
+                safe = f"{i + 1}-{base}" if n == 1 else f"{i + 1}-{n}-{base}"
             (fd / safe).write_bytes(data)
             saved.append({"field": field, "name": safe, "path": str(fd / safe), "size": len(data)})
     low = {k.lower(): v for k, v in headers.items()}
@@ -946,16 +955,20 @@ def emit(kind: str, data: dict) -> None:
 
 
 def _fire_event(h: dict, event: str, data: dict, summary: str) -> str | None:
-    if not dispatcher.has_room(h):
+    if not dispatcher.has_room(h, reserve=True):
         log.warning("webhook %s: queue full, event dropped", h["id"])
         return None
-    cid = _new_cid()
-    body = json.dumps(data, ensure_ascii=False).encode("utf-8")
-    _save_request(h["id"], cid, method="EVENT", headers={"Content-Type": "application/json"}, query={}, body=body,
-                  files=[], payload=data, event=event)
-    _add_record(h["id"], {"id": cid, "at": _now(), "trigger": "event", "event": event, "summary": summary[:120],
-                          "status": "queued"})
-    dispatcher.submit(h["id"], cid)
+    try:
+        cid = _new_cid()
+        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
+        _save_request(h["id"], cid, method="EVENT", headers={"Content-Type": "application/json"}, query={}, body=body,
+                      files=[], payload=data, event=event)
+        _add_record(h["id"], {"id": cid, "at": _now(), "trigger": "event", "event": event, "summary": summary[:120],
+                              "status": "queued"})
+    except BaseException:
+        dispatcher.unreserve(h["id"])
+        raise
+    dispatcher.submit(h["id"], cid, reserved=True)
     return cid
 
 
@@ -964,33 +977,43 @@ def _when_ok(t: dict, ok: bool) -> bool:
     return w == "any" or (w == "ok") == bool(ok)
 
 
+def _fire_spooled(h: dict, event: str, data: dict, summary: str) -> str | None:
+    try:
+        return _fire_event(h, event, data, summary)
+    except Exception:  # noqa: BLE001 - one failing hook must not cost the others the event
+        log.exception("webhook %s: cannot hand over the %s event", h["id"], event)
+        return None
+
+
 def process_spool() -> int:
     n = 0
     for p in sorted(_dir("spool").glob("*.json"))[:200]:
         item = config.read_json(p, None)
-        with contextlib.suppress(OSError):
-            p.unlink()
-        if not isinstance(item, dict) or not isinstance(item.get("data"), dict):
-            continue
-        kind, data = item.get("kind"), item["data"]
-        for h in _event_hooks(str(kind)):
-            t = h["trigger"]
-            if not _when_ok(t, bool(data.get("ok"))):
+        try:
+            if not isinstance(item, dict) or not isinstance(item.get("data"), dict):
                 continue
-            if kind == "agent":
-                want = t.get("agent") or ""
-                if want and data.get("agent") != want and not str(data.get("agent", "")).startswith(want + "/"):
+            kind, data = item.get("kind"), item["data"]
+            for h in _event_hooks(str(kind)):
+                t = h["trigger"]
+                if not _when_ok(t, bool(data.get("ok"))):
                     continue
-                if _fire_event(h, f"agent:{data.get('agent')}", data,
-                               f"{data.get('agent', 'agent')}: {'done' if data.get('ok') else 'failed'}"):
-                    n += 1
-            elif kind == "cron":
-                want = t.get("cron") or ""
-                if want and want not in (data.get("cron"), data.get("name")):
-                    continue
-                if _fire_event(h, f"cron:{data.get('cron')}", data,
-                               f"{data.get('name', 'cron')}: {'ok' if data.get('ok') else 'failed'}"):
-                    n += 1
+                if kind == "agent":
+                    want = t.get("agent") or ""
+                    if want and data.get("agent") != want and not str(data.get("agent", "")).startswith(want + "/"):
+                        continue
+                    if _fire_spooled(h, f"agent:{data.get('agent')}", data,
+                                      f"{data.get('agent', 'agent')}: {'done' if data.get('ok') else 'failed'}"):
+                        n += 1
+                elif kind == "cron":
+                    want = t.get("cron") or ""
+                    if want and want not in (data.get("cron"), data.get("name")):
+                        continue
+                    if _fire_spooled(h, f"cron:{data.get('cron')}", data,
+                                      f"{data.get('name', 'cron')}: {'ok' if data.get('ok') else 'failed'}"):
+                        n += 1
+        finally:                                # removed once handed over: a crash before keeps the event
+            with contextlib.suppress(OSError):
+                p.unlink()
     return n
 
 
@@ -1072,11 +1095,12 @@ def render(tpl: str, ctx: dict, json_mode: bool = False, keys: bool = False) -> 
     return _TPL.sub(one, tpl)
 
 
-def _context(h: dict, cid: str) -> tuple[dict, dict, bytes]:
+def _context(h: dict, cid: str) -> tuple[dict, dict, bytes, Any]:
+    """-> (template context, request, raw body, the payload as received: ctx["payload"] may be a key of the body)"""
     d = call_dir(h["id"], cid)
     req = config.read_json(d / "request.json", {}) or {}
     payload = config.read_json(d / "payload.json", {})
-    return _ctx(payload, req.get("event", ""), req.get("query") or {}, h["name"], cid), req, _read_bytes(d / "body")
+    return _ctx(payload, req.get("event", ""), req.get("query") or {}, h["name"], cid), req, _read_bytes(d / "body"), payload
 
 
 def _ctx(payload: Any, event: str = "", query: dict | None = None, hook: str = "", cid: str = "") -> dict:
@@ -1096,9 +1120,13 @@ def execute(hid: str, cid: str, units: bool = True) -> dict | None:
         h = get(hid)
     except WebhookError:
         return None
-    rec = _update_record(hid, cid, status="running", started=_now())
-    if rec is None:
-        return None
+    with _locked():                            # queued -> running once: recover() and a new call may submit it twice
+        recs = _records(hid)
+        rec = next((r for r in recs if r["id"] == cid), None)
+        if rec is None or rec.get("status") != "queued":
+            return None
+        rec.update(status="running", started=_now())
+        _write_records(hid, recs)
     start = _now()
     a = h["action"]
     try:
@@ -1139,7 +1167,7 @@ def _env(h: dict, cid: str, req: dict) -> dict[str, str]:
         "MAXXING_WEBHOOK_FILES": str(d / "files") if files else "",
         "MAXXING_RESPONSE_FILE": str(d / "response"),
     })
-    return env
+    return {k: v.replace("\x00", "") for k, v in env.items()}   # a caller's NUL would stop bash from starting
 
 
 def run_shell(hid: str, cid: str) -> int:
@@ -1153,6 +1181,9 @@ def run_shell(hid: str, cid: str) -> int:
     for name in ("response", "response.type", "stdout", "result.json"):
         with contextlib.suppress(OSError):
             (d / name).unlink()
+    if a.get("cwd") and not cwd.is_dir():               # never run in the server's own folder instead
+        config.write_json(d / "result.json", {"ok": False, "exit": 127, "error": f"folder not found: {cwd}", "output": ""})
+        return 127
     start = _now()
     try:
         stdin = open(d / "body", "rb")
@@ -1245,7 +1276,7 @@ def _shell(h: dict, cid: str, units: bool) -> dict:
 def _call(h: dict, cid: str) -> dict:
     import httpx
     a = h["action"]
-    ctx, req, raw = _context(h, cid)
+    ctx, req, raw, doc = _context(h, cid)
     headers = {k: render(v, ctx, keys=True) for k, v in a.get("headers", {}).items()}
     lower = {k.lower() for k in headers}
     body: bytes | None
@@ -1256,7 +1287,7 @@ def _call(h: dict, cid: str) -> dict:
         if "content-type" not in lower and req.get("content_type"):
             headers["Content-Type"] = req["content_type"]
     elif a["body"] == "json":
-        body = json.dumps(ctx.get("payload"), ensure_ascii=False).encode("utf-8")
+        body = json.dumps(doc, ensure_ascii=False).encode("utf-8")
         if "content-type" not in lower:
             headers["Content-Type"] = "application/json"
     else:
@@ -1314,14 +1345,14 @@ def _notify_source(h: dict) -> str:
 def _notify(h: dict, cid: str) -> dict:
     from . import feed
     a = h["action"]
-    ctx, req, _ = _context(h, cid)
+    ctx, req, _, doc = _context(h, cid)
     title, body, level, url = render(a.get("title") or "", ctx), render(a.get("body") or "", ctx), a.get("level") or "", \
         render(a.get("url") or "", ctx)
     t = h["trigger"]
     if not title and t["kind"] == "in" and t["source"] in ("stripe", "shopify", "github", "generic"):
         from .feedhooks import PARSERS
         hdr = {"x-shopify-topic": req.get("event", ""), "x-github-event": req.get("event", "")}
-        ev = PARSERS[t["source"]](ctx["payload"] if isinstance(ctx.get("payload"), dict) else {}, hdr)
+        ev = PARSERS[t["source"]](doc if isinstance(doc, dict) else {}, hdr)
         if ev:
             title, body = title or ev[0], body or ev[1]
             level, url = level or ev[2], url or ev[3]
@@ -1343,8 +1374,7 @@ def _db(hid: str) -> sqlite3.Connection:
 
 
 def _store_row(h: dict, cid: str) -> dict:
-    ctx, _, _ = _context(h, cid)
-    data = ctx["payload"]
+    *_, data = _context(h, cid)
     with contextlib.closing(_db(h["id"])) as c, c:
         cur = c.execute("INSERT INTO rows(at, call, data) VALUES (?,?,?)",
                         (_now(), cid, json.dumps(data, ensure_ascii=False)))
@@ -1422,9 +1452,11 @@ def data_csv(hid: str, limit: int = 100_000) -> str:
         v = "" if v is None else json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v
         return "'" + v if isinstance(v, str) and v[:1] in ("=", "+", "-", "@", "\t", "\r") else v
     w.writerow(["id", "at"] + [cell(c) for c in cols])
+    from . import crons
+    zone = crons.tz()                                 # the workspace time zone, as on the page
     for r in rows:
         vals = r.get("fields") if fields else (r.get("data") if isinstance(r.get("data"), dict) else {})
-        w.writerow([r["id"], dt.datetime.fromtimestamp(r["at"]).isoformat(timespec="seconds")] +
+        w.writerow([r["id"], dt.datetime.fromtimestamp(r["at"], zone).replace(tzinfo=None).isoformat(timespec="seconds")] +
                    [cell((vals or {}).get(c)) for c in cols])
     return buf.getvalue()
 
@@ -1541,11 +1573,26 @@ class Dispatcher:
         self.done: dict[str, threading.Event] = {}
         self.sync = 0
         self.sync_by: dict[str, int] = {}
+        self.reserved: dict[str, int] = {}     # places taken by has_room(reserve=True), not submitted yet
 
-    def has_room(self, h: dict) -> bool:
+    def has_room(self, h: dict, reserve: bool = False) -> bool:
+        """Room for one more call; `reserve`: taken at once (two calls at the same moment never both get the last
+        place), given back by submit(reserved=True) or unreserve()."""
         with self.lock:
-            busy = self.running.get(h["id"], 0) >= h["queue"]["parallel"]
-            return not busy or len(self.waiting.get(h["id"], ())) < h["queue"]["max_waiting"]
+            hid, q = h["id"], h["queue"]
+            taken = self.running.get(hid, 0) + len(self.waiting.get(hid, ())) + self.reserved.get(hid, 0)
+            ok = taken < q["parallel"] + q["max_waiting"]
+            if ok and reserve:
+                self.reserved[hid] = self.reserved.get(hid, 0) + 1
+            return ok
+
+    def unreserve(self, hid: str) -> None:
+        with self.lock:
+            left = self.reserved.get(hid, 0) - 1
+            if left > 0:
+                self.reserved[hid] = left
+            else:
+                self.reserved.pop(hid, None)
 
     def sync_slot(self, hid: str) -> bool:
         with self.lock:
@@ -1564,7 +1611,9 @@ class Dispatcher:
             else:
                 self.sync_by.pop(hid, None)
 
-    def submit(self, hid: str, cid: str, wait: bool = False) -> None:
+    def submit(self, hid: str, cid: str, wait: bool = False, reserved: bool = False) -> None:
+        if reserved:
+            self.unreserve(hid)
         try:
             parallel = get(hid)["queue"]["parallel"]
         except WebhookError:
@@ -1627,7 +1676,10 @@ def reply_of(hid: str, cid: str) -> tuple[int, bytes, str]:
     """The answer to a caller that waited: (status, body, content type)."""
     rec = next((r for r in _records(hid) if r["id"] == cid), None) or {}
     d = call_dir(hid, cid)
-    h = get(hid)
+    try:
+        h = get(hid)
+    except WebhookError:                        # deleted while the caller waited
+        return 404, json.dumps({"error": "not_found"}).encode(), "application/json"
     if rec.get("status") not in ("ok", "failed"):
         return 504, json.dumps({"ok": False, "error": "timeout", "call": cid}).encode(), "application/json"
     kind = h["action"]["kind"]
@@ -1668,15 +1720,18 @@ def recover() -> int:
     from . import crons
     n = 0
     for h in _load():
+        queued = []
         for r in _records(h["id"]):
             if r.get("status") == "queued":
-                dispatcher.submit(h["id"], r["id"])
+                queued.append(r["id"])
                 n += 1
             elif r.get("status") == "running":
                 d = call_dir(h["id"], r["id"])
                 res = config.read_json(d / "result.json", None)
                 if h["action"]["kind"] == "shell" and not isinstance(res, dict) and crons.units_available() and _unit_active(h["id"], r["id"]):
-                    threading.Thread(target=_finish_later, args=(h["id"], r["id"]), daemon=True).start()
+                    with dispatcher.lock:              # its unit still runs: it takes one of the hook's `parallel` slots
+                        dispatcher.running[h["id"]] = dispatcher.running.get(h["id"], 0) + 1
+                    threading.Thread(target=_finish_later, args=(h["id"], r["id"], True), daemon=True).start()
                     continue
                 if isinstance(res, dict) and h["action"]["kind"] == "shell":
                     _update_record(h["id"], r["id"], status="ok" if res.get("ok") else "failed",
@@ -1684,6 +1739,8 @@ def recover() -> int:
                 else:
                     _update_record(h["id"], r["id"], status="failed", error="interrupted (the server restarted)")
                 n += 1
+        for cid in queued:                             # after the resumed units took their slots
+            dispatcher.submit(h["id"], cid)
     return n
 
 
@@ -1695,7 +1752,9 @@ def _unit_active(hid: str, cid: str) -> bool:
         return False
 
 
-def _finish_later(hid: str, cid: str) -> None:
+def _finish_later(hid: str, cid: str, slot: bool = False) -> None:
+    """A call whose unit outlived a restart: recorded when the unit ends. slot: it holds a dispatcher slot, given to
+    the next waiting call of the hook (or back) then."""
     while _unit_active(hid, cid):
         time.sleep(5)
     res = config.read_json(call_dir(hid, cid) / "result.json", None)
@@ -1705,6 +1764,14 @@ def _finish_later(hid: str, cid: str) -> None:
     else:
         _update_record(hid, cid, status="failed", error="interrupted")
     _changed()
+    if slot:
+        with dispatcher.lock:
+            q = dispatcher.waiting.get(hid)
+            nxt = q.popleft() if q else ""
+            if not nxt:
+                dispatcher.running[hid] = max(0, dispatcher.running.get(hid, 1) - 1)
+        if nxt:
+            threading.Thread(target=dispatcher._work, args=(hid, nxt), name=f"webhook-{hid}", daemon=True).start()
 
 
 def counts() -> dict:

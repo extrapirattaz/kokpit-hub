@@ -45,6 +45,7 @@ import { CopyTextItems } from '@/features/files/copyText'
 import { MarkdownReader, TextZoomControl, ZoomBox, zoomsText } from '@/features/files/textZoom'
 import { useTextZoom } from '@/features/files/readPos'
 import { ConflictDialog, type ConflictChoice } from './dialogs'
+import { useUnsaved } from './state'
 import { downloadProps, inIosApp, openRawProps } from '@/features/files/download'
 
 type MdMode = 'preview' | 'edit' | 'split'
@@ -58,7 +59,7 @@ export type FileViewActions = {
 }
 
 /** siblings: the entries shown (hidden files may be filtered out); folder: every entry of the folder, hidden ones too. */
-export function FileView({ path, siblings, folder, actions, entry }: { path: string; siblings: FileEntry[]; folder?: FileEntry[]; actions: FileViewActions; entry?: FileEntry }) {
+export function FileView({ path, siblings, folder, actions, entry, gone }: { path: string; siblings: FileEntry[]; folder?: FileEntry[]; actions: FileViewActions; entry?: FileEntry; gone?: boolean }) {
   const t = useT()
   const lang = useLang()
   const qc = useQueryClient()
@@ -83,6 +84,8 @@ export function FileView({ path, siblings, folder, actions, entry }: { path: str
   const [params] = useSearchParams()
   const [mode, setMode] = React.useState<MdMode>(params.get('edit') === '1' ? 'edit' : 'preview')
   const dirty = !!base && doc !== base.content
+  // Windows and Unix line breaks in one file: the editor writes them all like the first one (CodeEditor eolOf)
+  const mixedEol = !!base && /\r\n/.test(base.content) && /(^|[^\r])\n/.test(base.content)
   const live = React.useRef({ doc, base, dirty, skipGuard: false })
   live.current = { ...live.current, doc, base, dirty }
 
@@ -111,9 +114,10 @@ export function FileView({ path, siblings, folder, actions, entry }: { path: str
 
   const editable = !!content.data?.editable && !presentation
 
-  /** PUT /api/files/write. `force` skips the mtime check; `as` writes to another path (copy). */
+  /** PUT /api/files/write. `force` skips the mtime check; `as` writes to another path (copy), never over a file
+   * that exists there ('exists'). */
   const write = React.useCallback(
-    async (opts: { force?: boolean; as?: string } = {}): Promise<'ok' | 'conflict' | 'error'> => {
+    async (opts: { force?: boolean; as?: string } = {}): Promise<'ok' | 'conflict' | 'exists' | 'error'> => {
       const b = live.current.base
       if (!b) return 'error'
       const text = live.current.doc
@@ -122,17 +126,19 @@ export function FileView({ path, siblings, folder, actions, entry }: { path: str
         const r = await api.put<FileWriteResult>('/api/files/write', {
           path: target,
           content: text,
-          ...(opts.force || opts.as ? {} : { expected_mtime: b.mtime }),
+          ...(opts.as ? { create_only: true } : opts.force ? {} : { expected_mtime: b.mtime }),
         })
         if (!opts.as) {
           setBase({ content: text, mtime: r.mtime })
           setDiskChanged(false)
           qc.setQueryData<FileContent>(qk.files.read(path), (old) => (old ? { ...old, content: text, mtime: r.mtime, size: new TextEncoder().encode(text).length } : old))
+          qc.setQueryData(['files', 'kind', path], 'file') // deleted elsewhere while edited: saved, it is there again
         }
         void qc.invalidateQueries({ queryKey: qk.files.list(dirname(target)) })
         return 'ok'
       } catch (e) {
         if (isApiError(e, 'conflict')) return 'conflict'
+        if (opts.as && isApiError(e, 'exists')) return 'exists'
         toast.error(t('files.saveFailed'), errorMessage(e))
         return 'error'
       }
@@ -164,11 +170,16 @@ export function FileView({ path, siblings, folder, actions, entry }: { path: str
         setSavedFlash(true)
       }
     } else {
-      // every name of the folder, hidden ones too: the copy is written without a check and would replace one
+      // every name of the folder, hidden ones too; the list may be old: a name made since is refused, the next one tried
       const taken = new Set((folder ?? siblings).map((s) => s.name))
-      const copyName = uniqueName(name, (n) => taken.has(n), t('files.copySuffix'))
-      const target = joinPath(dirname(path), copyName)
-      const r = await write({ as: target })
+      let copyName = '', target = '', r: Awaited<ReturnType<typeof write>> = 'exists'
+      for (let i = 0; i < 5 && r === 'exists'; i++) {
+        copyName = uniqueName(name, (n) => taken.has(n), t('files.copySuffix'))
+        target = joinPath(dirname(path), copyName)
+        taken.add(copyName)
+        r = await write({ as: target })
+      }
+      if (r === 'exists') toast.error(t('files.saveFailed'))
       if (r === 'ok') {
         setConflict(false)
         toast.success(t('files.copySaved', { name: copyName }))
@@ -205,6 +216,11 @@ export function FileView({ path, siblings, folder, actions, entry }: { path: str
       cancelled = true
     }
   }, [blocker, path, t])
+  // the Files page keeps this view open when the file is deleted elsewhere while edited (useUnsaved)
+  React.useEffect(() => {
+    useUnsaved.getState().set(path, dirty)
+    return () => useUnsaved.getState().set(path, false)
+  }, [path, dirty])
   React.useEffect(() => {
     if (!dirty) return
     const h = (e: BeforeUnloadEvent) => {
@@ -416,7 +432,17 @@ export function FileView({ path, siblings, folder, actions, entry }: { path: str
         </DropdownMenu>
       </div>
 
-      {diskChanged && (
+      {gone && (
+        <div className="shrink-0 border-b bg-warning/10 px-4 py-2 text-[13px]" role="alert" data-testid="file-gone">
+          {t('files.goneUnsaved')}
+        </div>
+      )}
+      {dirty && mixedEol && (
+        <div className="shrink-0 border-b bg-warning/10 px-4 py-2 text-[13px]" role="status" data-testid="file-mixed-eol">
+          {t('doc.mixedEol')}
+        </div>
+      )}
+      {diskChanged && !gone && (
         <div className="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1.5 border-b bg-warning/10 px-4 py-2 text-[13px]" role="alert">
           <span className="min-w-0 flex-1">{t('files.diskChanged')}</span>
           <Button

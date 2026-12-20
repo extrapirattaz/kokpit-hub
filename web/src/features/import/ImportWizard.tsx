@@ -11,7 +11,7 @@ import type { ImportAgent, ImportPlan, ImportResult } from '@/lib/types'
 import { cn, copyText } from '@/lib/utils'
 import { useT } from '@/i18n'
 import { Badge, Button, Sensitive, Skeleton } from '@/components/ui'
-import { Callout, Steps } from '../common'
+import { Callout, LoadFailed, Steps } from '../common'
 
 const AGENTS: { value: ImportAgent; label: string }[] = [
   { value: 'hermes', label: 'Hermes' },
@@ -134,8 +134,21 @@ function Preview({ plan }: { plan: ImportPlan }) {
 }
 
 /** `autoFinish`: the session where Claude finishes the import is started right away (onboarding) instead
- *  of on a button that opens it. */
-export function ImportWizard({ onDone, compact, autoFinish }: { onDone?: (r: ImportResult) => void; compact?: boolean; autoFinish?: boolean }) {
+ *  of on a button that opens it. `onApplied`: the import is applied; `onBusy`: applying it (and starting its
+ *  finishing session) is under way - leaving now would drop what follows. */
+export function ImportWizard({
+  onDone,
+  compact,
+  autoFinish,
+  onApplied,
+  onBusy,
+}: {
+  onDone?: (r: ImportResult) => void
+  compact?: boolean
+  autoFinish?: boolean
+  onApplied?: (r: ImportResult) => void
+  onBusy?: (busy: boolean) => void
+}) {
   const t = useT()
   const navigate = useNavigate()
   const [agent, setAgent] = React.useState<ImportAgent>('hermes')
@@ -151,6 +164,8 @@ export function ImportWizard({ onDone, compact, autoFinish }: { onDone?: (r: Imp
   const [drag, setDrag] = React.useState(false)
   const [finishing, setFinishing] = React.useState(false)
   const input = React.useRef<HTMLInputElement>(null)
+  const busy = apply.isPending || create.isPending
+  React.useEffect(() => onBusy?.(busy), [busy]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const send = (f: File | undefined) => {
     if (!f) return
@@ -159,7 +174,9 @@ export function ImportWizard({ onDone, compact, autoFinish }: { onDone?: (r: Imp
   }
   const finish = (r: ImportResult | null = result, open = true) => {
     if (!r) return
-    const inbox = (ws?.projects || []).flatMap((p) => p.topics).find((tp) => tp.path.endsWith('/topics/inbox'))
+    // the general project's inbox first: another project may have an inbox too (sorted before general)
+    const topics = (ws?.projects || []).flatMap((p) => p.topics)
+    const inbox = topics.find((tp) => tp.path.replace(/^\/+/, '') === 'projects/general/topics/inbox') || topics.find((tp) => tp.path.endsWith('/topics/inbox'))
     create.mutate(
       { path: inbox?.path || '', title: t('import.finishTitle'), message: r.finish_prompt },
       { onSuccess: (s) => (open ? navigate(`/sessions/${s.id}`) : setFinishing(true)) },
@@ -215,7 +232,7 @@ export function ImportWizard({ onDone, compact, autoFinish }: { onDone?: (r: Imp
                 </button>
               ))}
             </div>
-            {prompt.data ? <PromptBox text={prompt.data.prompt} /> : <Skeleton className="h-40" />}
+            {prompt.data ? <PromptBox text={prompt.data.prompt} /> : prompt.error ? <LoadFailed error={prompt.error} onRetry={() => void prompt.refetch()} busy={prompt.isFetching} /> : <Skeleton className="h-40" />}
           </div>,
           <div key="2" className="grid gap-3">
             <span>{t('import.step2')}</span>
@@ -254,6 +271,7 @@ export function ImportWizard({ onDone, compact, autoFinish }: { onDone?: (r: Imp
                       onSuccess: (r) => {
                         setResult(r)
                         setPlan(null)
+                        onApplied?.(r)
                         if (autoFinish) finish(r, false)
                       },
                       onError: (e) => setError(errorMessage(e)),
@@ -264,6 +282,8 @@ export function ImportWizard({ onDone, compact, autoFinish }: { onDone?: (r: Imp
                 </Button>
                 <Button
                   variant="ghost"
+                  // the import runs on the server once applied: Cancel would only hide it, then its result came anyway
+                  disabled={apply.isPending}
                   onClick={() => {
                     discard.mutate(plan.id)
                     setPlan(null)

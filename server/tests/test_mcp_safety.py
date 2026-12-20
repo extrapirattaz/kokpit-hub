@@ -465,7 +465,9 @@ def test_write_cfg_escapes_a_lone_surrogate_instead_of_failing(env):  # noqa: F8
                                   ["mcp-remote", "https://mcp.example.com/mcp;token=letmein42"],
                                   ["server", "-p", "P@ssw0rd!"],
                                   ["curl-mcp", "-u", "bob:hunter2"],
-                                  ["curl-mcp", "--user=bob:hunter2"]])
+                                  ["curl-mcp", "--user=bob:hunter2"],
+                                  ["curl-mcp", "-su", "bob:hunter2"], ["curl-mcp", "-sSu", "bob:hunter2"],
+                                  ["curl-mcp", "-sSubob:hunter2"]])
 def test_secret_argument_forms_are_masked_and_blanked(args):
     from maxxing.engines import claude_mcp as m
     pub = m._public({"type": "stdio", "command": "npx", "args": args})
@@ -476,6 +478,7 @@ def test_secret_argument_forms_are_masked_and_blanked(args):
 @pytest.mark.parametrize("args", [["server", "-p", "8080"], ["docker", "run", "-p", "127.0.0.1:8080:80/tcp", "img"],
                                   ["npx", "-p", "@scope/pkg", "x"], ["server", "-p", "./config"], ["server", "-p8080"],
                                   ["server", "-profile"], ["curl-mcp", "-u", "bob"], ["srv", "-u", "bob:${PASS}"],
+                                  ["curl-mcp", "-sSu", "bob"], ["curl-mcp", "-sSubob"],
                                   ["mcp-remote", "https://mcp.example.com/mcp"], ["srv", "--header=Content-Type: text/plain"]])
 def test_plain_argument_forms_are_kept(args):
     from maxxing.engines import claude_mcp as m
@@ -483,7 +486,53 @@ def test_plain_argument_forms_are_kept(args):
     assert m._blank_args(args) == args
 
 
+def test_grouped_u_options_are_kept_outside_curl(env):  # noqa: F811
+    """-output:json, -sub:events, -menu are options of their own outside curl: kept by the export and the UI."""
+    from maxxing import mcp
+    args = ["-output:json", "-sub:events", "-menu", "a:b"]
+    mcp.add("t", {"type": "stdio", "command": "tool", "args": args}, None)
+    assert mcp.export()[0]["config"]["args"] == args
+    assert {s["name"]: s for s in mcp.servers()}["t"]["args"] == args
+    mcp.add("c", {"type": "stdio", "command": "curl", "args": ["-sSubob:hunter2"]}, None)
+    assert "hunter2" not in json.dumps(mcp.export())
+
+
+def test_docker_uid_gid_is_kept(env):  # noqa: F811
+    """docker run -u 1000:1000 is a uid:gid, not a user:password: a restore must get it back."""
+    from maxxing import mcp
+    from maxxing.engines import claude_mcp as m
+    args = ["run", "-i", "-u", "1000:1000", "mcp/x"]
+    mcp.add("d", {"type": "stdio", "command": "docker", "args": args}, None)
+    assert mcp.export()[0]["config"]["args"] == args
+    assert m._blank_args(["docker", "run", "--user", "1000:1000"]) == ["docker", "run", "--user", "1000:1000"]
+
+
 def test_url_path_parameter_is_masked():
     from maxxing.engines import claude_mcp as m
     assert "letmein42" not in m._url_masked("https://mcp.example.com/mcp;token=letmein42")
     assert m._url_masked("https://mcp.example.com/mcp;v=${VER}") == "https://mcp.example.com/mcp;v=${VER}"
+
+
+def test_two_project_servers_removed_at_once_both_stay_removed(env, monkeypatch):  # noqa: F811
+    """Both removals read the old .mcp.json: the last write brought back the server the first one removed."""
+    from maxxing import mcp
+    from maxxing.engines import claude_mcp
+    f = env.ws / "projects" / "acme" / ".mcp.json"
+    f.write_text(json.dumps({"mcpServers": {"a": {"type": "http", "url": "https://a.example/mcp"},
+                                            "b": {"type": "http", "url": "https://b.example/mcp"}}}))
+    read, first = claude_mcp._read_mcp_json, []
+
+    def slow(path):
+        text = read(path)
+        if not first:                                  # the first removal is slow between its read and its write
+            first.append(1)
+            time.sleep(0.3)
+        return text
+    monkeypatch.setattr(claude_mcp, "_read_mcp_json", slow)
+    ts = [threading.Thread(target=mcp.remove, args=(f"project|{f.parent}|{n}",)) for n in ("a", "b")]
+    ts[0].start()
+    time.sleep(0.05)
+    ts[1].start()
+    for t in ts:
+        t.join(10)
+    assert json.loads(f.read_text())["mcpServers"] == {}

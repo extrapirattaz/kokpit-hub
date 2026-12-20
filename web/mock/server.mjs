@@ -6,6 +6,7 @@
 //   curl -X POST localhost:8809/__mock/scenario -d '{"name":"login"}'   # reset state at runtime
 //   curl -X POST localhost:8809/__mock/bus -d '{"topics":["sessions","workspace"]}'   # emit a bus event
 //   curl -X POST localhost:8809/__mock/team -d '{"chat":"d-romain","text":"Hello"}'   # a Team message arrives (MOCK_FEATURES=all)
+//   MOCK_FEATURES=all MOCK_TEAM=pins node mock/server.mjs   # the chat with Romain = a release, with pinned messages (chat.pins)
 //
 // Implements every endpoint of docs/dev/API.md with in-memory state and fake, product-neutral data.
 // Serves the built SPA from ../dist (web/dist). Scenarios: setup | login | onboarding | ready | maxxing.
@@ -31,7 +32,7 @@ const PORT = Number(process.env.MOCK_PORT || 8809)
 const HOST = '127.0.0.1'
 const ROOT = '/root/maxxing'
 const VERSION = '2.0.0'
-const UI_LANGS = ['en', 'fr', 'es', 'de', 'zh', 'ja'] // src/lib/types.ts LANGUAGE_IDS
+const UI_LANGS = ['en', 'fr', 'es', 'de', 'it', 'pt', 'zh', 'ja'] // src/lib/types.ts LANGUAGE_IDS
 const SETUP_TOKEN = 'dev-token'
 const DEFAULT_PASSWORD = 'password123'
 const SCENARIOS = ['setup', 'login', 'onboarding', 'ready', 'maxxing']
@@ -40,7 +41,7 @@ const MOCK_PASSWORD = process.env.MOCK_PASSWORD || ''
 // Live meters (MOCK_METERS=off for the old near-still values): CPU swings 35-96 % over 30 s (crosses the panel's
 // 75 % / 90 % thresholds), RAM wanders, the Claude 5-hour window swings 40-98 % over 40 s (crosses 70 % / 90 %), the
 // week creeps. The values follow the clock; a bus push every METER_PUSH_MS makes open pages refetch them (the UI only
-// polls every 60 s): `health` refetches /api/system/health, `license` refetches every ['system', ...] query (usage).
+// polls every 60 s): `health` refetches /api/system/health and the services (the usage meters follow on the 60 s poll).
 const LIVE_METERS = process.env.MOCK_METERS !== 'off'
 const METER_PUSH_MS = 3000
 const wave = (periodS, phase = 0) => Math.sin((2 * Math.PI * Date.now()) / (periodS * 1000) + phase)
@@ -359,6 +360,12 @@ function conversation(s, d) {
     return ev
   }
 
+  if (isSite) {
+    // a Claude artifact: the page published on claude.ai with Claude Code's Artifact tool, shown under its card
+    const a = tid()
+    ev.push({ type: 'tool_use', id: a, name: 'Artifact', kind: 'other', input: { action: 'publish', file_path: `${cwd}/preview/pricing.html`, title: 'Pricing block' }, summary: 'Artifact: preview/pricing.html', at: at() })
+    ev.push({ type: 'tool_result', tool_use_id: a, text: 'Published "Pricing block": https://claude.ai/code/artifact/3f2b7c1e-8a4d-4e6b-9c0f-5d1a2b3c4d5e', is_error: false, at: at() })
+  }
   ev.push({ type: 'assistant', text: answerMarkdown(s, d), at: at() })
   ev.push({ type: 'result', ok: true, cost_usd: +(s.cost_usd / Math.max(1, s.turns) * 1.3).toFixed(4), duration_ms: 41250, model,
     usage: { input: 1840, output: 1265, cache_read: 21430, cache_write: 4120 }, at: at() })
@@ -533,6 +540,15 @@ function seedCrons(st, t) {
 }
 
 /* ------------------------------------------------------------------ files */
+const PRICING_HTML = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+<style>body{margin:0;font:15px Inter,system-ui,sans-serif;background:linear-gradient(135deg,#2563eb,#06b6d4);min-height:100vh;display:flex;align-items:center;justify-content:center;gap:16px;flex-wrap:wrap;padding:24px;box-sizing:border-box}
+.c{background:#fff;border-radius:14px;padding:22px;width:190px;box-shadow:0 8px 30px #0003;transition:transform .2s}.c:hover{transform:translateY(-4px)}.c h3{margin:0 0 6px}.p{font-size:30px;font-weight:800}
+button{margin-top:12px;width:100%;padding:9px;border:0;border-radius:8px;background:#2563eb;color:#fff;font-weight:700;cursor:pointer}#n{color:#fff;width:100%;text-align:center;font-weight:700}</style></head>
+<body><div class="c"><h3>Starter</h3><div class="p">$9</div><button onclick="pick('Starter')">Choose</button></div>
+<div class="c"><h3>Team</h3><div class="p">$29</div><button onclick="pick('Team')">Choose</button></div>
+<div class="c"><h3>Business</h3><div class="p">$79</div><button onclick="pick('Business')">Choose</button></div>
+<div id="n">Click a plan: the page runs in the thread.</div>
+<script>function pick(x){document.getElementById('n').textContent=x+' selected at '+new Date().toLocaleTimeString()}</script></body></html>`
 function fsAdd(st, rel, content, mtime, mime) {
   const abs = rel.startsWith('/') ? rel : `${ROOT}/${rel}`
   fsMkdirp(st, path.dirname(abs), mtime)
@@ -572,6 +588,7 @@ function seedFiles(st, t) {
     fsAdd(st, `${site}/src/pages/index.astro`, '---\nimport Layout from "../layouts/Layout.astro"\nimport hero from "../assets/hero.webp"\n---\n<Layout title="Acme — Ship faster">\n  <h1>Ship faster</h1>\n</Layout>\n', t - 62 * MIN)
     fsAdd(st, `${site}/src/styles/global.css`, ':root { --brand: #6366f1; }\nbody { font-family: Inter, sans-serif; }\n', t - 9 * DAY)
     fsAdd(st, `${site}/package.json`, '{\n  "name": "acme-website",\n  "version": "1.4.0",\n  "scripts": { "build": "astro build" }\n}\n', t - 9 * DAY)
+    fsAdd(st, `${site}/preview/pricing.html`, PRICING_HTML, t - 60 * MIN, 'text/html')
     fsAdd(st, `${site}/attachments/2026-10/hero-mobile.png`, PLACEHOLDER_SVG('hero-mobile.png'), t - 70 * MIN, 'image/png')
     fsAdd(st, `${topicPath('acme', 'seo')}/keywords.csv`, 'keyword,volume,difficulty,cluster\nkanban for small teams,2400,18,kanban\nproject management tool,40500,72,generic\ntask board free,5400,31,kanban\n', t - 3 * HOUR)
     fsAdd(st, `${topicPath('acme', 'seo')}/reports/2026-W40.md`, '# SEO report — week 40\n\n- Clicks: 3,412 (+12 %)\n- Impressions: 88,903 (+4 %)\n', t - 2 * DAY)
@@ -664,7 +681,7 @@ function sseOpen(req, res) {
 }
 const sseSend = (res, event, data) => { try { res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`) } catch {} }
 
-if (LIVE_METERS) setInterval(() => { if (busClients.size) bus('health', 'license') }, METER_PUSH_MS).unref()
+if (LIVE_METERS) setInterval(() => { if (busClients.size) bus('health') }, METER_PUSH_MS).unref()
 
 function bus(...topics) {
   const data = { topics: [...new Set(topics)] }
@@ -1660,12 +1677,15 @@ R('GET', '/api/files/read', ({ q }) => {
   if (!text) fail(415, 'binary', 'Binary file — use /api/files/raw')
   return { path: abs, content: n.content, mtime: n.mtime, size: n.size, mime: n.mime, editable: true }
 })
+// The selection bridge the server adds to a page shown in a thread (filesite.QUOTE_BRIDGE), same text.
+const QUOTE_BRIDGE = "<script>(()=>{if(window.parent===window)return;let t=0,down=false;\nconst say=(text,r)=>window.parent.postMessage({mx:'quote-selection',text,rect:r},'*');\nconst send=()=>{const s=getSelection();const x=s&&!s.isCollapsed&&s.rangeCount?s.toString().trim().slice(0,20000):'';\nif(!x)return say('',null);const b=s.getRangeAt(0).getBoundingClientRect();say(x,{x:b.left,y:b.top,w:b.width,h:b.height})};\naddEventListener('pointerdown',()=>{down=true;clearTimeout(t);say('',null)},true);\naddEventListener('pointerup',()=>{down=false;clearTimeout(t);t=setTimeout(send,10)},true);\ndocument.addEventListener('selectionchange',()=>{if(down)return;clearTimeout(t);t=setTimeout(send,250)});\naddEventListener('scroll',()=>say('',null),true);\naddEventListener('message',e=>{if(e.source===window.parent&&e.data&&e.data.mx==='quote-clear')getSelection().removeAllRanges()})})()</script>"
 R('GET', '/api/files/raw', ({ q, req, res }) => {
   const abs = absPath(q.get('path'))
   const n = S.fs.get(abs)
   if (n.type === 'dir') fail(400, 'is_a_directory', 'This is a directory')
   let mime = n.mime, body = n.content
   if (mime.startsWith('image/') && typeof body === 'string' && body.startsWith('<svg')) mime = 'image/svg+xml'
+  if (q.get('quote') === '1' && mime === 'text/html' && typeof body === 'string') body += '\n' + QUOTE_BRIDGE // as server/maxxing/api/filesite.py
   if (typeof body === 'string') body = Buffer.from(body)
   const headers = { 'Content-Type': mime, 'Cache-Control': 'no-store', 'Accept-Ranges': 'bytes' }
   if (q.get('download') === '1') headers['Content-Disposition'] = `attachment; filename="${path.basename(abs)}"`
@@ -1680,6 +1700,8 @@ R('GET', '/api/files/raw', ({ q, req, res }) => {
   }
   return RAW
 })
+// the page of an HTML file (the real server: a short-lived signed URL with its relative assets)
+R('GET', '/api/files/site-url', ({ q }) => ({ url: `/api/files/raw?path=${encodeURIComponent(absPath(q.get('path')))}` }))
 R('GET', '/api/files/thumb', ({ q, res }) => {
   const abs = absPath(q.get('path'))
   const w = Math.min(1024, Math.max(32, parseInt(q.get('w') || '320', 10) || 320))
@@ -2329,9 +2351,26 @@ function mockTokenStats() {
     topics: [{ path: 'projects/acme/topics/blog', ...row(6_000_000) }, { path: 'projects/acme/topics/shop', ...row(3_000_000) }],
     sessions: (S.sessions || []).slice(0, 5).map((x, i) => ({ id: x.id, title: x.title, path: x.path, archived: false, updated: x.updated, ...row(2_000_000 - i * 300_000) })),
     agents: mockAgents().slice(0, 2).map((a, i) => ({ path: a.path, label: a.display_name, name: a.name, agent: a.display_name, ...row(1_800_000 - i * 700_000), days: days.slice(-14).map((d) => ({ ...d, tokens: Math.round(d.tokens / (4 + i)) })) })),
+    billing: [
+      { id: 'claude', label: 'Claude subscription', kind: 'subscription', key: '', total: 10_200_000, cost_usd: 182.4, sessions: 41 },
+      { id: 'chatgpt', label: 'ChatGPT subscription', kind: 'subscription', key: '', total: 1_100_000, cost_usd: 9.75, sessions: 4 },
+      { id: 'openrouter', label: 'OpenRouter', kind: 'key', key: 'OPENROUTER_MAIN', total: 900_000, cost_usd: 6.31, sessions: 3 },
+      { id: 'anthropic', label: 'Anthropic API', kind: 'key', key: 'ANTHROPIC_WORK', total: 300_000, cost_usd: 4.02, sessions: 2 }],
     days, at: now() }
 }
-R('GET', '/api/stats/tokens', () => mockTokenStats())
+// a period (from / to): every count scaled to the share of the days in it, as the server does per session
+R('GET', '/api/stats/tokens', ({ q }) => {
+  const st = mockTokenStats(), from = q.get('from'), to = q.get('to')
+  st.today = new Date().toISOString().slice(0, 10)
+  st.period = from && to ? { from, to } : null
+  if (!st.period) return st
+  const all = st.days.reduce((a, d) => a + d.tokens, 0) || 1
+  const k = st.days.filter((d) => d.date >= from && d.date <= to).reduce((a, d) => a + d.tokens, 0) / all
+  const scale = (r) => Object.fromEntries(Object.entries(r).map(([f, v]) => [f, typeof v === 'number' && f !== 'sessions' ? (f === 'cost_usd' ? Math.round(v * k * 100) / 100 : Math.round(v * k)) : v]))
+  for (const g of ['projects', 'topics', 'sessions', 'engines', 'billing']) if (Array.isArray(st[g])) st[g] = k ? st[g].map(scale) : []
+  st.totals = k ? scale(st.totals) : { ...scale(st.totals), sessions: 0 }
+  return st
+})
 // Settings -> Usage, CSV / JSON buttons: the same columns as the server (stats.export_rows), from the mock's figures
 const EXPORT_COUNTS = ['total', 'input', 'output', 'cache_read', 'cache_write', 'cost_usd', 'turns']
 const EXPORT_COLUMNS = { days: ['date', 'tokens', 'cost_usd'], projects: ['project', ...EXPORT_COUNTS, 'sessions'],
@@ -2477,8 +2516,24 @@ const TEAM = (() => {
   const now = Math.floor(Date.now() / 1000)
   const person = (name, status) => ({ name, server: 'peer.example.com', status, contact: true, peer: true })
   const people = { romain: person('Romain Maxxing', 'online'), lea: person('Léa Martin', 'away'), sam: person('Sam Petit', 'offline') }
+  // MOCK_TEAM=pins: the chat with Romain is a release being shipped, with pinned messages (screenshots of the pins)
+  const PINS = process.env.MOCK_TEAM === 'pins'
+  if (PINS) Object.assign(people, { alex: { name: 'Alex', color: 'clay', emoji: '', server: '', status: 'online' }, romain: { ...people.romain, name: 'Romain', color: 'violet' } })
+  const release = [
+    ['romain', 27 * 3600, 'On sort la 2.3.0 demain ? Le lot beta est stable depuis trois jours.'],
+    ['alex', 26.9 * 3600, 'Oui. Je gèle beta ce soir : plus aucun push après 20 h.'],
+    ['romain', 26.6 * 3600, 'Ok. La checklist de sortie est là : https://example.com/release-checklist'],
+    ['alex', 26.5 * 3600, 'Parfait, je la suis à la lettre 👍'],
+    ['romain', 5 * 3600, 'Les notes de version sont prêtes, tu peux les relire avant midi ?', [{ path: '/root/maxxing/projects/general/topics/inbox/attachments/2026-12/notes-de-version-2.3.0.pdf', name: 'notes-de-version-2.3.0.pdf', size: 184320, mime: 'application/pdf' }]],
+    ['alex', 4.6 * 3600, 'Relu : deux coquilles corrigées, rien d’autre.'],
+    ['romain', 3 * 3600, 'Pour publier, toujours la même commande :\n\nuv run scripts/publish.py --ref 4349a04 --version 2.3.0\n\nVérifie que la clé de signature est chargée avant.'],
+    ['alex', 2.8 * 3600, 'Je lance dans la matinée. Tu peux surveiller le site et le Discord pendant le déploiement ?'],
+    ['romain', 2.7 * 3600, 'Oui, je garde un œil sur le site et sur #annonces.'],
+    ['alex', 50 * 60, 'C’est en ligne ✅ Tag v2.3.0 signé, l’image Docker est publiée.'],
+    ['romain', 35 * 60, 'Top ! Je poste l’annonce sur Discord à 18 h, la vidéo suit demain.'],
+  ]
   const msgs = {
-    'd-romain': [['romain', 3600, 'Salut ! Tu as vu la nouvelle barre latérale ?'], ['alex', 3500, 'Oui, je la teste sur mon serveur'], ['romain', 120, 'Top. Tu peux regarder la PR #50 ?'], ['romain', 60, 'Les crons sont dans Réglages maintenant']],
+    'd-romain': PINS ? release : [['romain', 3600, 'Salut ! Tu as vu la nouvelle barre latérale ?'], ['alex', 3500, 'Oui, je la teste sur mon serveur'], ['romain', 120, 'Top. Tu peux regarder la PR #50 ?'], ['romain', 60, 'Les crons sont dans Réglages maintenant']],
     'd-lea': [['lea', 86400, 'Merci pour le devis'], ['alex', 86000, 'Avec plaisir 🙂']],
     'g-launch': [['sam', 7200, 'On cale la vidéo de lancement jeudi ?'], ['lea', 7000, 'Ok pour moi'], ['alex', 6900, 'Parfait, je prépare le texte']],
   }
@@ -2487,9 +2542,19 @@ const TEAM = (() => {
     { id: 'd-lea', kind: 'dm', name: '', emoji: '', members: ['lea'], unread: 0 },
     { id: 'g-launch', kind: 'group', name: 'Lancement', emoji: '🚀', members: ['romain', 'lea', 'sam'], unread: 0, admin: 'alex' },
   ].map((c) => {
-    const ms = msgs[c.id].map(([author, ago, text], i) => ({ id: `${c.id}-${i}`, author, at: now - ago, text, kind: 'text' }))
+    const ms = msgs[c.id].map(([author, ago, text, files], i) => ({ id: `${c.id}-${i}`, author, at: Math.round(now - ago), text, kind: 'text', ...(files ? { files } : {}) }))
     const l = ms[ms.length - 1]
-    return { chat: { ...c, created: now - 90 * 86400, seen: {}, last: { author: l.author, at: l.at, kind: 'text', text: l.text, files: 0 }, updated: l.at }, messages: ms }
+    const extra = PINS && c.id === 'd-romain' ? {
+      unread: 0, seen: { romain: now },
+      // pinned messages, newest last (server/maxxing/team.py `pins`)
+      pins: [
+        { msg: 'd-romain-1', by: 'romain', at: now - 26.8 * 3600 },
+        { msg: 'd-romain-2', by: 'alex', at: now - 26.5 * 3600 },
+        { msg: 'd-romain-4', by: 'romain', at: now - 4.9 * 3600 },
+        { msg: 'd-romain-6', by: 'alex', at: now - 2.9 * 3600 },
+      ],
+    } : {}
+    return { chat: { ...c, created: now - 90 * 86400, seen: {}, last: { author: l.author, at: l.at, kind: 'text', text: l.text, files: 0 }, updated: l.at, ...extra }, messages: ms }
   })
   return { people, chats }
 })()
@@ -2511,6 +2576,14 @@ R('POST', '/api/team/chats/:id/messages', ({ params, body }) => {
   c.messages.push(m)
   c.chat.last = { author: 'alex', at: m.at, kind: 'text', text: m.text, files: 0 }
   return m
+})
+R('POST', '/api/team/chats/:id/messages/:mid/pin', ({ params, body }) => {
+  const c = TEAM.chats.find((x) => x.chat.id === params.id)
+  if (!c || !c.messages.some((m) => m.id === params.mid)) fail(404, 'not_found', 'Message not found')
+  const pins = (c.chat.pins || []).filter((p) => p.msg !== params.mid)
+  c.chat.pins = body.pinned ? [...pins, { msg: params.mid, by: 'alex', at: Math.floor(Date.now() / 1000) }].slice(-50) : pins
+  bus('team')
+  return c.chat
 })
 R('POST', '/api/team/presence', () => ({ ok: true }))
 R('GET', '/api/feed', () => ({ events: [], more: false, unread: 0, unread_errors: 0, pending: 0, sources: [] }))

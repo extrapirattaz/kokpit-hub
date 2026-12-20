@@ -31,8 +31,9 @@ What keeps an engine running as root inside (no other user to drop to):
   - PERSIST read only even where writing is allowed: what runs later outside the sandbox (system and user services,
     crontabs, shell start files, Harness's code, state and extensions, Claude Code's settings).
 Inside, the engine runs with full access (nothing else asks): its own folders (sessions, sign-in) are writable, so its
-commands could read its sign-in - documented, the same for Claude Code's sign-in variables; its program stays read
-only. Stdlib only (the helpers run as `python -m`).
+commands could read its sign-in - documented, the same for Claude Code's sign-in variables; its program, what it
+loads at its next start and the other threads' homes stay read only (OWN_RW, OWN_RO). Stdlib only (the helpers run as
+`python -m`).
 """
 from __future__ import annotations
 
@@ -45,6 +46,7 @@ import shutil
 import socket
 import tempfile
 import threading
+import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -57,6 +59,7 @@ HARMLESS = ("subagent", "todo", "skill", "plan", "ask_user", "other")    # nothi
 PROXY_PORT = 3128
 PROXY_PORTS = {"CONNECT": {443}, "HTTP": {80}}   # what the proxy opens: HTTPS tunnels and plain HTTP, nothing else
 DENIED_MAX = 200                                 # host names kept for the error message
+HELLO_TIMEOUT = 30                               # seconds a client of the proxy or the relay has to send its request
 
 # Where a write outlives the turn and runs outside the sandbox (persistence): read only in EVERY walled sandbox, even
 # where writing is allowed (an agent with the web forbidden could else leave a cron, a unit or a shell start file that
@@ -79,6 +82,7 @@ PERSIST = (
     # git hooks and config of the clones in a topic (run by the next `git` outside)
     "@workspace/projects/*/topics/*/.git/hooks", "@workspace/projects/*/topics/*/.git/config",
     "@workspace/projects/*/topics/*/*/.git/hooks", "@workspace/projects/*/topics/*/*/.git/config",
+    "@workspace/projects/*/topics/*/*/*/.git/hooks", "@workspace/projects/*/topics/*/*/*/.git/config",
 )
 SEAL_HOME = ("", ".config", ".local", ".local/share")   # home folders where a missing PERSIST entry is kept missing
 
@@ -134,7 +138,7 @@ def walls_of(spec) -> dict | None:
         return None
     tw = tool_walls(spec.tools_off, p.deny)
     hide = protected(p)             # the path rules of the policy are walls too (a hidden file needs no second wall:
-    keep = [k for k in unwritable(p) if not _under(k, hide)]            # mounting it read only would show it again)
+    keep = [k for k in unwritable(p) if not _under(k, list(p.hidden) + hide)]            # mounting it read only would show it again)
     w = {"deny_read": list(dict.fromkeys(list(p.hidden) + hide)), "allow_read": list(p.read), "write": list(p.write),
          "deny_write": list(dict.fromkeys(list(p.read_only) + keep)), "domains": None, "no_web_tool": tw["no_web"],
          "mcp_off": tw["mcp_off"], "outside": list(p.outside)}
@@ -158,7 +162,10 @@ def mcp_forbidden(spec) -> set[str]:
 
 
 def mcp_allowed(spec, servers: dict) -> dict:
-    """`servers` ({name: config}) without the ones the turn's agent may not use (mcp_bridge.servers applies it)."""
+    """`servers` ({name: config}) without the ones the turn's agent may not use (mcp_bridge.servers applies it): none
+    when `mcp` as a whole is forbidden."""
+    if any(k == "mcp" and not a for k, a, _ in parsed(list(spec.tools_off) + list(spec.policy.deny))):
+        return {}
     off = mcp_forbidden(spec)
     return {n: s for n, s in servers.items() if _server_id(n) not in off} if off else dict(servers)
 
@@ -209,6 +216,18 @@ def host_allowed(host: str, domains: list[str]) -> bool:
     return False
 
 
+def _local_ip(addr: str) -> bool:
+    """An address of the server itself (loopback, link-local, unspecified): the proxy runs in the server's network,
+    where it would open the services kept there."""
+    import ipaddress
+    try:
+        ip = ipaddress.ip_address(addr.split("%", 1)[0])
+    except ValueError:
+        return False
+    ip = getattr(ip, "ipv4_mapped", None) or ip
+    return ip.is_loopback or ip.is_link_local or ip.is_unspecified
+
+
 class Proxy:
     """A CONNECT (and plain HTTP) proxy on a unix socket that lets only allowed host names through."""
 
@@ -224,6 +243,10 @@ class Proxy:
 
     def close(self) -> None:
         try:
+            try:
+                self.sock.shutdown(socket.SHUT_RDWR)        # wakes its accept(): close() alone does not
+            except OSError:
+                pass
             self.sock.close()
         finally:
             shutil.rmtree(self.dir, ignore_errors=True)
@@ -239,11 +262,14 @@ class Proxy:
     def _one(self, c: socket.socket) -> None:
         try:
             head = b""
+            end = time.monotonic() + HELLO_TIMEOUT          # a mute or slow client does not keep its thread
             while b"\r\n\r\n" not in head and len(head) < 65536:
+                _until(c, end)
                 chunk = c.recv(4096)
                 if not chunk:
                     return
                 head += chunk
+            c.settimeout(None)
             line = head.split(b"\r\n", 1)[0].decode("latin-1")
             method, target = (line.split(" ") + ["", ""])[:2]
             if method.upper() == "CONNECT":
@@ -259,7 +285,21 @@ class Proxy:
                     self.denied.append(host)
                 c.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
                 return
-            up = socket.create_connection((host, int(port)), timeout=30)
+            # resolved once and checked BEFORE connecting (nothing reaches the server's own services, and a name that
+            # changes its address between a check and the connection gains nothing): then that very address
+            addrs = [a[4][0] for a in socket.getaddrinfo(host, int(port), type=socket.SOCK_STREAM)]
+            if not addrs or any(_local_ip(a) for a in addrs):
+                if len(self.denied) < DENIED_MAX and host not in self.denied:
+                    self.denied.append(host)
+                c.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                return
+            up = socket.create_connection((addrs[0], int(port)), timeout=30)
+            if _local_ip(up.getpeername()[0]):              # an allowed name that leads to the server itself
+                up.close()
+                if len(self.denied) < DENIED_MAX and host not in self.denied:
+                    self.denied.append(host)
+                c.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+                return
             up.settimeout(None)
             if rest:
                 up.sendall(rest)
@@ -365,21 +405,32 @@ def _frame(kind: bytes, data: bytes) -> bytes:
     return kind + struct.pack(">I", len(data)) + data
 
 
-def _read_frame(c: socket.socket) -> tuple[bytes, bytes] | None:
+def _until(c: socket.socket, end: float) -> None:
+    """The time left before `end` (time.monotonic) as the socket's timeout: a client sending a byte now and then
+    cannot stretch it."""
+    left = end - time.monotonic()
+    if left <= 0:
+        raise socket.timeout("too slow")
+    c.settimeout(left)
+
+
+def _read_frame(c: socket.socket, end: float | None = None) -> tuple[bytes, bytes] | None:
     import struct
-    head = _recv_exact(c, 5)
+    head = _recv_exact(c, 5, end)
     if head is None:
         return None
     n = struct.unpack(">I", head[1:])[0]
     if n > CLI_FRAME_MAX:
         return None
-    data = _recv_exact(c, n) if n else b""
+    data = _recv_exact(c, n, end) if n else b""
     return None if data is None else (head[:1], data)
 
 
-def _recv_exact(c: socket.socket, n: int) -> bytes | None:
+def _recv_exact(c: socket.socket, n: int, end: float | None = None) -> bytes | None:
     b = b""
     while len(b) < n:
+        if end is not None:
+            _until(c, end)
         chunk = c.recv(n - len(b))
         if not chunk:
             return None
@@ -393,14 +444,20 @@ def _free_port() -> int:
         return s.getsockname()[1]
 
 
+RELAY_ENV = "MAXXING_CLI_RELAY"     # set by the relay on the `maxxing` it runs (never by the turn: it sends argv only)
+
+
 class CliRelay:
     """Runs the `maxxing` commands of a sandboxed engine outside its walls (see CLI_SHIM): `cli` the real command,
-    `env` and `cwd` the turn's (a folder that only exists inside, its own /tmp, falls back to the turn's)."""
+    `env` and `cwd` the turn's (a folder that only exists inside, its own /tmp, or one outside `roots` - the folders
+    the turn writes - falls back to the turn's). Its commands carry RELAY_ENV: the agent guard knows they come from
+    inside the walls, where nothing asked the owner (agent_guard.check_cli)."""
 
     def __init__(self, cli: str | None, env: dict[str, str], cwd: str, python: str, port: int = CLI_PORT,
-                 outside: bool = True):
+                 outside: bool = True, roots: list[str] | None = None):
         import secrets
         self.cli, self.env, self.cwd = cli, dict(env), cwd
+        self.roots = [os.path.realpath(r) for r in [cwd, *(roots or [])] if r]
         self.outside = outside                               # Policy.outside names `maxxing`: its commands run here
         self.token = secrets.token_hex(32)
         self.dir = tempfile.mkdtemp(prefix="mx-cli-")
@@ -432,6 +489,10 @@ class CliRelay:
 
     def close(self) -> None:
         try:
+            try:
+                self.sock.shutdown(socket.SHUT_RDWR)        # wakes its accept(): close() alone does not
+            except OSError:
+                pass
             self.sock.close()
         finally:
             for p in list(self.procs):
@@ -451,17 +512,19 @@ class CliRelay:
         import subprocess
         p = None
         try:
-            first = _read_frame(c)
+            first = _read_frame(c, time.monotonic() + HELLO_TIMEOUT)    # a mute or slow client does not keep its thread
+            c.settimeout(None)
             if first is None or first[0] != b"H":
                 return
             h = json.loads(first[1])
             argv = h.get("argv") if isinstance(h, dict) else None
             if (not isinstance(argv, list) or len(argv) > CLI_ARGS_MAX or not all(isinstance(a, str) for a in argv)
-                    or not hmac.compare_digest(str(h.get("token") or ""), self.token)):
+                    or not hmac.compare_digest(str(h.get("token") or "").encode(), self.token.encode())):
                 return
             cwd = h.get("cwd") if isinstance(h.get("cwd"), str) and os.path.isdir(h["cwd"]) else self.cwd
-            if cwd.startswith("/tmp/") and not cwd.startswith(self.cwd.rstrip("/") + "/") and cwd != self.cwd:
-                cwd = self.cwd                               # inside, /tmp is the sandbox's own
+            if not _under(os.path.realpath(cwd), self.roots):
+                cwd = self.cwd          # inside, /tmp is the sandbox's own; and a folder the turn does not write is not
+                #                         one its commands run from outside
             name = h.get("mcp") or ""
             if name:                                         # one of the turn's MCP servers, nothing else
                 if not isinstance(name, str) or name not in self.mcp or argv:
@@ -469,7 +532,7 @@ class CliRelay:
                 cmd, own_env = self.mcp[name]
                 env = {**self.env, **own_env}
             elif self.cli:
-                cmd, env = [self.cli, *argv], self.env
+                cmd, env = [self.cli, *argv], {**self.env, RELAY_ENV: "1"}
             else:
                 return
             p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=subprocess.PIPE,
@@ -515,7 +578,7 @@ class CliRelay:
                 t.join(timeout=5)
             with lock:
                 c.sendall(_frame(b"X", str(code if code >= 0 else 128 - code).encode()))
-        except (OSError, ValueError):
+        except (OSError, ValueError, RecursionError):          # a malformed frame (too deep a JSON): refused
             if p is not None:
                 _kill(p)
         finally:
@@ -579,8 +642,8 @@ def _harness_dirs() -> dict[str, str]:
     out = {"@code": str(Path(__file__).resolve().parents[3])}
     try:
         from maxxing import config
-        out.update({"@state": str(config.STATE), "@claude": str(config.claude_dir()),
-                    "@workspace": str(config.workspace())})
+        out.update({"@state": os.path.realpath(config.STATE), "@claude": os.path.realpath(config.claude_dir()),
+                    "@workspace": os.path.realpath(config.workspace())})   # resolved, as the writable folders are
     except Exception:  # noqa: BLE001 - a broken config never opens the walls: the rest of the list stands
         pass
     return out
@@ -629,13 +692,15 @@ def holes(write: list[str]) -> list[tuple[str, bool]]:
     names = _harness_dirs()
     ws = names.get("@workspace")
     out: list[tuple[str, bool]] = []
+    held = _held()
     for p in PERSIST:
         if not p.startswith("@workspace/") or ws is None:
             continue
         pat = ws + p[len("@workspace"):]
         for parent in sorted(glob.glob(os.path.dirname(pat))):
             path = os.path.join(parent, os.path.basename(pat))
-            if os.path.lexists(path) or os.path.islink(parent) or not _under(parent, write):
+            if (os.path.lexists(path) and not _held_hole(path, held)) or os.path.islink(parent) \
+                    or not _under(parent, write):
                 continue
             out.append((path, os.path.basename(pat) in DIR_NAMES))
     return list(dict.fromkeys(out))
@@ -668,7 +733,8 @@ class Holes:
         return out
 
     def close(self) -> None:
-        _remove_empty([p for p, _ in self.found])
+        held = _held(self.ledger)             # a hole another running turn keeps too: removing it would unmount it there
+        _remove_empty([p for p, _ in self.found if p not in held])
         if self.empty:
             shutil.rmtree(self.empty, ignore_errors=True)
         if self.ledger is not None:
@@ -685,6 +751,33 @@ def _holes_dir() -> Path | None:
     except OSError:
         return None
     return d
+
+
+def _held(skip: Path | None = None) -> set[str]:
+    """The paths kept missing by the walled turns still running (their ledgers, but `skip`)."""
+    d = _holes_dir()
+    out: set[str] = set()
+    if d is None:
+        return out
+    for f in d.glob("*.json"):
+        if f == skip:
+            continue
+        try:
+            data = json.loads(f.read_text())
+            if Path(f"/proc/{int(data['pid'])}").exists():
+                out.update(str(x) for x in data.get("paths") or [])
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+    return out
+
+
+def _held_hole(p: str, held: set[str]) -> bool:
+    """`p` is the empty mount point of another running turn's hole: still a hole, not an entry that exists."""
+    try:
+        return p in held and not os.path.islink(p) and (
+            (os.path.isdir(p) and not os.listdir(p)) or (os.path.isfile(p) and os.path.getsize(p) == 0))
+    except OSError:
+        return False
 
 
 def _remove_empty(paths: list[str]) -> None:
@@ -745,8 +838,97 @@ def _seal(missing: list[str], persist: list[str]) -> list[str]:
     return out
 
 
+# An engine's home (<state>/engines/<id>) stays writable for a walled turn (its running data, its threads' homes), but
+# what the engine loads at its next start - outside the walls, as root - does not: its config (OpenCode's home/config:
+# opencode.json, plugins, agents) and the startup files of Codex's CODEX_HOME (.env, AGENTS.md, hooks, exec rules,
+# skills, plugins, memories...). OWN_RO: read only when there, kept missing when not (`Holes`; a `*` pattern only when
+# there: Harness rewrites its profiles before each start). The rest of CODEX_HOME stays writable: Codex keeps its data
+# there (sessions/, its sqlite databases with their -wal / -shm files, auth.json refreshed, history, caches).
+OWN_RO = ("codex-home/config.toml", "codex-home/*.config.toml", "codex-home/managed_config.toml",
+          "codex-home/requirements.toml", "codex-home/.env", "codex-home/AGENTS.md", "codex-home/AGENTS.override.md",
+          "codex-home/hooks.json", "codex-home/hooks", "codex-home/rules", "codex-home/skills", "codex-home/plugins",
+          "codex-home/memories", "codex-home/prompts", "home/config")
+OWN_DIRS = ("hooks", "rules", "skills", "plugins", "memories", "prompts", "config")    # OWN_RO entries that are folders
+
+
+def own_ro(own: list[str]) -> tuple[list[str], list[tuple[str, bool]]]:
+    """(bwrap arguments binding the OWN_RO entries of the engine's folders that exist read only, [(path, is a folder)]
+    of those that do not: kept missing for the turn by `Holes`)."""
+    args: list[str] = []
+    gaps: list[tuple[str, bool]] = []
+    held = _held()
+    for p in own:
+        if not os.path.isdir(p) or os.path.islink(p):
+            continue
+        for pat in OWN_RO:
+            q = os.path.join(p, pat)
+            parent = os.path.dirname(q)
+            if any(ch in pat for ch in "*?["):
+                args += [a for g in sorted(glob.glob(q)) if os.path.exists(g) for a in ("--ro-bind", g, g)]
+            elif _held_hole(q, held):                          # another running turn's hole: one for this turn too
+                gaps.append((q, os.path.basename(q) in OWN_DIRS))
+            elif os.path.exists(q):
+                args += ["--ro-bind", q, q]
+            elif os.path.isdir(parent) and not os.path.islink(parent) and not os.path.lexists(q):
+                gaps.append((q, os.path.basename(q) in OWN_DIRS))
+    return args, gaps
+
+
 def _writable_env() -> list[str]:
     return [p for p in os.environ.get("MAXXING_SANDBOX_WRITABLE", "").split(":") if p and os.path.isdir(p)]
+
+
+def _pins(paths: list[str], write: list[str]) -> list[str]:
+    """bwrap arguments binding over itself each folder between a writable folder and a path kept read only (or
+    missing) in it: a mount point can be neither renamed nor removed, so the turn cannot move that folder away and
+    make a new one in its place (with a `.git/config`, a `.mcp.json`... of its own, loaded later outside)."""
+    out: list[str] = []
+    seen: set[str] = set()
+    for p in paths:
+        tops = [x.rstrip("/") for x in write if _under(p, [x]) and p != x]
+        if not tops:
+            continue
+        top, chain, d = max(tops, key=len), [], os.path.dirname(p)
+        while d != top and _under(d, [top]):
+            chain.append(d)
+            d = os.path.dirname(d)
+        for d in reversed(chain):
+            if d not in seen and os.path.isdir(d) and not os.path.islink(d):
+                seen.add(d)
+                out += ["--bind", d, d]
+    return out
+
+
+# An engine's home (<state>/engines/<id>) also holds what runs later OUTSIDE the walls, as root: its program (npm/,
+# node/, venv/, bin/), Harness's files about it (threads.json, prices.json...), the other threads' homes (homes/<t>)
+# and the config the engine loads at its next start (MCP servers, plugins). A walled turn writes only the folders the
+# engine keeps its running data in (OWN_RW: Codex's CODEX_HOME, OpenCode's XDG folders, Copilot's cache) and its own
+# thread's home (helper.thread_home, given as a second `own`); in those, what the engine loads at its next start stays
+# read only, or missing (OWN_RO, above).
+OWN_RW = ("codex-home", "home", "cache")
+
+
+def _own_mounts(own: list[str]) -> list[str]:
+    """bwrap arguments of the engine's own folders: the first (its home) read only but its OWN_RW folders (each bound
+    over itself: a mount point can be neither renamed nor replaced, so what is read only inside it stays so) and
+    their OWN_RO entries; the next ones (the thread's home) writable."""
+    out: list[str] = []
+    for i, p in enumerate(own):
+        if not os.path.exists(p):
+            continue
+        if i or not os.path.isdir(p):
+            out += ["--bind", p, p]
+            continue
+        out += ["--ro-bind", p, p]
+        for name in OWN_RW:
+            q = os.path.join(p, name)
+            if os.path.isdir(q) and not os.path.islink(q):
+                out += ["--bind", q, q]
+        for pat in OWN_RO:
+            for q in sorted(glob.glob(os.path.join(p, pat))):
+                if os.path.exists(q):
+                    out += ["--ro-bind", q, q]
+    return out
 
 
 def relay_port(w: dict) -> int:
@@ -762,7 +944,7 @@ def make_relay(box: Box, cwd: str) -> CliRelay | None:
     if w is None:
         return None
     r = CliRelay(None, {}, cwd, os.path.realpath(sys.executable), relay_port(w),
-                  "maxxing" in w.get("outside", ["maxxing"]))
+                  "maxxing" in w.get("outside", ["maxxing"]), list(w.get("write") or []))
     box.relay = r
     return r
 
@@ -770,7 +952,11 @@ def make_relay(box: Box, cwd: str) -> CliRelay | None:
 def _hide(hidden: list[str]) -> list[str]:
     out: list[str] = []
     for p in hidden:
-        out += ["--tmpfs", p] if os.path.isdir(p) and not os.path.islink(p) else ["--ro-bind", "/dev/null", p]
+        if os.path.islink(p):                                # bwrap cannot mount over a link: hide what it points to
+            p = os.path.realpath(p)
+            if not os.path.exists(p):                        # a broken link: nothing behind it to read
+                continue
+        out += ["--tmpfs", p] if os.path.isdir(p) else ["--ro-bind", "/dev/null", p]
     return out
 
 
@@ -808,26 +994,38 @@ def wrap(argv: list[str], cwd: str, env: dict[str, str], w: dict, own: list[str]
     for p in _expand(w.get("allow_read") or []):
         b += ["--ro-bind", p, p]
     if write is not None:
-        for p in write:                                      # a writable folder under a denied one comes back
-            b += ["--bind", p, p]
-        b += _hide([h for h in hidden if any(_under(h, [p]) and h != p for p in write)])   # ...its hidden parts do not
-        for p in persist:                                    # what would run outside later, even in a writable one
-            if _under(p, write) and not _under(p, hidden) and not any(_under(h, [p]) for h in hidden):
-                b += ["--ro-bind", p, p]
+        kept = [p for p in persist                           # what would run outside later, even in a writable one
+                if _under(p, write) and not _under(p, hidden) and not any(_under(h, [p]) for h in hidden)]
         sweep_stale()
         gaps = Holes([h for h in holes(write) if not _under(h[0], hidden)])     # ...and what does not exist yet
-        b += gaps.args()
         closers.append(gaps)
+        for p in write:                                      # a writable folder under a denied one comes back
+            b += ["--bind", p, p]
+        b += _pins(kept + [p for p, _ in gaps.found] + _expand(w.get("deny_write") or []), write)
+        b += _hide([h for h in hidden if any(_under(x, [p]) and x != p for p in write    # ...its hidden parts do not
+                                             for x in (h, os.path.realpath(h)))])
+        for p in kept:
+            b += ["--ro-bind", p, p]
+        b += gaps.args()
     else:
         for p in _writable_env():
             b += ["--bind", p, p]
-    for p in _expand(w.get("deny_write") or []):
+    ro = _expand(w.get("deny_write") or [])
+    shown = _expand(w.get("allow_read") or []) + (write or [])
+    hid = hidden + [os.path.realpath(h) for h in hidden]
+    ro = [p for p in ro if not any(_under(x, hid) and not _under(x, shown)      # under a hidden folder: mounting it
+                                   for x in (p, os.path.realpath(p)))]         # read only would show it again
+    for p in ro:
         b += ["--ro-bind", p, p]
-    for p in own:
-        if os.path.exists(p):
-            b += ["--bind", p, p]
-            if os.path.isdir(os.path.join(p, "npm")):        # its installed program: read only (it runs outside too)
-                b += ["--ro-bind", os.path.join(p, "npm"), os.path.join(p, "npm")]
+    b += _hide([h for h in hidden if any(_under(x, [p]) for p in ro         # what was hidden there stays hidden
+                                         for x in (h, os.path.realpath(h)))])
+    b += _own_mounts(own)
+    _, missing_own = own_ro(own)                             # what it loads at its next start, missing: kept missing
+    if missing_own:
+        sweep_stale()
+        own_gaps = Holes(missing_own)
+        b += own_gaps.args()
+        closers.append(own_gaps)
     prog = os.path.dirname(os.path.realpath(argv[0])) if os.path.isabs(argv[0]) else ""
     if prog:
         b += ["--ro-bind", prog, prog]                       # its program, wherever it is (MAXXING_*_BIN)
@@ -841,7 +1039,7 @@ def wrap(argv: list[str], cwd: str, env: dict[str, str], w: dict, own: list[str]
     if w.get("domains") is not None:
         proxy = Proxy(list(dict.fromkeys(list(api) + list(w["domains"]))))
         closers.append(proxy)
-        b += ["--unshare-net", "--bind", proxy.dir, proxy.dir, "--setenv", "MX_PROXY_SOCK", proxy.path]
+        b += ["--unshare-net", "--ro-bind", proxy.dir, proxy.dir, "--setenv", "MX_PROXY_SOCK", proxy.path]
         url = f"http://127.0.0.1:{PROXY_PORT}"
         for k in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"):
             env[k] = url
@@ -863,7 +1061,7 @@ def _own_relay(env: dict[str, str], cwd: str, py: str, w: dict, closers: list) -
     cli, _ = harness_cli(env)
     if not cli or "maxxing" not in w.get("outside", ["maxxing"]):
         return None
-    relay = CliRelay(cli, env, cwd, py, relay_port(w))
+    relay = CliRelay(cli, env, cwd, py, relay_port(w), roots=list(w.get("write") or []))
     closers.append(relay)
     return relay
 
@@ -886,6 +1084,22 @@ def _socat(links: list[tuple[int, str]]) -> str:
                            f'i=$((i+1)); sleep 0.05; done; ' for port, _ in links)
 
 
+def _args_fd(argv: list[str]) -> tuple[list[str], int]:
+    """bwrap's options moved into a file it reads (`--args FD`): one bind per topic's PERSIST entry makes the command
+    line grow with the workspace, past the kernel's limit (E2BIG) with thousands of topics."""
+    cut = argv.index("--")
+    fd = os.memfd_create("mx-bwrap-args")
+    try:
+        data = b"".join(os.fsencode(a) + b"\0" for a in argv[1:cut])
+        while data:
+            data = data[os.write(fd, data):]
+        os.lseek(fd, 0, os.SEEK_SET)
+    except BaseException:
+        os.close(fd)
+        raise
+    return [argv[0], "--args", str(fd), *argv[cut:]], fd
+
+
 def popen(argv: list[str], box: Box, own: list[str], api: list[str], **kw):
     """subprocess.Popen of the engine, inside its walls when the turn has some (box.walls, made by `prepare`); the
     network proxy and the relay of its `maxxing` commands close when the engine ends."""
@@ -896,12 +1110,18 @@ def popen(argv: list[str], box: Box, own: list[str], api: list[str], **kw):
     api = list(api) + mcp_hosts(box)                        # its remote MCP servers: reached by the engine itself
     argv, kw["env"], closers = wrap(argv, kw.get("cwd") or os.getcwd(), kw.get("env") or dict(os.environ), w, own, api,
                                     box.relay)
+    fd = -1
     try:
+        argv, fd = _args_fd(argv)
+        kw["pass_fds"] = tuple(kw.get("pass_fds") or ()) + (fd,)
         proc = subprocess.Popen(argv, **kw)
     except BaseException:
         for c in closers:
             c.close()
         raise
+    finally:
+        if fd >= 0:
+            os.close(fd)
     if closers:
         threading.Thread(target=lambda: (proc.wait(), [c.close() for c in closers]), daemon=True).start()
     return proc
@@ -939,25 +1159,59 @@ def unwritable(policy) -> list[str]:
 
 class Created:
     """What a Sandbox turn created where the policy forbids writing (walls keep an existing file
-    unwritten, they cannot keep a missing one missing): `sweep()` after the turn removes those files and names them."""
+    unwritten, they cannot keep a missing one missing): `sweep()` after the turn takes those files away and names
+    them. Nothing tells them from a file the owner created there meanwhile (a first agent, a project's MCP
+    servers): each one is moved to `moved[path]`, under the server's state, never deleted."""
 
     def __init__(self, walls: dict | None):
+        self.moved: dict[str, str] = {}
         self.patterns = list((walls or {}).get("deny_write") or [])
         self.before = set(_expand(self.patterns))
+        self.links: set[tuple[str, str]] = set()             # the links already on the way to them (a workspace)
+        for pat in self.patterns:
+            fixed = []
+            for part in os.path.dirname(pat).split("/"):
+                if any(ch in part for ch in "*?["):
+                    break
+                fixed.append(part)
+            self.links |= _links_on("/".join(fixed))
 
     def sweep(self) -> list[str]:
         made = [p for p in _expand(self.patterns) if p not in self.before]
         gone = []
         for p in made:
+            if not _links_on(os.path.dirname(p)) <= self.links:
+                continue                                     # a link the turn made: removing would act outside
             try:
-                if os.path.isdir(p) and not os.path.islink(p):
-                    shutil.rmtree(p)
-                else:
-                    os.unlink(p)
+                from maxxing import config
+                dest = Path(tempfile.mkdtemp(prefix=time.strftime("%Y%m%d-%H%M%S-"),
+                                             dir=config.state_dir("engines", "swept"))) / os.path.basename(p)
+                shutil.move(p, dest)
+                self.moved[p] = str(dest)
                 gone.append(p)
             except OSError:
                 pass
         return gone
+
+
+def _links_on(path: str, depth: int = 0) -> set[tuple[str, str]]:
+    """The symbolic links among `path` and its parents, with where they point, and those on the way of their targets
+    (a link that was already there whose target folder the turn replaced with a link of its own)."""
+    out: set[tuple[str, str]] = set()
+    cur = "/"
+    for part in path.strip("/").split("/"):
+        if not part:
+            continue
+        cur = os.path.join(cur, part)
+        if os.path.islink(cur):
+            try:
+                to = os.readlink(cur)
+            except OSError:
+                continue
+            out.add((cur, to))
+            if depth < 40:                                   # a loop of links: the kernel stops at 40 too
+                out |= _links_on(os.path.join(os.path.dirname(cur), to), depth + 1)
+    return out
 
 
 def unreadable(path: str, policy) -> bool:
@@ -1000,7 +1254,9 @@ def mcp_hosts(box: Box) -> list[str]:
             host = urlsplit(str(s.get("url") or "")).hostname
         except ValueError:
             host = None
-        if host and host not in out:
+        local = host and (host.lower().rstrip(".") == "localhost" or host.lower().endswith(".localhost")
+                          or _local_ip(host))
+        if host and not local and host not in out:          # the server's own loopback: never let through
             out.append(host)
     return out
 

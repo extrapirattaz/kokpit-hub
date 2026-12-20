@@ -264,7 +264,7 @@ def test_timezone_names_are_validated(value, ok):
                                        ("a b", False), ("a;b", False)])
 def test_branch_names_are_validated(value, ok):
     r = sh('check_inputs && echo fine', BRANCH=value, INSTALL_DIR="/opt/x", WORKSPACE="/root/w", STATE_DIR="/var/lib/x",
-           PORT="8787", REPO="o/n", LICENSE_API="https://api.example.com", RESTORE_TRUST="0", ALLOW_UNPROTECTED="0",
+           PORT="8787", REPO="o/n", RESTORE_TRUST="0", ALLOW_UNPROTECTED="0",
            FIREWALL="auto", SSH_HARDEN="auto", TOOLS="background", SWAP="auto")
     assert ("fine" in r.stdout) is ok, r.stderr
 
@@ -273,23 +273,20 @@ def test_branch_names_are_validated(value, ok):
                                        ("relative", False), ("/var/cache/a b", False)])
 def test_cache_dir_is_validated(value, ok):
     r = sh('check_inputs && echo fine', CACHE_DIR=value, BRANCH="main", INSTALL_DIR="/opt/x", WORKSPACE="/root/w",
-           STATE_DIR="/var/lib/x", PORT="8787", REPO="o/n", LICENSE_API="https://api.example.com", RESTORE_TRUST="0",
+           STATE_DIR="/var/lib/x", PORT="8787", REPO="o/n", RESTORE_TRUST="0",
            ALLOW_UNPROTECTED="0", FIREWALL="auto", SSH_HARDEN="auto", TOOLS="background", SWAP="auto")
     assert ("fine" in r.stdout) is ok, r.stderr
 
 
 def test_a_new_install_needs_no_license_key(tmp_path):
-    """Fair source: without LICENSE nor GH_TOKEN a new install clones the public git repository (no question, no
-    license server); LICENSE=HM-... too since 2.0.0a88 (the Enterprise key is only recorded at the end); an existing
+    """Without GH_TOKEN a new install clones the public git repository (no question, no license server); an existing
     licensed install (still on archives) is kept: it moves to git by itself."""
     stub = 'local_source() { return 1; }'
     base = dict(INSTALL_DIR=str(tmp_path / "opt"), STATE_DIR=str(tmp_path / "state"), REPO="o/n", BRANCH="main")
     r = sh(f'{stub}; choose_source; echo "licensed=$LICENSED local=$LOCAL"', **base)
     assert "licensed=0 local=0" in r.stdout, r.stdout + r.stderr
     assert "github.com/o/n" in r.stdout
-    r = sh(f'{stub}; choose_source; echo "licensed=$LICENSED key=$LICENSE"', LICENSE=" hm-abcd-efgh-jkmn-pqrs ", **base)
-    assert "licensed=0" in r.stdout and "github.com/o/n" in r.stdout
-    r = sh(f'{stub}; choose_source; echo "licensed=$LICENSED"', GH_TOKEN="t", LICENSE="HM-X", **base)
+    r = sh(f'{stub}; choose_source; echo "licensed=$LICENSED"', GH_TOKEN="t", **base)
     assert "licensed=0" in r.stdout      # a token: git (private fork / mirror)
     (tmp_path / "opt/.git").mkdir(parents=True)
     (tmp_path / "state").mkdir()
@@ -370,3 +367,84 @@ def test_installer_engine_choice(tmp_path):
     (tmp_path / "st" / "config.json").write_text('{"engine": "opencode"}')
     r = sh('choose_engine >/dev/null; echo "e=$ENGINE"', **base)
     assert "e=opencode" in r.stdout
+
+
+def test_a_local_copy_is_never_its_own_install(tmp_path):
+    """SOURCE_DIR = INSTALL_DIR: every tracked file was deleted, then nothing was left to copy."""
+    src = tmp_path / "hm"
+    for f, text in (("server/maxxing/__init__.py", '__version__ = "9.9.9"\n'), ("install.sh", "#\n"),
+                    ("web/dist/index.html", "<html>")):
+        (src / f).parent.mkdir(parents=True, exist_ok=True)
+        (src / f).write_text(text)
+    sh(f'SOURCE_DIR={src}; INSTALL_DIR={tmp_path}/opt; BRANCH=main; fetch_local', HOME=str(tmp_path), GIT_CONFIG_GLOBAL="/dev/null")
+    opt = tmp_path / "opt"
+    assert (opt / "install.sh").is_file()
+    r = sh(f'SOURCE_DIR={opt}/; INSTALL_DIR={opt}; BRANCH=main; fetch_local', HOME=str(tmp_path), GIT_CONFIG_GLOBAL="/dev/null")
+    assert "install folder" in r.stderr and (opt / "install.sh").is_file() and (opt / "web/dist/index.html").is_file()
+
+
+# ---- Claude Code refused (403) -------------------------------------------------------------------------------------
+# Anthropic answers 403 to some countries and providers' address ranges: a fake curl answers 403 (200 over IPv4 with
+# V4=200) so http_code and the diagnosis run without the network.
+FAKE_CURL = 'curl() { case " $* " in *" -4 "*) printf "${V4:-403}" ;; *) printf 403 ;; esac; }; '
+
+
+def _claude_refused(tmp_path: Path, engine: str, **env: str) -> subprocess.CompletedProcess:
+    (tmp_path / "w").mkdir(exist_ok=True)
+    return sh(FAKE_CURL + f'ENGINE={engine}; WORK={tmp_path}/w; STEP_STATUS=ok; '
+              'command() { [ "$1 $2" = "-v claude" ] && return 1; builtin command "$@"; }; '   # this machine may have one
+              'dep() { echo 2.1.0; }; bg_wait() { return 1; }; dep_fetch() { echo "download failed"; return 1; }; '
+              'install_claude; echo "rc=$? status=$STEP_STATUS"', HOME=str(tmp_path), **env)
+
+
+def test_claude_code_refused_with_another_engine_warns_and_goes_on(tmp_path):
+    r = _claude_refused(tmp_path, "codex")
+    assert "rc=0 status=warn" in r.stdout, r.stdout + r.stderr
+    assert "refuses this server's address (403)" in r.stdout
+    assert "not reachable" not in r.stdout                  # a 403 is an answer: no DNS / firewall advice
+    assert "maxxing deps update claude" in r.stdout and "IPv4" not in r.stdout
+
+
+def test_claude_code_refused_says_when_ipv4_answers(tmp_path):
+    r = _claude_refused(tmp_path, "opencode", V4="200")
+    assert "rc=0 status=warn" in r.stdout and "over IPv4 it answers" in r.stdout
+
+
+def test_claude_code_refused_stops_the_install_when_it_is_the_engine(tmp_path):
+    r = _claude_refused(tmp_path, "claude-code")
+    assert "rc=" not in r.stdout and "Claude Code installation failed" in r.stderr
+    assert "refuses this server's address (403)" in r.stdout
+
+
+def test_claude_s_installer_that_says_yes_without_a_command_warns_like_a_failure(tmp_path):
+    """Its installer exits 0 but leaves no `claude`: with another engine the installation goes on, nothing recorded."""
+    (tmp_path / "w").mkdir(exist_ok=True)
+    (tmp_path / "st").mkdir(exist_ok=True)
+    r = sh('curl() { printf 206; }; ENGINE=codex; WORK=' + str(tmp_path) + '/w; STATE_DIR=' + str(tmp_path) + '/st; '
+           'STEP_STATUS=ok; USERMODE=1; '
+           'command() { [ "$1 $2" = "-v claude" ] && return 1; builtin command "$@"; }; '
+           'dep() { echo 2.1.0; }; bg_wait() { return 1; }; '
+           'dep_fetch() { printf "#!/bin/sh\nexit 0\n" > "$2"; }; '     # a "successful" installer that installs nothing
+           'install_claude; echo "rc=$? status=$STEP_STATUS"', HOME=str(tmp_path))
+    assert "rc=0 status=warn" in r.stdout, r.stdout + r.stderr
+    assert "claude installed" not in ((tmp_path / "st" / "install-manifest").read_text()
+                                      if (tmp_path / "st" / "install-manifest").exists() else "")
+    assert "claude not found after installation" in r.stdout
+
+
+def test_the_refusal_is_diagnosed_on_the_address_the_download_used(tmp_path):
+    """The pinned build answers 403 while /stable answers: the 403 is still named."""
+    (tmp_path / "w").mkdir(exist_ok=True)
+    r = sh('curl() { case " $* " in *"/2.1.0/"*) printf 403 ;; *) printf 200 ;; esac; }; '
+           f'ENGINE=codex; WORK={tmp_path}/w; STEP_STATUS=ok; '
+           'command() { [ "$1 $2" = "-v claude" ] && return 1; builtin command "$@"; }; '
+           'dep() { case $2 in version) echo 2.1.0 ;; arch) echo x64 ;; '
+           'url) echo "https://downloads.claude.ai/claude-code-releases/{version}/linux-{arch}/claude" ;; esac; }; '
+           'bg_wait() { return 1; }; dep_fetch() { echo "download failed"; return 1; }; '
+           'install_claude; echo "rc=$? status=$STEP_STATUS"', HOME=str(tmp_path))
+    assert "rc=0 status=warn" in r.stdout and "refuses this server's address (403)" in r.stdout, r.stdout + r.stderr
+
+
+def test_a_warned_step_is_marked_but_not_failed():
+    r = sh('FANCY=0; TOTAL=1; STEP=0; s() { STEP_STATUS=warn; }; run_step "Thing" s; echo "after=$STEP_STATUS"')
+    assert "after=warn" in r.stdout and r.returncode == 0

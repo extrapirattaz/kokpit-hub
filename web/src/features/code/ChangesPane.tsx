@@ -17,8 +17,9 @@ import { DiffRows, STATUS_TONE, diffRows, selected, useLineSelection } from './D
 import { prPath } from './prApi'
 import { VerifyRow, useVerifyFlow } from './Verify'
 import {
-  changesPath, codeApi, parseChangesPath, quoteInSession, useChanges, useFileDiff, useRepoStatus, type ChangedFile, type ChangesRef, type ChangesScope, type RepoChanges, type Undo,
+  changesPath, codeApi, parseChangesPath, quoteInSession, useChanges, useFileDiff, useRepoStatus, type ChangedFile, type ChangesRef, type ChangesScope, type RepoChanges,
 } from './api'
+import { stackUndo, type UndoBar } from './undoStack'
 
 const SCOPES: ChangesScope[] = ['turn', 'session', 'uncommitted', 'branch']
 /** How long "Undone · Restore" stays (Romain's choice: no confirmation, a way back instead). */
@@ -132,7 +133,7 @@ function Pane({ at, path, index, count, fullscreen, canFull, onFull, swipe }: Pr
         ) : (
           <div className="min-h-0 flex-1 space-y-4 overflow-auto p-3 md:p-4" data-testid="changes-list">
             {repos.map((r) => (
-              <RepoBlock key={r.root} sid={at.sid} scope={at.scope} repo={r} onOpen={(f) => toFile(r, f)} />
+              <RepoBlock key={r.root} sid={at.sid} scope={at.scope} n={at.n} repo={r} onOpen={(f) => toFile(r, f)} />
             ))}
           </div>
         )}
@@ -149,11 +150,11 @@ function useRefresh() {
 
 // "Undone · Restore" bar at the bottom of the view for 10 s (no confirmation, Romain 12/11). A toast's button cannot
 // be clicked while the viewer (a modal dialog) is open, and the bar survives ← / → (the pane remounts per path).
-type UndoBar = { id: number; label: string; back: Undo[] }
+// A second undo within the 10 s joins the bar (stackUndo): Restore puts both back.
 const useUndoBar = create<{ bar: UndoBar | null; set: (b: UndoBar | null) => void }>((set) => ({ bar: null, set: (bar) => set({ bar }) }))
 
 /** Puts files back, then offers the bar. */
-function useRestore() {
+function useRestore(sid: string) {
   const t = useT()
   const refresh = useRefresh()
   return React.useCallback(
@@ -161,12 +162,18 @@ function useRestore() {
       try {
         const out = await codeApi.restore(repo.root, repo.pre, paths)
         refresh()
-        useUndoBar.getState().set({ id: Date.now(), label, back: [{ root: repo.root, undo: out.undo }] })
+        // git restore failed after the added files were deleted: said, and Restore still puts those back
+        if (out.error) toast.error(t('code.failed'), out.error)
+        // Restore puts back what was changed here only (asked but left as it was: never touched again)
+        const done = [...new Set([...out.restored, ...out.removed])]
+        if (!done.length) return
+        const { bar, set } = useUndoBar.getState()
+        set(stackUndo(bar, { id: Date.now(), sid, label, files: done.length, back: [{ root: repo.root, undo: out.undo, paths: done }], expires: Date.now() + UNDO_MS }))
       } catch (e) {
         toast.error(t('code.failed'), errorMessage(e))
       }
     },
-    [t, refresh],
+    [t, refresh, sid],
   )
 }
 
@@ -176,15 +183,15 @@ function UndoBarView() {
   const { bar, set } = useUndoBar()
   React.useEffect(() => {
     if (!bar) return
-    const id = window.setTimeout(() => useUndoBar.getState().bar?.id === bar.id && set(null), UNDO_MS)
+    const id = window.setTimeout(() => useUndoBar.getState().bar?.id === bar.id && set(null), Math.max(0, bar.expires - Date.now()))
     return () => window.clearTimeout(id)
   }, [bar, set])
-  if (!bar) return null
+  if (!bar || bar.expires <= Date.now()) return null
   return (
     <div role="status" className="flex items-center gap-2 border-t bg-muted px-3 py-1.5 text-[13px]" data-testid="undo-bar">
       <Undo2 className="size-3.5 shrink-0 text-muted-foreground" />
       <span className="min-w-0 truncate">
-        {t('code.undone')} · <Sensitive>{bar.label}</Sensitive>
+        {t('code.undone')} · <Sensitive>{bar.back.length > 1 ? t('sessions.changes.files', { count: bar.files }) : bar.label}</Sensitive>
       </span>
       <Button
         size="sm"
@@ -202,29 +209,31 @@ function UndoBarView() {
 }
 
 
-function RepoBlock({ sid, scope, repo, onOpen }: { sid: string; scope: ChangesScope; repo: RepoChanges; onOpen: (f: ChangedFile) => void }) {
+function RepoBlock({ sid, scope, n, repo, onOpen }: { sid: string; scope: ChangesScope; n: number | null; repo: RepoChanges; onOpen: (f: ChangedFile) => void }) {
   const t = useT()
-  const restore = useRestore()
+  const restore = useRestore(sid)
   const st = useRepoStatus(repo.root, !repo.error)
   const paths = (fs: ChangedFile[]) => fs.flatMap((f) => (f.old ? [f.path, f.old] : [f.path]))
   return (
     <section className="overflow-hidden rounded-lg border" data-testid="changes-repo">
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b bg-fill-1 px-3 py-2">
-        <span className="text-sm font-medium">
+      <div className="flex items-center gap-2 border-b bg-fill-1 px-3 py-2">
+        <span className="min-w-0 truncate text-sm font-medium">
           <Sensitive>{repo.name}</Sensitive>
         </span>
         <BranchChip repo={repo} st={st.data} />
         {st.data?.pr ? <PrBadge pr={st.data.pr} checks={st.data.checks} full={st.data.github} /> : null}
-        <span className="ml-auto text-[11px] text-muted-foreground tabular-nums">
-          <span className="text-success">+{repo.add}</span> <span className="text-destructive">−{repo.del}</span>
-        </span>
-        {repo.files.length > 0 && !repo.error && (
-          <Tooltip content={t('code.undoAllTip')}>
-            <Button variant="ghost" size="icon-sm" className="size-7" aria-label={t('code.undoAll')} onClick={() => void restore(repo, paths(repo.files), repo.name)} disabled={!!repo.more}>
-              <Undo2 className="size-3.5" />
-            </Button>
-          </Tooltip>
-        )}
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          <span className="text-[11px] text-muted-foreground tabular-nums">
+            <span className="text-success">+{repo.add}</span> <span className="text-destructive">−{repo.del}</span>
+          </span>
+          {repo.files.length > 0 && !repo.error && (
+            <Tooltip content={t('code.undoAllTip')}>
+              <Button variant="ghost" size="icon-sm" className="size-7" aria-label={t('code.undoAll')} onClick={() => void restore(repo, paths(repo.files), repo.name)} disabled={!!repo.more}>
+                <Undo2 className="size-3.5" />
+              </Button>
+            </Tooltip>
+          )}
+        </div>
       </div>
       {repo.error && <p className="px-3 py-2 text-xs text-destructive">{repo.error}</p>}
       {repo.approx && <p className="px-3 pt-2 text-[11px] text-muted-foreground">{t('code.approx')}</p>}
@@ -267,7 +276,7 @@ function RepoBlock({ sid, scope, repo, onOpen }: { sid: string; scope: ChangesSc
         ))}
         {!!repo.more && <li className="px-3 py-1 text-[11px] text-muted-foreground">{t('code.more', { count: repo.more })}</li>}
       </ul>
-      {!repo.error && st.data && <GitActions sid={sid} scope={scope} repo={repo} st={st.data} />}
+      {!repo.error && st.data && <GitActions sid={sid} scope={scope} n={n} repo={repo} st={st.data} />}
     </section>
   )
 }
@@ -276,11 +285,13 @@ function BranchChip({ repo, st }: { repo: RepoChanges; st?: { branch: string | n
   const t = useT()
   const b = st ?? repo
   return (
-    <span className="inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
-      <GitBranch className="size-3" />
-      <Sensitive>{b.branch ?? t('code.detached')}</Sensitive>
-      {!!b.ahead && <span title={t('code.ahead', { count: b.ahead })}>↑{b.ahead}</span>}
-      {!!b.behind && <span title={t('code.behind', { count: b.behind })}>↓{b.behind}</span>}
+    <span className="inline-flex min-w-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+      <GitBranch className="size-3 shrink-0" />
+      <span className="min-w-0 truncate">
+        <Sensitive>{b.branch ?? t('code.detached')}</Sensitive>
+      </span>
+      {!!b.ahead && <span className="shrink-0" title={t('code.ahead', { count: b.ahead })}>↑{b.ahead}</span>}
+      {!!b.behind && <span className="shrink-0" title={t('code.behind', { count: b.behind })}>↓{b.behind}</span>}
     </span>
   )
 }
@@ -297,7 +308,7 @@ function PrBadge({ pr, checks, full }: { pr: { number: number; url: string; draf
       {checks?.total ? checks.failed ? <CircleAlert className={cn('size-3', tone)} /> : checks.pending ? <CircleDot className={cn('size-3', tone)} /> : <Check className={cn('size-3', tone)} /> : null}
     </>
   )
-  const cls = 'inline-flex items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] hover:underline'
+  const cls = 'inline-flex shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[11px] hover:underline'
   return (
     <Tooltip content={tip}>
       {full ? (
@@ -316,24 +327,45 @@ function PrBadge({ pr, checks, full }: { pr: { number: number; url: string; draf
 }
 
 type Act = 'commit' | 'push' | 'pr'
+/** The commit message being written, per session and repository: opening a file to read it unmounts the block. */
+const drafts = new Map<string, string>()
+/** A pull request from these branches would first push to them (the server refuses it): create a branch first. */
+const BASES = ['main', 'master']
 
 /** Commit (message proposed on demand: ✨, or a click on Commit with an empty message), push, pull request, new branch. */
-function GitActions({ sid, repo, st }: { sid: string; scope: ChangesScope; repo: RepoChanges; st: NonNullable<ReturnType<typeof useRepoStatus>['data']> }) {
+function GitActions({ sid, scope, n, repo, st }: { sid: string; scope: ChangesScope; n: number | null; repo: RepoChanges; st: NonNullable<ReturnType<typeof useRepoStatus>['data']> }) {
   const t = useT()
   const refresh = useRefresh()
-  const [msg, setMsg] = React.useState('')
+  const draftKey = `${sid}\n${repo.root}`
+  const [msg, setMsg] = React.useState(() => drafts.get(draftKey) ?? '')
+  React.useEffect(() => {
+    if (msg) drafts.set(draftKey, msg)
+    else drafts.delete(draftKey)
+  }, [draftKey, msg])
+  const typed = React.useRef(msg) // the message now, for answers that arrive later (✨, the end of a commit)
+  typed.current = msg
   const [busy, setBusy] = React.useState<null | 'message' | Act | 'branch' | 'verify'>(null)
   const verify = useVerifyFlow(repo.root)
   /** The verification failed before this push / pull request: the user may send it anyway. */
   const [anyway, setAnyway] = React.useState<null | { what: 'push' | 'pr'; push: boolean }>(null)
   const [branching, setBranching] = React.useState(false)
+  // after a commit the repository may leave the list ("Uncommitted": nothing left to commit) and this block with it
+  const mounted = React.useRef(true)
+  React.useEffect(() => {
+    mounted.current = true
+    return () => { mounted.current = false }
+  }, [])
   const [branch, setBranch] = React.useState('')
   const box = React.useRef<HTMLTextAreaElement>(null)
+  const { show } = useFileViewer()
 
   const propose = async () => {
     setBusy('message')
+    const before = typed.current
     try {
-      setMsg((await codeApi.message(repo.root)).message)
+      const proposed = (await codeApi.message(repo.root)).message
+      if (typed.current !== before) return // typed meanwhile: what was typed stays
+      setMsg(proposed)
       box.current?.focus()
     } catch (e) {
       toast.error(t('code.noMessage'), errorMessage(e))
@@ -349,6 +381,7 @@ function GitActions({ sid, repo, st }: { sid: string; scope: ChangesScope; repo:
       toast.success(done) // a new pull request shows as the repository's badge (its link)
       return true
     } catch (e) {
+      refresh() // a commit + push whose push was refused did commit: the list and the message box follow
       toast.error(t('code.failed'), errorMessage(e))
       return false
     } finally {
@@ -374,16 +407,23 @@ function GitActions({ sid, repo, st }: { sid: string; scope: ChangesScope; repo:
       setBusy(null)
     }
     if (ok) await deliver(what, push)
-    else setAnyway({ what, push })
+    else if (mounted.current) setAnyway({ what, push })
+    // this block is gone: the failure and "anyway" are said in a toast instead of being lost
+    else toast.action(t('code.verify.failedBefore'), undefined, { label: t(what === 'pr' ? 'code.verify.prAnyway' : 'code.verify.pushAnyway'), onClick: () => void deliver(what, push) }, 15_000)
   }
   const commit = async (then: Act) => {
+    if (busy) return // Ctrl+Enter during a commit: never a second one
     if (!msg.trim()) return void propose()
-    const guarded = then !== 'commit' && !!verify.data?.command
+    const sent = msg
+    // Push and pull request always go through the check: ensure() reads the verification itself (the one in cache
+    // may be old: a command added in another tab would be skipped)
+    const guarded = then !== 'commit'
     const ok = await run('commit', () => codeApi.commit(repo.root, msg.trim(), then !== 'commit' && !guarded), then === 'commit' || guarded ? t('code.committed') : t('code.committedPushed'))
     if (!ok) return
-    setMsg('')
-    if (guarded) await checked(then as 'push' | 'pr', true)
-    else if (then === 'pr') await run('pr', () => codeApi.pr(repo.root), t('code.prOpened'))
+    setMsg((cur) => (cur === sent ? '' : cur))
+    // a pull request is not pushed from here: the server checks its base first (a default branch other than main /
+    // master, e.g. develop, is refused before anything is pushed to it), then pushes
+    if (guarded) await checked(then as 'push' | 'pr', then === 'push')
   }
   const newBranch = async () => {
     const name = branch.trim()
@@ -401,7 +441,7 @@ function GitActions({ sid, repo, st }: { sid: string; scope: ChangesScope; repo:
     }
   }
   const canPush = !!st.branch && (st.ahead > 0 || !st.upstream) && st.dirty === 0
-  const canPr = !!st.github && !!st.branch && !st.pr && st.dirty === 0 && !!st.upstream && !['main', 'master'].includes(st.branch)
+  const canPr = !!st.github && !!st.branch && !st.pr && st.dirty === 0 && !!st.upstream && !BASES.includes(st.branch)
   const spin = (k: typeof busy) => (busy === k ? <Loader2 className="animate-spin" /> : null)
 
   return (
@@ -431,6 +471,12 @@ function GitActions({ sid, repo, st }: { sid: string; scope: ChangesScope; repo:
           </Tooltip>
         </div>
       )}
+      {st.dirty > 0 && scope !== 'uncommitted' && (
+        // the list above is a past turn / the session / the branch: a commit takes what is uncommitted now
+        <button type="button" onClick={() => show(changesPath({ sid, scope: 'uncommitted', n }))} className="text-left text-[11px] text-muted-foreground hover:underline" data-testid="commit-takes">
+          {t('code.commitTakes', { count: st.dirty })}
+        </button>
+      )}
       <div className="flex flex-wrap items-center gap-2">
         {st.dirty > 0 && (
           <div className="flex">
@@ -447,7 +493,7 @@ function GitActions({ sid, repo, st }: { sid: string; scope: ChangesScope; repo:
               <DropdownMenuContent align="start">
                 <DropdownMenuItem onSelect={() => void commit('commit')}>{t('code.commit')}</DropdownMenuItem>
                 <DropdownMenuItem onSelect={() => void commit('push')} disabled={!st.branch}>{t('code.commitPush')}</DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => void commit('pr')} disabled={!st.github || !st.branch}>{t('code.commitPr')}</DropdownMenuItem>
+                <DropdownMenuItem onSelect={() => void commit('pr')} disabled={!st.github || !st.branch || BASES.includes(st.branch)}>{t('code.commitPr')}</DropdownMenuItem>
                 <DropdownMenuSeparator />
                 <DropdownMenuItem onSelect={() => setBranching(true)}>{t('code.newBranch')}</DropdownMenuItem>
               </DropdownMenuContent>
@@ -516,7 +562,7 @@ function FileBody({ sid, repo, file }: { sid: string; repo: RepoChanges; file: C
   const t = useT()
   const [full, setFull] = React.useState(false)
   const d = useFileDiff(repo.root, repo.pre, repo.post, file.path, file.old, full)
-  const restore = useRestore()
+  const restore = useRestore(sid)
   const { close } = useFileViewer()
   // Selected lines (index in the flat list of rows): click a line number, shift-click to extend.
   const { sel, pick } = useLineSelection()
@@ -572,11 +618,17 @@ function FileBody({ sid, repo, file }: { sid: string; repo: RepoChanges; file: C
           sel={sel}
           onPick={pick}
           footer={
-            d.data.cut && (
+            d.data.cut &&
+            (full ? (
+              // still cut with everything asked: the server's own ceiling
+              <p className="sticky left-0 px-3 py-2 font-sans text-xs text-muted-foreground" data-testid="diff-limit">
+                {t('code.diffLimit')}
+              </p>
+            ) : (
               <button type="button" onClick={() => setFull(true)} className="sticky left-0 px-3 py-2 font-sans text-xs text-primary hover:underline">
                 {t('code.showAll', { count: d.data.lines })}
               </button>
-            )
+            ))
           }
         />
       )}

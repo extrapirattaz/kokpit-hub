@@ -18,6 +18,7 @@
 # Remove: maxxing uninstall
 set -euo pipefail
 
+PORT_GIVEN="${PORT:+1}"   # not set: a re-run keeps the port of the installed config.json
 PORT="${PORT:-8787}"
 BRANCH="${BRANCH:-kokpit}"
 REPO="${REPO:-extrapirattaz/kokpit-hub}"
@@ -90,6 +91,10 @@ check_mac() {
   major=${v%%.*}
   [ "$major" -ge 13 ] 2>/dev/null || die "macOS 13 (Ventura) or later is needed - this Mac runs $v"
   ok "macOS $v, $(uname -m), installing for $(id -un)"
+  if [ -z "$PORT_GIVEN" ] && [ -x "$INSTALL_DIR/server/.venv/bin/python" ] && [ -f "$STATE_DIR/config.json" ]; then
+    PORT=$("$INSTALL_DIR/server/.venv/bin/python" -I -c 'import json, sys; print(json.load(open(sys.argv[1])).get("port") or 8787)' \
+      "$STATE_DIR/config.json" 2>/dev/null || echo 8787)
+  fi
   case "$PORT" in ''|*[!0-9]*) die "PORT must be a number" ;; esac
   if ! xcode-select -p >/dev/null 2>&1 || ! command -v git >/dev/null 2>&1; then
     xcode-select --install >/dev/null 2>&1 || true
@@ -123,9 +128,13 @@ fetch_code() {
   if [ -n "$SOURCE_DIR" ]; then
     [ -f "$SOURCE_DIR/server/pyproject.toml" ] || die "$SOURCE_DIR is not a copy of Harness Maxxing (no server/pyproject.toml)"
     mkdir -p "$INSTALL_DIR"
-    rsync -a --delete --exclude .git --exclude node_modules --exclude .venv --exclude __pycache__ "$SOURCE_DIR/" "$INSTALL_DIR/" \
-      || die "could not copy $SOURCE_DIR"
-    ok "copied from $SOURCE_DIR (no remote: updates come from a newer copy)"
+    if [ -d "$INSTALL_DIR/.git" ] && [ -n "$(git -C "$INSTALL_DIR" status --porcelain 2>/dev/null)" ]; then
+      warn "the code in $INSTALL_DIR has local changes: kept as it is (maxxing custom save, then run this again)"
+    else
+      rsync -a --delete --exclude .git --exclude node_modules --exclude .venv --exclude __pycache__ "$SOURCE_DIR/" "$INSTALL_DIR/" \
+        || die "could not copy $SOURCE_DIR"
+      ok "copied from $SOURCE_DIR (no remote: updates come from a newer copy)"
+    fi
   elif [ -d "$INSTALL_DIR/.git" ]; then
     git -C "$INSTALL_DIR" fetch --quiet origin "$BRANCH" || die "git fetch failed (network?)"
     if [ -n "$(git -C "$INSTALL_DIR" status --porcelain 2>/dev/null)" ]; then
@@ -290,7 +299,22 @@ banner() {
   printf '  maxxing doctor   check everything      maxxing update   update      maxxing uninstall   remove\n\n'
 }
 
+# the options of install.sh (passed on by it): on a Mac only an install, never one started by --check or --uninstall
+mac_args() {
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      -y|--yes) ;;
+      -h|--help) sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+      --uninstall|--purge|--purge-workspace) die "on a Mac, remove Harness Maxxing with: maxxing uninstall" ;;
+      --update) die "on a Mac, update with: maxxing update" ;;
+      *) die "$1 is not available on macOS: run the installer without options" ;;
+    esac
+    shift
+  done
+}
+
 [ "${MAXXING_INSTALL_LIB:-0}" != 1 ] || return 0      # tests: the functions only
+mac_args "$@"
 printf '\n  %sHarness Maxxing%s - installation on macOS\n' "$C_B" "$C_0"
 check_mac
 fetch_code

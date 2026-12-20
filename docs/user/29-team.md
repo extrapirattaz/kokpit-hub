@@ -18,8 +18,8 @@ from a notification, brings them back. To do without bubbles, turn off **Setting
 Team (per browser): Team then opens its own page.
 
 On the Team page, on a computer, the chats sit in the second bar next to the sidebar (see
-[Sessions](04-sessions.md#layout)); on a phone, the page is the list of chats: tap one to open it, **←** (or the back gesture)
-returns to the chats, and **☰** at the top left shows them over the chat open. The list has two tabs: **Chats** and **Friends** (your contacts, who is online, pending requests, **Add a friend**).
+[Sessions](04-sessions.md#layout)); the newest chat opens by itself. On a phone too:
+**☰** at the top left shows the chats over the chat open, tap one to switch. The list has two tabs: **Chats** and **Friends** (your contacts, who is online, pending requests, **Add a friend**).
 
 ## Connecting with someone
 
@@ -53,6 +53,11 @@ new invitation: an invitation never replaces an existing contact.
   options. Click again to take your vote back.
 - **Reactions**, **Reply** on hover of a message. Your own messages can be **edited** or **deleted** for everyone
   (Up arrow in an empty message box edits your last one).
+- **Pinned messages**: **Pin** in the menu of a message (its **…** or a right click) keeps it at hand in a bar under
+  the chat's name, for every member, as in Telegram. The bar shows the latest pin with its author and a counter
+  (1/3): a click scrolls to the message and moves to the next pin; its list button shows them all, with **Unpin**.
+  Anyone in the chat can pin or unpin; a deleted message leaves the pins. A friend whose Harness is older does not
+  see your pins until they update.
 - **The message box** is the same as in a session: the message you reply to or edit shows as a card on top of it
   (Esc cancels), the microphone dictates at the cursor, Enter sends (a new line on a phone, where the button sends),
   Shift+Enter goes to a new line.

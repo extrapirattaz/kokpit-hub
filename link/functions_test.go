@@ -37,6 +37,20 @@ func TestFunctionsAreRememberedPerServer(t *testing.T) {
 	if h := newFunctions(dir, "https://b.example.com"); fmt.Sprint(h.list()) != "[screen browser models compute terminal]" {
 		t.Fatalf("another server keeps the defaults: %v", h.list())
 	}
+	// several servers: the choices of each one stay its own when the other one is used
+	{
+		d := t.TempDir()
+		a := newFunctions(d, "https://a.example.com")
+		a.set([]string{"terminal"}, false)
+		b := newFunctions(d, "https://b.example.com")
+		b.set([]string{"screen"}, false)
+		if l := fmt.Sprint(newFunctions(d, "https://a.example.com").list()); l != "[screen browser models compute]" {
+			t.Fatalf("a after b: %v", l)
+		}
+		if l := fmt.Sprint(newFunctions(d, "https://b.example.com").list()); l != "[browser models compute terminal]" {
+			t.Fatalf("b: %v", l)
+		}
+	}
 	// another `harness-link deny` is seen by reload
 	time.Sleep(10 * time.Millisecond)
 	if code := cliFunctions(dir, "deny", []string{"shell,render"}); code != 0 {
@@ -289,5 +303,54 @@ func TestTypedCommands(t *testing.T) {
 	}
 	if g := newFunctions(dir, "https://a.example.com"); fmt.Sprint(g.list()) != "[terminal]" {
 		t.Fatalf("not saved: %v", g.list())
+	}
+}
+
+// allow / deny reach the running app even when another server was picked since it started (`use`).
+func TestDenyActsOnTheServerOfTheRunningApp(t *testing.T) {
+	dir := t.TempDir()
+	a := &Config{Server: "https://a.example.com", DeviceID: "a", Token: "ta"}
+	b := &Config{Server: "https://b.example.com", DeviceID: "b", Token: "tb"}
+	usePairing(dir, a)
+	unlock, err := lockInstance(filepath.Join(dir, lockName)) // the app runs, connected to a
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer unlock()
+	os.WriteFile(filepath.Join(dir, runningName), []byte(a.Server+"\n"), 0o600)
+	usePairing(dir, b) // `harness-link use 2` while it runs
+	if cliFunctions(dir, "deny", []string{"terminal"}) != 0 {
+		t.Fatal("deny failed")
+	}
+	if newFunctions(dir, a.Server).allowed("terminal") || !newFunctions(dir, b.Server).allowed("terminal") {
+		t.Fatal("deny did not reach the server of the running app")
+	}
+}
+
+// A copy with a part never touches the file until its last chunk: cut in the middle, the old file stays whole.
+func TestFileWriteWithAPartReplacesTheFileOnlyAtTheEnd(t *testing.T) {
+	a := bundleAgent(t)
+	dest := filepath.Join(t.TempDir(), "notes.txt")
+	os.WriteFile(dest, []byte("old content"), 0o755)
+	put := func(off int64, data string, done bool) {
+		t.Helper()
+		_, err := a.serveFile(request{T: "file_write", Path: dest, Offset: off, Truncate: off == 0, Part: "p1", Done: done,
+			Data: base64.StdEncoding.EncodeToString([]byte(data))})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	put(0, "new ", false)
+	if b, _ := os.ReadFile(dest); string(b) != "old content" {
+		t.Fatalf("file changed before the end of the copy: %q", b)
+	}
+	put(4, "text", true)
+	b, _ := os.ReadFile(dest)
+	st, _ := os.Stat(dest)
+	if string(b) != "new text" || (runtime.GOOS != "windows" && st.Mode().Perm() != 0o755) {
+		t.Fatalf("after the copy: %q %v", b, st.Mode())
+	}
+	if left, _ := filepath.Glob(filepath.Join(filepath.Dir(dest), ".*.part")); len(left) != 0 {
+		t.Fatalf("part left: %v", left)
 	}
 }

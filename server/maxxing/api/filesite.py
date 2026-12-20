@@ -25,8 +25,8 @@ import time
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter
-from fastapi.responses import FileResponse
+from fastapi import APIRouter, Request
+from fastapi.responses import FileResponse, Response
 
 from .. import config, security
 from .files import SITE_TTL_S, _err, _inside, _mime, _root
@@ -81,12 +81,14 @@ def _single_file(folder: Path) -> bool:
     return _hidden(f)
 
 
-def make_token(folder: Path, ttl: int = SITE_TTL_S, file: str | None = None, session: str | None = None) -> str:
+def make_token(folder: Path, ttl: int = SITE_TTL_S, file: str | None = None, session: str | None = None,
+               device: str | None = None) -> str:
     data: dict = {"d": str(folder), "e": int(time.time()) + ttl, "i": int(time.time())}
     if file:
         data["f"] = file
     if session:
         data["s"] = session                       # signing out (that cookie revoked) ends the link too
+        data["v"] = device or ""                  # disconnecting that browser (Settings) ends it as well
     payload = base64.urlsafe_b64encode(json.dumps(data).encode()).decode().rstrip("=")
     return f"{payload}.{_sign(payload.encode())}"
 
@@ -104,6 +106,8 @@ def read_token(token: str) -> tuple[Path, str | None] | None:
         return None
     if data.get("s") and security.session_revoked(str(data["s"])):
         return None
+    if isinstance(data.get("v"), str) and not security.signin_alive(data["v"] or None):
+        return None
     if not _issued_after_sign_out(data.get("i")):
         return None
     return Path(data["d"]), (data.get("f") or None)
@@ -119,7 +123,8 @@ def _issued_after_sign_out(issued: object) -> bool:
 
 def url_for(p: Path, cookie: str | None = None) -> str:
     tok = make_token(p.parent, file=p.name if _single_file(p.parent) else None,
-                     session=security.session_id(cookie) if cookie else None)
+                     session=security.session_id(cookie) if cookie else None,
+                     device=security.device_id(cookie) if cookie else None)
     return f"/api/files/site/{tok}/{quote(p.name)}"
 
 
@@ -127,11 +132,19 @@ def _hidden(rel: Path) -> bool:
     return any(part.startswith(".") for part in rel.parts)
 
 
+# what a page loads to run: from the interface's own origin, it would run with the interface's rights (its CSP
+# counts this origin as 'self', and the sandbox CSP of the response does not apply to a script another page loads)
+_RUNS = frozenset({"script", "worker", "sharedworker", "serviceworker", "audioworklet", "paintworklet"})
+
+
 @router.get("/{token}/{rel:path}")
-async def site(token: str, rel: str):
+async def site(token: str, rel: str, request: Request):
     tok = read_token(token)
     if tok is None:
         raise _err(403, "expired", "This preview link expired - reopen the file")
+    # the sandboxed page has an opaque origin: its own scripts come "cross-site"; "same-origin" is the interface
+    if request.headers.get("sec-fetch-site") == "same-origin" and request.headers.get("sec-fetch-dest") in _RUNS:
+        raise _err(403, "forbidden", "A preview's scripts run in its sandboxed page only")
     folder, only = tok
     base = folder.resolve()
     root = _root()
@@ -168,7 +181,41 @@ async def site(token: str, rel: str):
         found = False
     if not found:
         raise _err(404, "not_found", "File not found")
-    return FileResponse(p, media_type=_mime(p), headers={
+    headers = {
         "Content-Security-Policy": RECEIVED if _received(p) else SANDBOX, "X-Content-Type-Options": "nosniff",
         # no-cache: every view asks again (ETag keeps it cheap), so a sign-out or a revoked link takes effect at once
-        "Cache-Control": "private, no-cache", "Referrer-Policy": "no-referrer"})
+        "Cache-Control": "private, no-cache", "Referrer-Policy": "no-referrer"}
+    if request.query_params.get("quote") == "1" and p.suffix.lower() in (".html", ".htm") and not _received(p):
+        page = _with_quote_bridge(p)
+        if page is not None:
+            return Response(page, media_type="text/html; charset=utf-8", headers=headers)
+    return FileResponse(p, media_type=_mime(p), headers=headers)
+
+
+# A page shown in a session's thread (`?quote=1`) tells the interface what text is selected in it, so the "Quote"
+# pill of the replies works on it too. Only the selected text and where it sits go out, to the parent window; the
+# interface checks the message comes from its own frame and puts nothing back but "clear the selection".
+QUOTE_BRIDGE = b"""<script>(()=>{if(window.parent===window)return;let t=0,down=false;
+const say=(text,r)=>window.parent.postMessage({mx:'quote-selection',text,rect:r},'*');
+const send=()=>{const s=getSelection();const x=s&&!s.isCollapsed&&s.rangeCount?s.toString().trim().slice(0,20000):'';
+if(!x)return say('',null);const b=s.getRangeAt(0).getBoundingClientRect();say(x,{x:b.left,y:b.top,w:b.width,h:b.height})};
+addEventListener('pointerdown',()=>{down=true;clearTimeout(t);say('',null)},true);
+addEventListener('pointerup',()=>{down=false;clearTimeout(t);t=setTimeout(send,10)},true);
+document.addEventListener('selectionchange',()=>{if(down)return;clearTimeout(t);t=setTimeout(send,250)});
+addEventListener('scroll',()=>say('',null),true);
+addEventListener('message',e=>{if(e.source===window.parent&&e.data&&e.data.mx==='quote-clear')getSelection().removeAllRanges()})})()</script>"""
+QUOTE_MAX_BYTES = 5 * 1024 * 1024
+
+
+def _with_quote_bridge(p: Path) -> bytes | None:
+    """The page with the selection bridge at its end (after </body> is fine for every browser), None when too big
+    or UTF-16 (the ASCII script would be read as UTF-16 garbage: that page is served as it is, without the bridge)."""
+    try:
+        if p.stat().st_size > QUOTE_MAX_BYTES:
+            return None
+        page = p.read_bytes()
+        if page[:2] in (b"\xff\xfe", b"\xfe\xff"):
+            return None
+        return page + b"\n" + QUOTE_BRIDGE
+    except OSError:
+        return None

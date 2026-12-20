@@ -124,6 +124,14 @@ class LinkService : Service() {
             ACTION_PAUSE -> setPaused(true)
             ACTION_RESUME -> setPaused(false)
             ACTION_FORGET -> { config.forget(); shutdown(null); return }
+            ACTION_SWITCH -> {                              // another saved server was picked in the app
+                closeSocket()
+                loop.removeCallbacks(helloCheck)
+                connectedAt = 0
+                backoff.reset()
+                connectSoon(0)
+                return
+            }
             ACTION_RECONNECT, ACTION_ACCESSIBILITY_CHANGED -> {
                 if (ws != null && LinkState.conn == LinkState.Conn.CONNECTED) sendHelloIfChanged()
                 else { backoff.reset(); connectSoon(0) }
@@ -141,6 +149,7 @@ class LinkService : Service() {
         val token = config.token
         if (server == null || token == null) { shutdown(null); return }
         val gen = ++generation
+        ws?.cancel()                                        // a connection still being made is dropped, never left open
         LinkState.set(LinkState.Conn.CONNECTING)
         val req = Request.Builder().url(PairLink.wsUrl(server))
             .header("Authorization", "Bearer $token")
@@ -148,7 +157,7 @@ class LinkService : Service() {
             .build()
         ws = client.newWebSocket(req, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) = loop.post {
-                if (gen != generation) return@post
+                if (gen != generation) { webSocket.close(1000, null); return@post }   // replaced meanwhile
                 connectedAt = SystemClock.elapsedRealtime()
                 LinkState.set(LinkState.Conn.CONNECTED)
                 lastHello = hello()
@@ -183,7 +192,7 @@ class LinkService : Service() {
                         return
                     }
                     "unpair" -> {
-                        loop.post { if (gen == generation) { config.forget(); shutdown("revoked") } }
+                        loop.post { if (gen == generation) revoked(server) }
                         return
                     }
                 }
@@ -207,7 +216,7 @@ class LinkService : Service() {
             }
 
             fun closed(webSocket: WebSocket, code: Int) {
-                loop.post { if (gen == generation && ws === webSocket) onDown(code == 4401 || code == 4403, "closed $code") }
+                loop.post { if (gen == generation && ws === webSocket) onDown(code == 4401 || code == 4403, "closed $code", server) }
             }
 
             override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
@@ -222,13 +231,13 @@ class LinkService : Service() {
                 response?.close()
                 loop.post {
                     if (gen != generation || ws !== webSocket) return@post
-                    onDown(code == 401 || code == 403, if (code != null) "HTTP $code" else t.javaClass.simpleName)
+                    onDown(code == 401 || code == 403, if (code != null) "HTTP $code" else t.javaClass.simpleName, server)
                 }
             }
         })
     }
 
-    private fun onDown(revoked: Boolean, why: String) {
+    private fun onDown(revoked: Boolean, why: String, server: String) {
         generation++ // requests still queued from this connection are skipped (see handle)
         ws = null
         relay.closeAll()
@@ -238,13 +247,25 @@ class LinkService : Service() {
         connectedAt = 0
         if (revoked) {
             Log.i(TAG, "token refused by the server ($why): forgetting the pairing")
-            config.forget()
-            shutdown("revoked")
+            revoked(server)
             return
         }
         if (stopped) return
         LinkState.set(LinkState.Conn.OFFLINE, why)
         connectSoon(backoff.next())
+    }
+
+    /**
+     * [server] (the one of the connection told) removed the phone: forget it, never the server picked since;
+     * another saved server, if any, takes its place at once.
+     */
+    private fun revoked(server: String) {
+        if (!config.forget(server)) { shutdown("revoked"); return }
+        closeSocket()
+        loop.removeCallbacks(helloCheck)
+        connectedAt = 0
+        backoff.reset()
+        connectSoon(0)
     }
 
     private fun connectSoon(ms: Long) {
@@ -295,8 +316,9 @@ class LinkService : Service() {
         // Queued on a connection that dropped: the server gave up on it (and may retry on the new
         // one), so running it now could click twice.
         if (gen != generation) return
-        if (SystemClock.elapsedRealtime() - queuedAt > STALE_MS) {
-            if (f.id != null) socket.send(Protocol.err(f.id, Protocol.Err.BUSY, "The request waited over 20 s in the queue: not run"))
+        val limit = if (f.t in SHORT_WAIT) STALE_ACT_MS else STALE_MS
+        if (SystemClock.elapsedRealtime() - queuedAt > limit) {
+            if (f.id != null) socket.send(Protocol.err(f.id, Protocol.Err.BUSY, "The request waited over ${limit / 1000} s in the queue: not run"))
             return
         }
         val reply: String? = try {
@@ -440,6 +462,7 @@ class LinkService : Service() {
         const val ACTION_RESUME = "com.harnessmaxxing.link.RESUME"
         const val ACTION_FORGET = "com.harnessmaxxing.link.FORGET"
         const val ACTION_RECONNECT = "com.harnessmaxxing.link.RECONNECT"
+        const val ACTION_SWITCH = "com.harnessmaxxing.link.SWITCH"
         const val ACTION_ACCESSIBILITY_CHANGED = "com.harnessmaxxing.link.ACCESSIBILITY"
         private const val MAX_WAITING = 16
         private val COMMANDS = setOf("shot", "input", "tree", "tap_node", "set_text", "apps", "open")
@@ -447,6 +470,9 @@ class LinkService : Service() {
         private val ACTING = setOf("input", "tap_node", "set_text", "open")
         /** A request still waiting after this long is not run (the server timed out: 15-20 s). */
         private const val STALE_MS = 20_000L
+        /** These the server gives up on after 15 s (devices/hub.py): never run later (a second tap). */
+        private val SHORT_WAIT = setOf("input", "tap_node", "set_text")
+        private const val STALE_ACT_MS = 14_000L
 
         fun start(context: Context, action: String? = null) {
             val i = Intent(context, LinkService::class.java)

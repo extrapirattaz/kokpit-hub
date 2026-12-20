@@ -41,6 +41,7 @@ CF_ADDR_FIX = "Add the permission Account → Email Routing Addresses → Read t
 
 _ODD = (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError)
 _lock = threading.Lock()
+_dns_lock = threading.Lock()        # the DNS cache: read, merged and written by one view at a time
 
 
 def _cache_path():
@@ -311,9 +312,22 @@ def _spf_count(c: httpx.Client, record: str, st: dict, path: tuple[str, ...]) ->
     return got
 
 
-def dns_facts(domain: str) -> dict:
+def _own_mail() -> tuple[str, dict[str, str]]:
+    """(mail name, {domain: DKIM selector}) of this installation's mail server (mailserver/), ("", {}) without one."""
+    try:
+        from ..mailserver import store
+        if not store.ready():
+            return "", {}
+        return store.host(), {d["name"]: d["selector"] for d in store.list_domains()}
+    except Exception:  # noqa: BLE001 - the view never fails for the mail server
+        return "", {}
+
+
+def dns_facts(domain: str, selectors: tuple[str, ...] = ()) -> dict:
     """{mx: [{prio, host}], spf: [records], spf_lookups, spf_loop, spf_redirect, spf_redirect_all, dmarc: [records],
-    dmarc_parent, dkim: [selectors found], checked} or {error, checked}."""
+    dmarc_parent, dkim: [selectors found], checked} or {error, checked}. selectors: tried on top of DKIM_SELECTORS
+    (the one of this installation's mail server for its domains)."""
+    sels = DKIM_SELECTORS + tuple(x for x in selectors if x not in DKIM_SELECTORS)
     from .build import registrable
     out: dict[str, Any] = {"checked": int(time.time())}
     until = time.time() + DNS_FACTS_S
@@ -345,9 +359,9 @@ def dns_facts(domain: str) -> dict:
                     if rec:
                         out["dmarc_parent"] = {"domain": parent, "records": rec}
                         break
-            with ThreadPoolExecutor(max_workers=len(DKIM_SELECTORS)) as ex:          # at once, not 8 x 8 s
-                keys = list(ex.map(lambda s: _txt(c, f"{s}._domainkey.{domain}"), DKIM_SELECTORS))
-            out["dkim"] = [s for s, txts in zip(DKIM_SELECTORS, keys)
+            with ThreadPoolExecutor(max_workers=len(sels)) as ex:                    # at once, not 8 x 8 s
+                keys = list(ex.map(lambda s: _txt(c, f"{s}._domainkey.{domain}"), sels))
+            out["dkim"] = [s for s, txts in zip(sels, keys)
                            if any(re.search(r"(^|;)p=[^;]+", t.replace(" ", "")) for t in txts)]   # "p=" alone: a revoked key
     except (httpx.HTTPError, ValueError, KeyError, TypeError) as e:
         return {"error": str(e)[:120] or type(e).__name__, "checked": out["checked"]}
@@ -371,11 +385,12 @@ def _spf_include(host: str) -> str | None:
     return next((inc for suf, inc in SPF_INCLUDES if h == suf or h.endswith("." + suf)), None)
 
 
-def _spf_suggestion(domain: str, mx_hosts: list[str], senders: list[str] = ()) -> tuple[str, str, str]:
+def _spf_suggestion(domain: str, mx_hosts: list[str], senders: list[str] = (), own_host: str = "") -> tuple[str, str, str]:
     """(record, code, unknown sender) for a domain without SPF. senders = SMTP servers of the domain's E-mail page
     mailboxes. code "no_spf": the record covers every known sender; "no_spf_sender": a mailbox sends through a server
     no include is known for (named in the 3rd item); "no_spf_unknown": nobody known sends (no mailbox, MX of a provider
-    that does not send, or an unknown MX): the record is only a start."""
+    that does not send, or an unknown MX): the record is only a start. own_host: the mail name of this installation's
+    mail server (it sends for every domain it hosts, whatever their names)."""
     inc: list[str] = []
     terms: list[str] = []
     for h in mx_hosts:
@@ -389,6 +404,8 @@ def _spf_suggestion(domain: str, mx_hosts: list[str], senders: list[str] = ()) -
         if i:
             if i not in inc:
                 inc.append(i)
+        elif own_host and h == own_host:                    # this installation's mail server
+            terms += [t for t in (["mx"] if h in mx_hosts else []) + [f"a:{h}"] if t not in terms]
         elif h == domain or h.endswith("." + domain):       # the domain's own server
             terms.append(f"a:{h}")
         else:
@@ -406,10 +423,11 @@ def _p(level: str, code: str, text: str, fix: str = "", **params) -> dict:
     return {"level": level, "code": code, "text": text, "fix": fix, "params": params}
 
 
-def problems(domain: str, facts: dict, expects: bool, cf_routing: bool, rua: str, senders: list[str] = ()) -> list[dict]:
+def problems(domain: str, facts: dict, expects: bool, cf_routing: bool, rua: str, senders: list[str] = (),
+             own_host: str = "") -> list[dict]:
     """What is wrong with a domain's mail DNS, in plain words, each with what to do. `expects`: the domain should
     receive mail (routing on, a mailbox, a Hostinger plan); `cf_routing`: Cloudflare Email Routing is on; `senders`:
-    SMTP servers of the domain's E-mail page mailboxes."""
+    SMTP servers of the domain's E-mail page mailboxes; `own_host`: mail name of this installation's mail server."""
     if facts.get("error"):
         return [_p("warn", "dns_unreachable", f"Public DNS did not answer for {domain} ({facts['error']}).",
                    "Try Refresh in a minute.", domain=domain, error=facts["error"])]
@@ -433,7 +451,7 @@ def problems(domain: str, facts: dict, expects: bool, cf_routing: bool, rua: str
                       domain=domain, hosts=", ".join(real)))
     spf = facts.get("spf") or []
     if not spf:
-        suggestion, code, sender = _spf_suggestion(domain, real, senders)
+        suggestion, code, sender = _spf_suggestion(domain, real, senders, own_host)
         fix = {"no_spf": f"Add a TXT record on {domain}: {suggestion}",
                "no_spf_sender": f"Add a TXT record on {domain} that names every service you send with: start from "
                                 f"{suggestion} and add the include: of {sender} (its provider documents it) before ~all.",
@@ -557,12 +575,15 @@ def domains_health(wanted: dict[str, dict], refresh: bool = False, rua_of: dict[
     now = time.time()
     names = sorted(wanted)[:MAX_DOMAINS]
     todo = [d for d in names if refresh or now - ((cache.get(d) or {}).get("checked") or 0) > DNS_TTL_S]
+    own_host, own = _own_mail()
     if todo:
         with ThreadPoolExecutor(max_workers=DOMAIN_WORKERS) as ex:
-            for d, facts in zip(todo, ex.map(dns_facts, todo)):
-                cache[d] = facts
-        cache = {d: f for d, f in cache.items() if now - ((f or {}).get("checked") or 0) < 7 * 86400}
-        config.write_json(_dns_path(), cache)
+            found = dict(zip(todo, ex.map(lambda d: dns_facts(d, (own[d],) if d in own else ()), todo)))
+        with _dns_lock:             # what another view wrote meanwhile stays
+            cache = config.read_json(_dns_path(), {}) or {}
+            cache = {**(cache if isinstance(cache, dict) else {}), **found}
+            cache = {d: f for d, f in cache.items() if now - ((f or {}).get("checked") or 0) < 7 * 86400}
+            config.write_json(_dns_path(), cache)
     out = []
     for d in names:
         f, w = cache.get(d) or {}, wanted[d]
@@ -576,7 +597,7 @@ def domains_health(wanted: dict[str, dict], refresh: bool = False, rua_of: dict[
                               "policy": _policy(f.get("dmarc") or []),
                               "parent": (f.get("dmarc_parent") or {}).get("domain")},     # inherited from it
                     "problems": problems(d, f, bool(w.get("expects")), bool(w.get("cf_routing")),
-                                         (rua_of or {}).get(d) or f"dmarc@{d}", (smtp_of or {}).get(d) or [])})
+                                         (rua_of or {}).get(d) or f"dmarc@{d}", (smtp_of or {}).get(d) or [], own_host)})
     return out
 
 

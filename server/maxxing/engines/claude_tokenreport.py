@@ -36,8 +36,9 @@ def _ts(line: bytes) -> float | None:
         return None
 
 
-def read_calls(path: Path) -> tuple[list[dict], dict[str, int]]:
-    """One transcript -> (API calls in order, characters of tool results per tool name)."""
+def read_calls(path: Path, since: float = 0) -> tuple[list[dict], dict[str, int]]:
+    """One transcript -> (API calls in order, characters of tool results per tool name; `since`: only the tool
+    results of that time and later, an undated one counted)."""
     calls: list[dict] = []
     tools: dict[str, int] = defaultdict(int)
     names: dict[str, str] = {}
@@ -52,9 +53,11 @@ def read_calls(path: Path) -> tuple[list[dict], dict[str, int]]:
             if b'"role":"user"' in line:
                 if b'"tool_result"' in line:
                     try:
-                        content = json.loads(line).get("message", {}).get("content") or []
+                        row = json.loads(line) if not since or (_ts(line) or since) >= since else None
                     except ValueError:
-                        content = []
+                        row = None
+                    msg = row.get("message") if isinstance(row, dict) else None    # a line of another shape: skipped
+                    content = (msg.get("content") if isinstance(msg, dict) else None) or []
                     for b in content if isinstance(content, list) else []:
                         if isinstance(b, dict) and b.get("type") == "tool_result":
                             c = b.get("content")
@@ -65,7 +68,8 @@ def read_calls(path: Path) -> tuple[list[dict], dict[str, int]]:
                                 if part.get("type") == "image":
                                     tools["(images)"] += IMAGE_CHARS
                                 else:
-                                    tools[names.get(b.get("tool_use_id") or "", "?")] += len(str(part.get("text") or ""))
+                                    tid = b.get("tool_use_id")
+                                    tools[names.get(tid if isinstance(tid, str) else "", "?")] += len(str(part.get("text") or ""))
                 elif b'"isMeta":true' not in line:
                     new_turn = True
                 continue
@@ -120,7 +124,7 @@ def report(root: Path, days: float | None = None) -> dict:
                 continue
         except OSError:
             continue
-        calls, t = read_calls(f)
+        calls, t = read_calls(f, since)
         if since:
             calls = [c for c in calls if (c["at"] or since) >= since]
         if calls:
@@ -161,8 +165,8 @@ def report(root: Path, days: float | None = None) -> dict:
 
 
 def _median(values: list[int]) -> int:
-    v = sorted(values)
-    return v[len(v) // 2] if v else 0
+    v, n = sorted(values), len(values)
+    return (v[n // 2] if n % 2 else (v[n // 2 - 1] + v[n // 2]) // 2) if v else 0
 
 
 def render(r: dict) -> str:

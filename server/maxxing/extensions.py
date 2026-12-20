@@ -26,6 +26,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import fcntl
+import importlib.machinery
 import importlib.util
 import os
 import json
@@ -139,6 +140,9 @@ def publishing():
 # code) is a new call refused at once (503) instead of waiting for nothing.
 EXT_WORKERS = 4
 IMPORT_TIMEOUT_S = 10.0
+# id -> import thread still running past the deadline: not started again while it runs (unless the extension's own
+# files change), or each hot reload would wait the deadline again and leave one more stuck thread
+_stuck_imports: dict[str, threading.Thread] = {}
 _pool = ThreadPoolExecutor(max_workers=EXT_WORKERS, thread_name_prefix="mx-ext")
 _stuck = 0
 _busy_lock = threading.Lock()
@@ -363,10 +367,20 @@ def _names(raw: Any, cap: int) -> tuple[Any, dict[str, str]]:
     return names.get("en") or next(iter(names.values()), ""), names
 
 
+class _SourceOnlyLoader(importlib.machinery.SourceFileLoader):
+    """Compiles api.py from its source on every load, never through __pycache__: a .pyc is judged fresh on the
+    source's size and whole-second mtime, so an api.py rewritten with the same size within the same second would
+    reload its old code."""
+
+    def get_code(self, fullname: str) -> Any:
+        return self.source_to_code(self.get_data(self.path), self.path)
+
+
 def _import(ext: Extension) -> ModuleType:
     name = _module_name(ext.id)
     sys.modules.pop(name, None)
-    spec = importlib.util.spec_from_file_location(name, ext.dir / "api.py")
+    path = str(ext.dir / "api.py")
+    spec = importlib.util.spec_from_file_location(name, path, loader=_SourceOnlyLoader(name, path))
     if spec is None or spec.loader is None:
         raise ImportError("cannot load api.py")
     mod = importlib.util.module_from_spec(spec)
@@ -379,18 +393,31 @@ def _import(ext: Extension) -> ModuleType:
             spec.loader.exec_module(mod)               # type: ignore[union-attr]
         except BaseException as e:                     # SystemExit too: stored on the extension
             err.append(e)
+    # in sys.modules while it runs, as a normal import (dataclasses reads its own module: annotations in strings);
+    # taken out again when it fails, so only a fully initialised module stays published
+    sys.modules[name] = mod
     t = threading.Thread(target=load, name=f"mx-ext-import-{ext.id}", daemon=True)
     t.start()
     t.join(IMPORT_TIMEOUT_S)
     if t.is_alive():
+        _stuck_imports[ext.id] = t
+        sys.modules.pop(name, None)
         raise TimeoutError(f"api.py took more than {IMPORT_TIMEOUT_S:.0f} s to load")
     if err:
+        sys.modules.pop(name, None)
         e = err[0]
         if isinstance(e, Exception):
             raise e
         raise RuntimeError(f"api.py stopped while loading ({type(e).__name__}: {e})")
-    sys.modules[name] = mod                            # publish only a fully initialised module
     return mod
+
+
+def _still_importing(eid: str) -> bool:
+    t = _stuck_imports.get(eid)
+    if t is not None and t.is_alive():
+        return True
+    _stuck_imports.pop(eid, None)
+    return False
 
 
 def _folders(r: Path) -> list[Path]:
@@ -417,7 +444,8 @@ def _folders(r: Path) -> list[Path]:
 
 
 def _signature() -> tuple:
-    """Folder names + mtimes of manifest/api/page/widget.html/agents-view.html: a change triggers a rescan (hot reload)."""
+    """Folder names + mtimes of manifest/api/page/widget.html/agents-view.html, and whether it is switched off (by
+    `maxxing backup release` in another process too): a change triggers a rescan (hot reload)."""
     r = root()
     if not r.is_dir():
         return ()
@@ -426,14 +454,16 @@ def _signature() -> tuple:
             return f.stat().st_mtime_ns
         except OSError:
             return None
-    return tuple((d.name, *(mtime(d / f) for f in ("manifest.json", "api.py", "page.js", "widget.html",
-                                                   "agents-view.html"))) for d in _folders(r))
+    off = disabled_ids()
+    return tuple((d.name, d.name in off, *(mtime(d / f) for f in ("manifest.json", "api.py", "page.js", "widget.html",
+                                                                  "agents-view.html"))) for d in _folders(r))
 
 
 def scan(only_if_stale: bool = False) -> list[Extension]:
     """(Re)load every extension folder. Blocking (imports user code). `only_if_stale` (the hot reload): requests that
     saw the same change and waited behind the first one's rescan get its registry instead of importing everything
-    again, and only the folders whose files changed are reloaded (the others keep their module and cached card)."""
+    again, and only the folders whose files changed or in error are reloaded (the others keep their module and cached
+    card)."""
     global _scanned, _last_sig
     exts: dict[str, Extension] = {}
     r = root()
@@ -442,8 +472,12 @@ def scan(only_if_stale: bool = False) -> list[Extension]:
         with _lock:
             if only_if_stale and _scanned and sig == _last_sig:
                 return list(_registry.values())
-            same = {e for e in set(sig) & set(_last_sig) if e[0] in _registry} if only_if_stale and _scanned else set()
-            keep = {e[0]: _registry[e[0]] for e in same}
+            same = {e for e in set(sig) & set(_last_sig) if e[0] in _registry} if _scanned else set()
+            # one in error is loaded again: a failure may have passed (an import over the deadline, a missing file),
+            # except while its import over the deadline is still running (a full scan too: each one would wait the
+            # deadline again and leave one more stuck thread)
+            keep = {e[0]: _registry[e[0]] for e in same
+                    if (only_if_stale and not _registry[e[0]].error) or _still_importing(e[0])}
         if r.is_dir():
             for d in _folders(r):
                 exts[d.name] = keep.get(d.name) or _load_one(d)
@@ -557,7 +591,8 @@ def widget_card(ext: Extension, force: bool = False) -> dict:
     card = clean_card(ext.module.card(make_ctx(ext)))
     card.setdefault("updated", time.time())
     with _lock:
-        _cards[ext.id] = (time.time(), card)
+        if _registry.get(ext.id) is ext:          # a rescan meanwhile: this card is the old module's, not cached
+            _cards[ext.id] = (time.time(), card)
     return card
 
 

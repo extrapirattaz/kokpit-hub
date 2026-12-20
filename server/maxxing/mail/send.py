@@ -7,6 +7,7 @@ what was shown. Sending is capped per mailbox and per day
 """
 from __future__ import annotations
 
+import base64
 import contextlib
 import email
 import email.policy
@@ -91,13 +92,16 @@ def _addr_list(values: Any) -> list[str]:
 
 def _idna(addr: str) -> str:
     """`user@例え.jp` -> `user@xn--r8jz45g.jp`: a non-ASCII domain goes out in its ASCII form (every mail server
-    takes it). A non-ASCII part before the @ stays: it needs SMTPUTF8 (`send`)."""
+    takes it). A non-ASCII part before the @ stays: it needs SMTPUTF8 (`send`). IDNA 2008 (UTS 46, non-transitional),
+    as browsers and registries: Python's own `idna` codec is IDNA 2003 and turns `straße.de` into `strasse.de`,
+    another domain."""
     local, _, domain = addr.rpartition("@")
     if domain.isascii():
         return addr
+    import idna
     try:
-        return f"{local}@{domain.encode('idna').decode('ascii')}"
-    except UnicodeError:
+        return f"{local}@{idna.encode(domain, uts46=True, transitional=False).decode('ascii')}"
+    except (UnicodeError, ValueError):          # idna.IDNAError (a disallowed character: an emoji...)
         raise MailError("invalid", f"invalid address: {addr}") from None
 
 
@@ -291,10 +295,12 @@ def build(acc: dict, draft: dict, files: list[tuple[str, str, bytes]] | None = N
     text = text.replace("\r\n", "\n")
     # a non-ASCII address (before the @): headers in UTF-8 (RFC 6532), the only valid form; the default policy would
     # RFC 2047-encode the address itself, which no server reads. Sending it needs SMTPUTF8 (`send`)
-    msg = EmailMessage(policy=email.policy.SMTPUTF8) if not all(a.isascii() for a in to + cc + bcc) else EmailMessage()
+    me = _idna(acc["address"])          # info@münchen.de: its ASCII form (formataddr and Message-ID need it)
+    msg = EmailMessage(policy=email.policy.SMTPUTF8) if not all(a.isascii() for a in to + cc + bcc + [me]) else EmailMessage()
     if acc.get("name") and _bad_header(str(acc["name"])):   # saved before names were checked
         raise MailError("invalid", "invalid account name (Settings of the mailbox)")
-    msg["From"] = email.utils.formataddr((acc.get("name") or "", acc["address"])) if acc.get("name") else acc["address"]
+    msg["From"] = email.utils.formataddr((acc["name"], me)) if acc.get("name") and me.isascii() else \
+        _fmt({"name": acc.get("name") or "", "email": me})
     if to:
         msg["To"] = ", ".join(to)
     if cc:
@@ -303,7 +309,7 @@ def build(acc: dict, draft: dict, files: list[tuple[str, str, bytes]] | None = N
         msg["Bcc"] = ", ".join(bcc)
     msg["Subject"] = subject
     msg["Date"] = email.utils.formatdate(localtime=True)
-    msg["Message-ID"] = email.utils.make_msgid(domain=acc["address"].split("@", 1)[1])
+    msg["Message-ID"] = email.utils.make_msgid(domain=me.rsplit("@", 1)[1])
     irt = str(draft.get("in_reply_to") or "").strip()
     if irt and not _bad_header(irt):
         msg["In-Reply-To"] = irt
@@ -349,6 +355,20 @@ def _forwarded(acc: dict, folder: str, uid: int, indexes: list[int]) -> list[tup
     reader lists them (`imap.part_at`: a forwarded mail inside it comes as its .eml)."""
     msg = imap._parse(imap.raw_message(acc, folder, uid))
     return [imap.part_at(msg, i) for i in indexes]
+
+
+def take_forwarded(acc: dict, draft: dict) -> tuple[dict, list[tuple[str, str, bytes]]]:
+    """The draft without its `forward` + the forwarded attachments, downloaded now: a message kept to be sent later
+    (outbox) carries its own copies, the original may be filed or deleted by then."""
+    _check_refs(draft)
+    fwd = draft.get("forward") or None
+    rest = {k: v for k, v in draft.items() if k != "forward"}
+    if not (fwd and fwd.get("indexes")):
+        return rest, []
+    if len(fwd["indexes"]) > MAX_FORWARDED:
+        raise MailError("limit", f"at most {MAX_FORWARDED} forwarded attachments per message "
+                                 f"({len(fwd['indexes'])} chosen): remove some, or forward it in two messages")
+    return rest, _forwarded(acc, str(fwd.get("folder") or "INBOX"), int(fwd["uid"]), [int(i) for i in fwd["indexes"]])
 
 
 def _auto_sent(acc: dict) -> bool:
@@ -420,6 +440,8 @@ def send(acc: dict, draft: dict, files: list[tuple[str, str, bytes]] | None = No
     written are "not sent": the count is given back."""
     from . import open_smtp
     msg, rcpts = build(acc, draft, files)
+    if not contacts:                    # an agent's own send: other robots do not answer it (RFC 3834), nor ours
+        msg["Auto-Submitted"] = "auto-replied" if _is_reply(draft) else "auto-generated"
     if not rcpts:
         raise MailError("invalid", "no recipient")
     if len(rcpts) > MAX_RECIPIENTS:
@@ -446,8 +468,9 @@ def send(acc: dict, draft: dict, files: list[tuple[str, str, bytes]] | None = No
     try:
         s = open_smtp(acc["smtp_host"], int(acc["smtp_port"]), acc["smtp_tls"], acc["username"], imap._password(acc))
         try:
+            out_msg, opts = _for_smtp(s, msg, rcpts)
             w = _Watch(s)
-            refused = s.send_message(msg, to_addrs=rcpts)
+            refused = s.send_message(out_msg, to_addrs=rcpts, mail_options=opts)
         finally:
             if w is not None:
                 w.stopped = True
@@ -500,6 +523,41 @@ def send(acc: dict, draft: dict, files: list[tuple[str, str, bytes]] | None = No
             imap.act(acc, target[0], [target[1]], "answered")
     _drop_draft(acc, draft)
     return out
+
+
+def _for_smtp(s: smtplib.SMTP, msg: EmailMessage, rcpts: list[str]) -> tuple[EmailMessage, tuple[str, ...]]:
+    """A non-ASCII text goes as 8bit: announced with BODY=8BITMIME (RFC 6152) when the server takes it, else sent
+    as quoted-printable (7bit), any other 8bit part in base64. Only the copy for SMTP changes: drafts and the Sent
+    copy keep the message as built.
+    An international message (SMTPUTF8) gets BODY=8BITMIME from smtplib itself."""
+    if not any(p.get("content-transfer-encoding", "").lower() == "8bit" for p in msg.walk()):
+        return msg, ()
+    if not all(a.isascii() for a in rcpts + [email.utils.parseaddr(str(msg.get("from") or ""))[1]]):   # the address, not its name
+        return msg, ()
+    s.ehlo_or_helo_if_needed()
+    if s.has_extn("8bitmime"):
+        return msg, ("BODY=8BITMIME",)
+    out = email.message_from_bytes(msg.as_bytes(), policy=msg.policy)
+    for p in out.walk():
+        if p.is_multipart() or p.get("content-transfer-encoding", "").lower() != "8bit":
+            continue
+        if p.get_content_maintype() != "text":                  # 8-bit bytes of a file (a forwarded .eml): base64
+            _base64(p)
+            continue
+        try:
+            p.set_content(p.get_content(), subtype=p.get_content_subtype(), cte="quoted-printable",
+                          disposition=p.get_content_disposition(), filename=p.get_filename())
+        except (LookupError, UnicodeError, ValueError):         # a charset Python does not know (a forwarded .eml)
+            _base64(p)
+    return out, ()
+
+
+def _base64(p: EmailMessage) -> None:
+    """The part's bytes as they are, in base64: its headers (charset...) unchanged, nothing 8-bit left."""
+    data = p.get_payload(decode=True) or b""
+    del p["content-transfer-encoding"]
+    p["Content-Transfer-Encoding"] = "base64"
+    p.set_payload(base64.encodebytes(data).decode("ascii"))
 
 
 def _is_reply(draft: dict) -> bool:
@@ -559,6 +617,7 @@ def save_draft(acc: dict, draft: dict, files: list[tuple[str, str, bytes]] | Non
     if not folder:
         raise MailError("no_folder", "this mailbox has no drafts folder")
     prev = draft.get("draft") or None
-    if prev and prev.get("uid") and not (prev.get("folder") == folder and int(prev["uid"]) == uid):
+    # uid 0: the new copy was filed but not found again; the old one stays (its attachments are still read from it)
+    if uid and prev and prev.get("uid") and not (prev.get("folder") == folder and int(prev["uid"]) == uid):
         _drop_draft(acc, draft)
     return {"folder": folder, "uid": uid}

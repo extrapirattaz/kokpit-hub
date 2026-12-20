@@ -143,6 +143,9 @@ def _handler(a) -> int:
             if a.exits:
                 for line in exits.setup_tools(log_line=print):
                     print(line)
+            vst = unit.vnc_available(fresh=True)
+            print("screen (a real window, noVNC): " + ("ready" if vst["ok"] else "missing " + ", ".join(vst["missing"])
+                                                         + " - the browser runs without a window until it is installed"))
             st = unit.available(fresh=True)
             print("ready" if st["ok"] else "still missing: " + ", ".join(st["missing"]))
             if st["ok"] and not browser.feature_on():
@@ -174,13 +177,17 @@ def _handler(a) -> int:
             print(f"asks you: {'yes, waits ' + str(s['wait_min']) + ' min' if s['ask'] else 'no'}; a profile sleeps "
                   f"after {s['idle_min']} min, a tab after {s['tab_sleep_min']} min; {s['max_active_profiles']} "
                   f"profiles at once, {s['max_tabs']} tabs awake each")
+            vst = unit.vnc_available(fresh=True)
+            print("screen: " + ("a real window, watched with noVNC" if vst["ok"] else "missing " + ", ".join(vst["missing"])
+                                + " -> maxxing browser setup (until then: no window, the live view)"))
             names = {e["id"]: e["name"] for e in s["exits"]}
             for p in s["profiles"]:
                 print(f"profile {p['id']} ({p['name'] or 'General'}"
                       + (f", project {p['project'].split('/', 1)[1]}" if p.get("project")
                          else ", the user's own and the projects general and system" if p["id"] == "main"
                          else ", added by hand") + f"): exit {names.get(p['exit'], p['exit'])}"
-                      + ("; exit down: this server's address" if p["on_exit_down"] == "vps" else ""))
+                      + ("; exit down: this server's address" if p["on_exit_down"] == "vps" else "")
+                      )
             for e in s["exits"]:
                 print(f"exit {e['id']} ({e['name']}): {e['type']}")
             for d in st["asks"]:
@@ -212,10 +219,16 @@ def _handler(a) -> int:
                     subprocess.run(["systemctl", "stop", unit.unit_name(a.id)], capture_output=True, timeout=30)
                 shutil.rmtree(browser.profile_dir(a.id), ignore_errors=True)
                 (browser.tabs_dir() / f"{a.id}.json").unlink(missing_ok=True)
+                replays.forget(a.id)                         # its journal too, as the page does
                 print(f"profile {a.id} deleted")
             return 0
         if cmd == "exit":
             import asyncio
+            e = exits.get(a.id) if a.id != browser.DIRECT else None
+            if e and e.get("type") == "device":       # its connection lives in the server's process, not in this one
+                print("a device exit is tested from Settings -> Browser (or POST /api/browser/exits/<id>/test): "
+                      "the CLI cannot reach the device's connection", file=sys.stderr)
+                return 2
             out = asyncio.run(exits.runtime().test(a.id))
             print(json.dumps(out, indent=2))
             return 0 if out.get("ok") else 1

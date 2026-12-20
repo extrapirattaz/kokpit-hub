@@ -8,7 +8,6 @@
 #
 #  Install from the public git repository (no key needed; updates come from git):
 #    curl --proto '=https' --tlsv1.2 -fsSL https://get.harness-maxxing.com | bash
-#  An Enterprise key (optional, companies only) can be given too: LICENSE=HM-XXXX-XXXX-XXXX-XXXX (recorded, nothing else changes)
 #  From a private fork or mirror (read token): GH_TOKEN=$T REPO=owner/name bash install.sh
 #  Install from a local copy of the code (an unpacked archive or a clone, web/dist built), no network
 #  for the code itself (updates then come from a new copy: SOURCE_DIR=... bash install.sh again):
@@ -52,7 +51,7 @@
 #      already used and CLAUDE_DIR is not set, the installer asks: own folder ~/.claude-harness (default) or share)
 #
 #  Re-runnable: every step keeps what exists. The server never listens on a public interface.
-#  Secrets (license key, tokens) are best typed at the prompts (hidden) or set with `read -rs NAME; export NAME`:
+#  Secrets (tokens) are best typed at the prompts (hidden) or set with `read -rs NAME; export NAME`:
 #  never on the command line, where they stay in the shell history and are visible in `ps`.
 # =============================================================================================
 set -euo pipefail
@@ -83,8 +82,6 @@ REPO="${REPO:-extrapirattaz/kokpit-hub}"
 # Kokpit Hub: every install follows the `kokpit` branch of its own repository (its releases are tagged there)
 BRANCH="${BRANCH:-kokpit}"
 GH_TOKEN="${GH_TOKEN:-}"
-LICENSE="${LICENSE:-}"
-LICENSE_API="${LICENSE_API:-https://api.harness-maxxing.com}"
 LICENSED=0          # 1 = an install from before 2.0.0a87 still on signed archives: kept, it moves to git by itself
 
 # ---- third-party downloads ------------------------------------------------------------------
@@ -96,6 +93,8 @@ LICENSED=0          # 1 = an install from before 2.0.0a87 still on signed archiv
 # is touched (no package, no firewall, no SSH setting, nothing in /etc). Sessions run as plain processes.
 USERMODE=0
 [ "$(id -u)" = 0 ] || USERMODE=1
+PORT_GIVEN="${PORT:+1}"          # set by the caller: otherwise a re-run keeps the port and workspace it installed
+WORKSPACE_GIVEN="${WORKSPACE:+1}"
 if [ "$USERMODE" = 1 ]; then
   USER_ROOT="${HOME:?HOME is not set}/.harness-maxxing"
   INSTALL_DIR="${INSTALL_DIR:-$USER_ROOT/app}"
@@ -131,7 +130,7 @@ CLAUDE_DIR="${CLAUDE_DIR:-}"
 RESTORE_TRUST="${RESTORE_TRUST:-0}"
 ALLOW_UNPROTECTED="${ALLOW_UNPROTECTED:-0}"
 # secrets stay in shell variables: no child process (apt, curl, npm, the Claude installer...) inherits them
-export -n LICENSE GH_TOKEN RESTORE_TOKEN CLAUDE_TOKEN ANTHROPIC_API_KEY 2>/dev/null || true
+export -n GH_TOKEN RESTORE_TOKEN CLAUDE_TOKEN ANTHROPIC_API_KEY LICENSE 2>/dev/null || true
 unset MAXXING_GITHUB_TOKEN 2>/dev/null || true
 WORK=$(mktemp -d /tmp/harness-install.XXXXXXXX)   # every download, script and log of this run (removed at exit)
 WORK0=$WORK                                        # the one on_exit removes (tests point WORK elsewhere)
@@ -226,25 +225,26 @@ step_begin() {
   fi
 }
 
-step_end() { # step_end ok|fail
+step_end() { # step_end ok|warn|fail
   local status=${1:-ok} took=$((SECONDS - STEP_T0)) mark
   IN_STEP=0
   [ "$FANCY" = 1 ] || return 0
   if [ -n "$SPIN_PID" ]; then kill "$SPIN_PID" 2>/dev/null; wait "$SPIN_PID" 2>/dev/null || true; SPIN_PID=""; fi
   exec 1>&3 2>&4 3>&- 4>&-
-  if [ "$status" = ok ]; then mark="$C_G✔$C_0"; else mark="$C_R✘$C_0"; fi
+  case "$status" in ok) mark="$C_G✔$C_0" ;; warn) mark="$C_Y!$C_0" ;; *) mark="$C_R✘$C_0" ;; esac
   printf '\r\033[K  %s %s%d/%d%s  %s%s%s  %s%s%s\n' "$mark" "$C_D" "$STEP" "$TOTAL" "$C_0" "$C_B" "$STEP_TITLE" "$C_0" \
     "$C_D" "$(fmt_secs "$took")" "$C_0"
   if [ -s "$STEP_LOG" ]; then
-    if [ "$status" = ok ]; then cat "$STEP_LOG"; else tail -n 25 "$STEP_LOG"; fi
+    if [ "$status" = fail ]; then tail -n 25 "$STEP_LOG"; else cat "$STEP_LOG"; fi
   fi
   rm -f "$STEP_LOG"
 }
 
 run_step() { # run_step "Title" function - runs in this shell (variables it sets are kept)
+  STEP_STATUS=ok                    # a step that went on without something optional sets it to "warn"
   step_begin "$1"
   "$2"
-  step_end ok
+  step_end "$STEP_STATUS"
 }
 
 on_exit() {
@@ -493,12 +493,13 @@ safe_path() { # safe_path NAME VALUE - absolute, no whitespace, quotes, %, $, ba
   esac
 }
 check_inputs() {
+  keep_installed_settings
   safe_path INSTALL_DIR "$INSTALL_DIR"; safe_path WORKSPACE "$WORKSPACE"; safe_path STATE_DIR "$STATE_DIR"
   [ -z "$CLAUDE_DIR" ] || safe_path CLAUDE_DIR "$CLAUDE_DIR"
   not_system_dir INSTALL_DIR "$INSTALL_DIR"; not_system_dir WORKSPACE "$WORKSPACE"; not_system_dir STATE_DIR "$STATE_DIR"
   [ -z "$CLAUDE_DIR" ] || not_system_dir CLAUDE_DIR "$CLAUDE_DIR"
   local v
-  for v in BRANCH REPO RESTORE_FROM TIMEZONE DOMAIN LICENSE_API; do
+  for v in BRANCH REPO RESTORE_FROM TIMEZONE DOMAIN; do
     one_line "${!v:-}" || die "$v must be on one line"
   done
   case "$PORT" in ''|*[!0-9]*) die "PORT must be a number" ;; esac
@@ -510,7 +511,6 @@ check_inputs() {
   if [ -n "$RESTORE_FROM" ] && ! printf '%s' "$RESTORE_FROM" | grep -Eq '^[A-Za-z0-9._-]+/[A-Za-z0-9._-]+$'; then
     die "RESTORE_FROM must be owner/name (got '$RESTORE_FROM')"
   fi
-  url_ok "$LICENSE_API" || die "LICENSE_API must be an https:// address (got '$LICENSE_API')"
   case "$RESTORE_TRUST" in 0|1) ;; *) die "RESTORE_TRUST must be 0 or 1" ;; esac
   case "$ALLOW_UNPROTECTED" in 0|1) ;; *) die "ALLOW_UNPROTECTED must be 0 or 1" ;; esac
   case "$FIREWALL" in auto|add|0|1) ;; *) die "FIREWALL must be auto, 1 or 0" ;; esac
@@ -522,6 +522,14 @@ check_inputs() {
   [ -z "$SOURCE_DIR" ] || safe_path SOURCE_DIR "$SOURCE_DIR"
   safe_path CACHE_DIR "$CACHE_DIR"; not_system_dir CACHE_DIR "$CACHE_DIR"
   [ -z "$TIMEZONE" ] || valid_tz_name "$TIMEZONE" || die "TIMEZONE is not a time zone name (got '$TIMEZONE')"
+}
+# keep_installed_settings - a re-run without PORT / WORKSPACE keeps those of config.json: `maxxing init` would
+# otherwise move the server back to 8787 (maybe taken) and to an empty default workspace
+keep_installed_settings() {
+  local v
+  if [ -z "${PORT_GIVEN:-}" ]; then v=$(cfg_get port); [ -z "$v" ] || PORT=$v; fi
+  if [ -z "${WORKSPACE_GIVEN:-}" ]; then v=$(cfg_get workspace); [ -z "$v" ] || WORKSPACE=$v; fi
+  return 0
 }
 valid_tz_name() { one_line "$1" || return 1; case "$1" in ""|/*|*..*|localtime|posixrules) return 1 ;; esac; printf '%s' "$1" | grep -Eq '^[A-Za-z0-9_+-]+(/[A-Za-z0-9_+-]+)*$'; }
 valid_domain() { one_line "$1" && [ ${#1} -le 253 ] && printf '%s' "$1" | grep -Eq '^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]$'; }
@@ -536,7 +544,6 @@ usage() {
   cat <<'USAGE'
 Harness Maxxing installer
   curl --proto '=https' --tlsv1.2 -fsSL https://get.harness-maxxing.com | bash   install or repair from the public git repository (re-runnable)
-  ... | LICENSE=HM-XXXX-XXXX-XXXX-XXXX bash                 the same, recording an Enterprise key (companies only)
   GH_TOKEN=<token> REPO=owner/name bash install.sh         from a private fork or mirror
   bash /opt/claude-maxxing/install.sh --update              update (= maxxing update)
   bash /opt/claude-maxxing/install.sh --uninstall [--purge] [--purge-workspace]
@@ -544,7 +551,7 @@ Harness Maxxing installer
   bash ./install.sh                                          from an unpacked copy of the code (or SOURCE_DIR=DIR)
   bash /opt/claude-maxxing/install.sh --secure              security updates, SSH by key, fail2ban, firewall (FIREWALL=0, SSH_HARDEN=0)
   curl --proto '=https' --tlsv1.2 -fsSL https://get.harness-maxxing.com | bash -s -- --check   look at this server first, change nothing
-Variables: LICENSE LICENSE_API REPO BRANCH GH_TOKEN INSTALL_DIR WORKSPACE STATE_DIR PORT ACCESS(domain|tailscale|local)
+Variables: REPO BRANCH GH_TOKEN INSTALL_DIR WORKSPACE STATE_DIR PORT ACCESS(domain|tailscale|local)
            FIREWALL(auto|1|0) SSH_HARDEN(auto|1|0) SYSTEM_CLOCK(auto|follow|keep) DOMAIN TIMEZONE ASSUME_YES=1 RESTORE_FROM RESTORE_TOKEN
            ENGINE(claude-code|codex|opencode|kimi|deepseek-harness|qwen|copilot|vibe|grok|antigravity) CLAUDE_TOKEN ANTHROPIC_API_KEY CLAUDE_DIR (own Claude Code folder, default ~/.claude) VOICE TOOLS SWAP SOURCE_DIR CACHE_DIR
 USAGE
@@ -559,6 +566,7 @@ user_systemd() {
   rt="/run/user/$(id -u)"
   [ -n "${XDG_RUNTIME_DIR:-}" ] || export XDG_RUNTIME_DIR="$rt"
   systemctl --user show-environment >/dev/null 2>&1 && return 0
+  [ "${CHECK_ONLY:-0}" = 0 ] || return 1          # --check changes nothing: no linger turned on
   command -v loginctl >/dev/null 2>&1 && loginctl enable-linger "$(id -un)" >/dev/null 2>&1 || return 1
   local i
   for i in 1 2 3 4 5 6 7 8 9 10; do
@@ -590,7 +598,10 @@ check_system() {
     die "systemd is off in this WSL distribution. As root: printf '[boot]\\nsystemd=true\\n' >> /etc/wsl.conf - then in Windows: wsl --shutdown - and run this again (install.ps1 does it for you)."
   fi
   [ -d /run/systemd/system ] || die "systemd must be running (sessions and the service are systemd units)."
-  [ "$USERMODE" = 0 ] || user_systemd || die "your own systemd does not answer (systemctl --user): sign in to this machine as $(id -un) (not through su), or run once as root: loginctl enable-linger $(id -un)"
+  if [ "$USERMODE" = 1 ] && ! user_systemd; then
+    [ "${CHECK_ONLY:-0}" = 1 ] && warn "your own systemd does not answer yet (systemctl --user): the install will turn on loginctl enable-linger $(id -un)" \
+      || die "your own systemd does not answer (systemctl --user): sign in to this machine as $(id -un) (not through su), or run once as root: loginctl enable-linger $(id -un)"
+  fi
   case "$(uname -m)" in
     x86_64|amd64|aarch64|arm64) ok "architecture $(uname -m), systemd running" ;;
     *) die "unsupported architecture $(uname -m) (x86_64 or arm64 required)" ;;
@@ -821,7 +832,7 @@ choose_claude_dir() {
 # (SOURCE_DIR / the folder of this script), otherwise the public git repository (no token: updates come from git).
 # An install still on signed archives (before 2.0.0a87) keeps them until it moves to git by itself.
 # The engine every session, agent and job runs on (one for the whole of Harness, Settings -> Engine changes it later).
-# A re-run keeps the one set; Claude Code is installed in every case (the reference engine, the voice mode uses it).
+# A re-run keeps the one set. Claude Code is the reference engine: with another engine, a failed install of it is a warning.
 choose_engine() {
   local cur
   cur=$(cfg_get engine)
@@ -942,9 +953,11 @@ choose_access() {
     ask_yn "You are connected with an SSH key: turn SSH password logins off (open sessions stay connected)?" y || SSH_HARDEN=0
   fi
 
+  # a re-run without VOICE (an account of the Hub updated, a repair): the voice setting stays as it is
+  [ "$PRIOR" = 1 ] && [ -z "$VOICE_GIVEN" ] && VOICE=""
   case "$VOICE" in ""|off|local|groq|openai) ;; *) die "VOICE must be local, groq, openai or off" ;; esac
   voice_memory_check
-  [ "$VOICE" = off ] || ok "voice messages: $VOICE (change it later in Settings -> Voice)"
+  [ "$VOICE" = off ] || [ -z "$VOICE" ] || ok "voice messages: $VOICE (change it later in Settings -> Voice)"
 
   choose_source
   [ "$ACCESS" = domain ] && dns_check
@@ -1258,32 +1271,54 @@ install_uv() {
 
 # Claude Code: the pinned build of deps.toml, its sha256 checked, then its own `claude install` (what Anthropic's
 # install.sh does, without running a script fetched at install time). It updates itself afterwards.
+# Needed when Claude Code is the engine; with another engine a failure only warns (Anthropic refuses some countries
+# and some providers' addresses) and the installation goes on: `maxxing deps update claude` adds it later.
 install_claude() {
-  local log="$WORK/claude-install.log" v
+  local log="$WORK/claude-install.log" v fresh=
   if ! command -v claude >/dev/null 2>&1 && [ ! -x "$HOME/.local/bin/claude" ]; then
     v=$(dep claude version)
     bg_wait claude-download >/dev/null || true
     if [ ! -f "$WORK/claude.bin" ]; then dep_fetch claude "$WORK/claude.bin" >>"$log" 2>&1 || true; fi
-    [ -f "$WORK/claude.bin" ] || { cat "$WORK/bg-claude-download.log" >>"$log" 2>/dev/null; claude_install_failed "$log"; }
+    [ -f "$WORK/claude.bin" ] || { cat "$WORK/bg-claude-download.log" >>"$log" 2>/dev/null; claude_install_failed "$log"; return 0; }
     chmod 700 "$WORK/claude.bin"
-    (cd "$WORK" && CLAUDE_INSTALL_ALLOW_SUDO=$((1 - USERMODE)) "$WORK/claude.bin" install "$v") >>"$log" 2>&1 || claude_install_failed "$log"
+    (cd "$WORK" && CLAUDE_INSTALL_ALLOW_SUDO=$((1 - USERMODE)) "$WORK/claude.bin" install "$v") >>"$log" 2>&1 \
+      || { rm -f "$WORK/claude.bin"; claude_install_failed "$log"; return 0; }
     rm -f "$WORK/claude.bin"
-    manifest "claude installed"
+    fresh=1
   fi
   if [ "$USERMODE" = 0 ] && [ ! -e /usr/local/bin/claude ] && [ -x "$HOME/.local/bin/claude" ]; then
     ln -s "$HOME/.local/bin/claude" /usr/local/bin/claude
   fi
-  command -v claude >/dev/null 2>&1 || die "claude not found after installation"
+  if ! command -v claude >/dev/null 2>&1; then   # its installer said yes but left no command: the same as a failure
+    echo "claude not found after installation" >>"$log"
+    claude_install_failed "$log"; return 0
+  fi
+  [ -z "$fresh" ] || manifest "claude installed"
   ok "Claude Code $(claude --version 2>/dev/null | head -n1)"
   if [ -f "${CLAUDE_DIR:-$HOME/.claude}/.credentials.json" ]; then
     info "the Claude CLI is already signed in on this server"
   fi
 }
 
-claude_install_failed() { # explain the most common causes, then stop
-  local log=$1
+# http_code URL [curl options] - the HTTP status of URL ("000": no answer at all)
+http_code() {
+  local url=$1; shift
+  curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "$@" "$url" 2>/dev/null || true
+}
+
+claude_install_failed() { # explain the most common causes, then stop - or, with another engine, warn and go on
+  local log=$1 url code
+  # the address the download used (its first byte only), not another one that may answer differently
+  url=$(dep_url claude 2>/dev/null) || url=https://downloads.claude.ai/claude-code-releases/stable
   printf '\n'; tail -n 12 "$log" | sed 's/^/      | /'; printf '\n'
-  if ! curl -fsS -o /dev/null --max-time 15 https://downloads.claude.ai/claude-code-releases/stable 2>/dev/null; then
+  code=$(http_code "$url" -r 0-0)
+  if [ "$code" = 403 ]; then
+    warn "Anthropic refuses this server's address (403): its country is not supported"
+    warn "(https://www.anthropic.com/supported-countries) or the provider's IP range is blocked."
+    case "$(http_code "$url" -4 -r 0-0)" in
+      2*) warn "over IPv4 it answers: make this server prefer IPv4 (or turn IPv6 off), then re-run the installer." ;;
+    esac
+  elif [ "${code:-000}" = 000 ] || [ "${code:0:1}" != 2 ]; then
     warn "downloads.claude.ai is not reachable from this server: check DNS / the provider's outgoing"
     warn "firewall, or the country (https://www.anthropic.com/supported-countries)."
   elif grep -qi "not available in your region\|unexpected content" "$log"; then
@@ -1292,6 +1327,12 @@ claude_install_failed() { # explain the most common causes, then stop
     warn "the download did not match its pinned sha256 - re-run the installer."
   elif grep -qi "No space left" "$log"; then
     warn "the disk is full - free some space (df -h) and re-run the installer."
+  fi
+  if [ "${ENGINE:-claude-code}" != claude-code ]; then
+    warn "Claude Code is skipped: the $ENGINE engine does not need it (the Claude engine stays unavailable;"
+    warn "\`maxxing deps update claude\` adds it later)."
+    STEP_STATUS=warn
+    return 0
   fi
   die "Claude Code installation failed - re-run the installer once fixed"
 }
@@ -1593,7 +1634,7 @@ secure_server() {
       rules=$(ufw status 2>/dev/null | awk 'NR > 4 && $1 != "" {print $1}')   # SSH: any rule naming the port
       web_open=$(ufw status 2>/dev/null | ufw_open_rules)                       # web: open to everyone only
       # SSH: their rules stay as they are; only the port of this very connection, if no rule mentions it at all
-      cur=$(ssh_connection 2>/dev/null | awk 'NF==4{print $4}')
+      cur=$(ssh_connection 2>/dev/null | awk 'NF==4{print $4}') || true   # no SSH session (local console): pipefail
       if [ -n "$cur" ] && ! ufw_has_port "$rules" "$cur"; then
         ufw allow "$cur/tcp" comment 'SSH' >/dev/null && added="$added + SSH $cur"
       fi
@@ -1666,6 +1707,9 @@ fetch_local() {
   local src=$SOURCE_DIR ver id=(-c user.name="Harness Maxxing" -c user.email="local@localhost")
   if [ -z "$src" ]; then ok "local install in $INSTALL_DIR (no remote) - kept"; return; fi
   src=$(cd "$src" 2>/dev/null && pwd -P) || die "SOURCE_DIR=$SOURCE_DIR not found"
+  # the install itself as its own source: its files would be deleted below before being copied
+  [ "$src" != "$(cd "$INSTALL_DIR" 2>/dev/null && pwd -P)" ] \
+    || die "SOURCE_DIR is the install folder $INSTALL_DIR itself - point it at another copy of the code"
   [ -f "$src/server/maxxing/__init__.py" ] && [ -f "$src/install.sh" ] || die "$src is not a Harness Maxxing source tree"
   [ -f "$src/web/dist/index.html" ] || die "$src/web/dist is missing (the built web UI): use a release archive, or build it (cd web && npm ci && npm run build)"
   ver=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$src/server/maxxing/__init__.py" | head -n1)
@@ -1792,14 +1836,6 @@ init_state() {
     printf '%s' "$GH_TOKEN" | mx init --quiet --no-crons --secret-from-stdin github_update_token \
       && ok "update token stored in $STATE_DIR/secrets.json (used by maxxing update)"
   fi
-  if [ -n "$LICENSE" ]; then                       # optional Enterprise key: recorded, checked by the license server
-    LICENSE=$(printf '%s' "$LICENSE" | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')
-    local lic_env=()
-    [ "$LICENSE_API" = https://api.harness-maxxing.com ] || lic_env=(MAXXING_LICENSE_API="$LICENSE_API")
-    printf '%s\n' "$LICENSE" | env ${lic_env[@]+"${lic_env[@]}"} MAXXING_STATE="$STATE_DIR" "$BIN" license activate --key-from-stdin --no-fetch >/dev/null \
-      && ok "Enterprise key recorded (Settings -> License, maxxing license status)" \
-      || warn "could not record the Enterprise key (…${LICENSE: -4}) - Settings -> License, or: maxxing license activate"
-  fi
   if [ -n "$CLAUDE_TOKEN" ]; then
     printf '%s' "$CLAUDE_TOKEN" | mx init --quiet --no-crons --secret-from-stdin claude_oauth_token && ok "Claude token stored"
   fi
@@ -1912,9 +1948,11 @@ $DOMAIN {
 EOF
   # a Caddyfile that is ours (stock welcome page, empty, or only our import): written whole, with Caddy's admin
   # API on a socket only root and caddy can open instead of 127.0.0.1:2019 (any local user could reconfigure it)
-  if [ ! -s "$CADDYFILE" ] || grep -q '/usr/share/caddy' "$CADDYFILE" \
-     || ! grep -vE "^[[:space:]]*(#.*)?$|^import $CADDY_SITE\$|^\{\$|^\}\$|^[[:space:]]*admin unix//run/caddy/admin\.sock\$" "$CADDYFILE" | grep . >/dev/null; then
+  if [ ! -s "$CADDYFILE" ] || caddy_stock "$CADDYFILE" || caddy_ours "$CADDYFILE"; then
     caddy_admin_dropin
+    if [ -s "$CADDYFILE" ] && ! caddy_ours "$CADDYFILE"; then   # the stock file: a copy, in case it was edited by hand
+      cp -p "$CADDYFILE" "$CADDYFILE.bak-$(date +%Y%m%d-%H%M%S)"
+    fi
     (umask 022; printf '{\n\tadmin unix//run/caddy/admin.sock\n}\n\nimport %s\n' "$CADDY_SITE" > "$CADDYFILE")
   elif ! grep -qF "$CADDY_SITE" "$CADDYFILE"; then
     if grep -qE "^[[:space:]]*${DOMAIN//./\\.}([[:space:]:,{]|$)" "$CADDYFILE"; then
@@ -1956,6 +1994,20 @@ caddy_repo() {
 }
 
 # caddy_admin_dropin - /run/caddy (owned by caddy) for the admin socket of the Caddyfile we write
+# the Caddyfile of the caddy package (its welcome page on :80) exactly, comments and blank lines aside: a file
+# where sites were added next to it is the owner's, never rewritten
+caddy_stock() {
+  local body
+  body=$(sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$1" 2>/dev/null | grep -vE '^(#.*)?$' | tr '\n' '|')
+  [ "$body" = ':80 {|root * /usr/share/caddy|file_server|}|' ] \
+    || [ "$body" = ':80 {|root * /usr/share/caddy|file_server|}|import Caddyfile.d/*.caddyfile|' ]
+}
+
+# only what this installer writes: our import and the admin socket
+caddy_ours() {
+  ! grep -vE "^[[:space:]]*(#.*)?$|^import ${CADDY_SITE:-}\$|^\{\$|^\}\$|^[[:space:]]*admin unix//run/caddy/admin\.sock\$" "$1" | grep . >/dev/null
+}
+
 caddy_admin_dropin() {
   local d=/etc/systemd/system/caddy.service.d
   [ -f "$d/harness-maxxing-admin.conf" ] && return 0
@@ -2312,7 +2364,7 @@ main() {
       --uninstall) mode=uninstall ;;
       --tools) mode=tools ;;
       --secure) mode=secure ;;
-      --check) mode=check ;;
+      --check) mode=check; CHECK_ONLY=1 ;;
       --purge) PURGE=1 ;;
       --purge-workspace) PURGE_WS=1 ;;
       -y|--yes) ASSUME_YES=1 ;;
@@ -2345,7 +2397,7 @@ main() {
     exit 0
   fi
   if [ "$EXISTING" = 1 ] && has_tty && ! ask_yn "Continue the installation?" y; then
-    echo "      Stopped - nothing was changed."; exit 0
+    echo "      Stopped - nothing was changed."; exit 3      # 3 = cancelled: install.ps1 then creates nothing either
   fi
   choose_access
   choose_engine

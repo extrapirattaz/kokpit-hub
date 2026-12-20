@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import sys
 import threading
 import time
 
@@ -47,6 +48,23 @@ def test_codex_gets_only_the_key_of_its_models_provider(mx):
     assert env["OPENROUTER_API_KEY"] == "sk-or" and "OPENAI_API_KEY" not in env
 
 
+def test_a_plan_without_a_key_does_not_erase_the_key_of_its_api_sharing_the_variable(mx):
+    cfg = _keys(mx, zai=("MY_ZAI", "zai-secret"), minimax=("MY_MM", "mm-secret"))
+    env = providers.engine_env(cfg, "maxxing-code", "")       # no model (a question on the side): every key provider
+    assert env["ZHIPU_API_KEY"] == "zai-secret" and env["MINIMAX_API_KEY"] == "mm-secret"
+    cfg = _keys(mx, **{"zai-coding-plan": ("MY_ZAI_PLAN", "zai-plan")})
+    assert providers.engine_env(cfg, "maxxing-code", "")["ZHIPU_API_KEY"] == "zai-plan"
+
+
+def test_a_plan_sharing_its_apis_variable_is_billed_to_the_plan(mx):
+    """Only the Z.AI / MiniMax coding plan key chosen: the shared variable holds the plan's key, the turn is the
+    plan's (not counted at the API's price in Settings -> Usage)."""
+    cfg = _keys(mx, **{"zai-coding-plan": ("MY_ZAI_PLAN", "zai-plan"), "minimax-coding-plan": ("MY_MM_PLAN", "mm-plan")})
+    only = lambda pid: {**cfg, "providers": {pid: cfg["providers"][pid]}}   # noqa: E731
+    assert providers.billing(only("zai-coding-plan"), "maxxing-code", "") == "zai-coding-plan"
+    assert providers.billing(only("minimax-coding-plan"), "maxxing-code", "") == "minimax-coding-plan"
+
+
 def test_a_key_not_selected_is_never_taken_even_if_exposed(mx):
     cfg = config.load_config()                                # nothing selected in Settings -> Providers
     env = _apply(BASE, providers.engine_env(cfg, "codex", "gpt-6"))
@@ -81,10 +99,15 @@ def test_quick_calls_of_claude_code_on_openrouter_go_through_openrouter(mx, monk
     config.update_config(default_model="openrouter/z-ai/glm-4.6")
     seen: list = []
 
-    def run(cmd, **kw):
-        seen.append((cmd, kw["env"]))
-        return subprocess.CompletedProcess(cmd, 0, json.dumps({"result": "ok", "total_cost_usd": 0}), "")
-    monkeypatch.setattr(subprocess, "run", run)
+    class Popen:
+        pid, returncode = 0, 0
+
+        def __init__(self, cmd, **kw):
+            seen.append((cmd, kw["env"]))
+
+        def communicate(self, input=None, timeout=None):
+            return json.dumps({"result": "ok", "total_cost_usd": 0}), ""
+    monkeypatch.setattr(subprocess, "Popen", Popen)
     for model in ("", "haiku", "sonnet", "claude-haiku-5-5"):            # titles, Team, memory review...
         r = engines.quick("hi", model=model)
         assert r["ok"] and r["model"] == "openrouter/z-ai/glm-4.6", (model, r)
@@ -146,6 +169,55 @@ def test_one_function_selects_a_providers_key_for_the_api_and_the_cli(client, mx
     assert rc == 0 and providers.chosen_key(config.load_config(), "openrouter") == "MY_OR" and calls == [("engines",)]
     rc = cmd_engines._handler(argparse.Namespace(engines_cmd="provider", provider="nope", key=""))
     assert rc == 2 and "Unknown key provider" in capsys.readouterr().err
+
+
+def test_a_providers_entry_edited_into_a_string_is_no_key_and_no_error(client, mx):
+    vault.put("MY_OR", "sk-or")
+    cfg = config.load_config()
+    cfg["providers"] = {"openrouter": "MY_OR"}                # config.json edited by hand
+    config.save_config(cfg)
+    assert providers.chosen_key(cfg, "openrouter") == "" and not providers.connected(cfg, "openrouter")
+    assert providers.engine_env(cfg, "codex", "openrouter/openai/gpt-6")["OPENROUTER_API_KEY"] == ""
+    r = client.get("/api/providers")
+    assert r.status_code == 200 and next(p for p in r.json()["providers"] if p["id"] == "openrouter")["key"] == ""
+    assert client.put("/api/providers/openrouter", json={"key": "MY_OR"}).status_code == 200
+    assert providers.chosen_key(config.load_config(), "openrouter") == "MY_OR"
+
+
+def test_two_keys_selected_at_once_both_stay(mx, monkeypatch):
+    from maxxing.api import providers as api
+    vault.put("K_OR", "sk-or")
+    vault.put("K_OA", "sk-oa")
+    api.select_key("openrouter", "K_OR")
+    barrier, seen, real, cleared = threading.Barrier(2), threading.local(), config.load_config, threading.Event()
+
+    def load(*a, **k):                     # both read the config before either writes; the clearing one writes first
+        cfg = real(*a, **k)
+        if getattr(seen, "pid", "") and not getattr(seen, "done", False) \
+                and sys._getframe(1).f_code.co_name in ("select_key", "update_config"):  # the read written back
+            seen.done = True
+            try:
+                barrier.wait(timeout=1)
+            except threading.BrokenBarrierError:
+                pass
+            if seen.pid == "openai":
+                cleared.wait(timeout=5)
+        return cfg
+
+    def run(pid, name):
+        seen.pid = pid
+        api.select_key(pid, name)
+        if pid == "openrouter":
+            cleared.set()
+
+    monkeypatch.setattr(config, "load_config", load)
+    ts = [threading.Thread(target=run, args=a) for a in (("openrouter", ""), ("openai", "K_OA"))]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    cfg = real()
+    assert providers.chosen_key(cfg, "openrouter") == "" and providers.chosen_key(cfg, "openai") == "K_OA"
 
 
 def test_the_sidebar_names_what_pays_codex(mx):
@@ -247,3 +319,42 @@ def test_a_helper_engine_gets_only_the_key_of_its_models_provider_in_its_environ
             assert k not in env, (eid, k)
         assert json.loads(plan.first)["cmd"] == "start" and plan.cwd == str(mx["ws"])
         assert plan.argv[-3:] == [plan.argv[-3], "maxxing.engines", eid] or plan.argv[-1].endswith(f"{eid}.py")
+
+
+def test_a_key_limited_to_some_topics_is_never_a_providers_key(mx):
+    """A provider's key goes to every session using that provider: an entry of Settings -> Keys limited to some
+    topics cannot be chosen, and one limited after it was chosen is no longer given."""
+    from maxxing.api import providers as api
+    vault.put("SCOPED", "sk-scoped", create=True, topics=["projects/acme/topics/blog"])
+    with pytest.raises(ValueError) as e:
+        api.select_key("openrouter", "SCOPED")
+    assert e.value.args[0] == "scoped_key"
+    assert providers.key_value({"providers": {"openrouter": {"key": "SCOPED"}}}, "openrouter") == ""
+    vault.put("OPEN", "sk-open", create=True)
+    api.select_key("openrouter", "OPEN")
+    assert providers.key_value(config.load_config(), "openrouter") == "sk-open"
+
+
+@pytest.mark.skip(reason="Kokpit Hub: OpenCode runs on local models only (engines/opencode.py PROVIDERS)")
+def test_an_opencode_zen_or_go_key_reaches_opencode_and_maxxing_code(mx):
+    """OpenCode's own offers (Zen, Go): one key of the OpenCode account, under the name OpenCode reads."""
+    for pid in ("opencode", "opencode-go"):
+        cfg = _keys(mx, **{pid: ("MY_OPENCODE", "oc-key")})
+        for eng in ("opencode", "maxxing-code"):
+            env = providers.engine_env(cfg, eng, f"{pid}/kimi-k2.6")
+            assert env["OPENCODE_API_KEY"] == "oc-key" and not env.get("OPENROUTER_API_KEY"), (pid, eng)
+        assert not providers.engine_env(cfg, "codex", "gpt-6").get("OPENCODE_API_KEY")      # never another engine's
+    only_go = _keys(mx, **{"opencode-go": ("MY_OPENCODE", "oc-key")})
+    assert providers.billing(only_go, "opencode", "opencode-go/kimi-k2.6") == "opencode-go"
+
+
+def test_an_approved_mcp_json_reaches_other_engines_without_a_claude_json(claude_home, mx, monkeypatch):
+    """Claude Code never started on this server (no ~/.claude.json): the folder's approved servers still go."""
+    from maxxing.engines import claude_mcp_auto, contract, mcp_bridge
+    monkeypatch.setattr(claude_mcp_auto, "_cfg_file", lambda: mx["tmp"] / "absent" / ".claude.json")
+    folder = mx["ws"] / "proj"
+    (folder / ".claude").mkdir(parents=True)
+    (folder / ".mcp.json").write_text(json.dumps({"mcpServers": {"projecttools": {"command": "pt-mcp"}}}))
+    (folder / ".claude" / "settings.json").write_text(json.dumps({"enabledMcpjsonServers": ["projecttools"]}))
+    out, _ = mcp_bridge.servers(contract.TurnSpec(session="s", cwd=str(folder)), str(folder), "grok")
+    assert out.get("projecttools", {}).get("command") == "pt-mcp", out

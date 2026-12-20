@@ -31,12 +31,13 @@ def test_network_error_is_translated():
 
 # groups loaded by their own trigger (a paste, a drag, a hover...), not with a page; browser: off by default, its
 # texts outside its page (a topic's menu, an agent's settings, a session's line) load on their first key
-ON_DEMAND = {"paste", "drag", "where", "media", "skw", "tour", "maxxing", "feedback", "composer", "cut", "browser", "sel", "rmark", "tlabel", "pbox", "pwa", "donation", "diagram", "aside", "trace", "qcard", "remote"}
+ON_DEMAND = {"engpick", "paste", "drag", "where", "media", "skw", "tour", "maxxing", "feedback", "composer", "cut", "browser", "sel", "rmark", "tlabel", "pbox", "pwa", "donation", "diagram", "aside", "trace", "qcard", "remote"}
 
 # (route, group) pairs knowingly left undeclared, with the reason
 KNOWN = {
     ("sessions/*", "tasks"): "Tasks.tsx; declaring it would overflow the first-load dictionary budget",
     ("sessions/*", "agents"): "agents feature, out of scope",
+    ("sessions/*", "code"): "Column.tsx loads it (loadGroups) before its separate-copy toasts",
 }
 
 

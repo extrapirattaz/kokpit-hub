@@ -14,7 +14,9 @@ from __future__ import annotations
 
 import os
 import re
+import secrets
 import shutil
+import stat
 import subprocess
 import tempfile
 import threading
@@ -33,10 +35,12 @@ MAX_LINE_CHARS = 2000               # characters of one line (a minified file is
 MAX_FULL_LINES = 100_000            # "show everything" still stops there (a file of hundreds of MB)
 MAX_FULL_CHARS = 32 * 1024 * 1024
 KEEP_DAYS = 30                      # photos older than this are deleted by `prune`
+MAX_PHOTO_BYTES = 50 * 1024 * 1024  # an untracked file bigger than this is left out of the photos
+PHOTO_INDEX = "maxxing-photo-index" # the photos' own index, in the git directory
 
 # writes keep the repository's hooks (a commit-msg or pre-push hook is the owner's own rule)
-_SAFE_W = tuple(a for k, v in zip(SAFE_GIT[::2], SAFE_GIT[1::2]) if not v.startswith("core.hooksPath")
-                for a in (k, v))
+_SAFE_W = tuple(a for k, v in zip(SAFE_GIT[::2], SAFE_GIT[1::2])
+                if not v.startswith(("core.hooksPath", "core.attributesFile")) for a in (k, v))
 
 
 # a path chosen in the view is a file name, never a pattern: app/[id]/page.tsx must not match app/d/page.tsx
@@ -52,11 +56,12 @@ def _env(extra: dict | None = None) -> dict:
 def _run(repo: Path, *args: str, env: dict | None = None, timeout: int = GIT_TIMEOUT, write: bool = False,
          check: bool = True, raw: bool = False) -> subprocess.CompletedProcess:
     """`raw`: stdout and stderr as bytes (a file name that is not UTF-8 stays itself, verify.py hashes them)."""
-    pre = ["git", *(_SAFE_W if write else (*SAFE_GIT, *_filter_overrides(repo))), "-C", str(repo)]
+    pre = ["git", *(_SAFE_W if write else SAFE_GIT), "-C", str(repo)]
     text = {} if raw else {"text": True, "errors": "replace"}
+    run_env = ({**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})} if write
+               else _env({**(env or {}), **_filter_overrides(repo)}))
     try:
-        r = subprocess.run([*pre, *args], capture_output=True, timeout=timeout, **text,
-                           env=_env(env) if not write else {**os.environ, "GIT_TERMINAL_PROMPT": "0", **(env or {})})
+        r = subprocess.run([*pre, *args], capture_output=True, timeout=timeout, **text, env=run_env)
     except FileNotFoundError:
         raise GitError(500, "no_git", "git is not installed on this server") from None
     except ValueError:
@@ -78,11 +83,12 @@ def _git_capped(repo: Path, *args: str, chars: int, lines: int | None = None, en
                 timeout: int = GIT_TIMEOUT) -> tuple[str, bool]:
     """A read-only git command's output, stopped (git killed) after `chars` characters or `lines` lines:
     (text, cut). A file of hundreds of MB is never read whole for the few thousand lines that are shown."""
-    pre = ["git", *SAFE_GIT, *_filter_overrides(repo), "-C", str(repo)]
+    pre = ["git", *SAFE_GIT, "-C", str(repo)]
+    neutral = _filter_overrides(repo)
     deadline = time.monotonic() + timeout
     with tempfile.TemporaryFile() as err:
         try:
-            p = subprocess.Popen([*pre, *args], stdout=subprocess.PIPE, stderr=err, env=_env(env))
+            p = subprocess.Popen([*pre, *args], stdout=subprocess.PIPE, stderr=err, env=_env({**(env or {}), **neutral}))
         except FileNotFoundError:
             raise GitError(500, "no_git", "git is not installed on this server") from None
         except ValueError:
@@ -139,20 +145,31 @@ def repo_of(path: str | Path) -> Path | None:
     while not d.exists() and d != d.parent:
         d = d.parent
     try:
-        top = subprocess.run(["git", *SAFE_GIT, "-C", str(d), "rev-parse", "--show-toplevel"], capture_output=True,
+        top = subprocess.run(["git", *SAFE_GIT, "-C", str(d), "rev-parse", "--path-format=absolute", "--show-toplevel",
+                              "--absolute-git-dir", "--git-common-dir"], capture_output=True,
                              text=True, timeout=GIT_TIMEOUT, env=_env(), errors="replace")
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return None
-    if top.returncode != 0 or not top.stdout.strip():
+    dirs = top.stdout.splitlines()
+    if top.returncode != 0 or len(dirs) != 3 or not all(x.strip() for x in dirs):
         return None
-    root = Path(top.stdout.strip())
-    return root if _inside_root(root) else None
+    root = Path(dirs[0].strip())
+    # a .git file ("gitdir: /elsewhere") points git at another folder: it must be inside the root too (gitview.resolve)
+    try:
+        inside = all(_inside_root(Path(x.strip())) for x in dirs)
+    except (OSError, RuntimeError):
+        return None
+    return root if inside else None
 
 
 def checked_repo(path: str) -> Path:
     """A repository root given by the client: must be a repository's top folder inside the files root."""
-    p = Path(path or "").expanduser()
-    if not p.is_absolute() or not p.is_dir() or not _inside_root(p):
+    try:
+        p = Path(path or "").expanduser()
+        ok = p.is_absolute() and p.is_dir() and _inside_root(p)
+    except (OSError, ValueError, RuntimeError):      # ~user that does not exist, a NUL byte, a symlink loop
+        ok = False
+    if not ok:
         raise GitError(404, "repo_not_found", "this folder is not a repository Harness can open")
     root = repo_of(p)
     if root is None or root.resolve() != p.resolve():
@@ -199,14 +216,76 @@ def snapshot(repo: Path, ref: str | None = None) -> str:
     return sha
 
 
+def _big_untracked(repo: Path) -> list[str]:
+    """Untracked, not ignored files over MAX_PHOTO_BYTES: left out of the photos (a dump or a database rewritten
+    each turn would otherwise be copied into .git at every turn, and hashed before it)."""
+    out = []
+    for name in _git(repo, "ls-files", "-o", "--exclude-standard", "-z", timeout=WRITE_TIMEOUT).split("\0"):
+        if not name or name.endswith("/"):
+            continue
+        try:
+            st = os.lstat(repo / name)
+        except OSError:
+            continue
+        if stat.S_ISREG(st.st_mode) and st.st_size > MAX_PHOTO_BYTES:
+            out.append(name)
+    return out
+
+
+def _drop_ignored(repo: Path, env: dict) -> None:
+    """Take out of the kept photo index the files ignored since they were photographed (and absent from the real
+    index): `add -A` would keep them as tracked and copy them into every photo, even past MAX_PHOTO_BYTES."""
+    listed = ("ls-files", "-c", "-i", "--exclude-standard", "-z")
+    ignored = set(_git(repo, *listed, env=env, timeout=WRITE_TIMEOUT).split("\0")) - {""}
+    if not ignored:
+        return
+    ignored -= set(_git(repo, *listed, timeout=WRITE_TIMEOUT).split("\0"))
+    if not ignored:
+        return
+    spec = Path(env["GIT_INDEX_FILE"] + ".drop")
+    spec.write_bytes(b"\0".join(os.fsencode(":(literal)" + f) for f in sorted(ignored)))
+    try:
+        _git(repo, "rm", "--cached", "-f", "-q", "--ignore-unmatch", f"--pathspec-from-file={spec}",
+             "--pathspec-file-nul", env=env, timeout=WRITE_TIMEOUT)
+    finally:
+        spec.unlink(missing_ok=True)
+
+
 def _photo(repo: Path, real_index: Path, head: str | None, ref: str | None) -> str:
-    with tempfile.TemporaryDirectory(prefix="mx-snap-") as tmp:
-        idx = Path(tmp) / "index"
-        if real_index.exists():
-            shutil.copyfile(real_index, idx)       # a copy of the real index: only changed files are hashed again
+    # the photo index is kept in the git directory between two photos: its stat cache spares hashing again the
+    # untracked files that did not change (a copy of the real index knows none of them)
+    cache = Path(_git(repo, "rev-parse", "--git-path", PHOTO_INDEX).strip())
+    if not cache.is_absolute():
+        cache = repo / cache
+    big = _big_untracked(repo)
+    fd, tmp = tempfile.mkstemp(prefix=PHOTO_INDEX + ".", dir=cache.parent)
+    os.close(fd)
+    idx = Path(tmp)
+    try:
+        start = cache if cache.exists() else real_index
+        if start.exists():
+            shutil.copy2(start, idx)               # copy2: the index keeps its time (git's racy-file check)
+        else:
+            idx.unlink()
         env = {"GIT_INDEX_FILE": str(idx)}
-        _git(repo, "add", "-A", "--", ".", env=env, timeout=WRITE_TIMEOUT)
+        _drop_ignored(repo, env)
+        if big:
+            spec = idx.with_name(idx.name + ".spec")
+            spec.write_bytes(b"\0".join([b".", *(os.fsencode(":(exclude,literal)" + f) for f in big)]))
+            try:
+                _git(repo, "add", "-A", f"--pathspec-from-file={spec}", "--pathspec-file-nul", env=env,
+                     timeout=WRITE_TIMEOUT)
+                spec.write_bytes(b"\0".join(os.fsencode(":(literal)" + f) for f in big))
+                _git(repo, "rm", "--cached", "-f", "-q", "--ignore-unmatch", f"--pathspec-from-file={spec}",
+                     "--pathspec-file-nul", env=env, timeout=WRITE_TIMEOUT)
+            finally:
+                spec.unlink(missing_ok=True)
+        else:
+            _git(repo, "add", "-A", "--", ".", env=env, timeout=WRITE_TIMEOUT)
         tree = _git(repo, "write-tree", env=env).strip()
+        os.replace(idx, cache)
+    finally:
+        idx.unlink(missing_ok=True)
     ident = {"GIT_AUTHOR_NAME": "Harness", "GIT_AUTHOR_EMAIL": "harness@localhost",
              "GIT_COMMITTER_NAME": "Harness", "GIT_COMMITTER_EMAIL": "harness@localhost"}
     sha = _git(repo, "commit-tree", tree, *(["-p", head] if head else []), "-m", "Harness photo", env=ident).strip()
@@ -297,7 +376,7 @@ def _numstat(repo: Path, a: str, b: str, paths: list[str] | None = None) -> list
         if not head:
             i += 1
             continue
-        fields = head.split("\t")
+        fields = head.split("\t", 2)                  # "add\tdel\tpath": a path may hold a tab itself
         if len(fields) == 3 and fields[2] == "":        # rename: the two paths follow
             path = parts[i + 2] if i + 2 < len(parts) else ""
             i += 3
@@ -398,7 +477,13 @@ def repo_head(repo: Path, counts: bool = True) -> dict:
 def dirty(repo: Path) -> int:
     """How many files differ from HEAD (staged, unstaged or untracked): what a commit would take."""
     out = _run(repo, "status", "--porcelain", "-z", "--untracked-files=all", check=False).stdout
-    return sum(1 for e in out.split("\0") if len(e) > 3 and e[2] == " ")
+    n, entries = 0, iter(out.split("\0"))
+    for e in entries:
+        if len(e) > 3 and e[2] == " ":
+            n += 1
+            if "R" in e[:2] or "C" in e[:2]:                    # a rename or copy: its old name follows, not a file
+                next(entries, None)
+    return n
 
 
 def default_base(repo: Path) -> str | None:
@@ -457,43 +542,102 @@ def _safe_paths(repo: Path, paths: list[str]) -> list[str]:
     return out
 
 
-def _disk_names(repo: Path, a: str, b: str) -> dict[str, str]:
-    """Names git gives with U+FFFD for bytes that are not UTF-8 -> the names on disk (os.fsdecode keeps those
-    bytes, so unlink and git arguments find the file)."""
+def _disk_names(repo: Path, a: str, b: str, paths: list[str] | None) -> list[tuple[str, str | None]] | None:
+    """The entries of `numstat(repo, a, b, paths)`, in the same order, as names on disk: (path, old). git gives
+    U+FFFD for bytes that are not UTF-8 (two names can read the same), os.fsdecode keeps those bytes, so unlink
+    and git arguments find the file. Each entry is matched by its position, never by its decoded text."""
     try:
-        r = subprocess.run(["git", *SAFE_GIT, *_filter_overrides(repo), "-C", str(repo), "diff", "--no-color",
-                            "--no-ext-diff", "-M", "--name-status", "-z", a, b],
-                           capture_output=True, timeout=GIT_TIMEOUT, env=_env())
+        r = subprocess.run(["git", *SAFE_GIT, "-C", str(repo), "diff", "--no-color",
+                            "--no-ext-diff", "-M", "--name-status", "-z", a, b, "--", *(paths or [])],
+                           capture_output=True, timeout=GIT_TIMEOUT, env=_env({**_LITERAL, **_filter_overrides(repo)}))
     except (OSError, ValueError, subprocess.TimeoutExpired, GitError):
-        return {}
-    return {n.decode("utf-8", "replace"): os.fsdecode(n) for n in r.stdout.split(b"\0") if not n.isascii()}
+        return None
+    out: list[tuple[str, str | None]] = []
+    parts = r.stdout.split(b"\0")
+    i = 0
+    while i < len(parts) - 1:
+        code = parts[i]
+        if not code:
+            i += 1
+            continue
+        if code[:1] in (b"R", b"C"):
+            if i + 2 >= len(parts):
+                return None
+            out.append((os.fsdecode(parts[i + 2]), os.fsdecode(parts[i + 1])))
+            i += 3
+        else:
+            out.append((os.fsdecode(parts[i + 1]), None))
+            i += 2
+    return out
+
+
+def _no_ignored_inside(repo: Path, name: str) -> None:
+    """A file of the source that is now a folder: git restore deletes the whole folder, and the ignored files in it
+    are in no photo (gone for good, even after an undo). Such a path is refused, nothing is changed."""
+    p = repo / name
+    if p.is_symlink() or not p.is_dir():
+        return
+    if _git(repo, "ls-files", "-o", "-i", "--exclude-standard", "-z", "--", name, env=_LITERAL).strip("\0"):
+        raise GitError(409, "ignored_files", f"{name} is now a folder holding ignored files that a restore would "
+                                             "delete for good: move them out first")
+
+
+_restore_locks: dict[str, threading.Lock] = {}  # one restore at a time per repository (a double click, an undo
+#                                                 during a revert): both would delete the same files
 
 
 def restore(repo: Path, source: str, paths: list[str] | None = None) -> dict:
     """Put files back as they are in `source` (a photo or commit): the given paths, or every file that differs.
     A photo of the current state is taken first, so `restore(repo, undo)` puts everything back."""
-    undo = snapshot(repo, f"{REF_ROOT}/undo/{int(time.time() * 1000)}")
-    changed = numstat(repo, source, undo, _safe_paths(repo, paths) if paths else None)
-    disk = _disk_names(repo, source, undo) if any("\ufffd" in f["path"] + (f.get("old") or "")
-                                                   for f in changed) else {}
+    with _restore_locks.setdefault(str(Path(repo).resolve()), threading.Lock()):
+        return _restore(repo, source, paths)
+
+
+def _restore(repo: Path, source: str, paths: list[str] | None) -> dict:
+    safe = _safe_paths(repo, paths) if paths else None   # before the photo: a refused path leaves no undo ref
+    # two restores in the same millisecond keep their own photo
+    undo = snapshot(repo, f"{REF_ROOT}/undo/{int(time.time() * 1000)}-{secrets.token_hex(3)}")
+    shown = safe if safe and any("\ufffd" in p for p in safe) else None
+    if shown:                                       # a name shown with U+FFFD matches no file as a pathspec: every
+        safe = None                                 # change is listed, then kept by the names the view showed
+    changed = numstat(repo, source, undo, safe)
+    names = _disk_names(repo, source, undo, safe) if any("\ufffd" in f["path"] + (f.get("old") or "")
+                                                          for f in changed) else None
+    if names is None or len(names) != len(changed):
+        names = [(f["path"], f.get("old")) for f in changed]
+    if shown:
+        def asked(n: str | None) -> bool:
+            return n is not None and any(n == p or n.startswith(p.rstrip("/") + "/") for p in shown)
+        kept = [(f, n) for f, n in zip(changed, names) if asked(f["path"]) or asked(f.get("old"))]
+        changed, names = [f for f, _ in kept], [n for _, n in kept]
+    for f, (path, old) in zip(changed, names):      # checked before anything is deleted
+        if f["status"] != "A":
+            _no_ignored_inside(repo, (old or f["old"]) if f["status"] == "R" and f.get("old") else path)
     restored, removed, back = [], [], []            # back: the names on disk of `restored`
-    for f in changed:
+    for f, (path, old) in zip(changed, names):
         if f["status"] == "A":                       # absent from the source: the file goes away
-            target = repo / disk.get(f["path"], f["path"])
+            target = repo / path
             if target.is_file() or target.is_symlink():
-                target.unlink()
+                target.unlink(missing_ok=True)
                 removed.append(f["path"])
+        elif f["status"] == "R" and f.get("old"):   # the new name goes away, the old one comes back
+            target = repo / path
+            if target.is_symlink() or target.is_file():   # a dangling link too; a folder is left to git restore
+                target.unlink(missing_ok=True)
+                removed.append(f["path"])           # deleted: a failing git restore must still answer the undo
+            restored.append(f["old"])
+            back.append(old or f["old"])
         else:
-            if f["status"] == "R" and f.get("old"):
-                old = repo / disk.get(f["path"], f["path"])
-                if old.exists():
-                    old.unlink()
-                restored.append(f["old"])
-            else:
-                restored.append(f["path"])
-            back.append(disk.get(restored[-1], restored[-1]))
+            restored.append(f["path"])
+            back.append(path)
     if back:
-        _git(repo, "restore", f"--source={source}", "--worktree", "--", *back, env=_LITERAL, timeout=WRITE_TIMEOUT)
+        try:
+            _git(repo, "restore", f"--source={source}", "--worktree", "--", *back, env=_LITERAL,
+                 timeout=WRITE_TIMEOUT)
+        except GitError as e:                       # files already deleted: the undo must still be answered
+            if not removed:
+                raise
+            return {"undo": undo, "restored": [], "removed": removed, "error": e.message}
     return {"undo": undo, "restored": restored, "removed": removed}
 
 
@@ -512,14 +656,45 @@ def commit(repo: Path, message: str, paths: list[str] | None = None) -> dict:
     return {"sha": _git(repo, "rev-parse", "HEAD").strip(), **repo_head(repo)}
 
 
+_AUTH_FAILED = re.compile(r"Authentication failed|could not read (Username|Password)|terminal prompts disabled|"
+                          r"Permission to .* denied|Invalid username or password|returned error: 40[13]", re.I)
+
+
+def _push_tokens(repo: Path) -> list[str]:
+    """GitHub tokens of Settings -> Keys to push with when the repository's own credentials fail: only for an https
+    remote `origin` on github.com (an SSH remote has its own key, a token would not reach it)."""
+    from . import gitview
+    url = _run(repo, "remote", "get-url", "origin", check=False).stdout.strip()
+    full = gitview.github_name(url) if url.lower().startswith("https://") else None
+    try:
+        return gitview._repo_tokens(full) if full else []
+    except Exception:                                   # the vault unreadable: the first error is the answer
+        return []
+
+
 def push(repo: Path) -> dict:
+    """The repository's own credentials first, else each GitHub token of Settings -> Keys (passed as an http header
+    in the environment, never on the command line nor written into the repository's config)."""
     head = repo_head(repo)
     if not head["branch"]:
         raise GitError(400, "detached", "not on a branch: create a branch first")
-    if head["upstream"]:
-        _git(repo, "push", write=True, timeout=WRITE_TIMEOUT)
-    else:
-        _git(repo, "push", "-u", "origin", f"HEAD:refs/heads/{head['branch']}", write=True, timeout=WRITE_TIMEOUT)
+    args = ("push",) if head["upstream"] else ("push", "-u", "origin", f"HEAD:refs/heads/{head['branch']}")
+    try:
+        _git(repo, *args, write=True, timeout=WRITE_TIMEOUT)
+    except GitError as first:
+        if not _AUTH_FAILED.search(first.message):
+            raise                                       # refused (hook, not fast-forward): a token changes nothing
+        from .cmd_core import auth_header
+        for tok in _push_tokens(repo):
+            env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "http.https://github.com/.extraHeader",
+                   "GIT_CONFIG_VALUE_0": auth_header(tok), "GIT_ASKPASS": "true"}
+            try:
+                _git(repo, *args, env=env, write=True, timeout=WRITE_TIMEOUT)
+                break
+            except GitError:
+                continue
+        else:
+            raise first
     return repo_head(repo)
 
 

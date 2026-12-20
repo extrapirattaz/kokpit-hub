@@ -158,6 +158,24 @@ def test_a_name_that_is_not_utf8_can_be_opened_renamed_and_deleted(client, mx):
     assert client.post("/api/files/delete", json={"path": str(root / "cafe.txt")}).status_code == 200
 
 
+def test_a_preview_script_runs_in_its_sandboxed_page_only(client, tree):  # noqa: F811
+    """Loaded by the interface itself (<script src> from its origin), a preview's script ran with its rights."""
+    site = tree / "jssite"
+    site.mkdir()
+    (site / "index.html").write_text("<script src='a.js'></script>")
+    (site / "a.js").write_text("document.title = 'x'")
+    url = client.get("/api/files/site-url", params={"path": str(site / "index.html")}).json()["url"]
+    base = url.rsplit("/", 1)[0]
+    client.cookies.clear()
+    for dest in ("script", "worker", "serviceworker"):
+        r = client.get(base + "/a.js", headers={"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Dest": dest})
+        assert r.status_code == 403, dest
+    # the sandboxed page (an opaque origin: Chromium sends cross-site), an old browser, the page itself in a frame
+    assert client.get(base + "/a.js", headers={"Sec-Fetch-Site": "cross-site", "Sec-Fetch-Dest": "script"}).status_code == 200
+    assert client.get(base + "/a.js").status_code == 200
+    assert client.get(url, headers={"Sec-Fetch-Site": "same-origin", "Sec-Fetch-Dest": "iframe"}).status_code == 200
+
+
 def test_site_path_with_a_nul_byte_is_a_404(client, tree):  # noqa: F811
     site = tree / "nulsite"
     site.mkdir()
@@ -179,3 +197,44 @@ def test_site_path_with_a_too_long_name_is_a_404(client, tree):  # noqa: F811
     for rel in ("a" * 300, "a" * 300 + ".css", "a" * 300 + "/x.css"):
         assert client.get(f"{base}/{rel}").status_code == 404, rel
     assert client.get(base + "/a.css").status_code == 200
+
+
+def test_a_site_link_ends_with_the_browser_that_asked_for_it(client, tree):  # noqa: F811
+    """Disconnecting a browser (Settings -> sign-ins) ends the preview links it was given, like its cookie."""
+    from maxxing import security
+    site = tree / "report2"
+    site.mkdir()
+    (site / "index.html").write_text("<p>hi</p>")
+    cookie = client.cookies.get(security.COOKIE)
+    url = client.get("/api/files/site-url", params={"path": str(site / "index.html")}).json()["url"]
+    assert client.get(url).status_code == 200
+    did = security.device_id(cookie)
+    assert did and security.end_signin(did)
+    client.cookies.clear()
+    assert client.get(url).status_code == 403
+
+
+def test_site_page_in_a_thread_gets_the_quote_bridge(client, tree):  # noqa: F811
+    site = tree / "quotesite"
+    site.mkdir()
+    (site / "index.html").write_text("<p>hello</p>")
+    (site / "a.css").write_text("p{}")
+    url = client.get("/api/files/site-url", params={"path": str(site / "index.html")}).json()["url"]
+    client.cookies.clear()
+    plain = client.get(url)
+    assert plain.text == "<p>hello</p>"                                    # the file viewer: the file as it is
+    r = client.get(url + "?quote=1")
+    assert r.status_code == 200 and r.text.startswith("<p>hello</p>") and "quote-selection" in r.text
+    assert r.headers["content-security-policy"] == plain.headers["content-security-policy"]   # same sandbox
+    assert client.get(url.rsplit("/", 1)[0] + "/a.css?quote=1").text == "p{}"   # pages only
+
+
+def test_utf16_site_page_is_served_as_it_is_without_the_quote_bridge(client, tree):  # noqa: F811
+    site = tree / "quote16"
+    site.mkdir()
+    page = "<p>bonjour</p>".encode("utf-16")                                  # with its BOM
+    (site / "index.html").write_bytes(page)
+    url = client.get("/api/files/site-url", params={"path": str(site / "index.html")}).json()["url"]
+    client.cookies.clear()
+    r = client.get(url + "?quote=1")
+    assert r.status_code == 200 and r.content == page                     # no ASCII script read as UTF-16 garbage

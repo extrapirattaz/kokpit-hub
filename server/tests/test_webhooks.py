@@ -1,14 +1,17 @@
 """Settings -> Automate -> Webhooks and Events (webhooks.py, api/webhooks.py, api/hooks.py, cmd_webhooks.py)."""
 from __future__ import annotations
 
+import datetime
 import hashlib
 import hmac
 import io
 import json
+import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -46,6 +49,16 @@ def test_a_call_runs_the_script_with_the_request_as_data_never_as_code(client, m
     assert json.loads(text.splitlines()[0]) == evil
     assert text.splitlines()[1] == 'push|POST|{"a": "1"}'
     assert not pwned.exists()
+
+
+def test_a_nul_in_the_callers_event_still_runs_the_script(client, mx):
+    out = mx["tmp"] / "event"
+    h = client.post("/api/webhooks", json=_shell("deploy", f'echo "$MAXXING_WEBHOOK_EVENT" > {out}')).json()
+    r = client.post(f"/api/hooks/{_tok(h)}", json={"event": "pu\u0000sh"})
+    assert r.status_code == 202
+    rec = _done(h["id"], r.json()["call"])
+    assert rec["status"] == "ok", rec
+    assert out.read_text() == "push\n"
 
 
 def test_the_listing_never_shows_tokens_or_secrets(client):
@@ -132,6 +145,13 @@ def test_method_size_disabled_and_unknown(client):
     assert client.post("/api/hooks/nope", json={}).status_code == 404
 
 
+def test_a_nul_character_in_a_hook_is_refused_when_saved(client):
+    for action in ({"kind": "shell", "command": "echo a\u0000b"}, {"kind": "shell", "command": "true", "cwd": "/tmp\u0000x"}):
+        r = client.post("/api/webhooks", json={"name": "n", "trigger": {"kind": "in", "unsigned": True}, "action": action})
+        assert r.status_code == 400 and "NUL" in r.text, r.text
+    assert client.get("/api/webhooks").json()["hooks"] == []
+
+
 def test_filter_ignores_other_events(client):
     h = client.post("/api/webhooks", json=_shell("gh", "true", source="generic",
                                                  filter={"events": ["push"]})).json()
@@ -160,6 +180,18 @@ def test_a_full_queue_answers_503(client, mx):
     assert _rec(h["id"], first.json()["call"])["status"] == "ok"
 
 
+def test_two_calls_at_the_same_moment_never_both_take_the_last_place():
+    """has_room and submit are two steps: the place is reserved by the first, so a second call checked meanwhile is
+    refused instead of waiting past max_waiting."""
+    d = webhooks.Dispatcher()
+    h = {"id": "w1", "queue": {"parallel": 1, "max_waiting": 1}}
+    d.running["w1"] = 1                                         # one call runs, one place left in the queue
+    assert d.has_room(h, reserve=True)
+    assert not d.has_room(h, reserve=True)                      # checked before the first one was submitted
+    d.unreserve("w1")
+    assert d.has_room(h)
+
+
 def test_store_keeps_rows_and_exports_csv(client):
     h = client.post("/api/webhooks", json={"name": "sales", "trigger": {"kind": "in", "unsigned": True},
                                            "action": {"kind": "store", "fields": {"amount": "data.amount"}, "keep": 2}}).json()
@@ -170,6 +202,48 @@ def test_store_keeps_rows_and_exports_csv(client):
     csv = client.get(f"/api/webhooks/{h['id']}/data?format=csv")
     assert csv.headers["content-type"].startswith("text/csv") and csv.text.splitlines()[0] == "id,at,amount"
     assert client.get("/api/webhooks").json()["hooks"][0]["data"]["today"] == 2
+
+
+@pytest.fixture
+def utc_server():
+    """The server's own clock in UTC, so a workspace zone that differs from it shows."""
+    previous = os.environ.get("TZ")
+    os.environ["TZ"] = "UTC"
+    time.tzset()
+    yield
+    if previous is None:
+        os.environ.pop("TZ", None)
+    else:
+        os.environ["TZ"] = previous
+    time.tzset()
+
+
+def test_csv_times_are_in_the_workspace_time_zone(client, utc_server):
+    config.update_config(timezone="Asia/Tokyo")
+    h = client.post("/api/webhooks", json={"name": "sales", "trigger": {"kind": "in", "unsigned": True},
+                                           "action": {"kind": "store"}}).json()
+    _done(h["id"], client.post(f"/api/hooks/{_tok(h)}", json={"amount": 1}).json()["call"])
+    at = client.get(f"/api/webhooks/{h['id']}/data").json()["rows"][0]["at"]
+    line = client.get(f"/api/webhooks/{h['id']}/data?format=csv").text.splitlines()[1]
+    tokyo = datetime.datetime.fromtimestamp(at, ZoneInfo("Asia/Tokyo")).strftime("%Y-%m-%dT%H:%M:%S")
+    assert line.split(",")[1] == tokyo
+
+
+def test_cli_times_are_in_the_workspace_time_zone(mx, utc_server):
+    from maxxing import cmd_webhooks
+    config.update_config(timezone="Asia/Tokyo")
+    assert cmd_webhooks._when(1_800_000_000) == "2027-01-15 17:00:00"
+    assert cmd_webhooks._when(None) == "-"
+
+
+def test_a_body_with_a_payload_key_is_stored_whole(client):
+    """{"id": 7, "payload": {...}}: {{payload}} reads the key, but the row (and a JSON relay) is the whole document."""
+    h = client.post("/api/webhooks", json={"name": "wrapped", "trigger": {"kind": "in", "unsigned": True},
+                                           "action": {"kind": "store"}}).json()
+    _done(h["id"], client.post(f"/api/hooks/{_tok(h)}", json={"id": 7, "payload": {"a": 1}}).json()["call"])
+    with webhooks._db(h["id"]) as c:
+        [(data,)] = c.execute("SELECT data FROM rows").fetchall()
+    assert json.loads(data) == {"id": 7, "payload": {"a": 1}}
 
 
 class _Sink(BaseHTTPRequestHandler):
@@ -266,6 +340,16 @@ def test_cron_and_agent_ends_reach_event_hooks(mx):
     assert '"ok": false' in out.read_text() and "writer" in out.read_text()
 
 
+def test_a_spooled_event_stays_on_disk_until_it_is_handed_over(mx, monkeypatch):
+    """The spool file is removed after the event reached its hooks: a crash in between sends it at the next start."""
+    webhooks.create({"name": "c", "trigger": {"kind": "event", "on": "cron"}, "action": {"kind": "store"}})
+    webhooks.emit("cron", {"cron": "c_1", "name": "Backup", "ok": True})
+    seen = []
+    monkeypatch.setattr(webhooks, "_fire_event", lambda h, *a: seen.append(len(list(webhooks._dir("spool").glob("*.json")))) or "x")
+    assert webhooks.process_spool() == 1
+    assert seen == [1] and not list(webhooks._dir("spool").glob("*.json"))
+
+
 def test_cron_run_emits_its_end(mx):
     from maxxing import crons
     webhooks.create({"name": "c", "trigger": {"kind": "event", "on": "cron"}, "action": {"kind": "store"}})
@@ -304,6 +388,39 @@ def test_recover_resumes_queued_and_fails_interrupted(mx):
     assert webhooks.recover() == 2
     assert _done(h["id"], a)["status"] == "ok"
     assert _rec(h["id"], b)["error"].startswith("interrupted")
+
+
+def test_a_call_submitted_twice_runs_once(mx):
+    """recover() and the request that recorded the call may both submit it: only one takes it."""
+    out = mx["tmp"] / "once"
+    h = webhooks.create(_shell("o", f"echo x >> {out}"))
+    cid = webhooks._prepare_test(h["id"])
+    assert webhooks.execute(h["id"], cid, units=False)["status"] == "ok"
+    assert webhooks.execute(h["id"], cid, units=False) is None
+    assert out.read_text() == "x\n"
+
+
+def test_a_unit_resumed_after_a_restart_keeps_its_parallel_slot(mx, monkeypatch):
+    """parallel=1: a shell call whose unit outlived the restart holds the slot; a queued call waits for its end."""
+    from maxxing import crons
+    out = mx["tmp"] / "after"
+    h = webhooks.create(_shell("p", f"echo x >> {out}"))
+    old, new = webhooks._prepare_test(h["id"]), webhooks._prepare_test(h["id"])
+    webhooks._update_record(h["id"], old, status="running")
+    d = webhooks.Dispatcher()
+    monkeypatch.setattr(webhooks, "dispatcher", d)
+    active = {"on": True}
+    monkeypatch.setattr(webhooks, "_unit_active", lambda hid, cid: active["on"] and cid == old)
+    # recover() (this thread) sees systemd; the calls it starts run inline here, never in a real unit
+    monkeypatch.setattr(crons, "units_available", lambda: threading.current_thread() is threading.main_thread())
+    real = time.sleep
+    monkeypatch.setattr(time, "sleep", lambda t: real(min(t, 0.05)))
+    webhooks.recover()
+    real(0.3)
+    assert _rec(h["id"], new)["status"] == "queued" and d.running[h["id"]] == 1
+    active["on"] = False
+    assert _done(h["id"], new)["status"] == "ok"
+    wait_for(lambda: d.idle(), 10)
 
 
 def test_validation():
@@ -429,3 +546,90 @@ def test_a_worker_that_cannot_start_gives_its_slot_back(mx, monkeypatch):
     with pytest.raises(RuntimeError):
         webhooks.receive(_tok(h), "POST", {"content-type": "application/json"}, {}, b'{"a":1}')
     assert d.running.get(h["id"], 0) == 0 and not d.done
+
+
+def test_a_record_holding_a_line_separator_is_not_lost(mx):
+    """JSON lines are written with ensure_ascii=False: U+2028 / U+2029 stay raw inside a line, and only \\n ends one
+    (str.splitlines() cut the record in two and both halves were dropped)."""
+    from maxxing import agents, crons
+    h = webhooks.create({"name": "s", "trigger": {"kind": "in", "unsigned": True}, "action": {"kind": "store"}})
+    webhooks._add_record(h["id"], {"id": "c1", "at": 1, "summary": "a\u2028b"})
+    assert [r["summary"] for r in webhooks._records(h["id"])] == ["a\u2028b"]
+    path = "projects/acme/topics/blog/agents/writer"
+    agents.post(path, "note", "one\u2029two")
+    assert [m["text"] for m in agents.thread(path)] == ["one\u2029two"]
+    crons.deleted_path().write_text(json.dumps({"at": 1, "job": {"id": "c_1", "name": "x\u2028y"}},
+                                               ensure_ascii=False) + "\n", encoding="utf-8")
+    assert [d["job"]["name"] for d in crons.deleted_jobs()] == ["x\u2028y"]
+
+
+def test_attachments_with_colliding_names_are_all_kept(mx):
+    """3-a.txt, a.txt and a.txt again: the third one is renamed to a free name, never over the first one."""
+    files = [("f", "3-a.txt", b"one"), ("f", "a.txt", b"two"), ("f", "a.txt", b"three")]
+    webhooks._save_request("w_x", "c_x", method="POST", headers={}, query={}, body=b"", files=files, payload={},
+                           event="")
+    d = webhooks.call_dir("w_x", "c_x") / "files"
+    assert sorted(p.read_bytes() for p in d.iterdir()) == [b"one", b"three", b"two"]
+
+
+def test_a_patch_refused_for_its_description_changes_nothing(client):
+    h = client.post("/api/webhooks", json={**_shell("p", "true"), "enabled": False}).json()
+    r = client.patch(f"/api/webhooks/{h['id']}", json={"enabled": True, "description": "x" * 5000})
+    assert r.status_code == 400, r.text
+    assert webhooks.get(h["id"])["enabled"] is False
+
+
+def test_a_shell_action_whose_folder_is_gone_fails_instead_of_running_elsewhere(client, mx):
+    out = mx["tmp"] / "where"
+    h = client.post("/api/webhooks", json={"name": "cwd", "trigger": {"kind": "in", "unsigned": True},
+                                           "action": {"kind": "shell", "command": f"pwd > {out}",
+                                                      "cwd": str(mx["tmp"] / "gone")}}).json()
+    r = _done(h["id"], client.post(f"/api/hooks/{_tok(h)}", json={}).json()["call"])
+    assert r["status"] == "failed" and "folder not found" in (r.get("error") or ""), r
+    assert not out.exists()
+
+
+def test_a_method_that_is_not_text_is_a_client_error(client):
+    """`"method": 1` answered 500 (int has no .upper()): now a 400 that names the field."""
+    r = client.post("/api/webhooks", json={"name": "m", "trigger": {"kind": "in", "unsigned": True},
+                                           "action": {"kind": "call", "url": "https://example.com/x", "method": 1}})
+    assert r.status_code == 400 and "action.method" in r.text, r.text
+
+
+def test_a_calls_file_with_invalid_utf8_does_not_break_the_hook(mx):
+    h = webhooks.create(_shell("c", "true"))
+    p = webhooks._calls_file(h["id"])
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(b'garbage\n{"id": "x1", "status": "ok"}\n\xff\xfe\n{"id":')
+    r = webhooks.receive(_tok(h), "POST", {"content-type": "application/json"}, {}, b'{"a":1}')
+    assert r["status"] == 202, r
+    ids = [x["id"] for x in webhooks._records(h["id"])]
+    assert "x1" in ids and r["json"]["call"] in ids
+
+
+def test_a_waiting_caller_gets_404_when_the_hook_is_deleted_meanwhile(client, mx):
+    h = client.post("/api/webhooks", json=_shell("w", "sleep 2", reply="wait")).json()
+    got = {}
+    t = threading.Thread(target=lambda: got.setdefault("r", client.post(f"/api/hooks/{_tok(h)}", json={"a": 1})))
+    t.start()
+    wait_for(lambda: webhooks._records(h["id"]), 10)
+    assert client.delete(f"/api/webhooks/{h['id']}").status_code in (200, 204)
+    t.join(40)
+    assert got["r"].status_code == 404, got["r"].text[:200]
+    assert got["r"].json()["error"] == "not_found"
+
+
+def test_an_event_still_reaches_the_other_hooks_when_one_fails(mx, monkeypatch):
+    a = webhooks.create({"name": "a", "trigger": {"kind": "event", "on": "cron"}, "action": {"kind": "store"}})
+    b = webhooks.create({"name": "b", "trigger": {"kind": "event", "on": "cron"}, "action": {"kind": "store"}})
+    webhooks.emit("cron", {"cron": "x", "name": "x", "ok": True})
+    real, seen = webhooks._fire_event, []
+
+    def fire(h, *args):
+        seen.append(h["id"])
+        if len(seen) == 1:
+            raise OSError(28, "No space left on device")
+        return real(h, *args)
+    monkeypatch.setattr(webhooks, "_fire_event", fire)
+    assert webhooks.process_spool() == 1
+    assert sorted(seen) == sorted([a["id"], b["id"]])

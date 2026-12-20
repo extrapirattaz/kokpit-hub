@@ -3,7 +3,7 @@
 // checked for new mail, shows the agents that may use it, and (folded) the servers whose sender checks are trusted.
 import * as React from 'react'
 import { Link } from 'react-router'
-import { ChevronDown, ChevronRight, Trash2 } from 'lucide-react'
+import { ChevronRight, Trash2 } from 'lucide-react'
 import {
   Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, Input, SecretInput, Select, Textarea,
 } from '@/components/ui'
@@ -12,6 +12,7 @@ import { errorMessage } from '@/lib/api'
 import type { MailAccount, MailDetect, MailPollMin, MailSenderCheck, MailTls } from '@/lib/types'
 import { AGENT_PATH_RE, useMailAddAccount, useMailDeleteAccount, useMailDetect, useMailUpdateAccount } from '@/lib/queries'
 import { AgentAvatarIcon } from '@/features/agents/Avatar'
+import { cn } from '@/lib/utils'
 import { useT } from '@/i18n'
 import { rightsText } from './agents'
 import { portNumber, portTls, type KeptTls } from './portTls'
@@ -66,11 +67,12 @@ function providerNote(address: string, d: MailDetect | null, imapHost: string): 
   return null
 }
 
-export function AccountDialog({ open, onOpenChange, account, onSaved, address }: {
+export function AccountDialog({ open, onOpenChange, account, onSaved, onDeleted, address }: {
   open: boolean
   onOpenChange: (o: boolean) => void
   account?: MailAccount | null
   onSaved?: (a: MailAccount) => void
+  onDeleted?: (id: string) => void
   address?: string // a new mailbox prefilled with this address (Infra -> E-mail: "Add to the E-mail page")
 }) {
   const t = useT()
@@ -86,6 +88,10 @@ export function AccountDialog({ open, onOpenChange, account, onSaved, address }:
   const [confirmDel, setConfirmDel] = React.useState(false)
   // the security a well-known port replaced, given back when the user types on through it (portTls.ts)
   const keptTls = React.useRef<Partial<Record<'imap' | 'smtp', KeptTls<MailTls>>>>({})
+  // the address the server settings were last looked up for (one lookup per address, not per focus), and the
+  // server fields typed by hand (a lookup never overwrites them)
+  const detectedFor = React.useRef<string | null>(null)
+  const edited = React.useRef(new Set<keyof Form>())
 
   React.useEffect(() => {
     if (!open) return
@@ -95,6 +101,8 @@ export function AccountDialog({ open, onOpenChange, account, onSaved, address }:
     setDetected(null)
     setConfirmDel(false)
     keptTls.current = {}
+    detectedFor.current = null
+    edited.current = new Set()
     add.reset()
     update.reset()
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -105,34 +113,60 @@ export function AccountDialog({ open, onOpenChange, account, onSaved, address }:
     const key = `${kind}_tls` as const
     const { tls, kept } = portTls(v, f[key], keptTls.current[kind], PORT_TLS[kind])
     keptTls.current[kind] = kept
+    edited.current.add(`${kind}_port`)
     setF((x) => ({ ...x, [`${kind}_port`]: v, [key]: tls }))
   }
   const setTls = (kind: 'imap' | 'smtp', v: MailTls) => {
     delete keptTls.current[kind]                     // picked by hand: kept
+    edited.current.add(`${kind}_tls`)
     set(`${kind}_tls`, v)
+  }
+  const setHost = (k: 'imap_host' | 'smtp_host', v: string) => {
+    edited.current.add(k)
+    set(k, v)
   }
 
   const runDetect = () => {
-    if (editing || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.address.trim())) return
-    detect.mutate(f.address.trim(), {
+    const address = f.address.trim()
+    const key = address.toLowerCase()
+    if (editing || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(address) || detectedFor.current === key) return
+    detectedFor.current = key
+    detect.mutate(address, {
       onSuccess: (d) => {
+        if (detectedFor.current !== key) return       // the address changed since: its own lookup fills the fields
         setDetected(d)
-        keptTls.current = {}
-        setF((x) => ({
-          ...x, imap_host: d.imap_host, imap_port: String(d.imap_port), imap_tls: d.imap_tls,
+        const found: Partial<Form> = {
+          imap_host: d.imap_host, imap_port: String(d.imap_port), imap_tls: d.imap_tls,
           smtp_host: d.smtp_host, smtp_port: String(d.smtp_port), smtp_tls: d.smtp_tls,
-        }))
+        }
+        const kept = Object.fromEntries(Object.entries(found).filter(([k]) => !edited.current.has(k as keyof Form))) as Partial<Form>
+        for (const kind of ['imap', 'smtp'] as const) if (!edited.current.has(`${kind}_port`)) delete keptTls.current[kind]
+        setF((x) => ({ ...x, ...kept }))
         if (d.source === 'guess') setServers(true)
+      },
+      onError: () => {
+        if (detectedFor.current === key) detectedFor.current = null  // tried again on the next blur / focus
       },
     })
   }
 
   const err = (add.error || update.error) as Error | null
   const note = editing ? null : providerNote(f.address, detected, f.imap_host)
-  const busy = add.isPending || update.isPending
+  const saving = add.isPending || update.isPending
+  // the server settings are still being looked up: nothing to sign in to yet
+  const busy = saving || detect.isPending
 
-  const submit = (e: React.FormEvent) => {
+  const submit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault()
+    if (busy) return
+    if (!f.imap_host.trim() || !f.smtp_host.trim()) {
+      // no server (not found, or not typed): the server fields open and the browser points at the empty one
+      const form = e.currentTarget
+      setServers(true)
+      setF((x) => ({ ...x, imap_host: x.imap_host.trim(), smtp_host: x.smtp_host.trim() }))
+      requestAnimationFrame(() => form.reportValidity())
+      return
+    }
     const imapPort = portNumber(f.imap_port), smtpPort = portNumber(f.smtp_port)
     if (imapPort === null || smtpPort === null) {     // never replaced by a default its security does not match
       toast.error(t('mail.acc.badPort'))
@@ -182,7 +216,11 @@ export function AccountDialog({ open, onOpenChange, account, onSaved, address }:
               disabled={editing}
               autoComplete="off"
               placeholder="contact@example.com"
-              onChange={(e) => set('address', e.target.value)}
+              // the user name prefilled with the address follows it while it was not changed by hand
+              onChange={(e) => {
+                const v = e.target.value
+                setF((x) => ({ ...x, address: v, username: x.username && x.username === x.address ? v : x.username }))
+              }}
               onBlur={runDetect}
               required
             />
@@ -191,7 +229,7 @@ export function AccountDialog({ open, onOpenChange, account, onSaved, address }:
             <SecretInput value={f.password} onChange={(e) => set('password', e.target.value)} onFocus={runDetect} required={!editing} />
           </FormField>
           {note && (
-            <p className="rounded-md border border-border bg-muted px-3 py-2 text-sm text-muted-foreground">
+            <p key={note} className="mx-unfold rounded-md border border-border bg-muted px-3 py-2 text-sm text-muted-foreground">
               {t(`mail.acc.note.${note}`)}
               {note === 'gmail' && (
                 <> <a className="text-primary underline" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">myaccount.google.com/apppasswords</a></>
@@ -213,23 +251,23 @@ export function AccountDialog({ open, onOpenChange, account, onSaved, address }:
             onClick={() => setServers((s) => !s)}
             aria-expanded={servers}
           >
-            {servers ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+            <ChevronRight className={cn('size-4 transition-transform duration-200', servers && 'rotate-90')} />
             {t('mail.acc.servers')}
             {!servers && f.imap_host && <span className="truncate font-mono text-xs font-normal">{f.imap_host}</span>}
             {detect.isPending && <span className="text-xs font-normal">{t('mail.acc.detecting')}</span>}
           </button>
-          {detected && !servers && <p className="-mt-2 text-xs text-muted-foreground">{t(`mail.acc.src.${detected.source}`)}</p>}
+          {detected && !servers && <p className="mx-fade -mt-2 text-xs text-muted-foreground">{t(`mail.acc.src.${detected.source}`)}</p>}
           {servers && (
-            <div className="grid gap-3 rounded-lg border p-3">
+            <div className="mx-unfold grid gap-3 rounded-lg border p-3">
               <p className="text-xs font-medium text-muted-foreground">{t('mail.acc.incoming')}</p>
               <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-2 sm:grid-cols-[minmax(0,1fr)_5.5rem_8rem]">
-                <Input aria-label="IMAP" className="max-sm:col-span-2" value={f.imap_host} onChange={(e) => set('imap_host', e.target.value)} placeholder="imap.example.com" required />
+                <Input aria-label="IMAP" className="max-sm:col-span-2" value={f.imap_host} onChange={(e) => setHost('imap_host', e.target.value)} placeholder="imap.example.com" required />
                 <Input aria-label={t('mail.acc.port')} inputMode="numeric" value={f.imap_port} onChange={(e) => setPort('imap', e.target.value)} />
                 <Select aria-label={t('mail.acc.security')} value={f.imap_tls} onValueChange={(v) => setTls('imap', v as MailTls)} options={tlsOptions} />
               </div>
               <p className="text-xs font-medium text-muted-foreground">{t('mail.acc.outgoing')}</p>
               <div className="grid grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] gap-2 sm:grid-cols-[minmax(0,1fr)_5.5rem_8rem]">
-                <Input aria-label="SMTP" className="max-sm:col-span-2" value={f.smtp_host} onChange={(e) => set('smtp_host', e.target.value)} placeholder="smtp.example.com" required />
+                <Input aria-label="SMTP" className="max-sm:col-span-2" value={f.smtp_host} onChange={(e) => setHost('smtp_host', e.target.value)} placeholder="smtp.example.com" required />
                 <Input aria-label={t('mail.acc.port')} inputMode="numeric" value={f.smtp_port} onChange={(e) => setPort('smtp', e.target.value)} />
                 <Select aria-label={t('mail.acc.security')} value={f.smtp_tls} onValueChange={(v) => setTls('smtp', v as MailTls)} options={tlsOptions} />
               </div>
@@ -295,13 +333,15 @@ export function AccountDialog({ open, onOpenChange, account, onSaved, address }:
                 onClick={() => setTrust((s) => !s)}
                 aria-expanded={trust}
               >
-                {trust ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+                <ChevronRight className={cn('size-4 transition-transform duration-200', trust && 'rotate-90')} />
                 {t('mail.agents.trust')}
               </button>
               {trust && (
-                <FormField label={t('mail.agents.trustLabel')} hint={t('mail.agents.trustHint')}>
-                  <Textarea rows={2} value={f.auth_servers} onChange={(e) => set('auth_servers', e.target.value)} placeholder="mx.example.com" className="font-mono text-[13px]" />
-                </FormField>
+                <div className="mx-unfold">
+                  <FormField label={t('mail.agents.trustLabel')} hint={t('mail.agents.trustHint')}>
+                    <Textarea rows={2} value={f.auth_servers} onChange={(e) => set('auth_servers', e.target.value)} placeholder="mx.example.com" className="font-mono text-[13px]" />
+                  </FormField>
+                </div>
               )}
             </>
           )}
@@ -312,7 +352,7 @@ export function AccountDialog({ open, onOpenChange, account, onSaved, address }:
                 type="button"
                 variant={confirmDel ? 'destructive' : 'ghost'}
                 loading={del.isPending}
-                onClick={() => (confirmDel ? del.mutate(account.id, { onSuccess: () => onOpenChange(false) }) : setConfirmDel(true))}
+                onClick={() => (confirmDel ? del.mutate(account.id, { onSuccess: () => (onDeleted?.(account.id), onOpenChange(false)) }) : setConfirmDel(true))}
               >
                 <Trash2 /> {confirmDel ? t('mail.acc.deleteConfirm') : t('mail.acc.delete')}
               </Button>
@@ -324,7 +364,7 @@ export function AccountDialog({ open, onOpenChange, account, onSaved, address }:
                 {t('common.cancel')}
               </Button>
               <Button type="submit" loading={busy}>
-                {busy ? t('mail.acc.testing') : editing ? t('common.save') : t('mail.acc.add')}
+                {saving ? t('mail.acc.testing') : editing ? t('common.save') : t('mail.acc.add')}
               </Button>
             </div>
           </DialogFooter>
@@ -341,7 +381,7 @@ function SenderCheck({ check, onTrust }: { check: MailSenderCheck; onTrust: (ser
     return <p className="text-xs text-muted-foreground">{t(`mail.check.${check.state}`, { server: check.server })}</p>
   }
   return (
-    <div className="grid gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
+    <div className="mx-fade grid gap-2 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-xs">
       <p>{t(`mail.check.${check.state}`, { server: check.server })}</p>
       {check.state === 'detected' && (
         <Button type="button" size="sm" variant="outline" className="justify-self-start" onClick={() => onTrust(check.server)}>

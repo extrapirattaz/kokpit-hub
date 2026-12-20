@@ -181,6 +181,8 @@ def box(client, topic, smtp, monkeypatch):
                 "text": f"text of {uid}", "html": None, "attachments": [], "remote_images": False}
     monkeypatch.setattr(imap, "message", message)
     monkeypatch.setattr(imap, "excerpt", lambda acc, folder, uid, limit=0: message(acc, folder, uid, mark_seen=False))
+    monkeypatch.setattr(imap, "excerpts", lambda acc, folder, uids, limit=0: {u: imap.excerpt(acc, folder, u) for u in uids
+                                                                              if u in rows})
 
     def messages(acc, folder="INBOX", page=0, size=50, q=None, unread=False, flagged=False, senders=None):
         got = [dict(r) for r in rows.values() if access.sender_ok({"senders": senders or []}, r["from"]["email"], r["from_verified"])]
@@ -333,6 +335,7 @@ def test_an_agent_sending_alone_makes_no_contact(client, box, monkeypatch, capsy
     _as_agent(monkeypatch)
     assert _cli(capsys, "write", "--to", "eve@z.org", "-s", "S", "--send", stdin="x", monkeypatch=monkeypatch)[0] == 0
     assert len(smtp.messages) == 1 and store.unknown("me-example", ["eve@z.org"]) == ["eve@z.org"]
+    assert b"\nAuto-Submitted: auto-generated" in smtp.messages[0]["data"].replace(b"\r\n", b"\n")   # robots: no reply
 
 
 def test_senders_also_limit_the_recipients(client, box, monkeypatch, capsys, smtp):
@@ -356,6 +359,78 @@ def test_the_owner_sending_the_draft_from_the_page_ends_the_request(client, box,
     assert not outbox.pending() and feed.find(f"mailsend:{w['id']}", open_only=False)["resolution"] == "Sent from the E-mail page"
 
 
+def test_allow_during_a_send_from_the_page_never_sends_twice(client, box, monkeypatch, capsys, smtp):
+    import json
+    from maxxing.mail import send as msend
+    _grant(client, rights=["read", "send"])
+    _as_agent(monkeypatch)
+    _cli(capsys, "write", "--to", "bob@x.org", "-s", "S", "--send", stdin="x", monkeypatch=monkeypatch)
+    [w] = outbox.pending()
+    real, allowed = msend.send, []
+
+    def slow(*a, **kw):                                 # Allow clicked in the notification during the SMTP send
+        if not allowed:
+            allowed.append(outbox.approve(w["id"])["status"])
+        return real(*a, **kw)
+    monkeypatch.setattr(msend, "send", slow)
+    r = client.post("/api/mail/me-example/send", data={"data": json.dumps(
+        {"to": ["bob@x.org"], "subject": "S", "text": "x", "draft": w["draft"]})})
+    assert r.status_code == 200, r.text
+    assert allowed == ["sending"] and len(smtp.messages) == 1 and not outbox.pending()
+
+
+def test_a_restart_after_a_send_from_the_page_never_lets_allow_send_it_again(client, box, monkeypatch, capsys, smtp):
+    import json
+    from maxxing.mail import send as msend
+    _grant(client, rights=["read", "send"])
+    _as_agent(monkeypatch)
+    _cli(capsys, "write", "--to", "bob@x.org", "-s", "S", "--send", stdin="x", monkeypatch=monkeypatch)
+    [w] = outbox.pending()
+    real, after = msend.send, []
+
+    def then_restart(*a, **kw):                         # the SMTP server has it, then the server restarts
+        res = real(*a, **kw)
+        outbox._sending.clear()
+        with store.conn() as c:
+            c.execute("UPDATE outbox SET done_at=? WHERE id=?", (time.time() - outbox.STUCK_S - 100, w["id"]))
+        outbox.unstick()
+        after.append(outbox.approve(w["id"])["status"])
+        return res
+    monkeypatch.setattr(msend, "send", then_restart)
+    r = client.post("/api/mail/me-example/send", data={"data": json.dumps(
+        {"to": ["bob@x.org"], "subject": "S", "text": "x", "draft": w["draft"]})})
+    assert r.status_code == 200, r.text
+    assert after == ["sent"] and len(smtp.messages) == 1 and not outbox.pending()
+
+
+def test_the_same_draft_sent_from_two_tabs_at_once_goes_out_once(client, box, monkeypatch, capsys, smtp):
+    import json
+    import threading
+    from maxxing.mail import send as msend
+    _grant(client, rights=["read", "send"])
+    _as_agent(monkeypatch)
+    _cli(capsys, "write", "--to", "bob@x.org", "-s", "S", "--send", stdin="x", monkeypatch=monkeypatch)
+    [w] = outbox.pending()
+    real, entered, go = msend.send, threading.Event(), threading.Event()
+
+    def slow(*a, **kw):                                 # the first tab's send is still talking to the SMTP server
+        if not entered.is_set():
+            entered.set()
+            go.wait(10)
+        return real(*a, **kw)
+    monkeypatch.setattr(msend, "send", slow)
+    body = {"data": json.dumps({"to": ["bob@x.org"], "subject": "S", "text": "x", "draft": w["draft"]})}
+    out = []
+    first = threading.Thread(target=lambda: out.append(client.post("/api/mail/me-example/send", data=body).status_code))
+    first.start()
+    assert entered.wait(10)
+    second = client.post("/api/mail/me-example/send", data=body)
+    go.set()
+    first.join(30)
+    assert (out, second.status_code) == ([200], 409) and second.json()["error"] == "sending"
+    assert len(smtp.messages) == 1 and not outbox.pending()
+
+
 def test_a_draft_changed_by_the_owner_is_never_sent_twice(client, box, monkeypatch, capsys, smtp):
     import json
     _grant(client, rights=["read", "send"])
@@ -376,6 +451,25 @@ def test_a_draft_changed_by_the_owner_is_never_sent_twice(client, box, monkeypat
     assert client.post(f"/api/mail/outbox/{w['id']}/send").status_code == 409
     r = client.post("/api/mail/me-example/send", data={"data": json.dumps(
         {"to": ["bob@x.org"], "subject": "S (edited)", "text": "owner text", "draft": new})})
+    assert r.status_code == 200 and len(smtp.messages) == 1 and not outbox.pending()
+
+
+def test_a_draft_saved_without_a_new_uid_keeps_the_request_on_the_old_copy(client, box, monkeypatch, capsys, smtp):
+    import json
+    _grant(client, rights=["read", "send"])
+    _as_agent(monkeypatch)
+    _cli(capsys, "write", "--to", "bob@x.org", "-s", "S", "--send", stdin="x", monkeypatch=monkeypatch)
+    [w] = outbox.pending()
+    monkeypatch.setattr(imap, "append_draft", lambda acc, raw: ("Drafts", 0))   # filed, not found again (no UIDPLUS)
+    r = client.post("/api/mail/me-example/draft", data={"data": json.dumps(
+        {"to": ["bob@x.org"], "subject": "S2", "text": "owner", "draft": w["draft"]})})
+    assert r.json() == {"folder": "Drafts", "uid": 0}
+    assert outbox.pending()[0]["draft"] == w["draft"]                   # the old copy is still there: it follows it
+    with pytest.raises(imap.MailError) as e:                            # Allow no longer sends the agent's version
+        outbox.approve(w["id"])
+    assert e.value.code == "changed" and not smtp.messages
+    r = client.post("/api/mail/me-example/send", data={"data": json.dumps(
+        {"to": ["bob@x.org"], "subject": "S2", "text": "owner", "draft": w["draft"]})})
     assert r.status_code == 200 and len(smtp.messages) == 1 and not outbox.pending()
 
 
@@ -444,6 +538,20 @@ def test_the_check_starts_one_turn_per_check_for_matching_mail(client, box, monk
     allm = client.get("/api/mail/all").json()
     assert {m["uid"] for m in allm["messages"]} >= {4, 5, 6} and allm["checks"]["me-example"]["ok"]
     assert next(m for m in allm["messages"] if m["uid"] == 4)["seen_by"][0]["name"] == "Writer"
+
+
+@pytest.mark.parametrize("cur", ['[1, "me-example", "INBOX", 1e400]', '[1, "me-example", "INBOX", 99999999999999999999]',
+                                 '[1, "me-example", "INBOX", -1]', '[1e400, "me-example", "INBOX", 1]',
+                                 '[NaN, "me-example", "INBOX", 1]', '[-Infinity, "me-example", "INBOX", 1]'])
+def test_a_forged_cursor_of_all_mail_is_a_400(client, box, cur):
+    from fastapi.testclient import TestClient
+    store.remember("me-example", "INBOX", [dict(box["rows"][u]) for u in (1, 3)])
+    c = TestClient(client.app, raise_server_exceptions=False)
+    c.cookies.update(client.cookies)
+    c.headers.update(client.headers)
+    assert client.get("/api/mail/all", params={"limit": 1}).json()["next"]       # a real cursor works
+    r = c.get("/api/mail/all", params={"cursor": cur, "limit": 1})
+    assert r.status_code == 400, (r.status_code, r.text[:200])
 
 
 def test_a_busy_agent_gets_the_mail_later(client, box, monkeypatch):
@@ -554,13 +662,9 @@ def test_one_unreadable_mail_never_blocks_the_check(client, box, monkeypatch):
     rows, uids = _poll_box(client, box, monkeypatch)
     fired = []
     monkeypatch.setattr(agents, "fire", lambda path, **kw: fired.append(kw) or {"started": True})
-    good = imap.excerpt
-
-    def excerpt(acc, folder, uid, limit=0):
-        if uid == 4:
-            raise LookupError("unknown encoding: x-bogus")          # anything the parser may still raise
-        return good(acc, folder, uid, limit)
-    monkeypatch.setattr(imap, "excerpt", excerpt)
+    good = imap.excerpts
+    monkeypatch.setattr(imap, "excerpts", lambda acc, folder, uids, limit=0:      # uid 4 cannot be read
+                        {u: b for u, b in good(acc, folder, uids).items() if u != 4})
     r = poll.poll_account(box["acc"])
     assert r["started"] == 1 and store.position("me-example", "INBOX")["last_uid"] == 5
     assert "UID: 4" in fired[0]["text"] and "text of 5" in fired[0]["text"]
@@ -810,3 +914,38 @@ def test_a_new_uidvalidity_forgets_what_agents_did_with_mails_known_by_their_uid
     keys = ["INBOX#3", "INBOX#4", "<a@example.com>", "INBOX2#3", "Archive#3"]
     assert set(store.seen_by("box", keys)) == {"<a@example.com>", "INBOX2#3", "Archive#3"}
     assert set(store.seen_by("other", ["INBOX#3"])) == {"INBOX#3"}
+
+
+def test_a_slow_mail_server_never_holds_back_the_other_mailboxes(client, monkeypatch):
+    _mail_on()
+    accs = [{"id": f"box{i}", "address": f"box{i}@example.com"} for i in range(4)]
+    monkeypatch.setattr(mail, "list_accounts", lambda: accs)
+    monkeypatch.setattr(poll, "due", lambda acc, now=None: True)
+    monkeypatch.setattr(poll, "retry_pending", lambda: 0)
+    done = {}
+
+    def check(acc, fire=True):
+        if acc["id"] == "box0":
+            time.sleep(1.5)                                              # its server is slow
+        if acc["id"] == "box1":
+            raise RuntimeError("broken")                                 # logged, the others go on
+        done[acc["id"]] = time.monotonic()
+        return {"account": acc["id"], "ok": True}
+    monkeypatch.setattr(poll, "poll_account", check)
+    t0 = time.monotonic()
+    out = poll.poll_due()
+    assert sorted(r["account"] for r in out) == ["box0", "box2", "box3"]
+    assert done["box2"] - t0 < 1 and done["box3"] - t0 < 1
+
+
+def test_turns_kept_for_busy_agents_are_never_dropped_silently(client, monkeypatch):
+    row = [{"uid": 1, "from": {"email": "a@b.c"}, "subject": "News"}]
+    for k in range(60):                                                  # 60 agents busy at once: all kept
+        poll._keep(f"p/t/agent{k}", "acc", "INBOX", row, {}, "p")
+    assert len(config.read_json(poll._pending_file(), default=[])) == 60
+    monkeypatch.setattr(poll, "PENDING_TURNS", 60, raising=False)
+    poll._keep("p/t/late", "acc", "INBOX", row, {}, "p")
+    kept = config.read_json(poll._pending_file(), default=[])
+    assert len(kept) == 60 and kept[-1]["agent"] == "p/t/late" and kept[0]["agent"] == "p/t/agent1"
+    [ev] = feed.list_events(source="mail")["events"]                     # said, not lost silently
+    assert "dropped" in ev["title"] and "p/t/agent0" in ev["body"]

@@ -13,9 +13,15 @@ click x,y, typed text cut to 80 characters (hidden on macOS while a password fie
 (backoff 1 s to 60 s); Ctrl+C or closing the window stops it. Older versions registered a login entry: every start
 removes it. Removing the device in Harness (401/403 or `unpair`) deletes the pairing and stops the app.
 
+**Several servers.** `servers.json` keeps every pairing (one per server), `config.json` stays the one in use (older
+versions and `update` read it). A download for a server not saved yet asks before adding it (no terminal: refused);
+with two or more saved, each start in a terminal asks which one to use (Enter = the last one); without a terminal the
+last one is used. A removed device forgets only that server.
+
 ```
 harness-link                 pair (trailer) or run with the saved pairing, in the foreground (Ctrl+C stops)
 harness-link pair SERVER CODE   pair by hand, then run
+harness-link use SERVER | forget SERVER   pick / remove one of the saved Harness Maxxing (address, host or number)
 harness-link status | update | uninstall | version
 harness-link functions          what this computer allows (screen, browser, models, compute, terminal)
 harness-link allow F... / deny F...   turn functions on / off (remembered; also typed in the running window)
@@ -79,6 +85,11 @@ The code comes from Settings -> Devices -> Add a device. On Linux, run it inside
 Servers download the apps from a GitHub release `link-v<version>` of this repository, as listed in
 `server/maxxing/link.json` (`{version, url, files: {name: sha256}}`; a file is used only when its sha256 matches).
 
-1. `VERSION=<version> ./build.sh` here, and `android/build.sh` with the release signing key in the environment.
+1. The version of the sources is `link/VERSION` (and `versionName` / `versionCode` in `android/app/build.gradle.kts`):
+   raise them with the first change after a release. `./build.sh` here (it reads `VERSION`), and `android/build.sh`
+   with the release signing key in the environment.
 2. Create the release `link-v<version>` with the 6 files of `dist/`, `harness-link.apk` and `SHA256SUMS`.
 3. Put the version and the sha256 of each file in `server/maxxing/link.json`, then release Harness Maxxing as usual.
+   A Harness Maxxing version is never published while `link.json` is behind `link/VERSION` (`publish.py` refuses it): its
+   servers would hand out the old app, which does not know what the server expects (09/12: a computer paired with a
+   second Harness Maxxing by the 0.2.0 app lost the first pairing).

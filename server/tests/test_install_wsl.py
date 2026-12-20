@@ -2,8 +2,11 @@
 the access and the last screen of a PC. install.sh is sourced with MAXXING_INSTALL_LIB=1: nothing here is changed."""
 from __future__ import annotations
 
+import re
 import subprocess
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 INSTALL = ROOT / "install.sh"
@@ -56,3 +59,45 @@ def test_windows_uninstall_script_undoes_the_installer():
     assert "wsl-install.json" in un and "wsl-install.json" in PS1
     assert "--proto '=https' --tlsv1.2" in PS1
     assert '"kokpit"' in PS1.split("HM_BRANCH) {")[1][:80]
+
+
+def test_a_cancelled_install_creates_nothing_on_windows():
+    """Answering no to "Continue the installation?" exited 0: install.ps1 then wrote its file and the start-up task."""
+    sh_main = INSTALL.read_text().split("\nmain() {", 1)[1]
+    assert 'Stopped - nothing was changed."; exit 3' in sh_main
+    before_task = PS1.split("Save-InstallInfo $CreatedByUs")[0]
+    assert "if ($LASTEXITCODE -eq 3) {" in before_task and "exit 0" in before_task.split("$LASTEXITCODE -eq 3")[1]
+
+
+@pytest.mark.parametrize("before", ["[boot]\nsystemd=false\n", "[network]\nhostname=pc\n[boot]\nsystemd = false\ncommand=x\n", "", None])
+def test_wsl_conf_ends_with_systemd_on_only(before, tmp_path):
+    """systemd=true was added under [boot] next to systemd=false; the next run saw "true" and changed nothing."""
+    conf = next(line for line in PS1.splitlines() if line.strip().startswith("$conf ="))
+    cmd = conf.split('"')[1]
+    f = tmp_path / "wsl.conf"
+    if before is not None:
+        f.write_text(before)
+    assert subprocess.run(["bash", "-c", cmd.replace("/etc/wsl.conf", str(f))]).returncode == 0
+    lines = [x.replace(" ", "") for x in f.read_text().splitlines()]
+    assert [x for x in lines if x.startswith("systemd")] == ["systemd=true"]
+    assert lines[lines.index("systemd=true") - 1] == "[boot]"
+
+
+def test_a_failed_wsl_install_is_not_announced_as_done():
+    step = PS1.split("& wsl.exe --install --no-distribution", 1)[1].split("WSL is installed", 1)[0]
+    assert "if ($LASTEXITCODE -ne 0) { Stop-Install" in step
+
+
+def test_the_last_screen_shows_the_port_the_installer_chose(tmp_path):
+    assert 'Ok "Harness Maxxing answers on http://localhost:$Port in the browser' in PS1
+    pattern = PS1.split("--exec grep -oE '", 1)[1].split("'", 1)[0]
+    f = tmp_path / "config.json"
+    f.write_text('{\n  "workspace": "/root/maxxing",\n  "bind": "127.0.0.1",\n  "port": 8790,\n  "x": {"port": 1}\n}\n')
+    out = subprocess.run(["grep", "-oE", pattern, str(f)], capture_output=True, text=True).stdout
+    assert out.strip() == '"port": 8790' and re.search(r'(\d+)', out).group(1) == "8790"
+
+
+def test_a_distribution_we_made_is_remembered_before_anything_can_fail():
+    made = PS1.split('Ok "$Distro installed"', 1)[0]
+    assert made.rstrip().endswith("Save-InstallInfo $true")
+    assert PS1.index("Save-InstallInfo $true") < PS1.index("the installer stopped")

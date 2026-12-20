@@ -13,6 +13,7 @@ agent's budget is held by a run in progress stays there and is tried again by th
 """
 from __future__ import annotations
 
+import concurrent.futures
 import contextlib
 import fcntl
 import logging
@@ -36,6 +37,7 @@ MAX_NEW = 200               # mails looked at by one check of a folder
 TEXT_MAILS = 10             # mails of one turn given with their text (the others: headers, `maxxing mail read`)
 TEXT_CHARS = 2500
 SNIPPET = 200
+PARALLEL = 3                # mailboxes checked at once by one tick
 STALE_S = 6 * 3600          # a folder not looked at for longer (trigger or E-mail page off): looked at as new again
 
 
@@ -99,10 +101,17 @@ def grants_of(acc_id: str, listed: list[dict] | None = None) -> list[dict]:
     return out
 
 
+ROBOTS = {"mailer-daemon", "postmaster"}      # bounces: never answered (they would bounce again)
+
+
 def _matches(acc: dict, grant: dict, row: dict) -> bool:
     t = grant.get("trigger") or {}
     sender = (row.get("from") or {}).get("email") or ""
     if sender.lower() == (acc.get("address") or "").lower():       # its own mail (a copy, a note to self)
+        return False
+    # an out-of-office, a bounce, a list or another agent (imap._automatic): answering it would start a loop; the
+    # mail is still in the mailbox
+    if row.get("auto") or sender.rsplit("@", 1)[0].lower() in ROBOTS:
         return False
     if not access.sender_ok(grant, sender, bool(row.get("from_verified"))):
         return False
@@ -115,16 +124,28 @@ def _matches(acc: dict, grant: dict, row: dict) -> bool:
 
 # ---------------------------------------------------------------- a check
 
-def _body(acc: dict, folder: str, uid: int) -> str:
+def _bodies(acc: dict, folder: str, uids: list[int]) -> dict[int, str]:
+    """The texts of these mails ("" for one that cannot be read), in one IMAP fetch: the text only, never the
+    attachments of the mail."""
     from ..cmd_mail import _html_text
+    out = {u: "" for u in uids}
+    if not uids:
+        return out
     try:
-        m = imap.excerpt(acc, folder, uid)            # the text only: never the attachments of the mail
-        return (m.get("text") or (_html_text(m["html"]) if m.get("html") else "") or "").strip()
+        got = imap.excerpts(acc, folder, uids)
     except MailError:
-        return ""
-    except Exception:  # noqa: BLE001 - one mail that cannot be read never stops the check
-        log.exception("mail: text of %s/%s uid %s unreadable", acc.get("id"), folder, uid)
-        return ""
+        return out
+    except Exception:  # noqa: BLE001 - mails that cannot be read never stop the check
+        log.exception("mail: texts of %s/%s unreadable", acc.get("id"), folder)
+        return out
+    for u, m in got.items():
+        if u not in out:
+            continue
+        try:
+            out[u] = (m.get("text") or (_html_text(m["html"]) if m.get("html") else "") or "").strip()
+        except Exception:  # noqa: BLE001 - one mail that cannot be read never stops the check
+            log.exception("mail: text of %s/%s uid %s unreadable", acc.get("id"), folder, u)
+    return out
 
 
 def _hits(acc: dict, grant: dict, rows: list[dict]) -> list[dict]:
@@ -290,7 +311,15 @@ def poll_account(acc: dict, fire: bool = True) -> dict:
         _again.discard(acc["id"])
         with contextlib.suppress(OSError):
             _request_file(acc["id"]).unlink()
+        refused = imap.auth_failed(acc["id"])
+        if refused:                             # its password was refused a moment ago: not sent again before long
+            return {**out, "ok": False, "error": refused}
         _sample(acc)
+        refused = imap.auth_failed(acc["id"])
+        if refused:                             # refused just now: the folders would send it again
+            store.set_position(acc["id"], "INBOX", ok=False, error=refused)
+            log.warning("mail: sign-in to %s refused, checks paused: %s", acc["id"], refused)
+            return {**out, "ok": False, "error": refused}
         watching = watchers(acc["id"]) if fire else []
         folders = ["INBOX"] + sorted({g["trigger"]["folder"] for _, g in watching} - {"INBOX"})
         for folder in folders:
@@ -308,8 +337,13 @@ def poll_account(acc: dict, fire: bool = True) -> dict:
                 if e.code == "mail_busy":           # held by a page or a send: this folder waits for the next check
                     continue
                 store.set_position(acc["id"], folder, ok=False, error=e.message)
-                if folder == "INBOX":
+                if folder == "INBOX" or e.code == "auth":
                     out.update(ok=False, error=e.message)
+                if e.code == "auth":                # the other folders would only send the refused password again
+                    if folder != "INBOX":
+                        store.set_position(acc["id"], "INBOX", ok=False, error=e.message)
+                    log.warning("mail: sign-in to %s refused, checks paused: %s", acc["id"], e.message)
+                    break
                 continue
             first = stale or not known or (pos.get("uidvalidity") or 0) != res["uidvalidity"]
             if known and (pos.get("uidvalidity") or 0) != res["uidvalidity"]:    # UIDVALIDITY changed: positions are void
@@ -331,7 +365,7 @@ def poll_account(acc: dict, fire: bool = True) -> dict:
                     _again.add(acc["id"])
                     log.info("mail: %s/%s has more than %d new mails, the rest comes with the next check",
                              acc["id"], folder, MAX_NEW)
-            bodies: dict[int, str] = {}
+            need: list[int] = []
             turns: list[tuple[str, dict, list[dict]]] = []
             if not first and rows:
                 out["new"] += len(rows)
@@ -342,9 +376,10 @@ def poll_account(acc: dict, fire: bool = True) -> dict:
                     if not hit:
                         continue
                     for r in hit[:body_slots(acc, folder, hit)]:     # only the texts the turn has room for
-                        if int(r["uid"]) not in bodies:
-                            bodies[int(r["uid"])] = _body(acc, folder, int(r["uid"]))
+                        if int(r["uid"]) not in need:
+                            need.append(int(r["uid"]))
                     turns.append((path, grant, hit))
+            bodies = _bodies(acc, folder, need)
             _remember(acc["id"], folder, rows, {u: b[:SNIPPET] for u, b in bodies.items()})
             # the turns are written down (pending.json) and the position moved BEFORE any agent starts: a restart
             # in the middle never starts an agent twice with the same mails, and never loses the turns not started
@@ -428,7 +463,8 @@ def _pending_file():
 
 
 PENDING_MAILS = 200            # mails kept for one agent, mailbox and folder (the newest)
-ROW_KEYS = ("uid", "from", "to", "subject", "date", "attachments", "from_verified", "message_id")
+PENDING_TURNS = 500            # turns kept (one per agent, mailbox and folder): past it the oldest go, and it is said
+ROW_KEYS = ("uid", "from", "to", "subject", "date", "attachments", "from_verified", "message_id", "auto")
 _pending_lock = config.ProcessLock("mail-pending")
 
 
@@ -440,6 +476,7 @@ def _keep(path: str, acc_id: str, folder: str, mails: list[dict], bodies: dict[i
     # a turn shows at most TEXT_CHARS of a text (one more char: event_text still marks it cut), of TEXT_MAILS mails
     mails = [{k: m.get(k) for k in ROW_KEYS} | ({"body": bodies[int(m["uid"])][:TEXT_CHARS + 1]}
                                                  if int(m["uid"]) in bodies else {}) for m in mails]
+    dropped: list[dict] = []
     with _pending_lock:
         rows = config.read_json(f, default=[]) or []
         rows = [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []   # a damaged row is dropped
@@ -462,7 +499,22 @@ def _keep(path: str, acc_id: str, folder: str, mails: list[dict], bodies: dict[i
             rows.append({"agent": path, "account": acc_id, "folder": folder, "mails": mails,
                          "prompt": prompt, "at": time.time() if at is None else at})
         f.parent.mkdir(parents=True, exist_ok=True)
-        config.write_json(f, rows[-50:])
+        if len(rows) > PENDING_TURNS:
+            dropped, rows = rows[:-PENDING_TURNS], rows[-PENDING_TURNS:]
+        config.write_json(f, rows)
+    if dropped:                                 # these mails are noted "seen": they will never start their agent
+        _dropped(dropped)
+
+
+def _dropped(rows: list[dict]) -> None:
+    from .. import feed
+    lines = [f"{r.get('agent')}: {len(r.get('mails') or [])} mail(s) of {r.get('account')}/{r.get('folder')}" for r in rows]
+    log.warning("mail: %d kept turn(s) dropped (more than %d waiting): %s", len(rows), PENDING_TURNS, "; ".join(lines))
+    with contextlib.suppress(Exception):
+        feed.post(f"{len(rows)} e-mail turn{'s' if len(rows) > 1 else ''} of busy agents dropped",
+                  f"More than {PENDING_TURNS} turns were waiting for busy agents: the oldest never start. Their mail is "
+                  "still in the mailbox.\n\n" + "\n".join(lines[:20]) + (f"\n... and {len(lines) - 20} more" if len(lines) > 20 else ""),
+                  level="warning", source="mail")
 
 
 def retry_pending() -> int:
@@ -533,13 +585,19 @@ def poll_due() -> list[dict]:
     from . import enabled, list_accounts
     if not enabled():
         return []
-    out = []
     now = time.time()
-    for acc in list_accounts():
-        if due(acc, now):
-            try:
-                out.append(poll_account(acc))
-            except Exception:  # noqa: BLE001 - one mailbox never stops the others
-                log.exception("mail: check of %s failed", acc.get("id"))
+    todo = [acc for acc in list_accounts() if due(acc, now)]
+
+    def one(acc: dict) -> dict | None:
+        try:
+            return poll_account(acc)
+        except Exception:  # noqa: BLE001 - one mailbox never stops the others
+            log.exception("mail: check of %s failed", acc.get("id"))
+            return None
+    out: list[dict] = []
+    if todo:
+        # a few at once: a slow mail server never holds back the check of the other mailboxes
+        with concurrent.futures.ThreadPoolExecutor(min(PARALLEL, len(todo)), thread_name_prefix="mail-poll") as ex:
+            out = [r for r in ex.map(one, todo) if r is not None]
     retry_pending()
     return out

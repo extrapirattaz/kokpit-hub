@@ -70,12 +70,14 @@ export function canDecode(info: VideoInfo | undefined, path: string): boolean | 
   return can('video/mp4')
 }
 
-export const videoInfoQuery = (path: string) => ({
-  queryKey: ['files', 'video', path] as const,
+/** `version`: the file's (a new file at the same path has its own sound, length and copies). */
+export const videoInfoQuery = (path: string, version?: number | null) => ({
+  queryKey: videoInfoKey(path, version),
   queryFn: ({ signal }: { signal?: AbortSignal }) => api.get<VideoInfo>('/api/files/video', { path }, { signal }),
   staleTime: 30_000,
   retry: false,
 })
+export const videoInfoKey = (path: string, version?: number | null) => ['files', 'video', path, version ?? null] as const
 /** 'auto' | 'original' | a height. */
 type QualityChoice = 'auto' | 'original' | number
 
@@ -123,7 +125,13 @@ function autoPick(info: VideoInfo, decodable: boolean, speed: number | null, cap
   const options: (number | null)[] = decodable ? [null, ...copies] : copies
   if (!options.length) return null
   const budget = Math.min(speed != null ? speed * 0.8 : Infinity, cap) // 0 = measured during a stall, not unknown
-  if (budget === Infinity) return decodable ? null : (info.auto ?? copies[0] ?? null)
+  if (budget === Infinity) {
+    if (decodable) return null
+    // a copy that failed is skipped while another one can be played
+    const usable = info.qualities.filter((q) => q.state !== 'error').map((q) => q.q)
+    if (info.auto != null && (usable.includes(info.auto) || !usable.length)) return info.auto
+    return usable[0] ?? info.auto ?? copies[0] ?? null
+  }
   const i = options.findIndex((o) => rateOf(info, o) <= budget) // the original is null: find() ?? would skip it
   return i < 0 ? options[options.length - 1]! : options[i]!
 }
@@ -145,9 +153,9 @@ function targetQuality(info: VideoInfo | undefined, choice: QualityChoice): numb
 export function useVideoQuality(path: string, enabled: boolean, version?: number | null, active = true, decodable = true, speed: number | null = null, cap = Infinity) {
   const qc = useQueryClient()
   const [choice, setChoiceState] = React.useState<QualityChoice>(readChoice)
-  const key = React.useMemo(() => ['files', 'video', path] as const, [path])
+  const key = React.useMemo(() => videoInfoKey(path, version), [path, version])
   const info = useQuery({
-    ...videoInfoQuery(path),
+    ...videoInfoQuery(path, version),
     enabled,
     refetchInterval: (q) => (q.state.data?.qualities.some(busy) ? 1500 : false),
   })
@@ -158,16 +166,28 @@ export function useVideoQuality(path: string, enabled: boolean, version?: number
   const asked = React.useRef(new Set<number>())
   const again = React.useRef(new Set<number>()) // picked again by hand after an error: ask once more
 
+  const refused = React.useRef(new Map<number, number>()) // refusals in a row, per copy
+  const alive = React.useRef(true)
+  React.useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
   const prepare = React.useCallback(
     async (q: number) => {
       asked.current.add(q)
       try {
         qc.setQueryData(key, await api.post<VideoInfo>('/api/files/video/prepare', { path, q }))
+        refused.current.delete(q)
       } catch {
-        // refused (queue full, no ffmpeg): asked again a bit later, not in a loop
+        // refused (queue full, no ffmpeg): asked again a bit later, a few times, not in a loop. Asked here: the state
+        // read again is often the same ('none'), which would not run the effect below again
+        const n = (refused.current.get(q) ?? 0) + 1
+        refused.current.set(q, n)
+        if (n > 4) return
         setTimeout(() => {
-          asked.current.delete(q)
+          if (!alive.current) return
           void qc.invalidateQueries({ queryKey: key })
+          void prepare(q)
         }, 15_000)
       }
     },

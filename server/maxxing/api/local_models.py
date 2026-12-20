@@ -7,6 +7,8 @@ Signed in:
   POST   /api/local-models/keys               {name} -> {key, value}  (the value is shown once)
   POST   /api/local-models/keys/default       a new default key (the old one stops working) -> {key, value}
   DELETE /api/local-models/keys/{id}
+  GET    /api/local-models/usage?days=30      {days, total, per_day, models, callers}: what each model did, and who
+                                               asked (an API key or Harness itself): local_models_usage.py
   PUT    /api/local-models/backends           {urls: [...]} OpenAI-compatible servers added by hand
 Installing an engine, downloading or removing a model: a session does it (the page opens one, skill
 maxxing-local-models), never this API.
@@ -31,7 +33,7 @@ from fastapi.responses import JSONResponse, PlainTextResponse, Response, Streami
 from pydantic import BaseModel, Field
 from starlette.background import BackgroundTask
 
-from .. import config, local_models as lm
+from .. import config, local_models as lm, local_models_usage as lmu
 from ..security import require_auth
 
 router = APIRouter(prefix="/api/local-models", tags=["local-models"])
@@ -47,6 +49,10 @@ def _on() -> None:
 
 def _bad(code: str, msg: str, status: int = 400) -> HTTPException:
     return HTTPException(status, detail={"error": code, "message": msg})
+
+
+async def shutdown() -> None:
+    await asyncio.to_thread(lmu.flush)              # what was counted in the last seconds
 
 
 # ---- the page --------------------------------------------------------------------------------------------
@@ -78,7 +84,10 @@ async def new_key(body: NewKey):
 @router.post("/keys/default", dependencies=AUTH)
 async def new_default_key():
     _on()
-    key, value = await asyncio.to_thread(lm.create_key, "default", True)
+    try:
+        key, value = await asyncio.to_thread(lm.create_key, "default", True)
+    except ValueError:
+        raise _bad("too_many_keys", f"{lm.MAX_KEYS} keys at most: revoke one first") from None
     return {"key": key, "value": value}
 
 
@@ -87,6 +96,20 @@ async def revoke(kid: str):
     if not await asyncio.to_thread(lm.revoke_key, kid):
         raise _bad("not_found", "No such key", 404)
     return {"ok": True}
+
+
+@router.get("/usage", dependencies=AUTH)
+async def usage(days: int = 30):
+    """The Usage tab: what each model did and who asked for it (local_models_usage.summary)."""
+    _on()
+    out = await asyncio.to_thread(lmu.summary, days)
+    keys = {k["id"]: k for k in await asyncio.to_thread(lm.list_keys)}
+    for c in out["callers"]:
+        k = keys.get(c["via"].removeprefix("key:")) if c["via"].startswith("key:") else None
+        c["name"] = k["name"] if k else ""
+        c["default"] = bool(k and k["default"])
+        c["revoked"] = c["via"].startswith("key:") and k is None
+    return out
 
 
 class Backends(BaseModel):
@@ -117,17 +140,18 @@ def _key_of(request: Request) -> str:
     return request.headers.get("x-api-key", "").strip()
 
 
-def _gate(request: Request) -> JSONResponse | None:
+def _gate(request: Request) -> JSONResponse | str:
+    """An error, or the id of the request's key."""
     if not lm.enabled():
         return _err(404, "not_found", "Local models are off on this server")
-    if not lm.check_key(_key_of(request)):
+    if not (kid := lm.check_key(_key_of(request))):
         return _err(401, "invalid_api_key", "Missing or wrong API key (Local models page -> Address and keys)")
-    return None
+    return kid
 
 
 @router.get("/v1/models")
 async def gw_models(request: Request):
-    if (e := await asyncio.to_thread(_gate, request)) is not None:
+    if not isinstance(e := await asyncio.to_thread(_gate, request), str):
         return e
     d = await lm.discover()
     now = int(time.time())
@@ -138,7 +162,7 @@ async def gw_models(request: Request):
 @router.get("/v1/models/{model:path}")
 async def gw_model(model: str, request: Request):
     """One model (OpenAI clients check the model they were given with it)."""
-    if (e := await asyncio.to_thread(_gate, request)) is not None:
+    if not isinstance(e := await asyncio.to_thread(_gate, request), str):
         return e
     m = await lm.route(model)
     if m is None:
@@ -153,8 +177,9 @@ _uploads = 0
 @router.post("/v1/{path:path}")
 async def gw_relay(path: str, request: Request):
     global _uploads
-    if (e := await asyncio.to_thread(_gate, request)) is not None:
-        return e
+    if not isinstance(kid := await asyncio.to_thread(_gate, request), str):
+        return kid
+    lmu.via.set(f"key:{kid}")                       # the voice of Harness counts its calls under this key too
     if path not in RELAYED:
         return _err(404, "not_found", f"Unknown endpoint /v1/{path}")
     upload = request.headers.get("content-type", "").startswith("multipart/form-data")
@@ -196,6 +221,7 @@ async def _relay(path: str, request: Request, upload: bool):
         return _err(503, "device_offline", f"The computer that serves {model!r} is not connected right now")
     client = lm.client(httpx.Timeout(600, connect=10 if found else 5), found)
     up = m.get("upstream") or model
+    t0 = time.monotonic()
     try:
         if up != model and upload:                   # a model of a device (`laptop/whisper`): its own name there
             fields = {k: v for k, v in form.multi_items() if isinstance(v, str)}
@@ -213,16 +239,44 @@ async def _relay(path: str, request: Request, upload: bool):
         r = await client.send(req, stream=True)
     except httpx.HTTPError:
         await client.aclose()
+        lmu.record(model, ok=False, ms=(time.monotonic() - t0) * 1000)
         return _err(502, "server_unreachable", f"The server of {model!r} ({m['source']}) is not answering")
 
+    meter = lmu.Meter(r.headers.get("content-type", "")) if r.status_code < 400 else None
+    counted = False
+
+    def count(ok: bool) -> None:
+        nonlocal counted
+        if counted:
+            return
+        counted = True
+        tin, tout = meter.done() if meter else (0, 0)
+        said = data.get("input") if path == "audio/speech" else None
+        lmu.record(model, ok=ok, ms=(time.monotonic() - t0) * 1000, tokens_in=tin, tokens_out=tout,
+                   chars=len(said) if isinstance(said, str) else 0)
+
+    async def relay():
+        ok = r.status_code < 400
+        try:
+            async for chunk in r.aiter_raw():
+                if meter:
+                    meter.feed(chunk)
+                yield chunk
+        except Exception:
+            ok = False
+            raise
+        finally:
+            count(ok)
+
     async def close():
+        count(False)                                # the answer never reached its end
         await r.aclose()
         await client.aclose()
 
     keep = {k: v for k, v in r.headers.items() if k.lower() in ("content-type", "cache-control")}
     keep.setdefault("cache-control", "no-store")
     keep["x-accel-buffering"] = "no"
-    return StreamingResponse(r.aiter_raw(), status_code=r.status_code, headers=keep, background=BackgroundTask(close))
+    return StreamingResponse(relay(), status_code=r.status_code, headers=keep, background=BackgroundTask(close))
 
 
 MAX_VOICE = 2                    # voice requests of the gateway at once: each waits in a thread of the shared pool
@@ -255,7 +309,10 @@ async def _harness_run(path: str, m: dict, form, data: dict, want: str):
             if fmt not in ("json", "text", "verbose_json"):
                 return _err(400, "invalid_request_error", "response_format: json, text or verbose_json")
             lang = form.get("language")
-            with tempfile.NamedTemporaryFile(suffix=Path(f.filename or "a").suffix[:10],
+            suf = Path(f.filename or "a").suffix.lower()    # a name from the client: letters and digits only
+            if not (len(suf) <= 6 and suf[1:].isascii() and suf[1:].isalnum()):
+                suf = ""
+            with tempfile.NamedTemporaryFile(suffix=suf,
                                              dir=config.state_dir("voice", "tmp")) as tmp:
                 tmp.write(await f.read())
                 tmp.flush()
@@ -269,7 +326,7 @@ async def _harness_run(path: str, m: dict, form, data: dict, want: str):
             return _err(400, "invalid_request_error", "The body needs an `input` text")
         if len(text) > 4000:
             return _err(400, "invalid_request_error", "`input`: 4000 characters at most")
-        if fmt not in lm.AUDIO_TYPES:
+        if not isinstance(fmt, str) or fmt not in lm.AUDIO_TYPES:
             return _err(400, "invalid_request_error", f"response_format: {', '.join(lm.AUDIO_TYPES)}")
         try:
             speed = float(data.get("speed") or 1.0)

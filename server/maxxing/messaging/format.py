@@ -12,7 +12,7 @@ from ..telegram import format as tgfmt
 
 # the block patterns of the Telegram renderer when they are the same; ours where the text formats need others
 _BULLET, _TABLE_SEP, _QUOTE, _RULE = tgfmt._BULLET, tgfmt._TABLE_SEP, tgfmt._QUOTE, tgfmt._RULE   # noqa: SLF001
-_FENCE = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+_FENCE = re.compile(r"^ {0,3}(`{3,}|~{3,})")
 _HEADING = re.compile(r"^\s{0,3}#{1,6}\s+(.*?)\s*#*\s*$")
 _TASK = re.compile(r"^\[([ xX])\]\s+")
 _LINK = re.compile(r"\[([^\]\n]{1,300})\]\((\S{1,2000}?)\)")
@@ -48,8 +48,10 @@ def _inline(line: str, flavour: str) -> str:
 
     def link(m: re.Match) -> str:
         text, url = m.group(1), m.group(2).strip("<>")
-        if flavour == "slack":
-            return keep(f"<{url}|{_esc(text, flavour).replace('|', '¦')}>")
+        if flavour == "slack":                          # <, > or | in the address would end the link early
+            if not re.match(r"^(https?|mailto):", url, re.I) or re.search(r"[<>|\s]", url):
+                return keep(_esc(text, flavour))
+            return keep(f"<{url.replace('&', '&amp;')}|{_esc(text, flavour).replace('|', '¦')}>")
         if text.strip() == url.strip():
             return keep(url)
         return keep(f"{text} ({url})")
@@ -93,13 +95,18 @@ def convert(md: str, flavour: str) -> str:
                 if flavour != "plain":
                     out.append("```")
             else:
+                if flavour != "plain" and ln.lstrip().startswith("```"):   # inside the ``` it is reopened as: no closer
+                    cut = ln.index("`") + 1
+                    ln = ln[:cut] + "\u200b" + ln[cut:]
                 out.append(_esc(ln, flavour))
             k += 1
             continue
         if m:
             fence = m.group(1)
             if flavour != "plain":
-                out.append("```" if flavour in ("whatsapp", "slack") else ln.strip())
+                # always opened as ``` (+ its language in markdown): closed as ``` and reopened as ``` by split()
+                lang = ln.strip()[len(fence):].strip().replace("`", "")
+                out.append("```" + ("" if flavour in ("whatsapp", "slack") else lang))
             k += 1
             continue
         if "|" in ln and k + 1 < len(lines) and _TABLE_SEP.match(lines[k + 1]):

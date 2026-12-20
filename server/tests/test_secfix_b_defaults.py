@@ -43,13 +43,43 @@ def test_an_install_that_exists_keeps_its_mode(monkeypatch, mx):
 def test_doctor_says_full_access_and_fails_on_a_sandbox_that_cannot_start(monkeypatch, mx):
     monkeypatch.setattr(cmd_core, "_sandbox_ready", lambda: False)
     _init(monkeypatch, mx)
-    assert cmd_core.check_permissions()["level"] == cmd_core.INFO
+    assert cmd_core.check_permissions()["level"] == cmd_core.WARN     # a fallback, not a choice
     raw = json.loads(config.config_path().read_text())
     config.write_json(config.config_path(), {**raw, "permission_mode": "sandbox"})
     monkeypatch.setattr(agent_guard, "available", lambda fresh=False: {"ok": False, "missing": ["bwrap"]})
     assert cmd_core.check_permissions()["level"] == cmd_core.FAIL
     monkeypatch.setattr(agent_guard, "available", lambda fresh=False: {"ok": True, "missing": []})
     assert cmd_core.check_permissions()["level"] == cmd_core.OK
+
+
+def test_a_sandbox_that_cannot_start_at_the_install_is_said_until_a_mode_is_chosen(monkeypatch, mx):
+    monkeypatch.setattr(cmd_core, "_sandbox_ready", lambda: False)
+    monkeypatch.setattr(agent_guard, "available", lambda fresh=False: {"ok": False, "missing": ["apparmor"]})
+    _, report = _init(monkeypatch, mx)
+    assert "apparmor" in report["permission_warning"] and "sandbox-setup" in report["permission_warning"]
+    raw = json.loads(config.config_path().read_text())
+    assert raw["sandbox_fallback"] == ["apparmor"] and "permission_mode" not in raw
+    check = cmd_core.check_permissions()
+    assert check["level"] == cmd_core.WARN and "sandbox-setup" in check["fix"]
+    config.write_json(config.config_path(), {**raw, "permission_mode": "bypass"})      # full access chosen
+    assert cmd_core.check_permissions()["level"] == cmd_core.INFO
+
+
+def test_keeping_full_access_in_the_settings_answers_the_install_warning(client, monkeypatch):
+    # full access is the default: _chosen never writes it, the fallback had to be taken out for the warning to go
+    config.write_json(config.config_path(), {**json.loads(config.config_path().read_text()),
+                                             "sandbox_fallback": ["bwrap"]})
+    assert cmd_core.check_permissions()["level"] == cmd_core.WARN
+    assert client.put("/api/claude/settings", json={"permission_mode": "bypass"}).status_code == 200
+    assert "sandbox_fallback" not in json.loads(config.config_path().read_text())
+    assert cmd_core.check_permissions()["level"] == cmd_core.INFO
+
+
+def test_a_sandbox_that_starts_at_the_install_gives_no_warning(monkeypatch, mx):
+    monkeypatch.setattr(cmd_core, "_sandbox_ready", lambda: True)
+    _, report = _init(monkeypatch, mx)
+    assert "permission_warning" not in report
+    assert "sandbox_fallback" not in json.loads(config.config_path().read_text())
 
 
 def test_the_memory_compaction_job_keeps_full_access():

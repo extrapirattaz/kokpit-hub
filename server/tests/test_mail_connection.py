@@ -415,3 +415,73 @@ def test_copies_reused_from_the_cache_are_not_pruned_right_after(mx, monkeypatch
     monkeypatch.setattr(mail_api.time, "time", lambda: later)
     mail_api._save_for_view("acc1", "INBOX", 9, [(1, "b.pdf", "application/pdf", b"pdf")], "<m9@b.co>")
     assert Path(out[1]).is_file()
+
+
+def test_a_connection_dropped_after_a_failed_logout_or_noop_closes_its_socket(acc, srv, monkeypatch):
+    def boom(*a, **k):
+        raise OSError("broken pipe")
+    with imap.session(acc) as m:
+        old = m
+    monkeypatch.setattr(old, "logout", boom)
+    imap.forget(acc["id"])                                               # LOGOUT fails: the socket is closed anyway
+    assert old.sock.fileno() == -1
+    with imap.session(acc) as m:
+        old = m
+    monkeypatch.setattr(old, "noop", boom)
+    imap._slot(acc["id"]).used -= imap.CHECK_S + 1                       # checked before reuse: dead
+    with imap.session(acc) as m:
+        assert m is not old
+    assert old.sock.fileno() == -1
+
+
+def test_a_dead_pooled_connection_is_found_out_quickly(client, srv, monkeypatch):
+    monkeypatch.setattr(imap, "TIMEOUT_S", 6)
+    monkeypatch.setattr(imap, "QUICK_S", 1, raising=False)
+    st = Stuck()                                                         # signs in, then never answers
+    _mail_on()
+    a = _account(st.port)
+    try:
+        with imap.session(a):
+            pass
+        s = imap._slot(a["id"])
+        s.used -= imap.CHECK_S + 1                                       # checked with NOOP before reuse
+        t0 = time.time()
+        with imap.session(a) as m:
+            assert m.sock.gettimeout() == 6
+        assert time.time() - t0 < 3
+        s.used -= imap.IDLE_S + 1                                        # too old: dropped without a LOGOUT
+        t0 = time.time()
+        with imap.session(a):
+            pass
+        assert time.time() - t0 < 1
+    finally:
+        imap.forget(a["id"])
+        st.stop()
+
+
+def test_a_healthy_connection_keeps_its_timeout_after_the_check(acc, srv):
+    with imap.session(acc):
+        pass
+    imap._slot(acc["id"]).used -= imap.CHECK_S + 1
+    with imap.session(acc) as m:
+        old = m
+        assert m.sock.gettimeout() == imap.TIMEOUT_S
+    with imap.session(acc) as m:
+        assert m is old
+
+
+def test_the_folder_list_is_asked_once_for_a_run_of_moves(acc, srv, monkeypatch):
+    uids = [srv.add("INBOX", _raw(f"m{i}")) for i in range(4)]
+    srv.commands.clear()
+    imap.act(acc, "INBOX", [uids[0]], "archive")
+    imap.act(acc, "INBOX", [uids[1]], "trash")
+    imap.act(acc, "INBOX", [uids[2]], "move", "Archive")
+    assert len(srv.sent("LIST")) == 1
+    imap.create_folder(acc, "Invoices")                                  # our own change: asked again
+    assert imap.act(acc, "INBOX", [uids[3]], "move", "invoices")["moved_to"] == "Invoices"
+    assert len(srv.sent("LIST")) == 2
+    monkeypatch.setattr(imap, "LIST_TTL_S", 0, raising=False)            # too old: asked again
+    imap.append(acc, "sent", _raw("copy"))
+    assert len(srv.sent("LIST")) == 3
+    assert {f["name"] for f in imap.folders(acc, counts=False)} >= {"INBOX", "Invoices"}   # the page: always fresh
+    assert len(srv.sent("LIST")) == 4

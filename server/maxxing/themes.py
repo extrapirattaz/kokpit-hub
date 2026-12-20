@@ -158,7 +158,8 @@ def _clean(kind: str, name: str, v: Any) -> str | None:
     if kind == SHADOW:
         if low == "none":
             return "none"
-        if not re.fullmatch(r"[0-9a-z.,%\s()/#+-]+", low) or not set(re.findall(r"[a-z]+", low)) <= _SHADOW_WORDS:
+        words = re.findall(r"[a-z]+", re.sub(r"#[0-9a-f]{3,8}\b", "", low))     # a hex color is no word (#e5e5e5)
+        if not re.fullmatch(r"[0-9a-z.,%\s()/#+-]+", low) or not set(words) <= _SHADOW_WORDS:
             return None
         depth = 0                       # an open "(" would swallow the rest of the theme's rules
         for c in low:
@@ -332,23 +333,30 @@ def _mode_tokens(raw: Any, mode: str, warn: list[str]) -> dict[str, str]:
         out[name] = val
     # readable text: a pair below its minimum loses the theme's values (back to the built-in ones), then the
     # surface levels if the built-in text is still unreadable on them
-    for fg, bg, need in PAIRS:
-        eff = _effective(mode, out)
-        c = contrast(eff[fg], eff[bg], eff.get("sidebar"))
-        if c is None or c >= need:
-            continue
-        dropped = [k for k in (fg, bg) if k in out]
-        for k in dropped:
-            out.pop(k)
-        eff = _effective(mode, out)
-        c2 = contrast(eff[fg], eff[bg], eff.get("sidebar"))
-        if c2 is not None and c2 < need:
-            lv = [k for k in out if k in _LEVELS[mode]]
-            for k in lv:
+    # a later pair may drop a value an earlier pair was checked with: check again until nothing drops
+    again = True
+    while again:
+        again = False
+        for fg, bg, need in PAIRS:
+            eff = _effective(mode, out)
+            c = contrast(eff[fg], eff[bg], eff.get("sidebar"))
+            if c is None or c >= need:
+                continue
+            dropped = [k for k in (fg, bg) if k in out]
+            for k in dropped:
                 out.pop(k)
-            dropped += lv
-        warn.append(f"{mode}: {fg} on {bg} reads badly (contrast {c:.1f}, needs {need:g}): "
-                    f"{', '.join(dropped) or 'nothing'} back to the built-in value")
+            eff = _effective(mode, out)
+            c2 = contrast(eff[fg], eff[bg], eff.get("sidebar"))
+            if c2 is not None and c2 < need:
+                lv = [k for k in out if k in _LEVELS[mode]]
+                for k in lv:
+                    out.pop(k)
+                dropped += lv
+            again = again or bool(dropped)
+            msg = (f"{mode}: {fg} on {bg} reads badly (contrast {c:.1f}, needs {need:g}): "
+                   f"{', '.join(dropped) or 'nothing'} back to the built-in value")
+            if msg not in warn:
+                warn.append(msg)
     return out
 
 
@@ -362,6 +370,9 @@ _CSS_BANNED = [
      "no ::before nor ::after on the page itself (&, html, body, :root): nothing may cover the app"),
     (re.compile(r"[<\\]"), "no < and no backslash"),
     (re.compile(r"\b(?:if|attr)\s*\(", re.I), "no if() nor attr()"),
+    # a list-item marker shows its string on any element: a box over the app with a fake message, no pseudo-element
+    (re.compile(r"(?<![\w-])list-style(?:-type)?\s*:[^;{}]*?(?:[\"']|var\s*\()", re.I),
+     "no text (a string or var()) in list-style: nothing may write a message over the app"),
     (re.compile(r"z-index\s*:(?!\s*(?:-?\d|auto|inherit|initial|unset|revert)\s*(?:!important\s*)?(?:[;}]|$))",
                 re.I | re.M), "z-index: a single digit at most (nothing may cover the app)"),
 ]
@@ -436,27 +447,58 @@ def _css(v: Any, warn: list[str]) -> str | None:
             warn.append(f"css: {why}, ignored")
             return None
     if _moves_a_pseudo_element(bare):
-        warn.append("css: no position other than static on ::before, ::after nor ::backdrop "
-                    "(nothing may cover the app), ignored")
+        warn.append("css: no position other than static, offset (inset, top...), transform, z-index, grid cell, "
+                    "negative margin, text (content) nor size of 100px or more (width, height, padding, zoom) on a "
+                    "pseudo-element (::before, ::after, ::backdrop...: nothing may cover the app), ignored")
         return None
     return bare.strip() or None
 
 
-_PSEUDO = re.compile(r"::?(?:before|after|backdrop)\b", re.I)
-_MOVED = re.compile(r"(?<![\w-])position\s*:(?!\s*static\s*(?:!important\s*)?(?:;|$))", re.I)
+# Every pseudo-element, not only ::before/::after/::backdrop: ::scroll-button(), ::scroll-marker, ::marker... take
+# `content` too, and new ones keep coming
+_PSEUDO = re.compile(r"::[a-z-]|:(?:before|after|first-line|first-letter)\b", re.I)
+# What moves a box over the app without `position`: transforms, offset paths, negative or computed margins, a z-index
+# (a flex or grid item stacks with it), an explicit grid cell (shared with another item), a reflection and `all: inherit`;
+# vendor-prefixed aliases too (-webkit-transform, -webkit-margin-before)
+_MOVED = re.compile(
+    r"(?<![\w-])(?:-[a-z]+-)?(?:position\s*:(?!\s*static\s*(?:!important\s*)?(?:;|$))"
+    r"|(?:transform|translate|rotate|scale|offset(?:-[a-z-]+)?|z-index|grid-(?:area|row|column)(?:-start|-end)?|box-reflect)\s*:"
+    r"(?!\s*(?:none|auto)\s*(?:!important\s*)?(?:;|$))"
+    r"|all\s*:(?!\s*(?:initial|unset|revert(?:-layer)?)\s*(?:!important\s*)?(?:;|$))"
+    r"|margin(?:-[a-z-]+)?\s*:(?!(?:\s*(?:\d*\.?\d+[a-z%]*|auto)(?=[\s;!]|$))+\s*(?:!important\s*)?(?:;|$))"
+    # the app already positions some pseudo-elements (fixed or absolute): an offset stretches one over the app, a text
+    # writes a fake message on it (strings reach here as "" when empty, "x" otherwise)
+    r"|(?:inset(?:-[a-z-]+)?|top|right|bottom|left)\s*:(?!\s*auto\s*(?:!important\s*)?(?:;|$))"
+    r"|content\s*:(?!\s*(?:none|normal|\"\")\s*(?:!important\s*)?(?:;|$))"
+    # ...and a size grows one over the app: only small pixel sizes (under 100px), no %, em, viewport unit nor var()
+    r"|(?:(?:min-)?(?:width|height|inline-size|block-size)|padding(?:-[a-z-]+)?)\s*:"
+    r"(?!(?:\s*(?:auto|0|\d{0,2}(?:\.\d+)?px)(?=[\s;!]|$))+\s*(?:!important\s*)?(?:;|$))"
+    r"|zoom\s*:(?!\s*(?:normal|reset|1|0?\.\d+)\s*(?:!important\s*)?(?:;|$))"
+    # ...and a border, an outline or a box-shadow spread paints past the box: same cap (px under 100, no other unit,
+    # no var() or calc()); border-radius only rounds it
+    r"|(?:border(?![a-z-]*radius)(?:-[a-z-]+)?|outline(?:-[a-z-]+)?|box-shadow)\s*:[^;]*?"
+    r"(?:(?<![\w#.-])\d*\.?\d+(?![\d.]|px|%|deg|g?rad|turn)[a-z]|(?<![\w#.-])\d{3,}(?:\.\d+)?px"
+    r"|(?<![\w-])(?:var|calc|min|max|clamp|env|attr)\s*\()"
+    r"|border-image(?:-outset)?\s*:(?!\s*(?:none|0)\s*(?:!important\s*)?(?:;|$)))", re.I)
 
 
 def _moves_a_pseudo_element(css: str) -> bool:
-    """True when a rule for a ::before, ::after or ::backdrop (or a block nested in one) is positioned. Judged on
-    what the rule does, not on its selector: `& > *::before`, `:is(body)::after`, `#root::after`... all reach the
-    page, and an absolute box with a z-index can cover the app with a fake message whatever its parent."""
+    """True when a rule for a pseudo-element (::before, ::after, ::backdrop, ::scroll-button()... or a block nested
+    in one) is positioned or moved
+    (_MOVED). Judged on what the rule does, not on its selector: `& > *::before`, `:is(body)::after`, `#root::after`...
+    all reach the page, and an absolute box with a z-index, or a flex item pulled up by a transform, can cover the
+    app with a fake message whatever its parent."""
     stack, seg, quote = [False], [], ""
     for c in css:
-        if quote:                               # a string is text: `content: "position: absolute"` is fine
-            quote = "" if c in (quote, "\n") else quote
+        if quote:                               # a string is text: `font-family: "position: absolute"` is fine
+            if c in (quote, "\n"):
+                quote = ""
+                seg.append('"')
+            elif seg[-1] == '"':
+                seg.append("x")                 # only whether it is empty matters (`content`)
         elif c in "\"'":
             quote = c
-            seg.append('""')
+            seg.append('"')
         elif c in "{};":
             text = "".join(seg)
             seg = []
@@ -595,7 +637,10 @@ def _load_key(d: Path) -> tuple | None:
         files = tuple(sorted((e.name, e.is_symlink(), e.stat(follow_symlinks=False).st_size,
                               e.stat(follow_symlinks=False).st_mtime_ns) for e in os.scandir(d)))
         f = d / "theme.json"
-        body = hashlib.sha256(f.read_bytes()).hexdigest() if f.is_file() and not f.is_symlink() else ""
+        body = ""
+        if f.is_file() and not f.is_symlink():
+            # too big for load() anyway: its size and time (in files) say enough, never read it whole for that
+            body = "over" if f.stat().st_size > MAX_JSON else hashlib.sha256(f.read_bytes()).hexdigest()
         ino = d.stat().st_ino           # an install swaps in a new folder with the same names, sizes and times
     except OSError:
         return None
@@ -768,6 +813,19 @@ def _drop_stale_stages(tid: str, keep: Path) -> None:
             pass
 
 
+def _exchange(a: Path, b: Path) -> bool:
+    """Swaps two paths in one step (Linux renameat2 RENAME_EXCHANGE): never a moment without the installed theme for
+    a browser that reads it. False when the system cannot (another OS, an old libc or file system): nothing moved."""
+    import ctypes
+    try:
+        fn = ctypes.CDLL(None, use_errno=True).renameat2
+    except (OSError, AttributeError):
+        return False
+    fn.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+    at_fdcwd, rename_exchange = -100, 2
+    return fn(at_fdcwd, os.fsencode(a), at_fdcwd, os.fsencode(b), rename_exchange) == 0
+
+
 def install(src: Path, force: bool = False) -> tuple[dict, list[str]]:
     """Copies a checked theme folder into <workspace>/themes/<id>/: theme.json, its images, README and LICENSE only."""
     src = src.expanduser().resolve()
@@ -804,14 +862,17 @@ def install(src: Path, force: bool = False) -> tuple[dict, list[str]]:
         if dest.exists() and not force:     # another install may have finished since the check above
             raise ThemeError(f"a theme {t['id']} is already installed (--force replaces it)")
         old = stage / "old"
-        if dest.exists():
-            dest.rename(old)            # never a moment without the theme for a browser that lists it
-        try:
-            tmp.rename(dest)
-        except BaseException:
-            if old.exists() and not dest.exists():
-                old.rename(dest)        # the finally empties the stage: put the installed theme back first
-            raise
+        if dest.exists() and _exchange(tmp, dest):
+            pass                        # one atomic swap: the old theme went to the stage, emptied by the finally
+        else:
+            if dest.exists():
+                dest.rename(old)        # no atomic swap here: a short moment without the folder
+            try:
+                tmp.rename(dest)
+            except BaseException:
+                if old.exists() and not dest.exists():
+                    old.rename(dest)    # the finally empties the stage: put the installed theme back first
+                raise
         t2, warn2, _ = load(dest)
     finally:
         fcntl.flock(fd, fcntl.LOCK_UN)
@@ -823,7 +884,7 @@ def install(src: Path, force: bool = False) -> tuple[dict, list[str]]:
 def verify(tid: str) -> dict:
     """Records that the theme's css was checked against the interface as it is now (turns it back on)."""
     d = root() / tid
-    if not ID_RE.fullmatch(tid) or not d.is_dir():
+    if not ID_RE.fullmatch(tid) or not d.is_dir() or d.is_symlink():  # a link is not ours: never write through it
         raise ThemeError(f"no installed theme {tid}")
     t, warn, err = load(d)
     if err or not t:
@@ -836,7 +897,7 @@ def verify(tid: str) -> dict:
 
 def remove(tid: str) -> bool:
     d = root() / tid
-    if not ID_RE.fullmatch(tid) or not d.is_dir():
+    if not ID_RE.fullmatch(tid) or not d.is_dir() or d.is_symlink():  # a link is not ours: never delete its target
         return False
     shutil.rmtree(d)
     return True

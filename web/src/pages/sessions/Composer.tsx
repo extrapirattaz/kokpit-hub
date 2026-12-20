@@ -7,7 +7,7 @@ import { Button, Sensitive, Spinner, Tooltip, toast } from '@/components/ui'
 import { cn } from '@/lib/utils'
 import { useMentionTargets } from '@/lib/queries'
 import { errorMessage } from '@/lib/api'
-import { DRAFT_EVENT, FILES_EVENT, takeFiles, leftOutbox, loadAtts, loadDraft, loadQuoteNotes, loadQuotes, loadQuotesFolded, onSeed, outboxAdd, outboxDone, outboxMove, registerComposer, saveAtts, saveDraft, saveQuoteNotes, saveQuotes, saveQuotesFolded, takeSeed, useSessionsUI, type DraftAtt, type OutboxEntry, type Pending, type Seed } from './store'
+import { DRAFT_EVENT, FILES_EVENT, takeFiles, leftOutbox, loadAtts, loadDraft, loadQuoteNotes, loadQuotes, loadQuotesFolded, onSeed, outboxAdd, outboxDone, outboxMove, outboxRestored, registerComposer, saveAtts, saveDraft, saveQuoteNotes, saveQuotes, saveQuotesFolded, takeSeed, useSessionsUI, type DraftAtt, type OutboxEntry, type Pending, type Seed } from './store'
 import { busyEnd, busyStart } from '@/lib/busy'
 import { joinDraft, onAppendDraft } from '@/lib/drafts'
 import { cancelUpload, moveUploads, onUploads, startUpload, uploadsOf } from './uploads'
@@ -107,7 +107,7 @@ export const Composer = React.forwardRef<ComposerHandle, {
     setNotes((cur) => ({ ...cur, [q]: typeof v === 'function' ? v(noteOf(cur, q)) : v }))
   }, [])
   // files still uploading from a previous visit come back with their progress (see uploads.ts)
-  const [atts, setAtts] = React.useState<Att[]>(() => [...loadAtts(draftKey).map(fromDraftAtt), ...uploadsOf(draftKey).map((u) => ({ lid: u.lid, name: u.name, size: u.size, path: null, progress: u.progress, error: null, preview: null }))])
+  const [atts, setAtts] = React.useState<Att[]>(() => [...loadAtts(draftKey).map(fromDraftAtt), ...uploadsOf(draftKey).map((u) => ({ lid: u.lid, name: u.name, size: u.size, path: null, progress: u.progress, error: u.error ?? null, preview: null }))])
   const [sending, setSending] = React.useState(false)
   const ta = React.useRef<HTMLTextAreaElement | null>(null)
   const previews = React.useRef(new Set<string>())
@@ -137,10 +137,16 @@ export const Composer = React.forwardRef<ComposerHandle, {
   // A dictation that ended while this box was gone: added to the text shown (which may hold what was just typed).
   React.useEffect(() => onAppendDraft(draftKey, (t) => setPrompt((cur) => joinDraft(cur, t))), [draftKey])
 
-  // Draft key changes (new column → real session): carry the text over.
+  // Draft key changes (new column → real session, or another topic): carry the text over, after what the new key
+  // already held (read before this box stores its own there).
   const prevKey = React.useRef(draftKey)
   React.useEffect(() => {
     if (prevKey.current !== draftKey) {
+      const there = { text: loadDraft(draftKey), quotes: loadQuotes(draftKey), notes: loadQuoteNotes(draftKey), atts: loadAtts(draftKey) }
+      if (there.text.trim()) setPrompt((cur) => joinDraft(there.text, cur))
+      if (there.quotes.length) setQuotes((cur) => [...there.quotes, ...cur.filter((q) => !there.quotes.includes(q))])
+      if (Object.keys(there.notes).length) setNotes((cur) => ({ ...there.notes, ...cur }))
+      if (there.atts.length) setAtts((cur) => [...there.atts.filter((a) => !cur.some((x) => x.path === a.path)).map(fromDraftAtt), ...cur])
       saveDraft(prevKey.current, '')
       saveQuotes(prevKey.current, [])
       saveQuoteNotes(prevKey.current, {})
@@ -306,7 +312,7 @@ export const Composer = React.forwardRef<ComposerHandle, {
       .then((lost) => {
         if (off || !lost) return // null: could not tell, they stay stored
         // already back in the draft (refused, then the page went away before its entry was removed)
-        const back = lost.filter((e) => !(e.body && live.current.text.includes(e.body)))
+        const back = lost.filter((e) => !e.restored)
         try {
           for (const e of [...back].reverse()) bringBack({ text: e.body, quotes: e.quotes, notes: e.notes, attachments: e.attachments })
         } finally {
@@ -335,13 +341,18 @@ export const Composer = React.forwardRef<ComposerHandle, {
       bringBack(local)
       setTaken(true)
     } else setTaking(true)
-    // Swap the text put in the composer for `next` (the user may have typed after it: that part stays).
-    const swapText = (shown: string, next: string) =>
-      setPrompt((cur) => {
+    // Swap the text put in the composer for `next` (the user may have typed after it: that part stays). The box went
+    // away meanwhile (another page): in its stored draft.
+    const swapText = (shown: string, next: string) => {
+      const swap = (cur: string) => {
         if (!shown || !cur.startsWith(shown)) return next ? [next, cur.trim()].filter(Boolean).join('\n\n') : cur
         const rest = cur.slice(shown.length).replace(/^\n\n/, '')
         return [next, rest].filter(Boolean).join('\n\n')
-      })
+      }
+      if (mounted.current) return setPrompt(swap)
+      saveDraft(draftKey, swap(loadDraft(draftKey)))
+      window.dispatchEvent(new CustomEvent(DRAFT_EVENT, { detail: draftKey }))
+    }
     // Taken out of the server's queue: the messages must land somewhere - the box, or its draft when the box went
     // away during the request (another page).
     const keep = (sd: Seed) => {
@@ -421,6 +432,7 @@ export const Composer = React.forwardRef<ComposerHandle, {
     const keptPicked = picked
     setPicked([])
     setPrompt('')
+    saveDraft(draftKey, '') // at once: the draft holds only what is typed next (a new session takes it over, NewSessionColumn)
     const keep = atts
     setAtts([])
     const kept = quotes
@@ -451,6 +463,7 @@ export const Composer = React.forwardRef<ComposerHandle, {
         // If the column was closed meanwhile, keep the text in its persisted draft.
         const restore = (cur: string) => [body, cur].filter(Boolean).join('\n\n')
         const back = (cur: string[]) => [...kept, ...cur.filter((q) => !kept.includes(q))]
+        for (const k of new Set([k0, live.current.draftKey])) outboxRestored(k, outId, !mounted.current)
         if (mounted.current) {
           setPrompt(restore)
           setPicked((cur) => [...keptPicked, ...cur])
@@ -488,7 +501,10 @@ export const Composer = React.forwardRef<ComposerHandle, {
     chain.current = chain.current.then(async () => {
       const ok = await sendVoice(file).catch(() => false)
       if (--inflight.current === 0 && mounted.current) setSending(false)
-      if (!ok && mounted.current) addFiles([file])
+      if (ok) return
+      // the box went away meanwhile (another session): the recording goes to its draft, shown when it comes back
+      if (mounted.current) addFiles([file])
+      else startUpload(draftKey, topicPath, file, Math.random().toString(36).slice(2))
     })
   }
 

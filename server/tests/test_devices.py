@@ -170,6 +170,16 @@ def test_off_by_default(client, mx):
     assert devices.visible(T) == []
 
 
+def test_the_install_command_stops_the_old_link_only_after_the_download(dv):
+    """A download that fails leaves the running Harness Link and its start at login as they were."""
+    code = dv.post("/api/devices/invites", json={"os": "linux"}).json()["code"]
+    sh = dv.get(f"/api/devices/install/{code}.sh").text
+    assert sh.index("curl -sSL") < sh.index("pkill -x harness-link") < sh.index("launchctl remove") < sh.index('mv -f "$f.tmp"')
+    assert subprocess.run(["sh", "-n"], input=sh, text=True).returncode == 0
+    ps = dv.get(f"/api/devices/install/{code}.ps1").text
+    assert ps.index("Invoke-WebRequest") < ps.index("Stop-Process") < ps.index("Remove-ItemProperty") < ps.index("Move-Item")
+
+
 def test_invite_install_download_pair_and_confirm(dv):
     inv = dv.post("/api/devices/invites", json={"os": "linux"}).json()
     code = inv["code"]
@@ -1280,3 +1290,44 @@ def test_a_secret_ask_never_replaces_a_key_created_while_it_waited(monkeypatch):
         asyncio.run(go())
     finally:
         vault.delete("API_TOKEN")
+
+
+def test_cli_add_warns_of_a_local_only_address_and_takes_url(dv, capsys):
+    from maxxing import cli, config
+    config.update_config(public_url="", bind="0.0.0.0")
+    assert cli.main(["devices", "add", "--os", "android"]) == 0
+    out = capsys.readouterr()
+    assert "only works on this server" in out.err
+    assert cli.main(["devices", "add", "--os", "android", "--url", "https://ui.example.com/"]) == 0
+    out = capsys.readouterr()
+    assert "https://ui.example.com/link/" in out.out and "only works" not in out.err
+
+
+def test_cli_url_is_the_one_the_install_script_and_link_page_give(dv, capsys):
+    """`devices add --url X` with another public address: the script, the app and the link page point at X too."""
+    from maxxing import cli, config
+    config.update_config(public_url="http://127.0.0.1:8080")
+    assert cli.main(["devices", "add", "--os", "linux", "--url", "http://10.0.0.5:8080"]) == 0
+    code = capsys.readouterr().out.split("Code ", 1)[1].split()[0]
+    sh = dv.get(f"/api/devices/install/{code}.sh").text
+    assert "http://10.0.0.5:8080/api/devices/download/" in sh and "127.0.0.1:8080" not in sh
+    assert "http://10.0.0.5:8080" in dv.get(f"/link/{code}").text
+    # a code made without --url keeps the public address
+    assert cli.main(["devices", "add", "--os", "linux"]) == 0
+    code = capsys.readouterr().out.split("Code ", 1)[1].split()[0]
+    assert "http://127.0.0.1:8080/api/devices/download/" in dv.get(f"/api/devices/install/{code}.sh").text
+
+
+@pytest.mark.parametrize("url", ["http://0.0.0.0:8080", "http://[::]:8080", "http://[::ffff:127.0.0.1]:8080",
+                                 "http://localhost.:8080", "http://127.0.0.1.:8080", "http://app.localhost:8080"])
+def test_local_only_sees_every_address_that_does_not_reach_this_server(url):
+    from maxxing import cmd_devices
+    assert cmd_devices._local_only(url)
+    assert not cmd_devices._local_only("http://10.0.0.5:8080") and not cmd_devices._local_only("https://ui.example.com")
+
+
+def test_cli_add_refuses_an_url_without_its_scheme(dv, capsys):
+    from maxxing import cli
+    assert cli.main(["devices", "add", "--url", "127.0.0.1:8080"]) == 1
+    assert "http://" in capsys.readouterr().err
+    assert store.invites_public() == []

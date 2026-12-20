@@ -50,6 +50,7 @@ ROUTERS = [
     "mcp",
     "infra",
     "local_models",
+    "hub",
     "team",
     "teampeer",
     "agents",

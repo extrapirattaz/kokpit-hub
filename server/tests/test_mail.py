@@ -211,6 +211,12 @@ def test_a_draft_saved_again_replaces_the_previous_one(acc):
     assert "v2" in _parsed(acc["_calls"]["drafts"][-1]).get_body(("plain",)).get_content()
 
 
+def test_a_draft_saved_again_without_a_new_uid_keeps_the_previous_one(acc, monkeypatch):
+    monkeypatch.setattr(imap, "append_draft", lambda a, raw: ("Drafts", 0))   # no UIDPLUS, not found again
+    d = send.save_draft(acc, {"to": "bob@example.com", "subject": "Draft", "text": "v2", "draft": {"folder": "Drafts", "uid": 1}})
+    assert d == {"folder": "Drafts", "uid": 0} and acc["_calls"]["drop"] == []   # its attachments are read from it
+
+
 # ---------------------------------------------------------------- API
 
 def test_api_is_off_until_switched_on(client):
@@ -298,3 +304,66 @@ def test_cli_list_never_passes_a_negative_page(acc, monkeypatch, capsys):
     monkeypatch.setattr(imap, "messages", fake)
     assert cli.main(["mail", "list", "--page", "-2"]) == 0
     assert seen == [0]
+
+
+def test_the_cache_keeps_mail_by_arrival_not_by_its_date_header(mx, monkeypatch):
+    """A spam dated 2099 never stays on top of "All mailboxes" nor pushes real mail out of the cache."""
+    import time
+    from maxxing.mail import store
+    monkeypatch.setattr(store, "KEEP_MESSAGES", 3)
+    now = time.time()
+    store.remember("a", "INBOX", [{"uid": 1, "subject": "spam", "date": 4_070_908_800.0, "received": now - 3600}])
+    store.remember("a", "INBOX", [{"uid": u, "subject": f"real {u}", "date": now - 100 + u, "received": now - 100 + u}
+                                  for u in (2, 3, 4)])
+    assert [r["subject"] for r in store.recent(["a"])] == ["real 4", "real 3", "real 2"]     # the spam was the oldest
+    store.remember("a", "INBOX", [{"uid": 5, "subject": "no internaldate", "date": 4_070_908_800.0}])
+    assert [r["subject"] for r in store.recent(["a"])][0] == "no internaldate"     # its Date: capped at when it was seen
+    assert [r["subject"] for r in store.recent(["a"], before=now - 96.5)] == ["real 3"]          # real 2 pruned
+
+
+def test_all_mailboxes_pages_keep_the_mails_of_the_same_second(mx):
+    from maxxing.mail import store
+    store.remember("a", "INBOX", [{"uid": u, "subject": f"m{u}", "date": 1000.0, "received": 5000.0} for u in (1, 2, 3)])
+    first = store.recent(["a"], 2)
+    last = first[-1]
+    rest = store.recent(["a"], 2, after=(last["arrived"], last["account"], last["folder"], last["uid"]))
+    assert sorted(r["uid"] for r in first + rest) == [1, 2, 3]
+
+
+def test_cli_refresh_fails_when_a_check_failed(acc, monkeypatch, capsys):
+    from maxxing import cli
+    from maxxing.mail import poll
+    res = {"account": acc["id"], "ok": False, "error": "login refused", "new": 0, "started": 0}
+    monkeypatch.setattr(poll, "poll_account", lambda a: res)
+    assert cli.main(["mail", "refresh"]) == 1 and "error: login refused" in capsys.readouterr().out
+    res.update(ok=True)
+    assert cli.main(["mail", "refresh"]) == 0
+
+
+def test_the_sender_check_samples_are_read_once_until_a_check_changes_them(mx, monkeypatch):
+    """Every page and message asks for them (imap.trust): mail.db is read once per SAMPLES_TTL_S, a new check or a
+    forgotten mailbox drops the copy."""
+    import contextlib
+    from maxxing.mail import store
+    row = {"uid": 1, "from": {"email": "a@x.org"}, "auth_server": "mx.google.com", "received": 1.0}
+    store.remember("a", "INBOX", [row])
+    opened = []
+    real = store.conn
+
+    @contextlib.contextmanager
+    def counted():
+        opened.append(1)
+        with real() as c:
+            yield c
+    monkeypatch.setattr(store, "conn", counted)
+    assert store.auth_samples("a") == store.auth_samples("a") == [("mx.google.com", "a@x.org", 1.0)]
+    assert len(opened) == 1
+    store.remember("a", "INBOX", [{**row, "uid": 2}])
+    assert len(store.auth_samples("a")) == 2                # the check's new mail is seen at once
+    monkeypatch.setattr(store, "SAMPLES_TTL_S", 0)
+    n = len(opened)
+    store.auth_samples("a")
+    assert len(opened) == n + 1                             # past the TTL: read again
+    monkeypatch.setattr(store, "SAMPLES_TTL_S", 30)
+    store.forget_account("a")
+    assert store.auth_samples("a") == []

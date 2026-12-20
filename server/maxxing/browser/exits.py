@@ -57,6 +57,8 @@ RETEST_EVERY = 3600.0                              # ... and its address tested 
 UPSTREAM_KEEP = 20.0
 DOWN_KEEP = 5.0                 # an exit found down answers so for this long before it is asked again
 CONNECT_TIMEOUT = 15.0
+READ_BUDGET = 30.0                                # a whole test answer (address or speed): a dripping exit times out
+HEAD_MAX = 65536                                  # the answer of an HTTP proxy to CONNECT
 TEST_IP_URL = "http://ip-api.com/json/?fields=status,message,country,countryCode,city,isp,org,as,mobile,proxy,hosting,query"
 TEST_SPEED = ("speed.cloudflare.com", "/__down?bytes=2000000")
 TAILSCALE_VERSION = "1.104.7"
@@ -154,6 +156,7 @@ def set_exit(values: dict, eid: str | None = None, secret: str | None = None) ->
     with browser._slock:
         s = browser.settings()
         values = {k: v for k, v in (values or {}).items() if k in ("name", "type", "url", "user", "node", "login_server", "device")}
+        was_there = eid is not None
         if eid is None:
             if len(s["exits"]) >= browser.MAX_EXITS:
                 raise browser.BrowserError(409, "too_many", f"At most {browser.MAX_EXITS} exits")
@@ -176,7 +179,10 @@ def set_exit(values: dict, eid: str | None = None, secret: str | None = None) ->
                 raise browser.BrowserError(400, "bad_secret", str(e)) from None
         browser._save(s)
         runtime().forget(eid)
-        return get(eid)  # type: ignore[return-value]
+        changed = get(eid)
+    if was_there and secret and changed and changed["type"] == "wireguard":
+        stop_unit_sync(eid)                          # its wireproxy runs the old config: the next use starts the new one
+    return changed  # type: ignore[return-value]
 
 
 def delete_exit(eid: str) -> None:
@@ -260,11 +266,22 @@ async def _socks5(r: asyncio.StreamReader, w: asyncio.StreamWriter, up: Upstream
 
 
 def _socks5_sync(sock: socket.socket, up: Upstream, ip: str, port: int) -> None:
-    """The same handshake on a blocking socket (the Test, in a thread)."""
+    """The same handshake on a blocking socket (the Test, in a thread), within CONNECT_TIMEOUT in all: a proxy
+    dripping one byte at a time does not hold the Test for the socket timeout of each byte."""
+    end = time.monotonic() + CONNECT_TIMEOUT
+    was = sock.gettimeout()
+
     def recv(n: int) -> bytes:
         out = b""
         while len(out) < n:
-            chunk = sock.recv(n - len(out))
+            left = end - time.monotonic()
+            if left <= 0:
+                raise ConnectionError("the proxy did not answer in time")
+            sock.settimeout(min(left, was) if was else left)
+            try:
+                chunk = sock.recv(n - len(out))
+            except TimeoutError:                          # the time left ran out inside this byte's wait
+                raise ConnectionError("the proxy did not answer in time") from None
             if not chunk:
                 raise ConnectionError("the SOCKS proxy closed")
             out += chunk
@@ -275,8 +292,11 @@ def _socks5_sync(sock: socket.socket, up: Upstream, ip: str, port: int) -> None:
             auth = "Proxy-Authorization: Basic " + base64.b64encode(f"{up.user}:{up.password}".encode()).decode() + "\r\n"
         sock.sendall(f"CONNECT {ip}:{port} HTTP/1.1\r\nHost: {ip}:{port}\r\n{auth}\r\n".encode())
         head = b""
-        while b"\r\n\r\n" not in head:
+        while not head.endswith(b"\r\n\r\n"):
+            if len(head) >= HEAD_MAX:
+                raise ConnectionError("the proxy sent an answer too long")
             head += recv(1)
+        sock.settimeout(was)
         if head.split(b" ", 2)[1:2] != [b"200"]:
             raise ConnectionError("the proxy refused")
         return
@@ -296,6 +316,7 @@ def _socks5_sync(sock: socket.socket, up: Upstream, ip: str, port: int) -> None:
         raise ConnectionError(f"the SOCKS proxy could not connect (code {head[1]})")
     skip = {1: 4, 4: 16}.get(head[3])
     recv((recv(1)[0] if skip is None else skip) + 2)
+    sock.settimeout(was)
 
 
 # ---- runtimes (tailscale, wireguard) -------------------------------------------------------------------------------
@@ -856,10 +877,12 @@ def _test_sync(up: Upstream | None, speed: bool = True) -> dict:
             s.sendall(f"GET {u.path}?{u.query} HTTP/1.1\r\nHost: ip-api.com\r\nConnection: close\r\n\r\n".encode())
             body = _read_all(s, 65536).split(b"\r\n\r\n", 1)[-1]
         d = json.loads(body or b"{}")
+        if not isinstance(d, dict):
+            raise ConnectionError("no answer")
         if d.get("status") != "success":
             raise ConnectionError(d.get("message") or "no answer")
         out.update(ok=True, ip=d.get("query"), country=d.get("country"), country_code=d.get("countryCode"),
-                   city=d.get("city"), operator=d.get("isp") or d.get("org"), asn=(d.get("as") or "").split(" ", 1)[0],
+                   city=d.get("city"), operator=d.get("isp") or d.get("org"), asn=str(d.get("as") or "").split(" ", 1)[0],
                    kind="mobile" if d.get("mobile") else "hosting" if d.get("hosting") or d.get("proxy") else "isp")
     except (OSError, ValueError, ConnectionError) as ex:
         out["error"] = str(ex) or type(ex).__name__
@@ -872,7 +895,10 @@ def _test_sync(up: Upstream | None, speed: bool = True) -> dict:
         t1 = time.monotonic()
         with _sock(up, ip, 443) as raw, ssl.create_default_context().wrap_socket(raw, server_hostname=host) as s:
             s.sendall(f"GET {path} HTTP/1.1\r\nHost: {host}\r\nConnection: close\r\n\r\n".encode())
-            n = len(_read_all(s, 3_000_000))
+            got = _read_all(s, 3_000_000, partial=True)       # a slow exit: the speed over what came in time
+        if got.split(b"\r\n", 1)[0].split(b" ")[1:2] != [b"200"]:
+            return out                                # an error page (blocked, a busy CDN): no speed
+        n = len(got)
         secs = max(time.monotonic() - t1, 0.001)
         out["mbps"] = round(n * 8 / secs / 1e6, 1)
     except (OSError, ConnectionError, ssl.SSLError):
@@ -892,10 +918,22 @@ def _sock(up: Upstream | None, ip: str, port: int):
         s.close()
 
 
-def _read_all(s: socket.socket, cap: int) -> bytes:
+def _read_all(s: socket.socket, cap: int, partial: bool = False) -> bytes:
+    """Up to `cap` bytes until the peer closes, within READ_BUDGET in all (not per recv). Past it: what came so far
+    when `partial` (a speed measure), else TimeoutError."""
     out = bytearray()
+    end = time.monotonic() + READ_BUDGET
     while len(out) < cap:
-        chunk = s.recv(65536)
+        try:
+            left = end - time.monotonic()
+            if left <= 0:
+                raise TimeoutError("timed out")
+            s.settimeout(left)
+            chunk = s.recv(65536)
+        except TimeoutError:
+            if partial:
+                break
+            raise
         if not chunk:
             break
         out += chunk
@@ -1021,8 +1059,7 @@ def _resume_waiters(eid: str) -> None:
     for w in go:
         if not w.get("resume"):
             continue
-        m = store.read(w["session"])
-        if not m or m.get("state") == "running":
+        if not store.read(w["session"]):            # a turn still running gets it queued, never dropped
             continue
         try:
             service.send_message(w["session"], "[Harness Maxxing] The browser's exit is back online: go on with what "

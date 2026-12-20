@@ -27,6 +27,7 @@ import os
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 from maxxing.engines import acp, contract, helper, pricelist
 
@@ -74,7 +75,7 @@ TOOLS: dict[str, tuple[str, dict[str, str]]] = {
     "edit": ("edit", {"filePath": "file_path", "oldString": "old_string", "newString": "new_string",
                       "replaceAll": "replace_all"}),
     "grep": ("search", {}),
-    "web_fetch": ("fetch", {}), "web_search": ("fetch", {}),
+    "web_fetch": ("fetch", {}), "web_search": ("web_search", {}),
     "task": ("subagent", {}),
     "todo": ("todo", {}),
     "skill": ("skill", {}),
@@ -100,10 +101,24 @@ def _python() -> str | None:
 
 def install(version: str = PIN) -> tuple[bool, str]:
     """Install the pinned Mistral Vibe in a virtualenv of its own (wheels only, no build scripts): with `uv` when it
-    is there, else with the system Python when it is 3.12 or newer."""
+    is there, else with the system Python when it is 3.12 or newer. The installed one is put back when it fails
+    (moved aside, not built elsewhere: a virtualenv's scripts name its own path)."""
     venv = home() / "venv"
-    shutil.rmtree(venv, ignore_errors=True)
+    old = venv.with_name("venv.old")
     home().mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(old, ignore_errors=True)
+    if venv.exists():
+        os.replace(venv, old)
+    ok, msg = _build(venv, version)
+    if ok:
+        shutil.rmtree(old, ignore_errors=True)
+    elif old.exists():
+        shutil.rmtree(venv, ignore_errors=True)
+        os.replace(old, venv)
+    return ok, msg
+
+
+def _build(venv: Path, version: str) -> tuple[bool, str]:
     spec, need = f"{PACKAGE}=={version}", ".".join(map(str, PYTHON_MIN))
     uv = shutil.which("uv")
     if uv:

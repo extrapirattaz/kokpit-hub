@@ -14,11 +14,13 @@ Item sizes are cached per item, keyed by the (inode, mtime) of the item and of i
 """
 from __future__ import annotations
 
+import errno
 import json
 import logging
 import math
 import os
 import re
+import secrets
 import shutil
 import threading
 import time
@@ -257,7 +259,7 @@ def _build(t: Path, root: Path) -> list[dict[str, Any]]:
 
 def _item(item_id: str) -> Path:
     # longer than a file name: never in the trash (exists() would raise "File name too long", a 500)
-    if (not item_id or "/" in item_id or item_id.startswith(".") or item_id in SKIP
+    if (not item_id or "/" in item_id or "\x00" in item_id or item_id.startswith(".") or item_id in SKIP
             or len(item_id.encode(errors="replace")) > 255):
         raise TrashError(400, "bad_id", "Invalid trash item")
     p = trash_dir() / item_id
@@ -269,26 +271,54 @@ def _item(item_id: str) -> Path:
 _restore_lock = threading.Lock()
 
 
+def _place(src: Path, dest: Path) -> None:
+    """Rename src to dest, never over something another program put at dest since _free chose it
+    (FileExistsError then). A file is linked then unlinked: os.rename would replace what is there."""
+    if src.is_dir() and not src.is_symlink():
+        os.rename(src, dest)                                # a folder never replaces a file or a non-empty folder
+        return
+    try:
+        os.link(src, dest, follow_symlinks=False)
+    except OSError as e:
+        if e.errno not in (errno.EPERM, errno.ENOTSUP, errno.EOPNOTSUPP, errno.EMLINK):
+            raise
+        if os.path.lexists(dest):                           # no hard links on this disk: rename, still never over
+            raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(dest)) from None
+        os.rename(src, dest)
+        return
+    try:
+        src.unlink()
+    except OSError:
+        log.warning("restored %s, but its copy in the trash could not be removed", dest, exc_info=True)
+
+
 def _move_back(p: Path, dest: Path) -> None:
     """Put p at dest. Across disks the item is copied to a temporary name next to dest and renamed in place
     before the source is removed, so a source that cannot be removed completely never costs the copy."""
     try:
-        os.rename(p, dest)
+        _place(p, dest)
         return
+    except FileExistsError:
+        raise
     except OSError:
         pass
     short = dest.name.encode(errors="surrogateescape")[:180].decode(errors="ignore")   # bytes, not characters: 255 is a byte limit
-    tmp = dest.with_name(f".{short}.restoring-{os.getpid()}")
+    tmp = dest.with_name(f".{short}.restoring-{secrets.token_hex(6)}")   # unpredictable: never something there
+    if os.path.lexists(tmp):
+        raise OSError(f"{tmp} exists")
     try:
         if p.is_dir() and not p.is_symlink():
             shutil.copytree(p, tmp, symlinks=True)
         else:
             shutil.copy2(p, tmp, follow_symlinks=False)
-        os.rename(tmp, dest)
+        _place(tmp, dest)
     except OSError:                                         # a copy that stopped half way: no partial copy left
         _rm(tmp)
         raise
-    _rm(p)
+    try:                                                    # it is back in place: a source left behind is no failure
+        _rm(p)
+    except OSError:
+        log.warning("restored %s, but its copy in the trash could not be removed", dest, exc_info=True)
 
 
 def _free(dest: Path) -> Path:
@@ -401,7 +431,7 @@ def restore(item_id: str) -> dict[str, Any]:
         return {"ok": True, "kind": kind, "restored_to": path, "sessions": n}
     original = Path(side["original"])
     try:
-        if original.name in ("", ".", ".."):
+        if not original.is_absolute() or original.name in ("", ".", ".."):
             raise TrashError(409, "not_restorable", "This item cannot be restored from here")
         rp = original.parent.resolve()                      # not the place itself: a link standing there is no reason to refuse
         parents = [rp, *rp.parents]                         # a sidecar never sends a file out of the roots
@@ -420,9 +450,15 @@ def restore(item_id: str) -> dict[str, Any]:
             raise TrashError(409, "topic_in_trash", "Its topic is in the trash: restore the topic first")
     try:
         with _restore_lock:                                 # two restores of the same name must not pick the same free one
-            dest = _free_dir_name(original) if kind in ("project", "topic", "agent") else _free(original)
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            _move_back(p, dest)
+            for left in range(9, -1, -1):
+                dest = _free_dir_name(original) if kind in ("project", "topic", "agent") else _free(original)
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                try:
+                    _move_back(p, dest)
+                    break
+                except OSError as e:                        # something else took the name meanwhile: the next free one
+                    if not left or e.errno not in (errno.EEXIST, errno.ENOTEMPTY) or not os.path.lexists(dest):
+                        raise
     except OSError as e:                                    # the folder it was in is now a file, a read-only disk...
         raise TrashError(409, "not_restorable", f"Cannot put it back there: {e.strerror or e}") from None
     n = 0
@@ -527,11 +563,13 @@ def purge_old(days: int = KEEP_DAYS) -> int:
     return n
 
 
-def trash_session(sid: str) -> Path:
-    """Move one session (meta + log) into the trash, restorable from Settings -> Trash."""
+def trash_session(sid: str, only_if=None) -> Path:
+    """Move one session (meta + log) into the trash, restorable from Settings -> Trash. `only_if(meta)`: checked again
+    on the meta read under its lock, KeyError when it no longer holds (an automatic purge decided on an older read)."""
     from .sessions import store
+    from .sessions.service import _text
     meta = store.read(sid) or {}
-    slug = re.sub(r"[^a-z0-9]+", "-", (meta.get("title") or "session").lower()).strip("-")[:40] or "session"
+    slug = re.sub(r"[^a-z0-9]+", "-", (_text(meta.get("title")) or "session").lower()).strip("-")[:40] or "session"
     stamp = time.strftime("%Y%m%d-%H%M%S")
     base = f"{stamp}-session-{slug}"
     dest, n = trash_dir() / base, 1
@@ -552,8 +590,11 @@ def trash_session(sid: str) -> Path:
     with store._flock(sid):                             # noqa: SLF001
         moved: list[tuple[Path, Path]] = []
         try:
+            if only_if is not None and not only_if(store.read(sid) or {}):
+                raise KeyError(sid)
             config.write_json(sidecar, {"original": sid, "at": time.time(), "kind": "session",
-                                        "title": meta.get("title") or "Session", "path": meta.get("path") or ""})
+                                        "title": _text(meta.get("title")) or "Session",
+                                        "path": _text(meta.get("path"))})
             dest.mkdir(parents=True)
             for ext in (".json", ".log"):
                 src = store._path(sid, ext)                 # noqa: SLF001 - same package family

@@ -5,9 +5,253 @@ Private, technical counterpart of `CHANGELOG.md`. `CHANGELOG.md` is **public**: 
 `maxxing update`. This file is for us: API, data formats, migrations, internals, gotchas. It is never
 shown in the product. Newest first, same version headings as `CHANGELOG.md`.
 
-## Unreleased
+## 2.3.0 - 2026-12-18
 
+- Browser stop: `unit.stop(slug, proc, run)` first asks Chromium to quit (`unit.close`: DevTools `Browser.close` sent
+  with `own=True` on the run's `cdp.sock`, then waits up to `CLOSE_WAIT` 5 s for the unit to end); `stop_all_units`
+  does the same for each unit of a previous run. Chromium's network process writes the cookies it keeps in memory only
+  on such a quit: stopped by the unit, a sign-in of the last ~30 s was lost (measured; worse with the noVNC screen,
+  stopped with it). The unit gets `KillMode=mixed` + `TimeoutStopSec=15` (a stop signals Chromium alone, the rest of
+  the unit once it is gone); direct mode signals Chromium before its process group.
+- Browser exits: `_socks5_sync`'s `recv` turns a socket timeout at the deadline into `ConnectionError` (it raised
+  `TimeoutError`, `test_the_exit_test_gives_up_on_a_socks5_proxy_that_drips_its_answer` failed).
+- Harness Browser, one browser with a window (noVNC), no setting. `browser.display()` = `vnc` when
+  `unit.vnc_available()`, else `stream` (headless + live view, the fallback of a server whose screen is not installed);
+  no `display` key in the settings or a profile (old keys dropped at read). `unit.setup()` installs the screen too
+  (`setup_vnc`, a failure is logged and leaves `stream`); after a setup `api._apply_display` restarts the running
+  profiles nobody uses whose display changed. `vnc`: `host.sh` starts Xvfb and one x11vnc `-clip` per tile in
+  the profile's unit (`MX_VNC`, `MX_SCREEN`, `MX_TILES`; sockets `vnc.sock`, `vnc1.sock`...), Chromium runs with a
+  window; `unit.VNC_SCREEN` 1440x900, `unit.VNC_TILES` 3, `unit.vnc_available()` / `setup_vnc()` (Xvfb, x11vnc by the
+  package manager, noVNC `unit.NOVNC_VERSION`, pinned and checked by SHA-256, into `<state>/tools/`; CLI `maxxing
+  browser setup`, API `setup {exits?}`; Settings -> Browser `ScreenSetup` offers Install while it is missing).
+  New module `browser/vnc.py`: `Layout` (which navigator's window is on which tile: `join` / `leave` / `front` /
+  `resize` / `size_of`, `kicks`, `evicted`), `relay` (WebSocket <-> x11vnc socket), `static_file`, `DEFAULTS`.
+  Routes: `GET /api/browser/vnc/{pid}`, `GET .../profiles/{pid}/vnc-state`, `POST .../profiles/{pid}/vnc-do`,
+  `GET /api/browser/novnc/{file}`, `WS /api/browser/vnc/{pid}/ws` (cookie + same origin + a one-use token of
+  `POST /api/browser/live-token`, taken per connection by `VncView`; 4409 while the screen is missing). A turn on a
+  `vnc` profile gets
+  `MAXXING_BROWSER_VNC` (turns.py) and `browser_mcp.instructions()` adds the link of its screen. Thumbnails and
+  `take_screenshot` of a `vnc` profile take the page as it is (`--screenshotMaxWidth=1440`, no clip): two scaled
+  captures at once left Chromium drawing the page at the reduced size. Policy: `URLAllowlist` lets
+  `chrome://omnibox-popup.top-chrome` through. Web: `features/browser/VncView.tsx` (noVNC's `rfb.js` loaded from
+  `/api/browser/novnc/`, `where.tsx` (`useProfileLook`: the profile's project emoji and colour; `ProfileFrame` around `BrowserWindow`, `ProfileTag` in the window's bar, the session's title as `who`), a dock under the screen (always there, fixed height: Claude's request, a word, Skip, the file window, Hand back always at the same place, so nothing above the screen changes its size), paste / copy, files, the window always at the size of the view (no Fit choice), full screen), `Display.tsx`
+  (`ScreenSetup`), `BrowserWindow.tsx` shows `VncView` for a `vnc` profile (`ProfileRow.shown`; state `max`: the
+  window over the whole page), `useVncState`, `vncDo`; texts `browser.screen.*`, `browser.vnc.*`. Tests in
+  `test_browser.py` (one browser, unit command, layout and tiles, resize, routes and token, the turn's link).
+- Harness Browser, real key presses. New module `browser/keys.py` (`Typist`: one `Input.dispatchKeyEvent` keyDown /
+  char / keyUp per character on the watcher's session of the tab, Shift, dead keys and emojis by `Input.insertText`
+  fallback, delay with jitter). `cdm.KEY_TOOLS`: `type_text` is typed by keys by default (`mode: "fast"` = the tools
+  child's own typing; new arguments `uid`, `delayMs`), `fill` / `fill_form` take `mode: "keys"` (default `fast`);
+  `cdm.keyed()` / `child_args()` keep these arguments away from the tools child, `pool._keyed` clicks the field,
+  clears it and types. Selects, checkboxes and files stay with `fill`.
+- Harness Browser, human-like driving, asked per call (no setting): `human: true` on `click`, `hover`, `drag`,
+  `fill`, `fill_form` (`cdm.HUMAN_TOOLS`, `cdm.HUMAN_ARG` added to their schemas by `cdm.offered`, stripped before
+  the tools child). New module `browser/human.py`: `Hand` (`Input.dispatchMouseEvent` on the watcher's
+  session: `move` along a Bézier curve with a varying speed, `click` = press held, `drag` carried, `wheel` notch after
+  notch), `point_in`, `BOX_FN` / `SCROLL_FN` / `hit_fn`. `pool.call`: with `human: true`, `click`, `hover` and
+  `drag` go through `Pool._human` (the element's box by `evaluate_script`, the wheel until it is in sight; `None` =
+  the tools child does it its usual way: an element in a frame, covered, of no size), `fill` / `fill_form` are typed
+  by keys unless `mode: "fast"`, `Typist(human=True)`. `Turn.mouse` keeps where the pointer was left per tab.
+  Tests in `test_browser.py` (the argument, the hand's events, the keys).
+- Harness Browser, `upload_file`. Offered again (out of `cdm.BLOCKED_TOOLS`) with `filePaths` (1 to 20;
+  `cdm.UPLOAD_TOOL`, `UPLOAD_DESCRIPTION`, `clean_args(args, name)` keeps `filePaths` for it only), but **done by
+  Harness, never by the tools child** (`Pool._upload`): `pool.call` replaces every path by a staged copy
+  (`claude_file`, same rule as before: files of the turn's topic or project only) under `run/<pid>/uploads/`, the
+  child only gets a `click` on the `uid`, the picker it opens is caught by the watcher and filled
+  (`_chooser_upload`, `give_files`); a field the click cannot reach (a hidden input) = the page's only
+  `input[type=file]` (`_only_file_field`, `DOM.setFileInputFiles`); otherwise a clear error. The child keeps its
+  own path checks (never `--allow-unrestricted-paths`, which turns them off for every tool) and the relay still only
+  lets files of the uploads folder reach a page. A call without `filePaths` is refused (never the child's own tool). Limits: `CLAUDE_UPLOAD_MAX` 2 GB (copied on disk by chunks; `UPLOAD_MAX` 50 MB
+  stays the limit of the person's files, read in memory), `UPLOAD_FREE_MIN` 1 GB of disk left (507), staged copies
+  older than `UPLOAD_KEEP` (6 h) removed at the next upload (`_prune_uploads`).
+- Harness Browser, sign-in windows. A page with no opener and no claim that appears within `pool.POPUP_S` (5 s) of a
+  command of Claude on a tab is given to that tab's navigator (`Tabs.recent` = `Browser._recent`, read by
+  `tabs.resolve`); before, it went to the person's navigator (`me`). `unit._online`: after the unit starts, a dummy
+  interface `mx0` with an address is added in its network namespace (`nsenter -n`, best effort, root only): with the
+  loopback alone (PrivateNetwork) Chromium reports `navigator.onLine` false. Nothing is routed through it. Tests in
+  `test_browser.py`.
+- Harness Browser, links to applications. `rules.APP_LINK_GUARD`: a script the watcher adds to every page
+  (`Page.addScriptToEvaluateOnNewDocument`, world `rules.APP_LINK_WORLD`) cancels the `navigate` event of a
+  destination that is not http(s), about, blob, data or javascript. Policy: `URLBlocklist` gets `*` and
+  `URLAllowlist` `rules.WEB_SCHEMES`, so what is not the web is refused even without the script. Test updated in
+  `test_browser.py`.
+- Files listing: `api/files._scan_entry` falls back to `stat(follow_symlinks=False)` when following the link fails
+  (dangling link, loop): the entry is a `file` with the link's own size and mtime; `read`/`raw` answer 404 on it.
+- Webhooks times: `webhooks.data_csv` (column `at`, still without an offset) and `cmd_webhooks._when` build their
+  datetimes with `crons.tz()` instead of a naive `fromtimestamp` (the server's zone), like `data_stats`.
+- Webhooks NUL: `_env` drops `\x00` from the values handed to bash (the caller's event name reached
+  `MAXXING_WEBHOOK_EVENT` and `Popen` raised `ValueError`, not caught); `_text` refuses `\x00` (400 `invalid`)
+  in every hook text, as `crons` does for jobs.
+- Mail server: `mailserver.remove_domain` no longer refuses the oldest domain (409 `in_use` only for the last
+  one: uninstall instead); the mail name is the `host` setting, independent of the domains. `store.apply` aliases the
+  server's `postmaster@/root@/abuse@<host>` to `postmaster@` of the oldest domain with a mailbox (else the oldest).
+- Engine per session. Session meta `engine_choice` (absent = Harness's engine), `engines.of_session(meta, cfg)`
+  read by `Runner.turn`, `runner_caps` and `sessions/aside.py`; everything else keeps `engines.active`. API: `engine`
+  on `POST /api/sessions` and `PATCH /api/sessions/{id}` (`""` clears it; 400 `bad_engine`, 409 `not_ready` through
+  `api/engines.check_switch`), `Session.engine_choice`; `update_session` drops a model the new engine does not run
+  (`model_fits`) unless one is sent with it; a hand-off keeps the choice. CLI `maxxing sessions new --engine`. Web:
+  `useSessionEngine(choice)` (queries/engines.ts) replaces `useActiveEngine` in the session column, the new-session
+  composer and the cut card; `ModelPicker` takes `engine` / `onEngine` and lists the ready engines only when there
+  are at least two (texts `engpick.*`, a group of their own loaded when the menu shows them: the first-load budget of /sessions); the result line reads the engine that answered
+  (`useAnsweredBy`). Not per session: agents, crons, Jarvis, Telegram's `/model` list, remote runs' probe. The test
+  `test_claude_code_by_default_and_no_engine_per_session` is replaced by three tests of the new behaviour.
+- Team pinned messages: chat field `pins: [{msg, by, at}]` in team.json (newest last, `PINS_MAX` = 50, the oldest
+  pin goes first), returned with the chat by `GET /api/team` and `GET /api/team/chats/{cid}`. New route
+  `POST /api/team/chats/{cid}/messages/{mid}/pin` `{pinned}` -> Chat (`team.pin`; `409 left` / `409 deleted`,
+  `400 not_pinnable` for an info line; idempotent, nothing sent when nothing changed). Shared like a reaction: event
+  `{type: "pin", chat, msg, on}` broadcast to the members (`_broadcast`), applied by `apply_remote` from a member only
+  (any member, group key accepted: `teampeer.receive` scope list), idempotent, ignored for an unknown chat / message or
+  a deleted one. A deleted message (local or remote) or one cut by `MAX_CHAT_MESSAGES` drops its pin
+  (`_drop_gone_pins`). Compat: an older server answers 400 `unknown_event` (contact), 403 (group key) or 404 (chat it
+  lacks); `teampeer.NEWER_KINDS` = `("pin",)`: a 403/404 on such an event is final in `_deliver_now` (dropped from the
+  outbox, never retried for `OUTBOX_DAYS`), 400 already was. Web: `features/team/Pins.tsx` (`PinBar` under the chat
+  header, popover list with unpin, `PinMark` next to the time), `useTeamPin`, keys `team.pins.*`; mock
+  `MOCK_TEAM=pins` (a release chat with 4 pins) serves the route. Tests: `test_team.py` (pins), `test_teampeer.py`
+  (group key, older server's refusal).
+
+- Audit of the 170 files never audited (17/12): 170 fixes. Notable internals: per-engine install lock (`engines` install refused while one runs, page and CLI); fallback entries checked against the provider key of their own model and refused when their engine cannot run that model (also on cron update / topic rename); `cmd_engines` rereads settings under lock before saving model/favorite, favorite list full = error; engine accounts get unique labels, `use` refuses an ambiguous label; Grok `version()` no longer mutates `os.environ["HOME"]`, refused `set_model` fails the turn; `mailserver` uninstall restores the latest pre-install snapshot and only the services that were running/enabled, SPF evaluated first-match, more `--json` outputs; `memory-review learn --write` skips an existing skill; `hub` without sub-command = status, `hub keys/claude` exit non-zero when an account failed; Signal keeps signal-cli data when `signal.json` is unreadable, unique names for unnamed attachments. Web: `features/desktop/unsaved.ts` (unsaved-file guard, lazy desktop chunk), `features/mcp/visible.ts` (mirror of the server's MCP visibility rules), `LoadFailed` in `features/common.tsx` (error + Retry); `web/sw/sw.js` gives each share its own id; VersionCard waits for the post-update record (`after` of `/api/system/version`), "no result" after 15 min; /welcome scrolls on touch despite the global scroll lock.
+
+## 2.2.0 - 2026-12-16
+
+- License: Fair Source 1.0 -> **AGPL-3.0-only** (`LICENSE` = verbatim FSF text, sha256 0d96a4ff...abcb0, so GitHub detects it). New `NOTICE.md` (copyright FEU and RomainPlus, SPDX, AGPL section 7 additional terms b/c/e: attribution, modified versions marked, no rights to the names/logos "Harness Maxxing" and "Makushingu") and `TRADEMARKS.md`. CLA unchanged except the outbound license name (relicensing clause kept). README, CONTRIBUTING, issue template, docs 02/23, help topic template, `about.desc` (8 languages), Settings search keywords. Enterprise key code (`license.py`, `cmd_license.py`, `LicenseKey.tsx`, `license.*` strings) left as is: removal by Romain.
+- Installer: Claude Code optional with another engine. `claude_install_failed` returns 0 with `STEP_STATUS=warn` when
+  `ENGINE != claude-code` (`run_step` passes `STEP_STATUS` to `step_end`, new state `warn` = yellow `!`, log shown in
+  full); the diagnosis asks the HTTP code (`http_code URL [curl opts]`): 403 = refused (country / address range, plus
+  an IPv4 probe), 000 / non-2xx = not reachable. Server: `deps.claude_needed()` (active engine is `claude-code`) drives
+  `deps.wanted("claude")` (doctor's `deps_files`, `verify`) and `_up_claude` (skipped unless named:
+  `maxxing deps update claude`). `claude_mcp.NO_CLAUDE`: the `no_claude` error says MCP add/remove/check use it.
+  Tests: `test_install_reliability.py` (fake curl 403), `test_deps.py::test_claude_code_is_optional_with_another_engine`.
+- Enterprise key removed everywhere. Server: `license.activate|remove_key|release|machine_id|_post|KEY|SEAT` gone (`license.py` keeps
+  the move to git of pre-a87 installs + `API`/`USER_AGENT`/`read_answer`/`disk_version` for register/feedback); `license.status()` returns
+  only `enabled, moved_to_git, move_error, move_tried_at` (older details in config.json "license" never shown); `move_to_git` drops
+  `license_token`, `license_key`, `license_seat`. `cmd_license.py` (`maxxing license ...`) deleted; `GET/PUT/DELETE /api/settings/license`
+  and bus topic `license` gone; `/api/system/version` `license` = `{enabled, moved_to_git, move_error}`. Feedback check prompt: no
+  enterprise line. Installer: `LICENSE` / `LICENSE_API` gone (a `LICENSE=` still passed is ignored). UI: `features/license/LicenseKey.tsx`
+  deleted, About = a "Read the license" link next to GitHub, onboarding "About you" without the key box, VersionCard without the key
+  line; 26 `license.*` / `system.license*` texts removed in every language, `system.movedToGit` without `{key}`. Docs 02/03/11/16/17/23,
+  README, API, INTERNALS. Upgrade note: the `23-license.md` row of the `system/help` CLAUDE.md template drops "optional Enterprise key".
+- Accounts, audit fixes: ownership tag `user.harness-account` on a new container (`provision` refuses a `hm-<id>` without it: `container_taken`; `delete` keeps the record and the site when Incus fails, leaves a foreign container); per-account lock `hub/locks/<id>.lock` (`_busy`, 409 `busy`); `resume_creations()` at startup restarts accounts left in `creating`, any provisioning error -> `error` (Retry); `update_account` stops the account's service before its snapshot, rolls back on any error, rereads the rules; `setup` adds `incusbr0` when a pool exists without a network; `TIMEZONE` given only at creation and `install.sh` re-run without `VOICE` keeps the voice setting; `managed._apply_keys` never overwrites an account's own key of the same name; `_apply_claude` sets the account's own Claude key/token aside in `managed_own_claude` and puts it back; Files refuses to move or delete the shared folder or a mount point (`_guard_workspace`). UI: confirmations (Claude connection switch, organization Claude removal with the number of accounts, shared key, logo), read errors with Retry, cache invalidations, id validation like the server's.
+- Accounts, shared folder: organization field `share` (bool, `PUT /api/hub/org {share}`, `maxxing hub org --share on|off`). On: `<workspace>/shared` of the host is an Incus disk device `shared` (`source`, `path=/root/maxxing/shared`, `shift=true`: needs idmapped mounts, kernel >= 5.12) of every built account, plugged by `hub.share_all()` (called by `sync_all()`, hot, skipped when already there: `incus.set_disk` / `remove_device` / `device_get`) and by `provision` at the `rules` step. The Hub's document carries `share` (the inner path or null), kept in `managed.json`; `managed.share_path()` answers on both sides (account: the document; host: `hub.share_on()`), used by `runner.share_note` (a line of the turn's system text, not for a sandboxed agent), `agent_guard.private_paths` (denied to sandboxed agents) and `backup.collect` (skipped). `GET /api/hub` gains `share {on, path, size, warn}` (`du`, at most once a minute, `warn` from `hub.SHARE_WARN` = 20 GiB) and `org.share`. Journal action `share`. Card in `org.tsx`. `GET /api/files/list` gains `shared` (`files._shared`: `managed.share_path()` when it is a folder inside `files_root`), shown by `pages/files/index.tsx` as a header button (`files-shared`) on the host and in every account.
+- Accounts page, first pass on the UI: `hub.dns()` + `GET /api/hub/dns` (does `*.<domain>` resolve to one of the addresses of this Harness's `public_url` host; asked on demand, not in `/api/hub`), shown in a three-step setup list (`AccountsPage.tsx` `Setup`, replaces the "not ready" callout). `accounts.tsx`: size presets and a memory line in `LimitFields` (`roomFor`), generated passwords, the password just set kept in the tab's memory for a hand-over card (`handover`, never stored), the creation as steps (`Steps`, log folded), one main button + a menu on an account, the server's shares as bars, "Update the accounts" from the list (`useRunHubUpdate`).
+- **Accounts (the Hub)**, config `accounts_feature` (off by default). New package `maxxing/hub` (`__init__.py`: org,
+  accounts, rules, provisioning, updates; `incus.py`: the only caller of the `incus` binary, `MAXXING_INCUS_BIN`),
+  `maxxing/managed.py` (an account's side), `cmd_hub.py` (`maxxing hub ...`, `maxxing managed status|apply|release`),
+  `api/hub.py` (`/api/hub*`, public `/api/brand/logo` and `/api/managed/enter`), page `/accounts`
+  (`web/src/features/accounts/`), skill `maxxing-accounts`, doc `55-accounts.md`.
+  - State: `<state>/hub/{org.json,accounts.json,brand/,logs/,journal.jsonl,pending/}` on the host (0700/0600; the
+    password of a new account waits in `pending/<id>.json` until the account has it, then is removed);
+    `<state>/managed.json` + `<state>/brand/` in an account. Secret `hub_org_claude` (the organization's connection).
+  - An account = container `hm-<id>` (`limits.cpu`, `limits.memory`, root `size`, `security.nesting=true`), the host's
+    code pushed as a tar and installed with `SOURCE_DIR` + `ACCESS=local`, an Incus proxy device
+    `127.0.0.1:<18800-18999>` -> `127.0.0.1:8787`, a Caddy host site `account-<id>` (`<id>.<domain>`), then
+    `maxxing managed apply` (JSON on stdin: features, keys, claude, brand, password, entry key).
+  - Managed mode guards: `PUT /api/settings` (locked features, `accounts_feature`), `/api/term/enable|disable`,
+    `PUT|DELETE /api/secrets/<organization key>`, `POST /api/system/update`, `PUT /api/system/auto-update`,
+    `auto_update.enabled()`, `maxxing update` -> 403 `managed` / refused. `GET /api/settings` gains `managed`,
+    `GET /api/system/version` gains `managed`, `GET /api/auth/state` gains `brand`.
+  - Updates of accounts never use `maxxing update`: `hub.update_account` snapshots (`before-update`), pushes the code,
+    runs `install.sh`, checks `maxxing managed status`, restores the snapshot on failure; `update_all` stops at the
+    first account it breaks.
+  - Tests: `tests/test_hub.py` with `tests/fake_incus.py` (its `exec ... maxxing managed` runs the real command on a
+    per-instance state folder). Run for real on Ubuntu 24.04 (Incus 6.0.0 from apt, ufw on, 2 cores /
+    4 GB): `hub setup` 12 s, an account built in 80 s, ~210 MB held by an idle account, bubblewrap and
+    `agent_guard._probe()` fine inside, snapshot + update 13 s, suspend / resume, limits, entry link. **Docker does not
+    start inside an account** (runc 1.3 "open sysctl net.ipv4.ip_unprivileged_port_start: permission denied" under
+    Incus 6.0.0's AppArmor profile; an unconfined profile breaks Docker's own AppArmor check): `infra.docker.install`
+    refuses in managed mode. Not run: next to Docker on the host, a `dir` pool, a turn of a signed-in engine inside.
+  - `hub.status()` reads an account's memory from its cgroup (`memory.current` minus the file cache; Incus counts it).
+  - Upgrade note to write at release: add to `<workspace>/CLAUDE.md` the row `maxxing hub ...` (commands table) and
+    the row `maxxing-accounts` (skills table) from the template; `55-accounts.md` row of the `help` topic index.
+- `codediff._numstat`: the `--numstat -z` head is split with `split("\t", 2)`, so a path holding a tab keeps its counts (it was cut at the first tab and the lookup by path missed).
+- `team.summarize`: info lines (`kind: info`) and deleted messages are filtered out before the two-message check and the `SUMMARY_MESSAGES` cut, so `409 nothing_new` is raised before `engines.quick` runs and `summary.count` only counts transcript lines.
+- `team.summarize`: without `ids`, the range after the last summary is compared on `recv` (arrival here), falling back to `at` for local messages, for the messages and for the last summary. A contact with a slow clock no longer drops out of the default summary.
+
+## 2.1.2 - 2026-12-16
+
+- Audit 15/12 (gpt-6.3-astra, 205 fixes, one commit + test each): see `git log v2.1.1..v2.1.2`. Contract changes are in API.md (files write `create_only` / `409 exists`, `409 ambiguous`, mail `cursor`/`next`, messaging `/link` `409 off`, code undo `400 too_many`, files move of a project/topic `400 bad_path`, backup restore `crons_error`). Link protocol: `file_write` `part`/`done` (PROTOCOL.md). Engines: a budget is refused on a model without a list price; swept sandbox files moved to `<state>/engines/swept/`. Harness Link 0.3.0 (link.json); the APK is still 0.2.0.
+
+- Local models usage (`local_models_usage.py`, Usage tab `features/localModels/Usage.tsx`, `GET /api/local-models/usage`):
+  counters per day x `model\tvia` in `<state>/local_models_usage.json` (0600, 31 days, `flock` on `.lock` beside it:
+  voice jobs and the CLI count too), kept in memory and written at most every 30 s (in a thread, never on the event loop; a timer writes what the
+  last call left) and on `shutdown()` of `api/local_models.py`. Counted only while `local_models_feature` is on. The gateway's
+  `_relay` wraps the engine's body in `relay()` and a `Meter` (SSE lines or a JSON body up to 2 MB: `usage` of
+  OpenAI / Responses / Anthropic, else one output token per text chunk), counted once at the end or in the
+  background close (client gone); 502 and >= 400 count as errors. `_gate` now returns the key id; `via` is a
+  ContextVar (`key:<id>`, default `harness`) that `asyncio.to_thread` carries to `voice.transcribe_file` (local engine
+  only, `harness/whisper-<size>`, `audio_s` = duration) and `tts.synth` (`harness/piper`, `audio_s`, `chars`; the
+  synthesis itself moved to `tts._synth`).
+- Memory review: `_apply` took the first line containing `it["old"]` (substring), so a longer bullet above the exact one was replaced / removed; `_undo` of a remove restored `old` only when `old not in body` (substring too), so a bullet contained in a longer one never came back. New `_old_line(lines, old)`: the line equal to `old` (stripped, with or without `- `) first, the first containing line as fallback; `_undo` checks `old` as a whole line. Test: `test_the_exact_bullet_is_taken_before_a_longer_one_above_it`.
+- Code: `codediff.dirty` counted every `status --porcelain -z` entry with a space at index 2, and a rename / copy (`R`/`C` in XY) is followed by its old path as a separate entry, so an old name like `my notes.txt` added one to `dirty` (`/api/code/status`, worktree list). The entry after an `R`/`C` is now skipped. Test: `test_a_renamed_file_counts_once_in_dirty`.
+- Backup: `_apply` restored `backup.include` / `schedule` only when truthy (`if saved["backup"].get(k)`), so a saved `include: []` was dropped and the server kept its defaults. It now restores any value that is not `None`, through the same `clean_*` checks (an empty schedule is still refused and logged).
+- List prices: `pricelist.table`, `pricelist.direct` and `codex._prices` called `.get` on a catalogue entry / its `pricing` / `cost` outside the per-entry `except (KeyError, TypeError, ValueError)`, so one non-object (`"pricing": "free"`, a bare string in `data`) raised AttributeError: `table` / `direct` fell to the outer `except` and kept nothing new, `codex._prices` raised out of `prices()` / `cost_of`. Non-object entries are skipped (a non-object `cost` in `direct` = no price), and a codex catalogue whose `data` is not a list is a failed fetch (`_prices_failed`). A `pricing: null` entry is now absent from the table instead of a zero row (`cost` is 0.0 either way).
+- Providers: OpenCode's own offers had no entry, so `OPENCODE_API_KEY` (in `opencode.CREDENTIAL_ENV`) could never be given to a turn. `providers.KEY_PROVIDERS` gains `opencode` (Zen) and `opencode-go` (plan), both on `OPENCODE_API_KEY` (shared variable: the chosen one wins, a Go-only key bills the plan), catalogue models.dev; accepted by `opencode` and `maxxing-code` (`opencode.ai` added to its `API_DOMAINS`). `opencode.PROVIDERS` also gains the key providers OpenCode already knows by the same id (groq, cerebras, togetherai, fireworks-ai, deepinfra, nvidia, zai, zai-coding-plan, minimax, minimax-coding-plan) with their API domains; not `gemini` (OpenCode names it `google`) nor `github-copilot` (OpenCode signs in through GitHub). `PROVIDER_KEYS['togetherai']` was `TOGETHER_AI_API_KEY`, OpenCode reads `TOGETHER_API_KEY`. Tests: `test_an_opencode_zen_or_go_key_reaches_opencode_and_maxxing_code`, `test_engines_api_and_cli`.
+- Sessions web: the running timer took `lastUserAt` from any user event, so a message added to the turn (`injected`) restarted it; a result line showed Claude Code's `duration_ms`, only its last stretch (a turn woken again by a background sub-agent or command ended on its second result). The fold now keeps the start of the turn and each result item carries `ms = turnMs(...)` (`pages/sessions/turnTime.ts`). Test: `test_a_result_line_shows_the_time_since_the_turn_started_not_claude_codes_last_stretch`.
+- List prices: OpenRouter's catalogue lists routers (`openrouter/auto`, `openrouter/auto-code`, ...) at `"-1"`; `pricelist.table` and `codex._prices` stored it as is, so `cost` / `cost_of` returned a negative estimate (Usage totals, agent spend via `estimate_cost`). A row with a negative price is now skipped (= unknown model, cost 0). A cached `<state>/engines/prices.json` or Codex `prices.json` keeps its rows until the next fetch (a day at most). Tests: `test_list_prices.py`.
+- Backup: `_materialize` wrote every file with `write_bytes` (0644 in the work copy) and `_apply.put` created files 0666 & umask; `_extract` ignored the tar mode, so an executable file (a skill's script, an extension's) came back without its bit. `run` now marks the collected files executable in the workspace (`_executables`, owner x bit) as 0755 in the work copy (git mode 100755); `_extract` returns `(files, executables)` from the archive's mode and `_apply(files, hold, executables)` creates them 0777 & umask, or adds the x bits where r is set on an unchanged file that lost it (still counted unchanged). Test: `test_restore_keeps_the_executable_bit_of_a_script`.
+- Claude accounts: `claude_code.account_same` (`accountUuid` + `organizationUuid` of `claudeAiOauth`, else the refresh token). Without it, a renewal by a turn of the previous account matched no stored one and `accounts._sync` wrote it over the ACTIVE account's copy. Consequence, as for Codex: `/login` in a terminal to a stored account updates its copy and does not switch. No migration. Tests: `test_claude_code_tells_accounts_apart`, `test_a_renewal_by_the_previous_claude_account_goes_back_to_it`.
+- Mail: `imap._date` used `parsedate_to_datetime(...).timestamp()`; a `-0000` zone (or none) gives a naive datetime, read as server-local time. A naive result is now taken as UTC (RFC 5322 3.3).
+- Mail: `send._for_smtp` tested `str(msg["from"])` for ASCII, display name included; an accented account name returned early (no `BODY=8BITMIME`, no quoted-printable fallback). It now tests the bare address (`parseaddr`), as smtplib does for SMTPUTF8.
+- Mail server: `unpublish_dns` matched every record named `*.<domain>` with our comment, so `remove_domain` also deleted those of a hosted subdomain. New `keep` argument (hosted domains that stay): a record equal to or under one of them is skipped; `remove_domain` passes the other domains, `uninstall` none.
+- Crons: `update_job` with `schedule` but no `once_at` on a one-time job kept the stored `once_at`, and `_clean` then blanked `schedule` (no error). A non-empty `schedule` given alone now clears `once_at`; both given: `once_at` still wins.
+- Themes: `_mode_tokens` checked `PAIRS` in one pass; a later pair dropping a shared key (`foreground` on `sidebar`) could leave an earlier, already checked pair unreadable (built-in `foreground` on the theme's `background`). The pass now repeats until nothing is dropped (terminates: each pass only removes keys); repeated warnings are not added twice.
+- Themes: `_clean` SHADOW split `#e5e5e5` into the words `e`, `e`, `e` (not in `_SHADOW_WORDS`), so a hex color with a letter made the shadow invalid. Hex colors (`#[0-9a-f]{3,8}\b`) are removed before the word check; the charset and parenthesis checks are unchanged.
+- Code: `codediff.push` falls back on `gitview._repo_tokens` (http.extraHeader in `GIT_CONFIG_*`, `GIT_ASKPASS=true`) only when the plain push fails on credentials (`_AUTH_FAILED`) and `origin` is an https github.com remote; a refusal (hook, non-fast-forward) is raised as is. Matches docs/user/35-code.md.
+- Agent rules: `agent_guard.check_rules` searched `match` only in `json.dumps(tool_input)`, where `"` and `\` are escaped: a rule containing either never matched. It now also searches the input's string values as written (`_strings`, nested dicts / lists), so existing rules keep matching. Newlines cannot occur (`agents.clean` folds whitespace). Test: `test_a_rule_with_a_quote_or_a_backslash_matches`.
+- Feed: `post(dedupe=, group=)` folded into an open group row kept only that row's own `dedupe`, so the folded key was posted again. The folded key is now stored in `hook_seen` (`hook = "dedupe:<source>"`, insert = atomic claim) and the dedupe check reads both; those rows are purged with old events (RETENTION_DAYS). Test: `test_dedupe_key_folded_into_a_group_is_kept`.
+- Runner: a turn's `result.model` is the main thread's model (`Attempt.real_model`, from its non-sub `usage` events), and `context_window` follows it (from `result.windows`, dropped when unknown). `claude_code._result` picks the costliest model of `modelUsage`, which is a sub-agent's when sub-agents on another model cost more than the main thread: the answer was labelled with the sub-agents' model. Old journals (read stateless) keep their label. Test: `test_result_names_the_main_model_not_a_costlier_subagent` (fake `SUBCOSTLY`).
+- E-mail motion (web only): `MessageRows` / `RowPresence` in `features/mail/MailPage.tsx` = the Sessions tree's presence pattern (`usePresence` + `useFlip` + `animateIn/Out`, `lib/presence.ts`) on `li[data-row]` (the row itself is now a `div` inside it). The list remounts per `acc|folder|filter|query|page` once its own data is there (`keepPreviousData` rows dimmed meanwhile, `aria-busy`), so a switch rises in instead of sliding row by row. Narrow layout: the pane `section` is keyed list / message and slides (`mx-slide-x-r` / `-l`), not on first paint. Reader body keyed per message (`mx-rise`), HTML frame fades in on load (`MailFrame`, 800 ms fallback). Compose keeps its `Dialog` mounted 200 ms after `finish()` for the closing animation. All CSS / WAAPI, transform + opacity, off under reduced motion.
+- Usage period: `GET /api/stats/tokens` and `/api/stats/export` take `from` / `to` (YYYY-MM-DD, Harness time zone, both or neither, `400 bad_period`). `stats.compute(since, until)`: tokens and cost from each session's meta `days` (exact), the rest (input / output / cache, turns, `engines`, `billing`) scaled to the session's share (`_share`, `_in_period`); sessions without use in the period are left out; `days` (the chart) is never cut; payload `today` + `period`. One cache per period (`_cache_periods`, PERIODS_KEPT 8). Web: `pages/settings/sections/UsagePeriod.tsx` (PeriodBar: Segmented + Popover calendar, DayBars, useRolling, period in localStorage `mx-usage-period`, default 30 days); query key `[...qk.stats.tokens, from, to]` (a turn's end still refreshes it by prefix). Mock: `/api/stats/tokens` scales to the period. Tests: `test_stats_period.py`.
+- Runner: an inject is not written while a foreground sub-agent runs (`_inject_step` waits for its tool_result): checked with the real CLI, Claude Code ends a foreground sub-agent at once (partial "Subagent hand-back", its background tasks stopped) when a user message comes in on stdin, so the first steer fix still cut it short. Applies to Add to task too.
+- Runner: a steer no longer interrupts a turn waiting for a foreground sub-agent (`interrupt` aborted it with its work; Harness asks Claude for foreground sub-agents). `_Proc.agents` = the turn's own `subagent` tool_use ids without tool_result (cleared at `result`); `_steer_step` -> `_steer_as_inject`: the steered head loses `steer`, gets `inject` = turn_id, `_inject_step` writes it to stdin (Claude reads it after the sub-agent's result). Voice / plan approval heads keep the interrupt. Tests in `test_steer_background.py`.
+- Harness Link: `link/VERSION` = the version of the `link/` sources (0.3.0; `build.sh` reads it), Android `versionName` 0.3.0 / `versionCode` 5. `publish.py` (cloud) refuses a Harness Maxxing version whose `server/maxxing/link.json` is behind `link/VERSION`: its servers would hand out the 0.2.0 app, which replaces the pairing of a computer with the new server instead of adding it.
+- `engines/claude_code._LIMIT_RE`: the word before `limit` in "You've hit your … limit" may hold a hyphen (`[\w-]+`, e.g. `5-hour`); before, `failure_kind` returned None for that message, so neither `limitretry` (sessions) nor `agents._plan_limit_retry` / `crons.retry_plan` planned a retry. Test: `test_claude_code_usage_limit_messages_are_read_as_the_limit`.
+- Crons: `_clean` refuses `\x00` in `name`, `command`, `topic_path`, `prompt`, `model` and `check` (`CronError`
+  `invalid_<field>`, 400 on `POST/PUT /api/crons`). `subprocess.Popen` raised `ValueError: embedded null byte` at
+  each run (`_run_shell` only catches `OSError`), so such a job was stored and failed forever.
+- Agents' usage-limit retry: `<state>/agents/<key>.json` `limit_retry` is now a list of `{at, session, attempt, fired?}`, one per stopped session (`_limit_entries` still reads the older single dict; `_put_limit_entries` keeps `LIMIT_RETRY_KEEP` = 20, dropping started ones first). `_plan_limit_retry` replaces only the entry of its own session (a second run stopped while the first waited used to overwrite it). `retry_limits` starts the due entries one per agent and pass, oldest `at` first; the next waits while the started run holds the budget (`gate` busy). Tests: `test_agent_limit_retry_keeps_every_session_stopped_while_it_waits`, `..._reads_the_single_entry_of_an_older_state`, `..._keeps_the_waiting_entries_first_past_the_cap`.
+- Backup: `scan()` reads a `customizations/*.patch` in two parts (`_patch_parts`): the head (message, `Why:`, before
+  the first `diff --git`) and the `+` lines of its hunks, both with every `LEAKS` kind; context and `-` lines (the
+  product's own) are not read. A `.patch` without `diff --git` is all head.
+- Languages: `it` (Italian, informal "tu") and `pt` (Brazilian Portuguese, "você") join `config.LANGUAGES` and
+  `LANGUAGE_IDS` (en, fr, es, de, it, pt, zh, ja). Web: `it.ts`, `pt.ts` written by `scripts/translate_ui.py` (`LANGS`
+  entries with the glossary of the public docs), `LANGUAGES` labels Italiano / Português, mock `UI_LANGS`, e2e
+  `LOCALES` (`pt-BR`). Server: every per-language table has `it` and `pt` (agent templates and briefs, widgets,
+  Telegram, messaging apps, two-step sign-in, push, pairing page, packs, team, `smartupdate.REPLY_LANGUAGES`,
+  guide rules); `browser/unit.LOCALES["pt"]` = `pt-BR`; a Telegram sender in `it` or `pt-br` now gets its language.
+  Tests: `test_i18n_server.py` (unknown language examples are now `ko`).
+- Tokens of a steered turn: `Attempt.usage` adds the `usage` of every `result` event of the turn (Claude Code ends a turn
+  steered by stream input once per part; `a.result` kept only the last), `store.add_usage` gets it. `store.TOKENS_V` = 2
+  (meta `tokens_v`, set by `new_meta`): `stats._recount` takes the counters of an older session again from its log
+  once (each key: max of meta and log), saved unless a turn ran meanwhile. `days`, `engine_usage`, `billing` are not
+  recounted (what they miss goes to `_guess_via`). Test: `test_every_result_of_a_steered_turn_counts_...`.
+- Frame Maxxing: new component `frame-maxxing` in `deps.toml` (kind `git`, `version` = the pinned commit, `repo`): `deps._up_frame_maxxing` clones it (`.new`, then renamed) or fetches + checks out the commit in place, then re-runs `cmd_core.install_skills()` (the skill `frame-maxxing` is copied from `<clone>/skill`, `cmd_core.skill_source`; no clone = no skill) and writes `deps.fm_wrapper()`: `<state>/tools/commands/fm` (bash: `FM_CHROME` = `chromium_bin()` unless set, `FM_ON_RENDER` = `maxxing video rendered` unless set, exec the managed Node on `bin/fm.js`), also rewritten by `_up_chromium`. `spawn.base_env` appends `<state>/tools/commands` to PATH (after the server's own commands). `maxxing video rendered` (fm's hook) posts `Video rendered: <name>` to the feed through `cmd_feed._run` (source `video`, body `FM_SUMMARY`, url `/files?path=<encoded FM_FILE>`). `maxxing video new` = `fm new` (`--remotion`: the old template); `video render` picks `fm render` for a folder with `index.html` and no Remotion (`cmd_video.is_remotion`); `video status` / doctor `tools` run `fm doctor`. Frame Maxxing needs Node.js >= 22 (`deps.FM_NODE`). Workspace template: skills table row `frame-maxxing`, `video-motion-design` only for Remotion (needs an upgrade note at release).
+- Dependencies (second pass): `npm update` in `web/` and `uv lock --upgrade` in `server/` (minor and patch only; flatbuffers 26.12.11 put back to 25.12.19 with `uv lock --upgrade-package`, first number changed); `scripts/bump-pins.sh` then `scripts/check-tools.sh` (all tools OK): Scrapling 0.5.3 -> 0.5.4, Remotion 4.0.548 -> 4.0.549 (`templates/remotion`), uv 0.13.13 -> 0.13.15, Node.js 22.23.5 -> 22.24.0 in `deps.toml`; Claude Code stays 2.1.332. Majors left alone: emojibase-data 18, mermaid 12, flatbuffers 26. orjson 3.13.0 in `templates/scrapling` unchanged (no fixed minor in Scrapling's range). No dependency PR or issue open.
 - Dependencies: `npm update` in `web/` and `uv lock --upgrade` in `server/` (minor and patch only); `scripts/bump-pins.sh` then `scripts/check-tools.sh` (all tools OK): Scrapling 0.5.2 -> 0.5.3, Remotion 4.0.547 -> 4.0.548 (`templates/remotion`), uv 0.13.10 -> 0.13.13, Claude Code 2.1.326 -> 2.1.332 in `deps.toml`; Node.js stays 22.23.5. Majors left alone: emojibase-data 18, mermaid 12. No dependency PR or issue open.
+- Usage by payer: `providers.billing(cfg, engine, model, agent)` says who pays a turn (a key provider id: the
+  model's `provider/...` with a key, a vendor key the engine reads when it is not signed in to its plan, Claude Code
+  signed in with an Anthropic API key -> `anthropic`; else the engine's `SUBSCRIPTION` id; "" unknown). The runner
+  computes it once per local turn (`Runner._via`, after the remote target) and `store.add_usage(..., via=)` adds the
+  turn to meta `billing` {via: {tokens, cost}}. `/api/stats/tokens` gains `billing` [{id, label, kind
+  (subscription | key | ""), key (vault entry for a key), total, cost_usd, sessions}]; what a meta does not split
+  (older turns, `agent_cost` estimates) goes to `stats._guess_via` (model's key provider, else the engine's
+  subscription). UI: two blocks in Settings -> Usage -> Tokens (`PayBlock`, testids `usage-billing`,
+  `usage-sub-cost`, `usage-api-cost`); keys `stats.subCost*`, `stats.apiCost*`, `stats.subNone`, `stats.apiNone`,
+  `stats.payTokens`. Test: `test_usage_split_between_subscriptions_and_api_keys`. Touches `sessions/runner.py`.
+- Phone sessions (`pages/sessions/phone.tsx`): the chips row of the touch layer (`TabsBar` in `MobileTabsSlot`) and
+  `useSwipe` are gone. `PhoneTabsButton` (replaces `ViewSwitch` in the mobile headers of `SessionColumn` and
+  `NewSessionColumn`, beside `ViewSwitch` which picks the mode) is shown in Tabs only and opens a bottom sheet of the
+  open cols (pick, close, new session in the shown topic), fed by the `PhoneTabs` context of `MobileOverlay`. Zones: `MobileOverlay` renders the previous / shown /
+  next col as absolute pages (`data-page` -1/0/1, `inert` aside) translated by `--pager-dx` set on the track by
+  `usePager` (direction locked on the first 8 px, `preventDefault` on the horizontal touchmove, `EDGE` 28 px left to
+  the system and to the app's own 24 px drawer edge, 1/3 resistance at the ends, commit at 35 % of the width or a
+  0.45 px/ms flick, `touchcancel` = back). After a committed swipe the layout effect on `col.key` puts `--pager-dx`
+  back to 0 in the same frame; any other change of session plays a 220 ms slide from its side. The side pages get
+  `PeekPage` = true: `SessionColumn` does not mark them seen. `MobileTabsSlot` now carries `PagerDots` (Zones only;
+  its pill moves by `--pager-p`, the drag in pages). The app bar row (`data-appbar`) and the dots (`data-tabs`) of the
+  page on screen move back by `--pager-dx` (globals.css) so only the session part slides; the shown page is `z-[1]`.
+  A change of session that is not a swipe slides by the same variables (56 px, 300 ms).
+- Tabs bar (computer): a new chip scales in (180 ms), the chip closed by its cross folds (width + opacity, 150 ms)
+  before `close`.
 
 ## 2.1.1 - 2026-12-06
 

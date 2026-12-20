@@ -111,6 +111,28 @@ def test_a_lone_surrogate_is_refused_before_the_crontab(monkeypatch, field):
     assert not written and crons.jobs_path().read_text() == before
 
 
+@pytest.mark.parametrize("field,kind", [("command", "shell"), ("prompt", "claude"), ("model", "claude")])
+def test_a_nul_character_is_refused_before_the_crontab(monkeypatch, field, kind):
+    # bash / claude get it in their argv: Popen raises "embedded null byte", the job was saved but failed on every run
+    keep = crons.create_job({"name": "Keep", "schedule": "@hourly", "command": "true"})
+    before = crons.jobs_path().read_text()
+    written = []
+    monkeypatch.setattr(crons, "write_crontab", written.append)
+    job = {"name": "New", "schedule": "@hourly", "kind": kind, "command": "true", "prompt": "hi", field: "a\x00b"}
+    with pytest.raises(crons.CronError) as e:
+        crons.create_job(job)
+    assert e.value.code == f"invalid_{field}"
+    with pytest.raises(crons.CronError):
+        crons.update_job(keep["id"], {field: "a\x00b"})
+    assert not written and crons.jobs_path().read_text() == before
+
+
+def test_a_nul_in_the_command_is_a_clean_400(org, client):
+    r = client.post("/api/crons", json={"name": "n", "schedule": "@hourly", "command": "echo a\u0000b"})
+    assert r.status_code == 400 and r.json()["error"] == "invalid_command"
+    assert crons.list_jobs() == []
+
+
 def test_next_runs_timezone():
     after = ts(2026, 7, 1, 4, 30)                                   # 06:30 in Paris (UTC+2)
     assert crons.next_runs("0 5 * * *", 2, after, PARIS) == [ts(2026, 7, 2, 3), ts(2026, 7, 3, 3)]
@@ -238,6 +260,13 @@ def test_another_state_dir_keeps_the_lines_of_the_main_install(org):
     assert org.crontab.read_text() == f"{EXTERNAL}\n{crons.BLOCK_BEGIN}\n{live}\n{other}\n{crons.BLOCK_END}\n"
 
 
+def test_a_line_break_in_the_paths_never_reaches_the_crontab(org, monkeypatch):
+    job = {"id": "c_abc123", "schedule": "0 5 * * *", "enabled": True}
+    monkeypatch.setattr(crons, "maxxing_bin", lambda: "/opt/hm\n* * * * * touch /tmp/x\n/bin/maxxing")
+    with pytest.raises(crons.CronError):
+        crons.managed_lines([job])
+
+
 def test_a_percent_in_the_paths_is_escaped_for_cron(org, monkeypatch):
     """cron(8) ends the command at an unescaped % (the rest goes to stdin): a state dir or a binary path with one
     must be written as \\% (cron turns it back into %), and the line must still be recognised as this install's."""
@@ -330,6 +359,12 @@ def test_run_shell_success_failure_timeout(org, monkeypatch):
     assert sent and sent[-1].startswith("OK - ok")
     assert str(org.ws) in sent[-1]                                  # notify always -> output included
 
+    key = "sk-ant-api03-" + "Zz9" * 10
+    leak = crons.create_job({"name": "leak", "command": f"echo token {key}", "notify": "always"})
+    r = crons.run_job(leak["id"])
+    assert key not in r["output_tail"] and "<redacted>" in r["output_tail"] and key not in sent[-1]
+    assert key not in json.dumps(crons.read_runs(leak["id"]))
+
     bad = crons.create_job({"name": "bad", "command": "echo boom; exit 3"})
     r = crons.run_job(bad["id"])
     assert not r["ok"] and r["code"] == 3 and "boom" in r["output_tail"]
@@ -367,10 +402,11 @@ def test_run_claude_job(org, monkeypatch):
         calls.append(("create", path, kw))
         return {"id": "s-1"}
     svc.create_session = create_session
-    svc.get_session = lambda sid: {"id": sid} if sid == "s-1" else None
+    svc.get_session = lambda sid: {"id": sid, "path": "projects/acme/topics/blog", "model": "claude-sonnet-5-5"} \
+        if sid == "s-1" else None
     svc.send_message = lambda sid, text, **kw: calls.append(("send", sid, text, kw)) or {"queued": False}
     svc.wait_turn = lambda sid, timeout: {"id": sid, "state": "idle", "error": None}
-    svc.last_assistant_text = lambda sid: "All done."
+    svc.last_assistant_text = lambda sid, turn_only=False: "All done."
     monkeypatch.setitem(sys.modules, "maxxing.sessions.service", svc)
     import maxxing.sessions as pkg
     monkeypatch.setattr(pkg, "service", svc, raising=False)
@@ -392,7 +428,8 @@ def test_run_claude_job(org, monkeypatch):
     assert modes == [("s-1", "acceptEdits")]                        # the reused session follows the job
 
     svc.wait_turn = lambda sid, timeout: {"id": sid, "state": "error", "error": "boom"}
-    svc.last_assistant_text = lambda sid: ""
+    # a failed turn that wrote nothing: its error, never the answer of the turn before in the reused session
+    svc.last_assistant_text = lambda sid, turn_only=False: "" if turn_only else "All done."
     r = crons.run_job(j["id"])
     assert not r["ok"] and r["output_tail"] == "boom"
 
@@ -559,6 +596,10 @@ def test_claude_job_end_to_end(mx, monkeypatch, tmp_path):
     assert s["source"] == "cron" and s["title"].startswith("Digest - ")
     r2 = crons.run_job(j["id"])
     assert r2["session_id"] == r["session_id"]                       # reuse_session
+    workspace.create_topic("acme", "news")                           # moved to another topic: a session there
+    crons.update_job(j["id"], {"topic_path": "projects/acme/topics/news"})
+    r4 = crons.run_job(j["id"])
+    assert r4["session_id"] != r["session_id"] and service.get_session(r4["session_id"])["path"].endswith("/news")
 
     bad = crons.create_job({"name": "Broken", "kind": "claude", "topic_path": "projects/acme/topics/blog",
                             "prompt": "FAIL please", "timeout_s": 60})
@@ -925,6 +966,16 @@ def test_a_one_time_date_before_the_year_1000_keeps_four_digits(org):
     assert e.value.code == "invalid_once"
 
 
+def test_a_one_time_date_in_utc_during_the_hour_the_clocks_go_back_keeps_its_instant():
+    """01:30Z on 25 Oct 2026 is 02:30 in Paris for the second time (CET): it runs then, not an hour early."""
+    paris = ZoneInfo("Europe/Paris")
+    for given in ("2026-10-25T01:30Z", "2026-10-25T00:30Z", "2026-10-25T10:00+00:00"):
+        want = dt.datetime.fromisoformat(given.replace("Z", "+00:00")).timestamp()
+        assert crons.once_ts(crons.parse_once(given, paris), paris) == want
+    assert crons.parse_once("2026-10-25T00:30Z", paris) == "2026-10-25T02:30"           # the first one: wall time
+    assert crons.parse_once(crons.parse_once("2026-10-25T01:30Z", paris), paris) == crons.parse_once("2026-10-25T01:30Z", paris)
+
+
 def test_a_run_line_with_an_unhashable_cron_id_does_not_break_the_job_list(org):
     crons.append_run({"cron_id": "a", "at": 1})
     with open(crons.runs_path(), "a", encoding="utf-8") as f:
@@ -958,7 +1009,7 @@ def test_a_check_skips_a_claude_job_with_nothing_to_do_and_feeds_its_output(org,
     svc.create_session = lambda path, **kw: calls.append(kw["message"]) or {"id": "s-1"}
     svc.get_session = lambda sid: None
     svc.wait_turn = lambda sid, timeout: {"id": sid, "state": "idle", "error": None}
-    svc.last_assistant_text = lambda sid: "Done."
+    svc.last_assistant_text = lambda sid, **kw: "Done."
     monkeypatch.setitem(sys.modules, "maxxing.sessions.service", svc)
     import maxxing.sessions as pkg
     monkeypatch.setattr(pkg, "service", svc, raising=False)
@@ -992,6 +1043,18 @@ def test_a_check_skips_a_claude_job_with_nothing_to_do_and_feeds_its_output(org,
     crons.update_job(j["id"], {"check": "sleep 5"})
     r = crons.run_job(j["id"])
     assert not r["ok"] and "code 124" in r["output_tail"] and len(calls) == n
+
+
+def test_the_check_of_an_agent_switched_off_never_runs(org, monkeypatch):
+    from maxxing import agents
+    (org.ws / "projects" / "acme" / "topics" / "mail").mkdir(parents=True)
+    mark = org.ws / "ran"
+    j = crons.create_job({"name": "Inbox", "kind": "claude", "topic_path": "projects/acme/topics/mail",
+                          "prompt": "Sort", "check": f"touch {mark}"})
+    monkeypatch.setattr(agents, "is_agent_path", lambda p: True)
+    monkeypatch.setattr(agents, "gate", lambda p, owner=False: "disabled")
+    r = crons.run_job(j["id"], trigger="schedule")
+    assert not mark.exists() and r["session_id"] is None and "switched off" in r["output_tail"]
 
 
 def test_a_check_is_for_claude_jobs_only_and_bounded(org):

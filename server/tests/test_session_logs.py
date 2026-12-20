@@ -233,6 +233,15 @@ def test_compact_log_writes_nothing_for_a_log_that_would_not_shrink(client, topi
     assert not any("compact" in f for f in opened) and not store.compacting_path(sid).exists()
 
 
+def test_log_shrinks_measures_a_long_non_ascii_line_in_bytes(client, topic):
+    """A long line of non-ASCII text that clipping leaves as it is does not look shorter (characters vs bytes):
+    the nightly compaction does not rewrite such a log for nothing."""
+    note = json.dumps({"type": "mx_note", "text": "\u00e9" * clip.RESULT_MAX, "at": 1.0}, ensure_ascii=False) + "\n"
+    sid = _session_with_log(topic, note)
+    path = store.log_path(sid)
+    assert service._log_shrinks(path, path.stat().st_size) is False
+
+
 def test_tail_ignores_partial_last_line(client, topic):
     sid = _session_with_log(topic, _turn_lines(0) + '{"type": "assistant", "mess')
     r = client.get(f"/api/sessions/{sid}/events", params={"tail": 50}).json()
@@ -571,3 +580,16 @@ def test_a_turn_the_api_refused_says_so_in_its_events():
     assert result["ok"] is False
     assert end["failed"] is True and end["level"] == "error" and end["text"].startswith("Turn failed: ")
     assert "error" not in answer and "failed" not in note
+
+
+def test_a_stopped_turn_marks_its_note_stopped():
+    """A turn cut after its result line (a background task it waited on, a restart): the note says so, so the
+    result line above it is not shown as a clean end - new journals carry the flag, older ones by their fixed text."""
+    from maxxing.sessions.normalize import normalize_lines
+    lines = [{"type": "mx_note", "text": "Stopped.", "level": "warn", "stopped": True},
+             {"type": "mx_note", "text": "Stopped.", "level": "warn"},
+             {"type": "mx_note", "text": "Turn stopped after 600 s (timeout).", "level": "warn"},
+             {"type": "mx_note", "text": "Stopped.", "level": "info"},
+             {"type": "mx_note", "text": "Compacted.", "level": "warn"}]
+    flags = [n.get("stopped") for n in normalize_lines([json.dumps(e) for e in lines])]
+    assert flags == [True, True, True, None, None]

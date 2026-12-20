@@ -275,7 +275,7 @@ def version_info(refresh: bool = False) -> dict:
     with _ver_lock:
         from .. import license
         lic = license.status()
-        lic = {k: lic.get(k) for k in ("enabled", "key_hint", "email", "kind", "updates_until", "expires_at", "channel", "latest", "message", "max_servers", "moved_to_git", "move_error")}
+        lic = {k: lic.get(k) for k in ("enabled", "moved_to_git", "move_error")}
         out = {"version": __version__, "commit": commit, "latest_commit": _ver["latest"], "behind": _ver["behind"], "license": lic,
                "checking": _ver["busy"], "checked_at": _ver["at"] or None, "custom": custom, "pending": pend}
     from .. import smartupdate
@@ -284,6 +284,8 @@ def version_info(refresh: bool = False) -> dict:
     out["after"] = smartupdate.after_info()
     from .. import auto_update
     out["auto_update"] = auto_update.public()
+    from .. import managed
+    out["managed"] = managed.active()              # an account of a Hub: its organization updates it
     return out
 
 
@@ -316,6 +318,12 @@ def _spawn_update(smart: bool = True) -> None:
         raise _err(502, "spawn_failed", r.stderr.strip()[:300])
 
 
+def _not_managed() -> None:
+    from .. import managed
+    if managed.active():
+        raise _err(403, "managed", "Your organization updates this account")
+
+
 class AutoUpdateIn(BaseModel):
     enabled: bool
 
@@ -323,12 +331,14 @@ class AutoUpdateIn(BaseModel):
 @router.put("/system/auto-update")
 async def set_auto_update(body: AutoUpdateIn):
     """Settings -> Updates: update by itself while nobody is on the interface and nothing runs."""
+    _not_managed()
     config.update_config(auto_update=body.enabled)
     return {"ok": True, "enabled": body.enabled}
 
 
 @router.post("/system/update")
 async def update():
+    _not_managed()
     try:
         await asyncio.to_thread(_spawn_update)
     except (OSError, subprocess.TimeoutExpired) as e:
@@ -341,6 +351,7 @@ async def update():
 async def update_preflight(refresh: bool = False):
     """What the next update does to this server (simulated on a throw-away copy). Cached until the code, the
     target or the unsaved changes change; refresh=True fetches the latest version first."""
+    _not_managed()
     from .. import smartupdate
     rep = None if refresh else await asyncio.to_thread(smartupdate.cached_preflight)
     if not rep:
@@ -357,6 +368,7 @@ async def update_preflight(refresh: bool = False):
 @router.post("/system/update/assist")
 async def update_assist():
     """Open the Harness session that adapts this server's changes, then updates -> {session}."""
+    _not_managed()
     from .. import smartupdate
     from ..sessions.service import SessionError
     try:
@@ -381,6 +393,7 @@ async def update_verify():
 @router.post("/system/update/fix")
 async def update_fix():
     """Open a Harness session that fixes what the last verification found broken -> {session}."""
+    _not_managed()
     from .. import smartupdate
     from ..sessions import service
     rep = await asyncio.to_thread(smartupdate.last_report)
@@ -464,7 +477,11 @@ async def _after_update() -> None:
     except Exception as e:  # noqa: BLE001
         log.warning("after-update checks failed: %s", e)
     from .. import license
-    if license.enabled():                              # fair source: leave the signed archives for git (a87)
+    try:
+        await asyncio.to_thread(license.forget_old_key)   # a former Enterprise key left by an older version
+    except Exception as e:  # noqa: BLE001 - tried again at the next start
+        log.warning("removing the old license key failed: %s", e)
+    if license.enabled():                              # open source: leave the signed archives for git (a87)
         await _move_to_git()
 
 

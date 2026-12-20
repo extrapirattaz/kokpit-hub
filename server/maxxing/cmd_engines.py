@@ -68,8 +68,13 @@ def _accounts(a) -> int:
             print(f"{eng}: no accounts for this engine", file=sys.stderr)
             return 2
         items = accounts.public(eng)["accounts"]
-        hit = next((i for i in items if i["id"] == ref), None) or \
-            next((i for i in items if i["label"].lower() == ref.lower()), None)
+        hit = next((i for i in items if i["id"] == ref), None)
+        same = [i for i in items if i["label"].lower() == ref.lower()]
+        if hit is None and len(same) > 1:
+            print(f"{eng}: several accounts are named {ref!r}, give its id: " + ", ".join(i["id"] for i in same),
+                  file=sys.stderr)
+            return 2
+        hit = hit or (same[0] if same else None)
         if hit is None:
             print(f"{eng}: no account {ref!r} (maxxing engines accounts {eng})", file=sys.stderr)
             return 2
@@ -185,7 +190,7 @@ def _handler(a) -> int:
             return 2
         label = engines.caps(a.engine)["label"]
         print(f"Installing {label} {mod.PIN}...", flush=True)
-        ok, msg = mod.install()
+        ok, msg = engines.install(a.engine)
         print(f"{label} {msg}" if ok else msg, file=sys.stdout if ok else sys.stderr)
         return 0 if ok else 1
     if c == "use":
@@ -202,10 +207,18 @@ def _handler(a) -> int:
         if c == "model":
             patch = {"small_model" if a.small else "model": a.model}
         else:
-            favs = [f for f in engines.settings_of(cfg, a.engine)["favorites"] if f != a.model]
+            have = engines.settings_of(cfg, a.engine)["favorites"]
+            favs = [f for f in have if f != a.model]
+            if not a.remove and a.model not in have and len(have) >= engines.FAVORITES_MAX:
+                print(f"{engines.caps(a.engine)['label']}: already {engines.FAVORITES_MAX} favorites, the most there "
+                      "can be: remove one first (--remove)", file=sys.stderr)
+                return 2
             patch = {"favorites": favs if a.remove else favs + [a.model]}
         try:
-            config.update_config(**engines.settings_changes(cfg, a.engine, patch))
+            changes = engines.settings_changes(cfg, a.engine, patch)
+            if "engines" in changes:                   # this engine only: the others as they are now (deep merge)
+                changes["engines"] = {a.engine: changes["engines"][a.engine]}
+            config.update_config(**changes)
         except ValueError as e:
             print(str(e), file=sys.stderr)
             return 2

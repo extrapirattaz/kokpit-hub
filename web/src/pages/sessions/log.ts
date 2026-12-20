@@ -14,17 +14,18 @@ import { errorMessage } from '@/lib/api'
 import { useEventSource } from '@/lib/sse'
 import type { Session, SessionEvent, SessionStreamEvents, TaskEvent } from '@/lib/types'
 import { usePending } from './store'
+import { turnMs } from './turnTime'
 
 type Ev<T extends SessionEvent['type']> = Extract<SessionEvent, { type: T }>
 
 export type Item =
   | { kind: 'user'; key: string; ev: Ev<'user'>; /** Voice message sent directly: its transcript once it came. */ heard?: Ev<'voice_text'>; /** The turn it started changed repositories (its number: "Revert to before this message"). */ changed?: number }
-  | { kind: 'request'; key: string; ev: Ev<'user'> } // system-sourced prompt (compact / handoff summary)
+  | { kind: 'request'; key: string; ev: Ev<'user'>; /** The summary Claude wrote for it: folded into the request, never shown as the last answer. */ summary?: string } // system-sourced prompt (compact / handoff summary)
   | { kind: 'assistant'; key: string; ev: Ev<'assistant'> }
   | { kind: 'thinking'; key: string; ev: Ev<'thinking'> }
   | { kind: 'tool'; key: string; use: Ev<'tool_use'>; result: Ev<'tool_result'> | null; /** The background work it started. */ task?: Task }
   | { kind: 'init'; key: string; ev: Ev<'init'> }
-  | { kind: 'result'; key: string; ev: Ev<'result'>; /** What the turn changed in git repositories. */ changes?: Ev<'changes'>; /** The turn failed: shown as one card. */ cut?: Cut }
+  | { kind: 'result'; key: string; ev: Ev<'result'>; /** What the turn changed in git repositories. */ changes?: Ev<'changes'>; /** The turn failed: shown as one card. */ cut?: Cut; /** The turn was stopped after this line (it waited on a background task...): not a clean end. */ stopped?: boolean; /** Time since the start of the turn (turnMs). */ ms?: number }
   | { kind: 'note'; key: string; ev: Ev<'note'>; /** The turn failed before any result line: shown as one card. */ cut?: Cut }
   /** Changes of a turn that ended without a result line (stopped): shown alone. */
   | { kind: 'changes'; key: string; ev: Ev<'changes'> }
@@ -46,7 +47,8 @@ export type LogState = {
   count: number
   toolIdx: Record<string, number>
   lastModel: string | null
-  /** `at` of the last user event (running timer). */
+  /** `at` of the message that started the last turn (running timer, result lines); a message added to the running turn
+   *  does not restart it. */
   lastUserAt: number | null
   deleted: boolean
   /** Byte offset of the first loaded log line; `moreBefore` = older events exist on the server. */
@@ -70,6 +72,8 @@ export type LogState = {
   /** The first `init` of these events, when it came before any turn start: a new process? (`null`: a turn
    *  start came first; `undefined`: neither yet). It answers for a turn started at the end of the page before. */
   headNew?: boolean | null
+  /** A transcript whose voice message is on an older page (attached when that page gets loaded). */
+  heardBefore?: Ev<'voice_text'>
 }
 
 const EARLIER_EVENTS = 200
@@ -130,6 +134,9 @@ function subscribe(id: string, fn: () => void) {
   }
 }
 
+/** A message that started a turn (one added to a running turn is part of that turn: its changes, its revert). */
+const startsTurn = (it: Item): it is Extract<Item, { kind: 'user' }> => it.kind === 'user' && !it.ev.injected
+
 /** Fold raw events into items (returns a new state; untouched items keep their identity). */
 function fold(st: LogState, evs: SessionEvent[], next: number, sid: string, keyPrefix = 'e', settlePending = true): LogState {
   if (!evs.length) return next === st.next ? st : { ...st, next }
@@ -145,7 +152,7 @@ function fold(st: LogState, evs: SessionEvent[], next: number, sid: string, keyP
   let ownTasks = false // copy st.tasks once, on the first change of this fold
   let taskOf = st.taskOf
   let ownTaskOf = false
-  let { count, lastModel, lastUserAt, turnOpen, cut, headNew } = st
+  let { count, lastModel, lastUserAt, turnOpen, cut, headNew, heardBefore } = st
   const setTask = (tk: Task) => {
     if (!ownTasks) {
       tasks = { ...tasks }
@@ -173,9 +180,9 @@ function fold(st: LogState, evs: SessionEvent[], next: number, sid: string, keyP
           items.push({ kind: 'user', key, ev })
           settle(sid, ev.text, ev.client_ids)
         }
-        lastUserAt = ev.at
         // A turn starts (a message added to a running turn does not): its `init` says in which process.
         if (!ev.injected) {
+          lastUserAt = ev.at
           turnOpen = true
           if (headNew === undefined) headNew = null
         }
@@ -183,9 +190,23 @@ function fold(st: LogState, evs: SessionEvent[], next: number, sid: string, keyP
       case 'task':
         setTask(mergeTask(tasks[ev.id], ev))
         break
-      case 'assistant':
-        items.push({ kind: 'assistant', key, ev })
+      case 'assistant': {
+        // The answer of a summary turn (compaction, handoff) folds into its request: the answer before it stays the last one.
+        let req = -1
+        for (let i = items.length - 1; i >= 0; i--) {
+          const k = items[i].kind
+          if (k === 'user') break
+          if (k === 'request') {
+            req = i
+            break
+          }
+        }
+        const r = req >= 0 ? items[req] : undefined
+        // only a summary turn's: the answer to another message of Harness (a check to fix, a review) is a real answer
+        if (r?.kind === 'request' && r.ev.kind && !ev.error) items[req] = { ...r, summary: [r.summary, ev.text].filter(Boolean).join('\n\n') }
+        else items.push({ kind: 'assistant', key, ev })
         break
+      }
       case 'thinking':
         items.push({ kind: 'thinking', key, ev })
         break
@@ -221,13 +242,26 @@ function fold(st: LogState, evs: SessionEvent[], next: number, sid: string, keyP
       case 'result': {
         // A call the API refused: the line written in place of an answer belongs to the card of the failed turn.
         const said = items[items.length - 1]
-        if (!ev.ok && said?.kind === 'assistant' && said.ev.error) items[items.length - 1] = { kind: 'result', key, ev, cut: { text: said.ev.text, api: said.ev.error } }
-        else items.push({ kind: 'result', key, ev })
+        const ms = turnMs(ev.duration_ms, ev.at, lastUserAt)
+        if (!ev.ok && said?.kind === 'assistant' && said.ev.error) items[items.length - 1] = { kind: 'result', key, ev, ms, cut: { text: said.ev.text, api: said.ev.error } }
+        else items.push({ kind: 'result', key, ev, ms })
         break
       }
       case 'note': {
         // The end of a failed turn joins what the turn already said about it (one card, not three rows).
         const end = items[items.length - 1]
+        // A turn stopped after its result line (a background task it waited on, a restart): that line is no clean end.
+        // A turn started by Harness (a compaction summary: a request) is a turn too: the one before it ended cleanly.
+        if (ev.stopped) {
+          for (let i = items.length - 1; i >= 0; i--) {
+            const it = items[i]
+            if (it.kind === 'user' || it.kind === 'request') break
+            if (it.kind === 'result') {
+              items[i] = { ...it, stopped: true }
+              break
+            }
+          }
+        }
         // "Compacting…" then "Compacted" (or "Compaction failed"): one row, the outcome.
         if (!ev.failed && end?.kind === 'note' && end.ev.compacting && !ev.compacting) items[items.length - 1] = { kind: 'note', key, ev }
         else if (!ev.failed) items.push({ kind: 'note', key, ev })
@@ -244,7 +278,7 @@ function fold(st: LogState, evs: SessionEvent[], next: number, sid: string, keyP
           if (it.kind === 'result' && !placed) {
             items[i] = { ...it, changes: ev }
             placed = true
-          } else if (it.kind === 'user') {
+          } else if (startsTurn(it)) {
             items[i] = { ...it, changed: ev.n }
             break
           }
@@ -261,17 +295,19 @@ function fold(st: LogState, evs: SessionEvent[], next: number, sid: string, keyP
         break
       case 'voice_text': {
         // The transcript belongs to the last voice message (written by the runner right after it).
-        for (let i = items.length - 1; i >= 0; i--) {
+        let i = items.length - 1
+        for (; i >= 0; i--) {
           const it = items[i]
           if (it.kind !== 'user') continue
           if (it.ev.voice?.length && !it.heard) items[i] = { ...it, heard: ev }
           break
         }
+        if (i < 0 && !heardBefore) heardBefore = ev // its message is on an older page
         break
       }
     }
   }
-  return { ...st, items, toolIdx, orphans, hidden, tasks, taskOf, count, lastModel, lastUserAt, next, turnOpen, cut, headNew }
+  return { ...st, items, toolIdx, orphans, hidden, tasks, taskOf, count, lastModel, lastUserAt, next, turnOpen, cut, headNew, heardBefore }
 }
 
 function mergeTask(cur: Task | undefined, ev: TaskEvent): Task {
@@ -337,6 +373,15 @@ function foldBefore(st: LogState, evs: SessionEvent[], start: number, moreBefore
     return relink(r ? { ...it, result: r } : it)
   })
   for (const [id, r] of Object.entries(st.orphans)) if (!(id in older.toolIdx)) orphans[id] = r
+  // A transcript of the newer page whose voice message is on this one (fold's case 'voice_text').
+  let heardBefore = st.heardBefore
+  for (let i = heardBefore ? head.length - 1 : -1; i >= 0; i--) {
+    const u = head[i]
+    if (u.kind !== 'user') continue
+    if (u.ev.voice?.length && !u.heard) head[i] = { ...u, heard: heardBefore }
+    heardBefore = undefined
+    break
+  }
   let tail = st.items
   // The model row is only shown when the model changes: drop the first one if the older page ends on it.
   const firstInit = tail.findIndex((it) => it.kind === 'init')
@@ -366,7 +411,7 @@ function foldBefore(st: LogState, evs: SessionEvent[], start: number, moreBefore
     const ch = tail[0].ev
     for (let i = head.length - 1; i >= 0; i--) {
       const it = head[i]
-      if (it.kind === 'user') break
+      if (startsTurn(it)) break
       if (it.kind === 'result') {
         head[i] = { ...it, changes: ch }
         tail = tail.slice(1)
@@ -377,20 +422,20 @@ function foldBefore(st: LogState, evs: SessionEvent[], start: number, moreBefore
   // The changes of a turn whose message is on the older page (on a result, or a card of their own when the turn
   // has no result, as fold leaves them): that message offers "Revert to before this message".
   let changed: number | undefined
-  for (let i = head.length - 1; i >= 0 && head[i].kind !== 'user' && changed == null; i--) {
+  for (let i = head.length - 1; i >= 0 && !startsTurn(head[i]) && changed == null; i--) {
     const it = head[i]
     if (it.kind === 'result' && it.changes) changed = it.changes.n
     else if (it.kind === 'changes') changed = it.ev.n
   }
   for (const it of tail) {
-    if (changed != null || it.kind === 'user') break
+    if (changed != null || startsTurn(it)) break
     if (it.kind === 'result' && it.changes) changed = it.changes.n
     else if (it.kind === 'changes') changed = it.ev.n
   }
   if (changed != null) {
     for (let i = head.length - 1; i >= 0; i--) {
       const u = head[i]
-      if (u.kind !== 'user') continue
+      if (u.kind !== 'user' || u.ev.injected) continue
       if (u.changed !== changed) head[i] = { ...u, changed }
       break
     }
@@ -410,6 +455,7 @@ function foldBefore(st: LogState, evs: SessionEvent[], start: number, moreBefore
     taskOf,
     cut: older.cut || newerTurn,
     headNew: older.headNew !== undefined ? older.headNew : st.headNew,
+    heardBefore: heardBefore ?? older.heardBefore,
     batches: st.batches + 1,
     lastModel: st.lastModel ?? older.lastModel,
     lastUserAt: st.lastUserAt ?? older.lastUserAt,
@@ -418,9 +464,10 @@ function foldBefore(st: LogState, evs: SessionEvent[], start: number, moreBefore
 
 export function loadLog(id: string, force = false): Promise<void> {
   const cur = cache.get(id)
-  if (!force && cur && cur.status !== 'error') return Promise.resolve()
+  // a load under way first: a caller waits for its events (a log still loading is not ready yet)
   const running = loading.get(id)
   if (running) return running
+  if (!force && cur && cur.status !== 'error') return Promise.resolve()
   if (!cur || force) put(id, { ...INITIAL })
   const p = ((!force && takeEarlyTail(id)) || fetchTail(id, TAIL_EVENTS))
     .then((page) => {
@@ -488,8 +535,9 @@ function refreshSoon(qc: QueryClient) {
   }, 800)
 }
 
-/** Loads a session log and keeps it live (SSE), without re-rendering the caller on each event. */
-export function useSessionStream(id: string | null) {
+/** Loads a session log and keeps it live (SSE), without re-rendering the caller on each event (`live` false: loaded
+ *  only, its stream closed until it is true again). */
+export function useSessionStream(id: string | null, live = true) {
   React.useEffect(() => {
     if (id) void loadLog(id)
   }, [id])
@@ -497,7 +545,7 @@ export function useSessionStream(id: string | null) {
   const qc = useQueryClient()
   const ready = useLogSelect(id, (st) => st.status === 'ready' && !st.deleted)
   const status = useEventSource(
-    id && ready ? () => `/api/sessions/${encodeURIComponent(id!)}/stream?from=${get(id!).next}` : null,
+    id && ready && live ? () => `/api/sessions/${encodeURIComponent(id!)}/stream?from=${get(id!).next}` : null,
     {
       events: (data: SessionStreamEvents) => {
         if (!id || !data || typeof data.next !== 'number') return
@@ -524,6 +572,7 @@ export function useSessionStream(id: string | null) {
         setSession(s)
       },
     },
+    { key: id }, // another session: a new stream (the url is a function, read on each connection)
   )
   // While the stream is open, its `state` frames keep the Session fresh: the global bus does not refetch it.
   React.useEffect(() => {

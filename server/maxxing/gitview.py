@@ -122,7 +122,8 @@ def _git(repo: Path, *args: str, timeout: int = GIT_TIMEOUT) -> str:
            "GIT_CONFIG_NOSYSTEM": "1", "GIT_EXTERNAL_DIFF": "",
            "GIT_ATTR_SOURCE": EMPTY_TREE}
     try:
-        r = subprocess.run(["git", *SAFE_GIT, *_filter_overrides(repo), "-C", str(repo), *args],
+        env.update(_filter_overrides(repo))
+        r = subprocess.run(["git", *SAFE_GIT, "-C", str(repo), *args],
                            capture_output=True, text=True, timeout=timeout, env=env, errors="replace")
     except FileNotFoundError:
         raise GitError(500, "no_git", "git is not installed on this server") from None
@@ -245,7 +246,8 @@ def _main_clone(d: Path) -> Path | None:
     if not git.is_file():
         return None
     try:
-        line = git.read_text(errors="replace").strip()
+        with git.open("rb") as f:                         # a .git file is one line: never read a huge one whole
+            line = f.read(4096).decode(errors="replace").strip()
     except OSError:
         return None
     if not line.startswith("gitdir:"):
@@ -492,7 +494,7 @@ def commit(path: str, sha: str) -> dict:
     except GitError:
         raise GitError(404, "no_commit", "no such commit") from None
     sha = found
-    key = (str(repo), sha)
+    key = (str(repo), sha, _stamps(repo)[:1])     # a fetch --unshallow gives a boundary commit its parents
     with _lock:
         hit = _commits.pop(key, None)
         if hit is not None:

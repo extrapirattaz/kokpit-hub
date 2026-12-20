@@ -2,7 +2,7 @@
 import * as React from 'react'
 import { Link } from 'react-router'
 import {
-  ArrowLeft, BarChart3, Bell, BellOff, Check, CheckCheck, Clock, Copy, FileText, Loader2, LogOut, MessageCircleMore, MessageSquareShare, MoreHorizontal, Paperclip, Pencil, RefreshCw, Reply, Search,
+  ArrowLeft, BarChart3, Bell, BellOff, Check, CheckCheck, Clock, Copy, FileText, Loader2, LogOut, MessageCircleMore, MessageSquareShare, MoreHorizontal, Paperclip, Pencil, Pin, PinOff, RefreshCw, Reply, Search,
    Settings2, Smile, Sparkles, SquarePen, Trash2, UserPlus, Users, X,
 } from 'lucide-react'
 import {
@@ -31,6 +31,8 @@ import { projectColor } from '@/features/tasks/model'
 import { ForwardDialog, GroupDialog, NewChatDialog, PollDialog } from './Dialogs'
 import { AddFriendDialog, useOpenDm } from './Friends'
 import { ChatAvatar, chatTitle, friendsOf, nameOf, PersonAvatar, personOf, Tick, TypingDots, usePresence, useTypingLabel } from './people'
+import { copyText, linkParts } from './text'
+import { PinBar, PinMark, usePins } from './Pins'
 
 /** fmtDate with only the given parts (its default date/time styles cannot be mixed with them). */
 const fmt = (at: number, lang: string, opts: Intl.DateTimeFormatOptions) => fmtDate(at, lang, undefined, { dateStyle: undefined, timeStyle: undefined, ...opts })
@@ -232,13 +234,15 @@ export function ChatView({ team, chatId, onBack, compact, headerExtra, leading }
   const pickable = React.useMemo(() => msgs.filter((m) => m.kind !== 'summary' && m.kind !== 'info' && !m.deleted), [msgs])
   const byId = React.useMemo(() => new Map(msgs.map((m) => [m.id, m])), [msgs])
   const writing = team?.typing?.[chatId] || []
+  const pins = usePins(chat, msgs)
 
-  // Seen: everything shown is read (once per new message).
+  // Seen: everything shown is read (once per new message) - only once the messages are loaded (a failed load shows none).
   const lastAt = msgs.length ? msgs[msgs.length - 1].at : 0
   const unread = chat?.unread || 0
+  const loaded = !!data
   React.useEffect(() => {
-    if (unread > 0) read.mutate(chatId)
-  }, [chatId, lastAt, unread])
+    if (loaded && unread > 0) read.mutate(chatId)
+  }, [chatId, lastAt, unread, loaded])
   // Stick to the bottom on a new message / a summary being written.
   React.useLayoutEffect(() => {
     const el = scroller.current
@@ -333,6 +337,7 @@ export function ChatView({ team, chatId, onBack, compact, headerExtra, leading }
         </Tooltip>
         {headerExtra}
       </header>
+      <PinBar key={chatId} team={team} pins={pins} compact={compact} />
 
       <div ref={scroller} className={cn('min-h-0 flex-1 overflow-x-hidden overflow-y-auto', compact ? 'px-2.5 py-3' : 'px-4 py-4 md:px-8')}>
         <div className={cn('mx-auto flex min-w-0 flex-col', !compact && 'max-w-3xl')}>
@@ -363,6 +368,8 @@ export function ChatView({ team, chatId, onBack, compact, headerExtra, leading }
                   onForward={(msg) => setForward({ message: msg, text: sendLabel(msg) })}
                   quoted={m.reply_to ? byId.get(m.reply_to) : undefined}
                   onReply={chat.left ? undefined : () => setReplyTo(m)}
+                  pinned={pins.isPinned(m.id)}
+                  onPin={chat.left ? undefined : () => pins.toggle(m)}
                   onEdit={() => setEditing(m)}
                   onDelete={() => remove(m)}
                 />}
@@ -395,6 +402,7 @@ export function ChatView({ team, chatId, onBack, compact, headerExtra, leading }
           replyTo={replyTo}
           replyName={replyTo ? nameOf(team, replyTo.author, t('team.you')) : ''}
           onCancelReply={() => setReplyTo(null)}
+          onRestoreReply={(m) => setReplyTo((cur) => cur || m)}
           editing={editing}
           onCancelEdit={() => setEditing(null)}
           onEditLast={editLast}
@@ -629,9 +637,9 @@ function SelectBar({
 
 /* ------------------------------------------------------------------------------------------------ one message */
 /** What can be done to a message (Reply: not in a group the user left). */
-type Acts = { onReply?: () => void; onEdit: () => void; onDelete: () => void }
+type Acts = { onReply?: () => void; onEdit: () => void; onDelete: () => void; /** pin / unpin (not in a group the user left) */ onPin?: () => void; pinned?: boolean }
 function MessageRow({
-  team, chat, m, mine, showName, showAvatar, tight, compact, selecting, selected, onSelect, onForward, quoted, onReply, onEdit, onDelete,
+  team, chat, m, mine, showName, showAvatar, tight, compact, selecting, selected, onSelect, onForward, quoted, onReply, onEdit, onDelete, onPin, pinned,
 }: Acts & {
   team: TeamState | undefined; chat: TeamChat; m: TeamMessage; mine: boolean; showName: boolean; showAvatar: boolean; tight: boolean; compact?: boolean
   selecting: boolean; selected: boolean; onSelect: (range: boolean) => void; onForward: (m: TeamMessage) => void; quoted?: TeamMessage
@@ -710,6 +718,7 @@ function MessageRow({
               >
                 <Linkified text={m.text} mine={mine} />
                 <span className={cn('ml-2 inline-flex translate-y-0.5 items-center gap-1 text-[10.5px] tabular-nums', mine ? 'text-primary-foreground/70' : 'text-muted-foreground')}>
+                  {pinned && <PinMark mine={mine} />}
                   {!!m.edited && <span>{t('team.msg.edited')}</span>}
                   {clock(m.at, lang)}
                   {mine && !!m.pending?.length && (
@@ -721,9 +730,9 @@ function MessageRow({
               </div>
             ) : null}
             {!selecting && !m.deleted && !m.sending && (
-              <MessageTools team={team} chat={chat} m={m} mine={right} own={mine} compact={compact} onForward={() => onForward(m)} onReply={onReply} onEdit={onEdit} onDelete={onDelete} />
+              <MessageTools team={team} chat={chat} m={m} mine={right} own={mine} compact={compact} onForward={() => onForward(m)} onReply={onReply} onEdit={onEdit} onDelete={onDelete} onPin={onPin} pinned={pinned} />
             )}
-            {ctx.open && ctx.menu(<MessageMenuItems chat={chat} m={m} own={mine} onEdit={onEdit} onDelete={onDelete} onReply={onReply} onForward={() => onForward(m)} />, { className: 'w-48' })}
+            {ctx.open && ctx.menu(<MessageMenuItems chat={chat} m={m} own={mine} onEdit={onEdit} onDelete={onDelete} onReply={onReply} onForward={() => onForward(m)} onPin={onPin} pinned={pinned} />, { className: 'w-48' })}
           </div>
           {!!m.reactions && Object.keys(m.reactions).length > 0 && <Reactions team={team} chat={chat} m={m} />}
           {!!m.sent?.length && (
@@ -746,11 +755,9 @@ function MessageRow({
   )
 }
 
-const URL_RE = /(https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)\]])/g
-
 /** A message's text with its web links clickable (opened in a new tab, nothing else is interpreted). */
 function Linkified({ text, mine }: { text: string; mine: boolean }) {
-  const parts = text.split(URL_RE)
+  const parts = linkParts(text)
   return (
     <>
       {parts.map((part, i) =>
@@ -813,7 +820,7 @@ function Files({ files: all, right }: { files: (TeamFile & { pending?: boolean; 
 }
 
 function MessageTools({
-  team, chat, m, mine, own, compact, onForward, onReply, onEdit, onDelete,
+  team, chat, m, mine, own, compact, onForward, onReply, onEdit, onDelete, onPin, pinned,
 }: Acts & { team: TeamState | undefined; chat: TeamChat; m: TeamMessage; mine: boolean; own: boolean; compact?: boolean; onForward: () => void }) {
   const t = useT()
   const react = useTeamReact()
@@ -870,7 +877,7 @@ function MessageTools({
           </button>
         </DropdownMenuTrigger>
         <DropdownMenuContent align={mine ? 'end' : 'start'} className="w-48">
-          <MessageMenuItems chat={chat} m={m} own={own} onEdit={onEdit} onDelete={onDelete} />
+          <MessageMenuItems chat={chat} m={m} own={own} onEdit={onEdit} onDelete={onDelete} onPin={onPin} pinned={pinned} />
         </DropdownMenuContent>
       </DropdownMenu>
     </div>
@@ -879,11 +886,11 @@ function MessageTools({
 
 /** A message's menu: its "..." (copy, edit, delete) and, on a right click, Reply and Forward first. */
 function MessageMenuItems({
-  chat, m, own, onEdit, onDelete, onReply, onForward,
+  chat, m, own, onEdit, onDelete, onReply, onForward, onPin, pinned,
 }: Acts & { chat: TeamChat; m: TeamMessage; own: boolean; onForward?: () => void }) {
   const t = useT()
   const copy = () => {
-    void navigator.clipboard?.writeText(m.text).then(() => toast.success(t('team.copied')))
+    void copyText(m.text, () => toast.success(t('team.copied')), () => toast.error(t('team.copyFailed')))
   }
   return (
     <>
@@ -898,6 +905,11 @@ function MessageMenuItems({
         </DropdownMenuItem>
       )}
       {(onReply || onForward) && <DropdownMenuSeparator />}
+      {onPin && (
+        <DropdownMenuItem onSelect={onPin}>
+          {pinned ? <PinOff className="size-4" /> : <Pin className="size-4" />} {pinned ? t('team.pins.unpin') : t('team.pins.pin')}
+        </DropdownMenuItem>
+      )}
       {!!m.text && (
         <DropdownMenuItem onSelect={copy}>
           <Copy className="size-4" /> {t('team.copy')}
@@ -1023,9 +1035,10 @@ const loadTeamDraft = (chatId: string) => ls.get(teamDraftKey(chatId)) || ''
 const saveTeamDraft = (chatId: string, text: string) => (text ? ls.set(teamDraftKey(chatId), text) : ls.remove(teamDraftKey(chatId)))
 
 function Composer({
-  chatId, title, compact, onPoll, replyTo, replyName, onCancelReply, editing, onCancelEdit, onEditLast, ref,
+  chatId, title, compact, onPoll, replyTo, replyName, onCancelReply, onRestoreReply, editing, onCancelEdit, onEditLast, ref,
 }: {
   chatId: string; title: string; compact?: boolean; onPoll: () => void; replyTo: TeamMessage | null; replyName: string; onCancelReply: () => void
+  onRestoreReply: (m: TeamMessage) => void
   editing: TeamMessage | null; onCancelEdit: () => void; onEditLast: () => void; ref?: React.Ref<{ add: (files: File[]) => void }>
 }) {
   const t = useT()
@@ -1064,12 +1077,15 @@ function Composer({
     window.addEventListener(DRAFT_EVENT, onDraft)
     return () => window.removeEventListener(DRAFT_EVENT, onDraft)
   }, [chatId])
-  // editing a message: its text in the box (the draft comes back after); replying: the focus
+  // editing a message: its text in the box (the draft comes back after); replying: the focus. Only the step from
+  // writing to editing keeps the draft: going from one edited message to another, the box holds the first one's text.
+  const wasEditing = React.useRef(false)
   React.useEffect(() => {
     if (editing) {
-      draft.current = text
+      if (!wasEditing.current) draft.current = text
       setText(editing.text)
     }
+    wasEditing.current = !!editing
     input.current?.focus()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [editing?.id, replyTo?.id])
@@ -1078,6 +1094,7 @@ function Composer({
     onCancelEdit()
   }
   const add = (files: File[]) => {
+    if (editingNow.current) return // an edit changes the text only: a file added now would leave with the next message
     const batch = files.map((f, i) => ({ key: `${Date.now()}-${i}-${f.name}`, name: f.name }))
     setPending((p) => [...p, ...batch])
     // mutateAsync: mutate's own callbacks only run for the last call, a second drop during an upload left the first stuck
@@ -1100,14 +1117,20 @@ function Composer({
     }
     if ((!v && !ready.length) || uploading) return
     const files = ready.map((p) => p.file!)
+    const sent = pending
+    const reply = replyTo
     setText('')
     setPending([])
     lastTyping.current = 0
-    // A failed send puts its text back, in the box or (the box is gone: another page) in the chat's draft.
-    send.mutateAsync({ cid: chatId, text: v, files, reply_to: replyTo?.id }).catch(() => {
+    // A failed send puts its text back, in the box or (the box is gone: another page) in the chat's draft; in the box
+    // its files and the message it answered come back too.
+    send.mutateAsync({ cid: chatId, text: v, files, reply_to: reply?.id }).catch(() => {
       const join = (cur: string) => [v, cur].filter(Boolean).join('\n\n')
-      if (alive.current) setText(join)
-      else saveTeamDraft(chatId, join(loadTeamDraft(chatId)))
+      if (alive.current) {
+        setText(join)
+        setPending((p) => [...sent, ...p])
+        if (reply) onRestoreReply(reply)
+      } else saveTeamDraft(chatId, join(loadTeamDraft(chatId)))
     })
     onCancelReply()
   }
@@ -1188,7 +1211,7 @@ function Composer({
         maxRows: 8,
         placeholder: t('team.placeholder', { chat: title }),
       }}
-      onFiles={add}
+      onFiles={editing ? undefined : add}
       attachLabel={t('team.attach')}
       toolbar={
         <Tooltip content={t('team.poll.new')}>

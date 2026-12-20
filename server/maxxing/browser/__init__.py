@@ -166,9 +166,16 @@ def settings() -> dict:
     return clean_settings(config.load_config().get("browser"))
 
 
+OBSOLETE = ("display", "human")                  # global settings of before one browser with a window (17/12)
+
+
 def _save(out: dict) -> dict:
     out = clean_settings(out, strict=True)
-    config.update_config(browser=out)
+    with config._lock:                              # the obsolete keys leave config.json in the same write; any other stays
+        cfg = config.update_config(browser=out)
+        cur = cfg.get("browser")
+        if isinstance(cur, dict) and any(k in cur for k in OBSOLETE):
+            config.replace_config(browser={k: v for k, v in cur.items() if k not in OBSOLETE})
     return out
 
 
@@ -185,6 +192,15 @@ def profiles() -> list[dict]:
 
 def profile(pid: str, s: dict | None = None) -> dict | None:
     return next((p for p in (s or settings())["profiles"] if p["id"] == pid), None)
+
+
+def display() -> str:
+    """How Chromium runs: ONE browser, no setting. "vnc" = a real window on a virtual screen of its unit, watched and
+    taken over with noVNC (vnc.py) - the Harness Browser, once its screen is installed (`maxxing browser setup`).
+    "stream" = headless with the live view: only while this server lacks the screen (Xvfb, x11vnc, noVNC), shown in
+    Settings -> Browser with an Install button. Profiles, sign-ins and cookies are the same either way."""
+    from . import unit
+    return "vnc" if unit.vnc_available()["ok"] else "stream"
 
 
 def set_profile(values: dict, pid: str | None = None, *, new_exit: bool = True) -> dict:

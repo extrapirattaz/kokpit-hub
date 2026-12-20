@@ -19,10 +19,10 @@ import type { BrowserAsk, BrowserState, BrowserTab } from '@/lib/types'
 import { fmtBytes } from '@/lib/format'
 import { useCompact } from '@/stores/media'
 import { cn } from '@/lib/utils'
-import { Button, Input } from '@/components/ui'
+import { Button, Input, Sensitive, toast, useMask } from '@/components/ui'
 import { AsleepScene } from './AsleepScene'
 import { DomainBar } from './DomainBar'
-import { pasteChunks } from './paste'
+import { PASTE_MAX, pasteChunks } from './paste'
 import { QuickMenu, type Quality } from './QuickMenu'
 import { useLiveTouch } from './useLiveTouch'
 
@@ -184,6 +184,7 @@ export function LiveView({ profile, nav, session, who, start, onMinimize, classN
   className?: string
 }) {
   const t = useT()
+  const mask = useMask()
   const scroll = React.useRef({ dx: 0, dy: 0, x: 0.5, y: 0.5, flying: false, shown: 0, raf: 0 })
   const imgEl = React.useRef<HTMLImageElement | null>(null)
   // a picture arrived: the scroll shown ahead of it is now in it; send what was scrolled since
@@ -421,7 +422,7 @@ export function LiveView({ profile, nav, session, who, start, onMinimize, classN
           <span className="min-w-0 flex-1">
             {ask ? (
               <>
-                <span className="font-medium">{who ? t('browser.ask.whoNeeds', { name: who }) : t('browser.ask.title')}</span> {ask.reason}
+                <span className="font-medium">{who ? t('browser.ask.whoNeeds', { name: mask(who, 8) }) : t('browser.ask.title')}</span> <Sensitive length={16}>{ask.reason}</Sensitive>
               </>
             ) : (
               <span className="font-medium">{t('browser.youHaveTab')}</span>
@@ -478,6 +479,7 @@ export function LiveView({ profile, nav, session, who, start, onMinimize, classN
           const text = e.clipboardData.getData('text/plain')
           e.preventDefault()
           for (const part of pasteChunks(text)) send({ t: 'text', text: part })
+          if (text.length > PASTE_MAX) toast.info(t('browser.pasteCut', { max: PASTE_MAX.toLocaleString() }))
         }}
         onKeyUp={(e) => {
           if (!running || veil) return

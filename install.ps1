@@ -54,6 +54,21 @@ function As-Root($command) {
     return $LASTEXITCODE
 }
 
+# what uninstall.ps1 needs to know: the distribution, and whether this script created it (a distribution that was already
+# here is never offered for removal). Written as soon as the distribution is made: a run that fails after it, then a
+# second run that finds it there, must still remember it is ours
+function Save-InstallInfo($made) {
+    try {
+        $dir = Join-Path $env:LOCALAPPDATA "HarnessMaxxing"
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $file = Join-Path $dir "wsl-install.json"
+        if ((Test-Path $file) -and -not $made) {
+            try { $prev = Get-Content $file -Raw | ConvertFrom-Json; if ($prev.distro -eq $Distro -and $prev.created) { $made = $true } } catch { }
+        }
+        (@{ distro = $Distro; created = $made } | ConvertTo-Json) | Set-Content -Path $file -Encoding UTF8
+    } catch { }
+}
+
 Write-Host ""
 Write-Host "  Harness Maxxing - installation on Windows (WSL 2)" -ForegroundColor Cyan
 Write-Host ""
@@ -70,6 +85,7 @@ if (-not $hasWsl) {
     }
     Say "turning WSL on (a few minutes)..."
     & wsl.exe --install --no-distribution
+    if ($LASTEXITCODE -ne 0) { Stop-Install "WSL could not be turned on (wsl --install --no-distribution, code $LASTEXITCODE). See the message above." }
     Write-Host ""
     Ok "WSL is installed. Restart Windows, then run this command again: it goes on from here."
     Write-Host ""
@@ -91,6 +107,7 @@ if (-not (Distro-Exists)) {
         if (Get-Command $launcher -ErrorAction SilentlyContinue) { & $launcher install --root }
     }
     if (-not (Distro-Exists)) { Stop-Install "$Distro is downloaded but not registered: start it once from the Start menu, then run this command again." }
+    Save-InstallInfo $true
     Ok "$Distro installed"
 } else {
     Ok "$Distro is already here: Harness Maxxing is installed into it"
@@ -106,7 +123,8 @@ if ((As-Root "true") -ne 0) { Stop-Install "$Distro does not start (wsl -d $Dist
 # ---- 3. systemd -------------------------------------------------------------------------------
 if ((As-Root "test -d /run/systemd/system") -ne 0) {
     # single quotes only inside: Windows PowerShell 5 loses double quotes on the way to a program
-    $conf = "grep -qs '^systemd *= *true' /etc/wsl.conf || { if grep -qs '^\[boot\]' /etc/wsl.conf; then sed -i 's/^\[boot\]/[boot]\nsystemd=true/' /etc/wsl.conf; else printf '\n[boot]\nsystemd=true\n' >> /etc/wsl.conf; fi; }"
+    # a systemd=false line is replaced, not left next to the new one (systemd is off here: the file is rewritten)
+    $conf = "sed -i '/^[[:space:]]*systemd[[:space:]]*=/d' /etc/wsl.conf 2>/dev/null; if grep -qs '^\[boot\]' /etc/wsl.conf; then sed -i 's/^\[boot\]/[boot]\nsystemd=true/' /etc/wsl.conf; else printf '\n[boot]\nsystemd=true\n' >> /etc/wsl.conf; fi"
     if ((As-Root $conf) -ne 0) { Stop-Install "could not turn systemd on in /etc/wsl.conf of $Distro." }
     Wsl-Out --terminate $Distro | Out-Null
     Start-Sleep -Seconds 3
@@ -129,22 +147,14 @@ $inner = "command -v curl >/dev/null 2>&1 || { if command -v apt-get >/dev/null 
          "else echo 'This distribution has no apt, dnf or pacman: install curl in it, then run this command again.' >&2; exit 1; fi; }; " +
          "curl --proto '=https' --tlsv1.2 -fsSL '$Raw' -o /tmp/hm-install.sh && BRANCH='$Branch' bash /tmp/hm-install.sh; rc=`$?; rm -f /tmp/hm-install.sh; exit `$rc"
 & wsl.exe -d $Distro -u root --cd "~" --exec bash -c $inner
+if ($LASTEXITCODE -eq 3) {                 # the question "Continue the installation?" answered no: nothing is set up
+    Write-Host ""; Say "Stopped - nothing was changed."; Write-Host ""; exit 0
+}
 if ($LASTEXITCODE -ne 0) {
     Stop-Install "the installer stopped (see above). Fix it, then run this command again: every step keeps what is already done."
 }
 
-# what uninstall.ps1 needs to know: the distribution, and whether this script created it (a distribution that was already
-# here is never offered for removal)
-try {
-    $dir = Join-Path $env:LOCALAPPDATA "HarnessMaxxing"
-    New-Item -ItemType Directory -Force -Path $dir | Out-Null
-    $file = Join-Path $dir "wsl-install.json"
-    $made = $CreatedByUs
-    if ((Test-Path $file) -and -not $CreatedByUs) {
-        try { $prev = Get-Content $file -Raw | ConvertFrom-Json; if ($prev.distro -eq $Distro -and $prev.created) { $made = $true } } catch { }
-    }
-    (@{ distro = $Distro; created = $made } | ConvertTo-Json) | Set-Content -Path $file -Encoding UTF8
-} catch { }
+Save-InstallInfo $CreatedByUs
 
 # ---- 5. start with Windows, keep running ------------------------------------------------------
 if ($env:HM_KEEPALIVE -ne "0") {
@@ -162,8 +172,13 @@ if ($env:HM_KEEPALIVE -ne "0") {
     }
 }
 
+# the port the installer chose (another program on 8787, or PORT given): top-level "port" of config.json, no space in the pattern
+$Port = "8787"
+$cfg = Wsl-Out -d $Distro -u root --exec grep -oE '^...port.:.[0-9]+' /var/lib/claude-maxxing/config.json
+if (($LASTEXITCODE -eq 0) -and ($cfg -match '(\d+)')) { $Port = $Matches[1] }
+
 Write-Host ""
-Ok "Harness Maxxing answers on http://localhost:8787 in the browser of this PC."
+Ok "Harness Maxxing answers on http://localhost:$Port in the browser of this PC."
 Say "Open the one-time link printed above to create your password."
 Say "A terminal inside it: wsl -d $Distro -u root        Check: wsl -d $Distro -u root -- maxxing doctor"
 Write-Host ""

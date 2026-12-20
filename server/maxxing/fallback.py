@@ -76,12 +76,15 @@ def clean(raw: Any, strict: bool = False) -> list[str]:
 
 
 def check_known(chain: list[str]) -> None:
-    """Refuse (FallbackError) an entry whose engine this server does not know (a typo)."""
+    """Refuse (FallbackError) an entry whose engine this server does not know (a typo), or whose model that engine
+    does not run (it would quietly run on its default model)."""
     from . import engines
     for e in chain:
-        eng = e.split(":", 1)[0]
+        eng, _, model = e.partition(":")
         if not engines.known(eng):
             raise FallbackError(f"fallback: unknown engine {eng!r}")
+        if model and not engines.model_fits(eng, model):
+            raise FallbackError(f"fallback: {engines.caps(eng)['label']} does not run the model {model!r}")
 
 
 def chain_for(meta: dict, cfg: dict, agent: dict | None = None) -> list[str]:
@@ -113,20 +116,25 @@ def next_entry(chain: list[str], tried: list[str], engine: str, model: str) -> t
         p = parse(e)
         if p is None or e in used or (not p[1] and p[0] in used_engines):
             continue
-        if ready(p[0]):
+        if ready(p[0], p[1]):
             return p
     return None
 
 
-def ready(eid: str) -> bool:
+def ready(eid: str, model: str = "") -> bool:
     """Can `eid` take a run over now: known, installed, signed in, its provider's key chosen (Settings -> Engine's
-    own check, api/engines._engine). An engine not set up is skipped, never handed a run it would refuse."""
-    from . import engines
+    own check, api/engines._engine) - the provider of `model` when the entry names one, not the one of the engine's
+    default model. An engine not set up is skipped, never handed a run it would refuse."""
+    from . import engines, providers
     if not engines.usable(eid):
         return False
     try:
         from .api import engines as api_engines
-        return bool(api_engines._engine(eid, config.load_config(), api_engines._keys())["ready"])
+        cfg = config.load_config()
+        needs = list(api_engines._engine(eid, cfg, api_engines._keys())["needs"])
+        if model and engines.provider_of(model):
+            return not [n for n in needs if n != "key"] and not providers.missing_for(cfg, eid, model)
+        return not needs
     except Exception:   # noqa: BLE001 - an engine whose state cannot be read is not ready
         return False
 
@@ -158,14 +166,18 @@ def plan(meta: dict, cfg: dict, agent: dict | None, item: dict, engine: str, mod
     why = WHY.get(kind, "it cannot run this turn")
     keep = {k: item[k] for k in ("refs", "silent_ok", "relay") if item.get(k)}
     to_m = to + (f" ({mdl})" if mdl else "")
-    return {"text": CONTINUE_TEXT.format(label=frm, why=why), "attachments": [], "source": SOURCE, "kind": "user",
+    said = CONTINUE_TEXT.format(label=frm, why=why)
+    files: list = []
+    if kind == "refused":           # the engine never started: the next one has not seen the task, it gets it whole
+        said, files = str(item.get("text") or "") or said, list(item.get("attachments") or [])
+    return {"text": said, "attachments": files, "source": SOURCE, "kind": "user",
             "at": time.time(), "sender": {"kind": "system"}, "shown": SHOWN.format(label=to_m), **keep,
             "fallback": {"engine": eng, "model": mdl, "tried": tried, "from": engine, "why": kind,
                          "note": f"{frm} stopped ({why}): {to_m} carries on with this task (engine fallback)."}}
 
 
 def pick(item: dict, engine: str, model: str, own_model: str, agent_model: str, cfg: dict) -> tuple[str, str]:
-    """The engine and model of a turn: the fallback item's when it carries one (its model, else the session's or the
+    """The engine and model of a turn: the fallback item's when it carries one (its model when that engine runs it, else the session's or the
     agent's when it fits that engine, else that engine's default), else the ones the runner chose."""
     from . import engines
     fb = item.get("fallback") if isinstance(item.get("fallback"), dict) else None
@@ -173,7 +185,7 @@ def pick(item: dict, engine: str, model: str, own_model: str, agent_model: str, 
     if not eng or not engines.usable(eng):
         return engine, model
     mdl = str(fb.get("model") or "").strip()
-    if mdl:
+    if mdl and engines.model_fits(eng, mdl):
         return eng, mdl
     if own_model and engines.model_fits(eng, own_model):
         return eng, own_model

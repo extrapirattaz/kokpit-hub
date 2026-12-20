@@ -3,6 +3,7 @@
 import * as React from 'react'
 import { authServer as authServerOf, legacyKind, ownCostTexts } from '@/engines'
 import { useActiveEngine } from '@/lib/queries/engines'
+import { useAnsweredBy } from '@/lib/queries/sessions'
 import { AlertTriangle, Brain, FolderSearch, Check, ChevronRight, CircleAlert, Copy, FileText, GripVertical, History, Info, MessageSquarePlus, Mic, Paperclip, Pause, Pencil, Play, ScrollText, Trash2, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useT, useLang, withGroups } from '@/i18n'
@@ -29,7 +30,7 @@ import { gripRef } from './contentDrag'
 import { ListenItem } from '@/features/voice/listen'
 import { toolKind, toolLabel } from './toolLabel'
 import { McpAuthButton } from '@/features/mcp/AuthButton'
-import { audioPaths, baseName, diffStats, FILE_HREF, fileHrefPath, fmtCost, fmtMs, fmtTokens, isAudio, isImage, isVideo, kindOf, lineDiff, linkifyMarkdown, mediaPaths, modelLabel, noteOf, scopeOf, quotedFile, QUOTE_BAR, relPath, relPaths, splitQuotes, toolIcon, toolName, type DiffLine } from './util'
+import { artifactPaths, audioPaths, claudeArtifactFile, claudeArtifactLink, baseName, diffStats, FILE_HREF, fileHrefPath, fmtCost, fmtMs, fmtTokens, isAudio, isImage, isVideo, kindOf, lineDiff, linkifyMarkdown, mediaPaths, modelLabel, noteOf, scopeOf, quotedFile, QUOTE_BAR, relPath, relPaths, splitQuotes, toolIcon, toolName, type DiffLine } from './util'
 
 export type ItemCtx = {
   filesRoot: string | null
@@ -101,22 +102,29 @@ export const ItemRow = React.memo(function ItemRow({
       )
     }
     case 'request':
-      return <RequestRow text={item.ev.text} />
+      return <RequestRow text={item.ev.text} summary={item.summary} seed={item.ev.kind === 'seed'} />
     case 'assistant':
       return <AssistantMessage text={item.ev.text} onFork={onFork} />
     case 'thinking':
       return <Thinking text={item.ev.text} />
     case 'tool':
-      return <ToolCard item={item} live={live} />
+      return item.use.name === 'Artifact' ? (
+        <>
+          <ToolCard item={item} live={live} />
+          <ClaudeArtifact item={item} />
+        </>
+      ) : (
+        <ToolCard item={item} live={live} />
+      )
     case 'init':
       return <InitRow model={item.ev.model} />
     case 'result':
       return item.cut ? (
         <CutCard cut={item.cut} last={!!last}>
-          <ResultRow ev={item.ev} changes={item.changes} />
+          <ResultRow ev={item.ev} ms={item.ms} changes={item.changes} stopped={item.stopped} />
         </CutCard>
       ) : (
-        <ResultRow ev={item.ev} changes={item.changes} />
+        <ResultRow ev={item.ev} ms={item.ms} changes={item.changes} stopped={item.stopped} />
       )
     case 'changes':
       return <LoneChanges ev={item.ev} />
@@ -533,7 +541,8 @@ export function AttachmentStrip({ paths, className }: { paths: string[]; classNa
   )
 }
 
-function RequestRow({ text }: { text: string }) {
+/** `seed`: the summary a handed-off session starts with is the text; Claude's answer to it comes under it. */
+function RequestRow({ text, summary, seed }: { text: string; summary?: string; seed?: boolean }) {
   const t = useT()
   const [open, setOpen] = React.useState(false)
   return (
@@ -542,7 +551,12 @@ function RequestRow({ text }: { text: string }) {
         <ScrollText className="size-3" /> {t('sessions.summaryRequested')}
         <ChevronRight className={cn('size-3 transition-transform', open && 'rotate-90')} />
       </button>
-      {open && <p className="max-w-[90%] text-center text-xs text-muted-foreground">{text}</p>}
+      {open && (!summary || seed) && <p className="max-w-[90%] text-center text-xs text-muted-foreground">{text}</p>}
+      {open && summary && (
+        <div className="w-full max-w-[90%] rounded-md border bg-muted px-3 py-2 text-xs text-muted-foreground">
+          <Markdown>{summary}</Markdown>
+        </div>
+      )}
     </div>
   )
 }
@@ -562,6 +576,23 @@ export function useFileLink() {
   )
 }
 
+const ArtifactEmbed = React.lazy(() => import('./ArtifactEmbed'))
+
+/** A Claude artifact Claude published (Claude Code's `Artifact` tool): the page itself under its card, from the disk
+ *  (sandboxed, Quote works in it), with its claude.ai link once published. Not for an agent's scoped answers. */
+function ClaudeArtifact({ item }: { item: Extract<Item, { kind: 'tool' }> }) {
+  const { filesRoot, scope, topicDir = null } = React.useContext(ItemContext)
+  const open = useOpenPreview()
+  const input = (item.use.input && typeof item.use.input === 'object' ? item.use.input : {}) as Record<string, unknown>
+  const path = scope ? null : claudeArtifactFile(item.use.name, input, topicDir, filesRoot)
+  if (!path || item.result?.is_error) return null
+  return (
+    <React.Suspense fallback={<div className="h-[26rem] max-w-3xl rounded-lg border bg-muted" />}>
+      <ArtifactEmbed path={path} link={claudeArtifactLink(item.result?.text)} onOpen={() => open(path)} />
+    </React.Suspense>
+  )
+}
+
 /** The pictures, videos and sounds a message names (paths of the files root, see ItemContext): thumbnails that open
  *  the viewer and audio players, under the text. A file written after the message shows up once it exists (Thumb). */
 export function MessageMedia({ text }: { text: string }) {
@@ -570,6 +601,8 @@ export function MessageMedia({ text }: { text: string }) {
   const roots = scope ?? filesRoot
   const media = React.useMemo(() => mediaPaths(text, roots), [text, roots])
   const audio = React.useMemo(() => audioPaths(text, roots), [text, roots])
+  // HTML pages: only in a session (an agent's scoped answer keeps a link: the page URL carries no `within`)
+  const pages = React.useMemo(() => (scope ? [] : artifactPaths(text, filesRoot)), [text, scope, filesRoot])
   // a scope: each file is asked with the folder that holds it (the server refuses a link that leads out of it), and
   // nothing is prefetched on hover (the viewer's own URLs carry no `within`)
   const within = (p: string) => (scope ? scopeOf(p, scope) : null)
@@ -589,6 +622,15 @@ export function MessageMedia({ text }: { text: string }) {
                 </span>
               )}
             </button>
+          ))}
+        </div>
+      )}
+      {pages.length > 0 && (
+        <div className="mt-2 grid gap-2">
+          {pages.map((p) => (
+            <React.Suspense key={p} fallback={<div className="h-[26rem] max-w-3xl rounded-lg border bg-muted" />}>
+              <ArtifactEmbed path={p} onOpen={() => open(p)} />
+            </React.Suspense>
           ))}
         </div>
       )}
@@ -705,7 +747,7 @@ function ToolCard({ item, live }: { item: Extract<Item, { kind: 'tool' }>; live:
   const stats = diff ? (kind === 'write' ? { add: writeLines, del: 0 } : diffStats(diff)) : null
   const authServer = authServerOf(use)
   const name = toolName(use.name, kind, use.server)
-  const { topicDir = null, wsRoot = null } = React.useContext(ItemContext)
+  const { topicDir = null, wsRoot = null, path: sessionPath } = React.useContext(ItemContext)
   const bases = { topicDir, wsRoot }
   const file = typeof input.file_path === 'string' ? input.file_path : typeof input.notebook_path === 'string' ? input.notebook_path : null
   // Full one-line description (server summaries are cut at 120 chars: rebuild file ones from the input).
@@ -756,7 +798,7 @@ function ToolCard({ item, live }: { item: Extract<Item, { kind: 'tool' }>; live:
         </span>
         <ChevronRight className={cn('size-3.5 shrink-0 text-muted-foreground transition-transform', open && 'rotate-90')} />
       </button>
-      {authServer && <McpAuthButton server={authServer} />}
+      {authServer && <McpAuthButton server={authServer} folder={sessionPath} />}
       {open && (
         <div className="grid gap-2 border-t bg-sunken p-2.5">
           <Sensitive block>
@@ -982,13 +1024,16 @@ function LoneChanges({ ev }: { ev: ChangesEvent }) {
   ) : null
 }
 
-function ResultRow({ ev, changes }: { ev: Extract<Item, { kind: 'result' }>['ev']; changes?: ChangesEvent }) {
+function ResultRow({ ev, ms, changes, stopped }: { ev: Extract<Item, { kind: 'result' }>['ev']; ms?: number; changes?: ChangesEvent; stopped?: boolean }) {
+  const took = ms ?? ev.duration_ms
   const t = useT()
   const lang = useLang()
   const { models, sid } = React.useContext(ItemContext)
   const { hidden } = useResultLine()
   const billed = useCostIsBilled()
-  const ownCost = ownCostTexts(useActiveEngine().id)
+  const active = useActiveEngine().id
+  const answered = useAnsweredBy(sid)
+  const ownCost = ownCostTexts(ev.engine || answered || active) // the engine of this answer (older lines: the session's last, else Harness's)
   const [details, setDetails] = React.useState(false)
   const show = (f: ResultField) => !hidden.includes(f)
   const u = ev.usage
@@ -1005,10 +1050,14 @@ function ResultRow({ ev, changes }: { ev: Extract<Item, { kind: 'result' }>['ev'
   )
   return (
     <div className="group/result flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-muted-foreground tabular-nums" data-testid="result-line">
-      {ev.ok ? <Check className="size-3 text-success" /> : <AlertTriangle className="size-3 text-destructive" />}
+      {ev.ok && !stopped ? (
+        <Check className="size-3 text-success" />
+      ) : (
+        <AlertTriangle className="size-3 text-destructive" aria-label={stopped ? t('sessions.result.stopped') : undefined} data-stopped={stopped || undefined} />
+      )}
       {[
         ev.model && show('model') ? part('m', t('sessions.result.modelTip'), modelLabel(ev.model, models)) : null,
-        ev.duration_ms > 0 && show('duration') ? part('d', t('sessions.result.durationTip'), fmtMs(ev.duration_ms)) : null,
+        took > 0 && show('duration') ? part('d', t('sessions.result.durationTip'), fmtMs(took)) : null,
         ev.cost_usd > 0 && show('cost') ? part('c', costTip(t, billed, undefined, ev.cost_kind, ownCost), <Sensitive length={4}>{fmtCost(ev.cost_usd)}</Sensitive>) : null,
         hasTokens && show('tokens') ? part('t', tokensTip, `${fmtTokens(ctx)} → ${fmtTokens(u?.output || 0)}`) : null,
         hasTokens && show('cache') ? part('k', t('sessions.result.cacheTip', { share }), t('sessions.cacheShare', { share })) : null,

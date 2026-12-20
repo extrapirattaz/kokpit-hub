@@ -110,7 +110,7 @@ DEFAULT_VOICE = {"fr": "fr_FR-tom-medium", "en": "en_US-joe-medium", "de": "de_D
                  "es": "es_ES-davefx-medium", "zh": "zh_CN-chaowen-medium"}
 INSTALL_DEFAULT = ("fr", "en")      # installed by the first "Install"; the others on request (63 MB each)
 # Languages of the interface with NO voice we may ship: Piper's only Japanese voice (hi_fi_captain) is CC BY-NC-SA
-# (non-commercial), and this product is sold under a commercial licence. Said in Settings -> Voice.
+# (non-commercial), and this product may be used and redistributed commercially (AGPL). Said in Settings -> Voice.
 NO_VOICE = ("ja",)
 PIPER_SPEC = "piper-tts>=1.3,<2"
 PIPER_ZH_SPEC = "piper-tts[zh]>=1.3,<2"   # Chinese voices turn text into pinyin first (g2pW + a tokenizer)
@@ -407,10 +407,28 @@ SYNTH_TIMEOUT_S = 30                                 # one sentence (the first o
 def synth(text: str, voice_id: str | None = None, speed: float = 1.0, lang: str | None = None,
           strict: bool = False) -> dict:
     """Plain text (one or a few sentences) -> {file: WAV name in out_dir(), seconds, voice}. Raises TTSError."""
-    global _worker_used
     if not (root() / "venv" / "bin" / "python").is_file():
         raise TTSError(409, "tts_not_ready", "Spoken replies are not installed")
     vid = pick_voice(text, voice_id, lang, strict)
+    t0 = time.time()
+    try:
+        out = _synth(text, vid, speed)
+    except TTSError:
+        _count(text, t0, 0, ok=False)
+        raise
+    _count(text, t0, out["seconds"])
+    return out
+
+
+def _count(text: str, t0: float, seconds: float, ok: bool = True) -> None:
+    """A reading aloud by Piper, for the Usage tab of the Local models page (local_models_usage)."""
+    from . import local_models_usage
+    local_models_usage.record("harness/piper", ok=ok, ms=(time.time() - t0) * 1000, audio_s=seconds or 0,
+                              chars=len(text[:MAX_CHARS]))
+
+
+def _synth(text: str, vid: str, speed: float) -> dict:
+    global _worker_used
     wav = out_dir() / f"say-{time.time_ns()}.wav"
     req = {"text": " ".join(text[:MAX_CHARS].split()), "model": str(voice_file(vid)), "out": str(wav),
            "length": round(1.0 / max(0.6, min(1.6, speed or 1.0)), 2), "speaker": VOICES[vid].get("speaker")}

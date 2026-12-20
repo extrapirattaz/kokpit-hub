@@ -69,6 +69,21 @@ def test_rollback_refuses_to_destroy_uncommitted_changes(code, capsys):
     assert "LIMIT = 99" in (clone / "server/maxxing/rules.py").read_text()
 
 
+def test_rollback_stops_when_git_status_fails(code, capsys, monkeypatch):
+    """git status timing out or failing is not a clean tree: the rollback changes nothing."""
+    clone, work = code["clone"], code["work"]
+    _upstream_release(work, "1.1.0", extra="feature.txt")
+    assert run_cli("update") == 0
+    after = _head(clone)
+    (clone / "server" / "maxxing" / "rules.py").write_text("LIMIT = 99\nNAME = 'wip'\n")
+    real = customs.git
+    monkeypatch.setattr(customs, "git", lambda *a, **k: (128, "fatal: index file corrupt") if a[:1] == ("status",)
+                        else real(*a, **k))
+    assert run_cli("update", "--rollback", "--no-restart") == 1
+    assert "nothing changed" in capsys.readouterr().out
+    assert "LIMIT = 99" in (clone / "server/maxxing/rules.py").read_text() and _head(clone) == after
+
+
 def test_conflict_puts_the_web_edits_back(code, capsys):
     """'nothing changed' on a conflict also means the edits of web/ are back in place, not left in a stash."""
     clone, work = code["clone"], code["work"]
@@ -154,6 +169,42 @@ def test_rollback_after_a_branch_switch_goes_back_to_the_branch_that_ran(code, c
     assert run_cli("update", "--rollback", "--no-restart") == 0
     assert _branch(clone) == "main" and _head(clone) == before
     assert _rev(clone, "dev") == _rev(clone, "origin/dev")        # dev is not rewritten to main's commit
+
+
+def test_rollback_stops_when_the_branch_that_ran_cannot_be_checked_out(code, capsys, tmp_path):
+    """main is checked out in another worktree: the rollback changes nothing instead of resetting dev to main."""
+    clone, work = code["clone"], code["work"]
+    _push_dev(work, "1.9.0")
+    assert run_cli("update", "--branch", "dev", "--no-restart") == 0
+    dev = _head(clone)
+    _git("worktree", "add", "-q", str(tmp_path / "other"), "main", cwd=clone)
+    assert run_cli("update", "--rollback", "--no-restart") == 1
+    assert "nothing changed" in capsys.readouterr().out
+    assert _branch(clone) == "dev" and _rev(clone, "dev") == dev
+
+
+def test_auto_rollback_that_cannot_check_out_does_not_claim_it_rolled_back(code, monkeypatch, capsys, tmp_path):
+    """`--branch dev` does not start and main got checked out in another worktree meanwhile: the code cannot go
+    back, so no restart on the failed release, no "rolled back" message, a FAIL and a notification instead."""
+    clone, work = code["clone"], code["work"]
+    before = _head(clone)
+    _push_dev(work, "1.9.0")
+    cmd_core.UNIT_PATH.write_text("[Unit]\n")
+    restarts, notes = [], []
+    monkeypatch.setattr(cmd_core, "systemctl", lambda *a, timeout=60: (restarts.append(a), (0, "ok"))[1])
+    monkeypatch.setattr(cmd_core, "_notify", notes.append)
+
+    def unhealthy(version, wait=45):
+        _git("worktree", "add", "-q", str(tmp_path / "other"), "main", cwd=clone)
+        return False
+    monkeypatch.setattr(cmd_core, "_healthy", unhealthy)
+    assert run_cli("update", "--branch", "dev") == 4
+    out = capsys.readouterr().out
+    assert _branch(clone) == "dev" and _head(clone) != before
+    assert "rolled back to" not in out and "could not roll back" in out
+    assert len([a for a in restarts if a[0] == "restart"]) == 1      # the failed start only, no restart after
+    assert len(notes) == 1 and "could not be rolled back" in notes[0]
+    assert customs.pending()["rollback_failed"] is True
 
 
 def test_a_customization_left_on_an_old_local_branch_is_not_brought_back(code, capsys):

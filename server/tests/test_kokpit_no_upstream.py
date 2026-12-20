@@ -29,8 +29,7 @@ def test_nothing_leaves(mx, no_network):
     assert register._offline() and not register.heartbeat_due()
     assert register._call("POST", "/v1/heartbeat", {})["error"] == "offline"
     register.save(count=True, email="someone@example.org")      # even when switched on, nothing is sent
-    with pytest.raises(license.LicenseError):
-        license.activate("KEY-123")
+    assert not hasattr(license, "activate")                    # the Enterprise key is gone (upstream 2.3)
     with pytest.raises(feedback.FeedbackError):
         feedback.send("someone@example.org", "bug", "hello")
     with pytest.raises(community.PackageError):

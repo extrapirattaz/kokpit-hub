@@ -20,9 +20,24 @@ MAX_FRAME = 16 * 1024 * 1024
 ARGS = ("--usageStatistics=false", "--performanceCrux=false", "--screenshotMaxWidth=1280",
         "--categoryPerformance=false", "--categoryEmulation=false", "--categoryMemory=false",
         "--categoryNetwork=false", "--no-page-id-routing")    # pageId optional: the page in front
-BLOCKED_TOOLS = frozenset({"upload_file", "screencast_start", "screencast_stop", "lighthouse_audit",
+# never --allow-unrestricted-paths: it turns off every path check of chrome-devtools-mcp (which runs as this server's
+# user) for all its tools. upload_file is done by Harness (pool._upload), so the child never gets a file path.
+BLOCKED_TOOLS = frozenset({"screencast_start", "screencast_stop", "lighthouse_audit",
                            "get_network_request", "list_network_requests"})
 SERVER_FILE_ARGS = ("filePath", "sourcePath", "filePaths", "outputDirPath")
+# upload_file keeps filePaths up to pool.call, which copies each file into the profile's uploads folder and gives the
+# copies to the page itself (pool._upload): the tools child is never called with it
+UPLOAD_TOOL = "upload_file"
+UPLOAD_DESCRIPTION = (
+    "Gives one or more files of this server to a page (photos, videos, documents: an image or a video for a post, "
+    "a CV, an invoice). `uid` (from take_snapshot) is either the <input type=file> itself or the button / zone that "
+    "opens the file picker (\"Add a photo\", \"Upload\", a drop zone): the picker is caught and filled, no window "
+    "opens. `filePaths`: files of your folder (the topic, or the project), absolute paths or paths "
+    "relative to it; several files only when the page takes several (input `multiple`), at most 20, "
+    "2 GB each. The files are copied for the browser, nothing is sent until the page uploads them. Afterwards, "
+    "take_snapshot (or includeSnapshot) to check the page shows the file, and wait for its upload to finish before "
+    "going on.")
+UPLOAD_PATHS_DESCRIPTION = "Files to give, from your folder (the topic, or the project): absolute or relative paths."
 WHEN = ("Use the browser only when a page needs JavaScript, a sign-in or clicks; to read a page or call an API, "
         "WebFetch / curl / the API is faster and cheaper. ")
 LEAD_TOOLS = ("navigate_page", "new_page")
@@ -42,6 +57,58 @@ def env() -> dict:
     return out
 
 
+# typing as key presses (keys.py, done by pool.call): type_text by default, fill / fill_form with mode "keys"
+KEY_TOOLS = ("type_text", "fill", "fill_form")
+KEY_ARGS = ("mode", "delayMs", "uid")            # ours: the tools child never sees them (uid: type_text only)
+TYPE_DESCRIPTION = (
+    "Type text with real key presses, as a person does: one keydown / keypress / input / keyup per character "
+    "(trusted events, Shift for capitals, accents and emojis included), with a short human delay. Use it for fields "
+    "that react to the keys (search boxes with suggestions, codes, chats, rich editors, forms that ignore a value "
+    "set at once). Give `uid` to click that field first (the caret goes to the end of its text); without it, the "
+    "text goes to the field that has the focus. A line break is Enter only in a multi-line field. mode \"fast\": "
+    "the old quick typing (accents inserted without key events).")
+FILL_MODE = {"type": "string", "enum": ["fast", "keys"], "default": "fast",
+             "description": "\"fast\" (default): quick, fine for most fields. \"keys\": click the field, clear it, "
+                            "then type every character as a real key press, for fields that check the keys."}
+DELAY = {"type": "integer", "minimum": 0, "maximum": 1000, "default": 40,
+         "description": "Mean milliseconds between two keys (each pause varies from half to one and a half of it)."}
+
+
+# the human-like driving (human.py), asked per call: no setting, Claude takes it when a site resists the usual tools
+HUMAN_TOOLS = ("click", "hover", "drag", "fill", "fill_form")
+HUMAN_ARG = {"type": "boolean", "default": False,
+             "description": "true: done as a person's hand does it (the pointer travels to the element, a press held a "
+                            "moment, fields typed key by key), 1 to 3 seconds. Only when a site ignores or refuses the "
+                            "usual action (a button that does nothing, a form that rejects the value, a bot check)."}
+
+
+def keyed(name: str, args: dict) -> bool:
+    """Whether this call types as key presses (pool.call does it) rather than through the tools child."""
+    mode = (args or {}).get("mode")
+    return mode != "fast" if name == "type_text" else name in KEY_TOOLS and mode == "keys"
+
+
+def child_args(name: str, args: dict) -> dict:
+    """The arguments for the tools child: without ours (mode, delayMs, type_text's uid)."""
+    if name not in KEY_TOOLS:
+        return args
+    drop = KEY_ARGS if name == "type_text" else KEY_ARGS[:2]
+    return {k: v for k, v in args.items() if k not in drop}
+
+
+def _keyed_schema(name: str, schema: dict) -> dict:
+    """type_text / fill / fill_form with our arguments for the typing as key presses."""
+    props = dict(schema.get("properties") or {})
+    if name == "type_text":
+        props["uid"] = {"type": "string", "description": "Optional: the uid of the field to click before typing."}
+        props["mode"] = {"type": "string", "enum": ["keys", "fast"], "default": "keys",
+                         "description": "\"keys\" (default): real key presses. \"fast\": the quick typing."}
+    else:
+        props["mode"] = FILL_MODE
+    props["delayMs"] = DELAY
+    return {**schema, "properties": props}
+
+
 def offered(tools: list[dict]) -> list[dict]:
     """The tools Claude sees: none blocked, no argument naming a file of this server, the advice on the first ones."""
     out = []
@@ -49,20 +116,36 @@ def offered(tools: list[dict]) -> list[dict]:
         if t.get("name") in BLOCKED_TOOLS:
             continue
         schema = dict(t.get("inputSchema") or {})
+        keep = ("filePaths",) if t.get("name") == UPLOAD_TOOL else ()
         if "properties" in schema:
             schema["properties"] = {k: v for k, v in (schema.get("properties") or {}).items()
-                                    if k not in SERVER_FILE_ARGS}
+                                    if k not in SERVER_FILE_ARGS or k in keep}
+            if keep and isinstance(schema["properties"].get("filePaths"), dict):
+                schema["properties"]["filePaths"] = {**schema["properties"]["filePaths"],
+                                                     "description": UPLOAD_PATHS_DESCRIPTION, "maxItems": 20}
         if "required" in schema:
-            schema["required"] = [k for k in schema["required"] if k not in SERVER_FILE_ARGS]
-        d = str(t.get("description") or "")
+            schema["required"] = [k for k in schema["required"] if k not in SERVER_FILE_ARGS or k in keep]
+        d = UPLOAD_DESCRIPTION if keep else str(t.get("description") or "")
+        if t.get("name") in HUMAN_TOOLS:
+            schema = {**schema, "properties": {**(schema.get("properties") or {}), "human": HUMAN_ARG}}
+        if t.get("name") in KEY_TOOLS:
+            schema = _keyed_schema(t["name"], schema)
+            if t["name"] == "type_text":
+                d = TYPE_DESCRIPTION
         if t.get("name") in LEAD_TOOLS:
             d = WHEN + d
         out.append({**t, "description": d, "inputSchema": schema})
     return out
 
 
-def clean_args(args: dict) -> dict:
-    return {k: v for k, v in (args or {}).items() if k not in SERVER_FILE_ARGS}
+def clean_args(args: dict, name: str = "") -> dict:
+    """The arguments without any server file; upload_file keeps filePaths (pool.call replaces them by staged copies)."""
+    keep = ("filePaths",) if name == UPLOAD_TOOL else ()
+    return {k: v for k, v in (args or {}).items() if k not in SERVER_FILE_ARGS or k in keep}
+
+
+class NotSent(RuntimeError):
+    """The request never reached the tools child (it was already gone): sending it again does nothing twice."""
 
 
 class Child:
@@ -78,13 +161,17 @@ class Child:
         return self.proc.returncode is None and not self._reader.done()
 
     @classmethod
-    async def start(cls, ws_url: str, secret: str) -> "Child":
+    async def start(cls, ws_url: str, secret: str, max_width: int | None = None) -> "Child":
         node = unit.node_bin()
         entry = unit.cdm_entry()
         if not node or not entry.is_file():
             raise RuntimeError("the browser tools are not installed (maxxing browser setup)")
         proc = await asyncio.create_subprocess_exec(
-            node, "-e", BOOT, str(entry), "--wsEndpoint", ws_url, *ARGS,
+            # max_width (noVNC): the width of the virtual screen, so a screenshot never downscales the page with a
+            # scaled clip (the real window would show it, and two at once leave the page small until it is reloaded)
+            node, "-e", BOOT, str(entry), "--wsEndpoint", ws_url,
+            *((a if not a.startswith("--screenshotMaxWidth=") or not max_width else f"--screenshotMaxWidth={max_width}")
+              for a in ARGS),
             stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
             limit=MAX_FRAME, env={**env(), HEADERS_ENV: json.dumps({"X-Browser-Secret": secret})})
         c = cls(proc)
@@ -128,7 +215,7 @@ class Child:
             self.proc.stdin.write((json.dumps(msg) + "\n").encode())
             await self.proc.stdin.drain()
         except OSError as e:                         # the child died (a crash, OOM): the pool starts a new one
-            raise RuntimeError(f"the browser tools stopped ({e})") from None
+            raise NotSent(f"the browser tools stopped ({e})") from None
 
     async def notify(self, method: str, params: dict | None = None) -> None:
         await self._write({"jsonrpc": "2.0", "method": method, **({"params": params} if params else {})})

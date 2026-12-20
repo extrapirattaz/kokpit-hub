@@ -215,12 +215,12 @@ def _pull(body: PullIn) -> dict:
         raise GitError(400, "not_github", "this repository has no GitHub remote named origin")
     if not head.get("branch"):
         raise GitError(400, "detached", "not on a branch: create a branch first")
-    if not head.get("upstream") or head.get("ahead"):
-        head = codediff.push(r)
     base = (body.base or codediff.default_base(r) or "main").removeprefix("origin/")
-    if base == head["branch"]:
+    if base == head["branch"]:                       # checked before pushing: never a push to the base itself
         raise GitError(400, "same_branch", "create a branch first: a pull request needs another branch than "
                                            f"{base}")
+    if not head.get("upstream") or head.get("ahead"):
+        head = codediff.push(r)
     subjects = [c["subject"] for c in codediff.commits(r, f"origin/{base}")]
     title = (body.title or (subjects[-1] if len(subjects) == 1 else (subjects[0] if subjects else head["branch"])))
     text = body.body if body.body is not None else _pr_text(r, subjects)
@@ -240,9 +240,11 @@ def _pr_text(r, subjects: list[str]) -> str:
     (the user fills it in on the PR, as on GitHub)."""
     text = "\n".join(f"- {s}" for s in reversed(subjects))
     for name in PR_TEMPLATES:
-        f = r / name
         try:
-            if f.is_file() and not f.is_symlink() and f.stat().st_size < 20000:
+            root = Path(r).resolve()
+            f = (root / name).resolve()            # a linked folder (.github -> elsewhere) leaves the repository
+            if (not (root / name).is_symlink() and f.is_relative_to(root) and f.is_file()
+                    and f.stat().st_size < 20000):
                 tpl = f.read_text(errors="replace").strip()
                 if tpl:
                     return f"{text}\n\n{tpl}" if text else tpl
@@ -365,13 +367,27 @@ def _revert(sid: str, n: int) -> dict:
     for e in entries + later:                          # a later turn that changed another repository: back too
         for r in e.get("repos") or []:
             roots.setdefault(r["root"], r["pre"])
-    for root, pre in roots.items():
-        repo = codediff.checked_repo(root)
-        res = codediff.restore(repo, pre)
+    found, missing = [], []
+    for root, pre in roots.items():                    # all checked first: a repository deleted since is skipped,
+        try:                                           # never a 404 after others were already put back
+            found.append((root, pre, codediff.checked_repo(root)))
+        except GitError:
+            missing.append(root)
+    if not found:
+        raise GitError(404, "repo_not_found", "the repositories this message changed are gone")
+    failed: list[dict] = []
+    for root, pre, repo in found:
+        try:                                           # one failing (photo pruned, git timeout): the others put
+            res = codediff.restore(repo, pre)          # back keep their undo
+        except GitError as e:
+            if not out and len(failed) == len(found) - 1:
+                raise                                  # nothing was changed anywhere: the error itself
+            failed.append({"root": root, "error": e.code, "message": e.message})
+            continue
         head = codediff.head_sha(repo)
         moved = head and _commit_of(repo, pre) and head != _commit_of(repo, pre)
         out.append({"root": root, "name": repo.name, **res, "commits_kept": bool(moved)})
-    return {"n": n, "repos": out}
+    return {"n": n, "repos": out, "missing": missing, "failed": failed}
 
 
 def _commit_of(repo: Path, photo: str) -> str | None:
@@ -387,19 +403,46 @@ async def revert(sid: str, body: RevertIn):
     return await _call(_revert, sid, body.n)
 
 
+class UndoRepo(BaseModel):
+    root: str = ""
+    undo: str = ""
+    paths: Optional[list[str]] = None
+
+
+UNDO_MAX = 20
+
+
 class UndoIn(BaseModel):
-    repos: list[dict]
+    repos: list[UndoRepo]
 
 
 @router.post("/api/code/undo")
 async def undo(body: UndoIn):
-    """Put back what a restore or a revert replaced: [{root, undo}]."""
+    """Put back what a restore or a revert replaced: [{root, undo, paths?}]. With `paths` (the files a restore put
+    back), only those: a file changed since the restore keeps its new version."""
     def run():
-        done = []
-        for r in body.repos[:20]:
-            repo = codediff.checked_repo(str(r.get("root") or ""))
-            done.append({"root": str(repo), **codediff.restore(repo, _rev(repo, str(r.get("undo") or "")))})
-        return {"repos": done}
+        if len(body.repos) > UNDO_MAX:                 # never some of them silently: the client sends batches
+            raise GitError(400, "too_many", f"at most {UNDO_MAX} repositories at once")
+        found, missing = [], []
+        for r in body.repos:                           # all checked first: a repository deleted since is skipped,
+            try:                                       # never a 404 after others were already put back
+                found.append((r, codediff.checked_repo(r.root)))
+            except GitError:
+                missing.append(r.root)
+        if not found:
+            raise GitError(404, "repo_not_found", "the repositories to put back are gone")
+        done, failed = [], []
+        for r, repo in found:
+            paths = [p for p in r.paths or [] if p] or None
+            try:
+                res = codediff.restore(repo, _rev(repo, r.undo), paths)
+            except GitError as e:
+                if not done and len(failed) == len(found) - 1:
+                    raise                              # nothing was changed anywhere: the error itself
+                failed.append({"root": r.root, "error": e.code, "message": e.message})
+                continue
+            done.append({"root": str(repo), **res})
+        return {"repos": done, "missing": missing, "failed": failed}
     return await _call(run)
 
 
@@ -647,6 +690,7 @@ async def verify_set(body: VerifyIn):
     def run():
         r = codediff.checked_repo(body.repo)
         if body.command is not None:
+            worktrees._need_enabled()             # a shell command, like the terminal: Code mode only
             verify.set_command(r, body.command)
         if body.gate is not None:
             gate.set_active(r, body.gate)
@@ -658,9 +702,10 @@ async def verify_set(body: VerifyIn):
 
 @router.post("/api/code/verify")
 async def verify_run(body: VerifyIn):
-    from .. import verify
+    from .. import verify, worktrees
 
     def run():
+        worktrees._need_enabled()
         r = codediff.checked_repo(body.repo)
         verify.start(r)
         return verify.status(r)

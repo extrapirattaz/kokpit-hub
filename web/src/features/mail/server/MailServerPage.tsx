@@ -54,7 +54,7 @@ export default function MailServerPage() {
     />
   )
   const shell = (body: React.ReactNode) => <div className="flex min-h-0 flex-1 flex-col">{header}{body}</div>
-  if (st.isLoading) return shell(<div className="grid gap-2 p-6"><Skeleton className="h-8 w-1/3" /><Skeleton className="h-48" /></div>)
+  if (st.isLoading) return shell(<div className="mx-fade grid gap-2 p-6"><Skeleton className="h-8 w-1/3" /><Skeleton className="h-48" /></div>)
   if (st.error || !s) return shell(<EmptyState tone="error" title={t('mail.srv.error')} description={errorMessage(st.error)} action={<Button variant="outline" onClick={() => st.refetch()}>{t('common.retry')}</Button>} />)
   if (!s.installed) return shell(<div className="min-h-0 flex-1 overflow-y-auto"><Install reason={s.reason || (s.unsupported ? 'not_debian' : '')} isPublic={s.public !== false} unfinished={!!s.unfinished} /></div>)
   const items: { id: Section; icon: typeof Mail; label: string; alert?: boolean }[] = [
@@ -85,7 +85,8 @@ export default function MailServerPage() {
         ))}
       </nav>
       <div className="min-h-0 flex-1 overflow-y-auto p-4 md:p-6">
-        <div className="mx-auto grid max-w-3xl grid-cols-[minmax(0,1fr)] gap-6">
+        {/* a new tab: its blocks rise in one after the other */}
+        <div key={section} className="mx-rise-kids mx-auto grid max-w-3xl grid-cols-[minmax(0,1fr)] gap-6">
           {section === 'server' && <Overview s={s} go={setSection} />}
           {section === 'domains' && <Domains s={s} />}
           {section === 'boxes' && <Boxes s={s} />}
@@ -109,7 +110,7 @@ function Install({ reason, isPublic, unfinished }: { reason: string; isPublic: b
   })
   const d = domain.trim().toLowerCase()
   return (
-    <div className="mx-auto grid w-full max-w-xl gap-6 p-4 md:p-10">
+    <div className="mx-rise-kids mx-auto grid w-full max-w-xl gap-6 p-4 md:p-10">
       <div className="grid gap-2">
         <span className="flex size-10 items-center justify-center rounded-xl bg-primary/10 text-primary"><Server className="size-5" /></span>
         <h2 className="text-xl font-semibold tracking-tight">{t('mail.srv.install.title')}</h2>
@@ -264,14 +265,15 @@ function Sending({ s }: { s: Status }) {
   const { mode, ptr, outbound25 } = s.sending
   const head = mode === 'blocked' ? { ok: false, title: t('mail.srv.send.blocked'), desc: t('mail.srv.send.blockedDesc') }
     : ptr?.ok === false ? { ok: false, title: t('mail.srv.send.direct'), desc: t('mail.srv.send.ptrMissing') }
-    : outbound25 ? { ok: true, title: t('mail.srv.send.direct'), desc: t('mail.srv.send.directOk') }
+    // the reverse DNS could not be read (ptr.ok null): not said to be set
+    : outbound25 && ptr?.ok === true ? { ok: true, title: t('mail.srv.send.direct'), desc: t('mail.srv.send.directOk') }
     : { ok: null, title: t('mail.srv.notChecked'), desc: t('mail.srv.over.press') }
   return (
     <Summary title={t('mail.srv.send.title')} testid="mailsrv-sending">
       <State ok={head.ok} title={head.title} desc={head.desc} />
       <Facts rows={[
         [t('mail.srv.send.port25'), <span className="flex items-baseline gap-1.5"><Dot ok={outbound25} /> {outbound25 == null ? t('mail.srv.notChecked') : t(outbound25 ? 'mail.srv.send.open' : 'mail.srv.send.closed')}</span>],
-        [t('mail.srv.send.ptr'), <span className="flex min-w-0 items-baseline gap-1.5"><Dot ok={ptr ? ptr.ok : null} /> <span className="min-w-0 break-all">{!ptr ? t('mail.srv.notChecked') : ptr.ok ? s.host : ptr.found || t('mail.srv.send.ptrUnset')}</span></span>],
+        [t('mail.srv.send.ptr'), <span className="flex min-w-0 items-baseline gap-1.5"><Dot ok={ptr ? ptr.ok : null} /> <span className="min-w-0 break-all">{!ptr || ptr.ok === null ? t('mail.srv.notChecked') : ptr.ok ? s.host : ptr.found || t('mail.srv.send.ptrUnset')}</span></span>],
         [t('mail.srv.queue.title'), t('mail.srv.send.queue', { count: s.queue })],
       ]} />
     </Summary>
@@ -286,8 +288,21 @@ function Advice({ s, go }: { s: Status; go: (id: Section) => void }) {
   const problem = receivingProblem(s)
   const { mode, ptr } = s.sending
   const pending = s.domains.filter((d) => d.ok !== true)
+  const qc = useQueryClient()
+  const refresh = useMutation({
+    mutationFn: () => api.post<Status>('/api/mailserver/refresh'),
+    onSuccess: (n) => qc.setQueryData(K, n),
+    onError: (e) => toast.error(errorMessage(e)),
+  })
   const test = <Button variant="outline" size="sm" onClick={() => check.mutate()} disabled={check.isPending} data-testid="mailsrv-check-sending">{check.isPending ? <Spinner /> : <RefreshCw />} {t('mail.srv.send.test')}</Button>
   const items: React.ReactNode[] = []
+  if (s.needs_refresh) {
+    items.push(
+      <Notice key="refresh" testid="mailsrv-todo-refresh" title={t('mail.srv.reco.refresh')} why={t('mail.srv.reco.refreshWhy')}>
+        <div><Button size="sm" variant="outline" onClick={() => refresh.mutate()} disabled={refresh.isPending} data-testid="mailsrv-refresh">{refresh.isPending ? <Spinner /> : <RefreshCw />} {t('mail.srv.reco.refreshGo')}</Button></div>
+      </Notice>,
+    )
+  }
   if (problem === 'down') items.push(<Notice key="down" tone="bad" testid="mailsrv-todo-down" title={t('mail.srv.reco.down')} why={t('mail.srv.todo.downWhy')}><div><Button size="sm" variant="outline" onClick={() => go('settings')}>{t('mail.srv.recv.openLog')}</Button></div></Notice>)
   if (problem === 'private') items.push(<Notice key="private" tone="bad" testid="mailsrv-private" title={t('mail.srv.reco.private')} why={t('mail.srv.recv.privateWhy')} />)
   if (problem === 'ports') items.push(<Notice key="ports" tone="bad" testid="mailsrv-ports" title={t('mail.srv.reco.ports')} why={t('mail.srv.recv.closedWhy')}><div><Button size="sm" variant="outline" onClick={() => go('settings')}>{t('mail.srv.recv.openLog')}</Button></div></Notice>)
@@ -333,7 +348,9 @@ function Boxes({ s }: { s: Status }) {
     <>
       <Head title={t('mail.srv.nav.boxes')} desc={t('mail.srv.box.desc')} action={!adding && <Button onClick={() => setAdding(true)} data-testid="mailsrv-box-new"><Plus /> {t('mail.srv.box.new')}</Button>} />
       {adding && <BoxForm domains={domains} onShown={created} onCancel={() => setAdding(false)} />}
-      {boxes.isLoading ? <Skeleton className="h-24" /> : !boxes.data?.length ? (
+      {boxes.isLoading ? <Skeleton className="h-24" /> : boxes.error && !boxes.data ? (
+        <EmptyState tone="error" title={t('mail.srv.error')} description={errorMessage(boxes.error)} action={<Button variant="outline" onClick={() => boxes.refetch()}>{t('common.retry')}</Button>} />
+      ) : !boxes.data?.length ? (
         !adding && <EmptyState icon={Inbox} title={t('mail.srv.box.none')} description={t('mail.srv.box.noneDesc')} action={<Button onClick={() => setAdding(true)}><Plus /> {t('mail.srv.box.new')}</Button>} />
       ) : (
         <Card className="divide-y">
@@ -348,9 +365,9 @@ function Boxes({ s }: { s: Status }) {
                     <span className="block truncate text-xs text-muted-foreground">{[b.name, t('mail.srv.box.used', { mb: b.used_mb })].filter(Boolean).join(' · ')}</span>
                   </span>
                   <span className="hidden text-xs text-muted-foreground sm:block">{t('mail.srv.conn.title')}</span>
-                  <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform', isOpen && 'rotate-180')} />
+                  <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-200', isOpen && 'rotate-180')} />
                 </button>
-                {isOpen && <BoxSettings address={b.address} host={s.host} password={shown?.address === b.address ? shown.password : ''} onPassword={(password) => setShown({ address: b.address, password })} onGone={() => setOpen(null)} />}
+                {isOpen && <div className="mx-unfold"><BoxSettings address={b.address} host={s.host} password={shown?.address === b.address ? shown.password : ''} onPassword={(password) => setShown({ address: b.address, password })} onGone={() => setOpen(null)} /></div>}
               </div>
             )
           })}
@@ -404,6 +421,24 @@ function BoxSettings({ address, host, password, onPassword, onGone }: { address:
   )
 }
 
+/** The aliases that only lead to `gone` (directly or down a chain): the server removes them with it. */
+function dependents(aliases: Alias[], gone: string): string[] {
+  const base = (a: string) => a.replace(/\+[^@]*@/, '@')
+  const removed = new Set([gone])
+  for (let changed = true; changed; ) {
+    changed = false
+    for (const a of aliases) {
+      if (removed.has(a.source) || !a.targets.length) continue
+      if (a.targets.every((x) => removed.has(x) || removed.has(base(x)))) {
+        removed.add(a.source)
+        changed = true
+      }
+    }
+  }
+  removed.delete(gone)
+  return [...removed]
+}
+
 function Aliases({ domain }: { domain: string }) {
   const t = useT()
   const qc = useQueryClient()
@@ -421,9 +456,25 @@ function Aliases({ domain }: { domain: string }) {
     onSuccess: () => qc.invalidateQueries({ queryKey: AK }),
     onError: (e) => toast.error(errorMessage(e)),
   })
+  // the server replaces the targets of an address that already has some: said first
+  const add = async () => {
+    const norm = src.trim().toLowerCase()
+    const old = list.data?.find((a) => a.source === norm)
+    if (old && !(await confirm({ title: t('mail.srv.alias.replaceQ', { source: old.source }), description: t('mail.srv.alias.replaceDesc', { targets: old.targets.join(', ') }), confirmText: t('mail.srv.alias.replace') }))) return
+    save.mutate()
+  }
+  // the server also removes the aliases that only led to this one (b@ -> a@ -> it): listed before
+  const remove = async (source: string) => {
+    const chain = dependents(list.data || [], source)
+    const desc = chain.length ? t('mail.srv.alias.removeChain', { list: chain.join(', ') }) : t('mail.srv.alias.removeDesc')
+    if (!(await confirm({ title: t('mail.srv.alias.removeQ', { source }), description: desc, destructive: true, confirmText: t('common.delete') }))) return
+    del.mutate(source)
+  }
   return (
     <div className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <Head title={t('mail.srv.nav.aliases')} desc={t('mail.srv.alias.desc', { domain })} />
+      {list.isLoading && <Skeleton className="h-16" />}
+      {list.error && !list.data && <EmptyState tone="error" title={t('mail.srv.error')} description={errorMessage(list.error)} action={<Button variant="outline" onClick={() => list.refetch()}>{t('common.retry')}</Button>} />}
       {list.data && !list.data.length && <p className="rounded-lg border border-dashed p-4 text-center text-[13px] text-muted-foreground">{t('mail.srv.alias.none')}</p>}
       {!!list.data?.length && (
         <Card className="divide-y">
@@ -434,12 +485,12 @@ function Aliases({ domain }: { domain: string }) {
                 <span className="font-medium">{a.source.startsWith('@') ? t('mail.srv.alias.catchAll', { domain: a.source.slice(1) }) : a.source}</span>
                 <span className="text-muted-foreground"> → {a.targets.join(', ')}</span>
               </span>
-              <Button variant="ghost" size="icon" onClick={() => del.mutate(a.source)} aria-label={t('common.delete')}><Trash2 /></Button>
+              <Button variant="ghost" size="icon" onClick={() => void remove(a.source)} aria-label={t('common.delete')}><Trash2 /></Button>
             </div>
           ))}
         </Card>
       )}
-      <form className="grid gap-3 rounded-lg border bg-card p-4" onSubmit={(e) => { e.preventDefault(); if (src.trim() && to.trim()) save.mutate() }}>
+      <form className="grid gap-3 rounded-lg border bg-card p-4" onSubmit={(e) => { e.preventDefault(); if (src.trim() && to.trim()) void add() }}>
         <div className="grid gap-3 sm:grid-cols-2">
           <FormField label={t('mail.srv.alias.source')} hint={t('mail.srv.alias.sourceHint', { domain })}><Input value={src} onChange={(e) => setSrc(e.target.value)} placeholder={`contact@${domain}`} data-testid="mailsrv-alias-source" /></FormField>
           <FormField label={t('mail.srv.alias.targets')} hint={t('mail.srv.alias.targetsHint')}><Input value={to} onChange={(e) => setTo(e.target.value)} placeholder={`you@${domain}`} data-testid="mailsrv-alias-targets" /></FormField>
@@ -469,8 +520,10 @@ function Domains({ s }: { s: Status }) {
   const remove = async (name: string) => {
     if (!(await confirm({ title: t('mail.srv.dom.removeQ', { domain: name }), description: t('mail.srv.dom.removeDesc'), destructive: true, confirmText: t('common.delete') }))) return
     try {
-      await api.del(`/api/mailserver/domains/${seg(name)}`)
+      const r = await api.del<{ ok: boolean; dns?: { removed: string[]; errors: string[] } }>(`/api/mailserver/domains/${seg(name)}`)
       await qc.invalidateQueries({ queryKey: K })
+      // the domain is gone, but Cloudflare kept some of its records: said, to remove them by hand
+      if (r?.dns?.errors?.length) toast.error(t('mail.srv.dom.dnsLeft'), r.dns.errors.join(' · '))
     } catch (e) {
       toast.error(errorMessage(e))
     }
@@ -480,7 +533,7 @@ function Domains({ s }: { s: Status }) {
       <Head title={t('mail.srv.dom.title')} desc={t('mail.srv.dom.desc')}
         action={adding === null && <Button onClick={() => setAdding('')} data-testid="mailsrv-domain-new"><Plus /> {t('mail.srv.dom.add')}</Button>} />
       {adding !== null && (
-        <form className="grid gap-3 rounded-lg border bg-card p-4" onSubmit={(e) => { e.preventDefault(); if (adding.trim()) add.mutate(adding.trim().toLowerCase()) }}>
+        <form className="mx-unfold grid gap-3 rounded-lg border bg-card p-4" onSubmit={(e) => { e.preventDefault(); if (adding.trim()) add.mutate(adding.trim().toLowerCase()) }}>
           <FormField label={t('mail.srv.dom.name')}>
             <Input value={adding} onChange={(e) => setAdding(e.target.value)} placeholder="example.org" autoFocus data-testid="mailsrv-domain-name" />
           </FormField>
@@ -490,7 +543,7 @@ function Domains({ s }: { s: Status }) {
           </div>
         </form>
       )}
-      {s.domains.map((d: Domain, i) => {
+      {s.domains.map((d: Domain) => {
         const isOpen = open === d.name
         const missing = d.records.filter((r) => r.required && r.ok !== true).length
         return (
@@ -506,9 +559,9 @@ function Domains({ s }: { s: Status }) {
                   d.ok === null ? 'bg-muted text-muted-foreground' : d.ok ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400' : 'bg-amber-500/15 text-amber-600 dark:text-amber-400')}>
                   {d.ok === null ? t('mail.srv.notChecked') : d.ok ? t('mail.srv.dom.ok') : t('mail.srv.dom.missing', { count: missing })}
                 </span>
-                <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform', isOpen && 'rotate-180')} />
+                <ChevronDown className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-200', isOpen && 'rotate-180')} />
               </button>
-              {i > 0 && (
+              {s.domains.length > 1 && (
                 <DropdownMenu>
                   <DropdownMenuTrigger asChild>
                     <Button variant="ghost" size="icon" aria-label={t('mail.srv.dom.actions', { domain: d.name })}><MoreHorizontal /></Button>
@@ -519,7 +572,7 @@ function Domains({ s }: { s: Status }) {
                 </DropdownMenu>
               )}
             </div>
-            {isOpen && <div className="border-t p-3.5"><DomainRecords d={d} /></div>}
+            {isOpen && <div className="mx-unfold border-t p-3.5"><DomainRecords d={d} /></div>}
           </Card>
         )
       })}
@@ -571,6 +624,7 @@ function Journal() {
   const events = q.data?.events || []
   const kinds = (Object.keys(KIND) as MailEvent['kind'][]).filter((k) => events.some((e) => e.kind === k))
   const list = filter === 'all' ? events : events.filter((e) => e.kind === filter)
+  // a filter whose events are gone after a refresh: its chips stay (with All), never an empty list without a way out
   const chip = (id: MailEvent['kind'] | 'all', label: string) => (
     <button key={id} type="button" role="radio" aria-checked={filter === id} onClick={() => setFilter(id)}
       className={cn('h-7 rounded-full border px-2.5 text-xs transition-colors', filter === id ? 'border-primary bg-primary/10 font-medium text-primary' : 'text-muted-foreground hover:text-foreground')}>
@@ -582,7 +636,7 @@ function Journal() {
       <Head title={t('mail.srv.logs.title')} desc={t('mail.srv.logs.desc')}
         action={<Button variant="outline" size="sm" onClick={() => q.refetch()} disabled={q.isFetching} data-testid="mailsrv-logs">{q.isFetching ? <Spinner /> : <RefreshCw />} {t('mail.srv.logs.refresh')}</Button>} />
       <div className="flex flex-wrap items-center gap-1.5">
-        {!raw && kinds.length > 1 && <span className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t('mail.srv.logs.title')}>{chip('all', t('mail.srv.logs.all'))}{kinds.map((k) => chip(k, t(`mail.srv.logs.kind.${k}`)))}</span>}
+        {!raw && (kinds.length > 1 || filter !== 'all') && <span className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={t('mail.srv.logs.title')}>{chip('all', t('mail.srv.logs.all'))}{(filter !== 'all' && !kinds.includes(filter) ? [...kinds, filter] : kinds).map((k) => chip(k, t(`mail.srv.logs.kind.${k}`)))}</span>}
         <button type="button" className="ml-auto text-xs text-muted-foreground hover:text-foreground" onClick={() => setRaw((v) => !v)} aria-pressed={raw} data-testid="mailsrv-logs-raw">{raw ? t('mail.srv.logs.readable') : t('mail.srv.logs.raw')}</button>
       </div>
       {q.isLoading ? <Skeleton className="h-32" /> : q.error ? <p className="text-sm text-destructive">{errorMessage(q.error)}</p> : raw ? (

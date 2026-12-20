@@ -3,7 +3,7 @@
 import * as React from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link } from 'react-router'
-import { RefreshCw, Sparkles, Wrench, KeyRound, GitBranch } from 'lucide-react'
+import { RefreshCw, Sparkles, Wrench, GitBranch } from 'lucide-react'
 import { useWhatsNew } from '@/features/whatsnew/store'
 import { applyUpdate } from '@/pwa'
 import { useCheckVersion, useUpdate, useAutoUpdate, useVersion } from '@/lib/queries'
@@ -17,6 +17,9 @@ import { SettingsCard } from './ui'
 import { UpdatePlan, UpdateReportView } from './UpdatePlan'
 import { useHarnessTopic } from './harnessTopic'
 
+/** No result after this long: the update is shown as stopped, with its button again. */
+const UPDATE_TIMEOUT_MS = 15 * 60_000
+
 export function VersionCard() {
   const t = useT()
   const qc = useQueryClient()
@@ -27,7 +30,7 @@ export function VersionCard() {
   const lang = useLang()
   // the topic that handles updates: system/harness (system/update on workspaces installed before 2.0.0a33)
   const updateTopic = useHarnessTopic()
-  const [phase, setPhase] = React.useState<'idle' | 'running' | 'restarting' | 'done' | 'blocked'>('idle')
+  const [phase, setPhase] = React.useState<'idle' | 'running' | 'restarting' | 'done' | 'blocked' | 'unknown'>('idle')
   const autoLast = v?.auto_update?.last
   const autoTried = v?.auto_update?.tried
   const autoWhat = !autoLast
@@ -40,7 +43,6 @@ export function VersionCard() {
 
   React.useEffect(() => {
     if (phase !== 'running' && phase !== 'restarting') return
-    const startVersion = v?.commit
     let wentDown = false
     const id = setInterval(async () => {
       setElapsed(Math.round((Date.now() - start.current) / 1000))
@@ -51,10 +53,15 @@ export function VersionCard() {
           if (nv?.pending && nv.pending.at * 1000 >= start.current - 5000) {
             setPhase('blocked') // customizations conflict / rolled back: the old version keeps running
             qc.invalidateQueries()
-          } else if (nv && (nv.commit !== startVersion || wentDown)) {
+          } else if (nv?.after && nv.after.at * 1000 >= start.current - 5000) {
+            // written by `maxxing update` once the new version answered its health check: the update is over
             setPhase('done')
             qc.invalidateQueries()
             applyUpdate() // load the new version straight away (the success message stays if it cannot)
+          } else if (Date.now() - start.current > UPDATE_TIMEOUT_MS) {
+            // no result: the update stopped before changing anything (download, signature) or never finished
+            setPhase('unknown')
+            qc.invalidateQueries()
           }
         }
       } catch {
@@ -63,9 +70,16 @@ export function VersionCard() {
       }
     }, 3000)
     return () => clearInterval(id)
-  }, [phase, v?.commit, qc])
+  }, [phase, qc])
 
   if (isLoading || !v) return <Skeleton className="h-36 rounded-xl" />
+  // an account of a Hub: its organization updates it (no Update button, no automatic update)
+  if (v.managed)
+    return (
+      <SettingsCard title={t('system.version')} description={t('system.managedUpdates')}>
+        <span className="font-mono text-sm" data-testid="version-managed">{v.version}</span>
+      </SettingsCard>
+    )
   const upToDate = v.behind === 0
   return (
     <SettingsCard
@@ -103,22 +117,16 @@ export function VersionCard() {
         {v.behind == null && v.checked_at && !v.checking && !check.isPending ? (
           <p className="text-[13px] text-muted-foreground">{t('system.unknownLatestDesc')}</p>
         ) : null}
-        {v.license?.enabled && (
+        {v.license?.enabled && !!v.license.move_error && (
           <p className="text-[13px] text-muted-foreground">
-            <KeyRound className="mr-1.5 inline size-3.5 align-[-2px]" />
-            {t('system.license', { key: v.license.key_hint, kind: t(v.license.kind === 'beta' ? 'system.licenseKind.beta' : v.license.kind === 'gift' ? 'system.licenseKind.gift' : v.license.kind === 'enterprise' ? 'system.licenseKind.enterprise' : 'system.licenseKind.paid'), email: v.license.email || '' })}
-            {' · '}
-            {v.license.updates_until
-              ? t(v.license.updates_until * 1000 < Date.now() ? 'system.licenseUpdatesEnded' : 'system.licenseUpdatesUntil', { date: new Date(v.license.updates_until * 1000).toLocaleDateString(lang) })
-              : t('system.licenseUpdatesForever')}
-            {v.license.message ? <span className="block">{v.license.message}</span> : null}
-            {v.license.move_error ? <span className="block">{t('system.licenseMoving', { error: v.license.move_error })}</span> : null}
+            <GitBranch className="mr-1.5 inline size-3.5 align-[-2px]" />
+            {t('system.licenseMoving', { error: v.license.move_error })}
           </p>
         )}
         {!v.license?.enabled && !!v.license?.moved_to_git && (
           <p className="text-[13px] text-muted-foreground">
             <GitBranch className="mr-1.5 inline size-3.5 align-[-2px]" />
-            {t('system.movedToGit', { key: v.license.key_hint, date: new Date(v.license.moved_to_git * 1000).toLocaleDateString(lang) })}
+            {t('system.movedToGit', { date: new Date(v.license.moved_to_git * 1000).toLocaleDateString(lang) })}
           </p>
         )}
         {!!v.custom?.count && (
@@ -164,6 +172,19 @@ export function VersionCard() {
             </div>
             <ProgressBar value={phase === 'running' ? 40 : 80} />
           </div>
+        )}
+        {phase === 'unknown' && (
+          <Callout
+            tone="warning"
+            title={t('system.updateUnknown')}
+            action={
+              <Button size="sm" variant="outline" onClick={() => setPhase('idle')}>
+                {t('common.retry')}
+              </Button>
+            }
+          >
+            {t('system.updateUnknownDesc')}
+          </Callout>
         )}
         {phase === 'done' && (
           <Callout

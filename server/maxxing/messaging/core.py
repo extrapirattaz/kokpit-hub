@@ -95,14 +95,17 @@ def _safe_name(name: str, default: str) -> str:
 
 
 def _unique(p: Path) -> Path:
+    """A free name, reserved (an empty file made with O_EXCL): two files of the same name at once never share it,
+    and a dangling link is taken (writing through it lands elsewhere)."""
     p.parent.mkdir(parents=True, exist_ok=True)
-    if not p.exists():
-        return p
-    for k in range(2, 1000):
-        q = p.with_name(f"{p.stem}-{k}{p.suffix}")
-        if not q.exists():
+    names = [p, *(p.with_name(f"{p.stem}-{k}{p.suffix}") for k in range(2, 1000))]
+    for q in [*names, p.with_name(f"{p.stem}-{secrets.token_hex(3)}{p.suffix}")]:
+        try:
+            os.close(os.open(q, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600))
             return q
-    return p.with_name(f"{p.stem}-{secrets.token_hex(3)}{p.suffix}")
+        except FileExistsError:
+            continue
+    raise FileExistsError(p)
 
 
 STATUS_STEPS = 3               # last steps shown while running (as on Telegram: telegram/gateway.render_status)
@@ -563,14 +566,24 @@ class Core:
 
     async def _download(self, ch: Channel, f: Any, path: str, inc: Incoming) -> Path:
         sub = "voice" if f.voice else ch.id
-        folder = _topic_dir(path) / "attachments" / sub / time.strftime("%Y-%m")
+        top = _topic_dir(path) / "attachments"
+        folder = top / sub / time.strftime("%Y-%m")
+        for x in (top, top / sub, folder):           # never through a link a session of the topic made there
+            if x.is_symlink():
+                raise ValueError(f"{x.name} is a symbolic link")
+            x.mkdir(exist_ok=True)
         default = f"{'voice' if f.voice else 'file'}-{inc.msg_id or secrets.token_hex(3)}"
         dest = _unique(folder / _safe_name(f.name, _safe_name(default, "file")))
         try:
-            return await ch.download(f, dest)
+            got = await ch.download(f, dest)
         except BaseException:
-            dest.unlink(missing_ok=True)
+            dest.unlink(missing_ok=True)               # the name reserved here: nobody else's file
             raise
+        if got != dest:                                # the app added an extension: the reserved name stays empty
+            with contextlib.suppress(OSError):
+                if dest.stat().st_size == 0:
+                    dest.unlink()
+        return got
 
     async def _transcribe(self, ch: Channel, inc: Incoming, audio: Path, sid: str) -> str | None:
         from .. import voice
@@ -726,8 +739,10 @@ class Core:
         """The answer of the turn that just ended (its error, or "done" without text) -> (text, error)."""
         sid = session.get("id", "")
         text = ""
-        with contextlib.suppress(Exception):
-            text = await asyncio.to_thread(_service().last_assistant_text, sid, True) or ""   # never the turn before
+        at = (session.get("last_turn") or {}).get("at")    # the turn that ended: its own text, never the turn
+        with contextlib.suppress(Exception):               # before nor the next one (already started from the queue)
+            text = await asyncio.to_thread(_service().ended_turn_text, sid, float(at) if isinstance(
+                at, (int, float)) else None, bool(session.get("turn_died"))) or ""
         err = session.get("error") if session.get("state") == "error" else None
         if not err and isinstance(result, dict) and result.get("ok") is False:
             err = result.get("error") or "the turn failed"

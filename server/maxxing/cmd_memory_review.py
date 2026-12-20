@@ -41,7 +41,7 @@ def _handler(a) -> int:
         res = mr.review(a.session, a.model, prompt=a.prompt)
         if a.json:
             print(json.dumps(res, indent=1, ensure_ascii=False))
-            return 0
+            return 1 if res.get("error") else 0
         if res.get("error"):
             print("failed:", res["error"])
             return 1
@@ -53,7 +53,13 @@ def _handler(a) -> int:
         res = mr.learn(a.path, a.model)
         if a.write:
             try:
-                res["written"] = [str(mr.write_skill(a.path.strip("/"), k)) for k in res["skills"]]
+                res["written"], res["skipped"] = [], []
+                for k in res["skills"]:            # a skill of the folder (the owner's own) is never replaced
+                    f = mr.skill_file(a.path.strip("/"), k)
+                    if f.exists() or str(f) in res["written"]:
+                        res["skipped"].append(str(f))
+                        continue
+                    res["written"].append(str(mr.write_skill(a.path.strip("/"), k)))
             except ValueError as e:
                 print("failed:", e)
                 return 1
@@ -69,11 +75,15 @@ def _handler(a) -> int:
         return 0
     if a.action == "apply":
         ids = [x["id"] for x in mr.load() if x["state"] == "new"] if a.id == "all" else [a.id]
+        failed = 0
         for i in ids:
-            print(i, mr.apply(i))
-        return 0
-    print(mr.undo(a.id) if a.action == "undo" else mr.reject(a.id))
-    return 0
+            said = mr.apply(i)
+            print(i, said)
+            failed += said not in mr.DONE
+        return 1 if failed else 0
+    said = mr.undo(a.id) if a.action == "undo" else mr.reject(a.id)
+    print(said)
+    return 0 if said in mr.DONE else 1
 
 
 cli.register("memory-review", "memory bullets and skills proposed from sessions and agent runs", _configure, _handler)

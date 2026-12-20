@@ -29,7 +29,8 @@ def _state(with_usage: bool = False) -> dict:
         if p["kind"] == "key":
             row["key"] = providers.chosen_key(cfg, p["id"])
             row["connected"] = providers.connected(cfg, p["id"])
-            row["suggested"] = p["env"] if p["env"] in names and not row["key"] else ""
+            row["suggested"] = p["env"] if p["env"] in names and not row["key"] \
+                and vault.get_in_scope(p["env"], "") is not None else ""   # one limited to some topics is refused
             if with_usage and row["connected"] and p.get("quota") == "openrouter":
                 row["usage"] = providers.openrouter_usage(providers.key_value(cfg, p["id"]))
         out.append(row)
@@ -47,7 +48,8 @@ class ProviderIn(BaseModel):
 
 def select_key(pid: str, name: str) -> dict:
     """Select (or clear, "") the vault entry of a key provider - the API and `maxxing engines provider`.
-    ValueError(code, message): bad_provider (unknown or not a key provider), no_key (no such vault entry)."""
+    ValueError(code, message): bad_provider (unknown or not a key provider), no_key (no such vault entry),
+    scoped_key (an entry limited to some topics)."""
     from .. import vault
     p = providers.get(pid)
     if not p or p["kind"] != "key":
@@ -56,9 +58,10 @@ def select_key(pid: str, name: str) -> dict:
     name = name.strip()
     if name and vault.get(name) is None:
         raise ValueError("no_key", f"No key named {name} in Settings -> Keys")
-    cur = dict(config.load_config().get("providers") or {})
-    cur[pid] = {**(cur.get(pid) or {}), "key": name}
-    config.update_config(providers=cur)
+    if name and vault.get_in_scope(name, "") is None:      # a provider's key reaches every session using it
+        raise ValueError("scoped_key", f"{name} is limited to some topics in Settings -> Keys: a provider's key "
+                                       "is given to every session using that provider")
+    config.update_config(providers={pid: {"key": name}})   # merged under the config lock: only this entry changes
     bus.invalidate("engines")
     return p
 

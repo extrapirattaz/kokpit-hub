@@ -50,6 +50,16 @@ def test_a_photo_never_touches_index_head_or_files(repo):
     assert files["a.txt"]["add"] == 1 and files["a.txt"]["del"] == 1
 
 
+@pytest.mark.parametrize("old", ["my notes.txt", "ab cd.txt", "plain.txt"])
+def test_a_renamed_file_counts_once_in_dirty(repo, old):
+    (repo / old).write_text("x\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "add")
+    _git(repo, "mv", old, "renamed.txt")
+    (repo / "new.txt").write_text("n\n")
+    assert codediff.dirty(repo) == 2
+
+
 def test_ignored_files_are_never_photographed(repo):
     (repo / "secret.env").write_text("TOKEN=x\n")
     sha = codediff.snapshot(repo)
@@ -183,6 +193,51 @@ def test_restore_everything_finds_names_that_are_not_utf8(repo):
     assert len(res["removed"]) == 2
 
 
+def test_restore_two_non_utf8_names_that_read_the_same(repo):
+    # b"\xff.txt" and b"\xfe.txt" both read "\ufffd.txt": a table keyed by that text put back only one of them.
+    names = [os.fsdecode(n) for n in (b"\xff.txt", b"\xfe.txt")]
+    for n in names:
+        (repo / n).write_text(f"orig {n!r}\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "bytes")
+    pre = codediff.snapshot(repo)
+    for n in names:
+        (repo / n).write_text("changed\n")
+    codediff.restore(repo, pre)
+    assert [(repo / n).read_text() for n in names] == [f"orig {n!r}\n" for n in names]
+
+
+def test_restore_a_rename_between_two_non_utf8_names(repo):
+    # The new name was deleted, then git restore was given the new name again (pathspec did not match): lost.
+    old, new = os.fsdecode(b"\xff.txt"), os.fsdecode(b"\xfe.txt")
+    (repo / old).write_text("content that is long enough for rename detection\n" * 5)
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "bytes")
+    pre = codediff.snapshot(repo)
+    os.rename(repo / old, repo / new)
+    res = codediff.restore(repo, pre)
+    assert (repo / old).exists() and not (repo / new).exists()
+    codediff.restore(repo, res["undo"])
+    assert (repo / new).exists() and not (repo / old).exists()
+
+def test_a_restore_failing_after_its_deletions_still_answers_the_undo(repo, monkeypatch):
+    # git restore failed (photo pruned, timeout) after the new files were deleted: the error lost the undo.
+    pre = codediff.snapshot(repo)
+    (repo / "made.txt").write_text("work\n")
+    (repo / "keep.txt").write_text("other\n")
+    real = codediff._git
+
+    def failing(r, *args, **kw):
+        if args[:1] == ("restore",):
+            raise GitError(504, "git_timeout", "git restore took more than 60 s")
+        return real(r, *args, **kw)
+    monkeypatch.setattr(codediff, "_git", failing)
+    res = codediff.restore(repo, pre)
+    assert not (repo / "made.txt").exists() and res["error"] and res["removed"] == ["made.txt"]
+    monkeypatch.setattr(codediff, "_git", real)
+    codediff.restore(repo, res["undo"])
+    assert (repo / "made.txt").read_text() == "work\n" and (repo / "keep.txt").read_text() == "other\n"
+
 def test_a_base_branch_is_never_an_option(repo, tmp_path):
     _git(repo, "switch", "-qc", "feat/y")
     out = tmp_path / "x"
@@ -256,6 +311,22 @@ def test_checked_repo_refuses_a_subfolder_or_outside(repo, tmp_path):
     with pytest.raises(GitError):
         codediff.checked_repo("/etc")
     assert codediff.checked_repo(str(repo)) == repo
+
+
+def test_a_git_file_pointing_outside_the_files_root_is_no_repository(repo, tmp_path_factory):
+    """A folder under the root whose .git file says "gitdir: /elsewhere": the Changes view never opens that other
+    repository (its objects, refs, config), like the Git page."""
+    outside = tmp_path_factory.mktemp("outside-repo")
+    _git(outside, "init", "-q")
+    inner = repo.parent / "points-out"
+    inner.mkdir()
+    (inner / ".git").write_text(f"gitdir: {outside / '.git'}\n")
+    assert codediff.repo_of(inner / "x.txt") is None
+    with pytest.raises(GitError):
+        codediff.checked_repo(str(inner))
+    with pytest.raises(GitError):
+        codediff.checked_repo("/root/x\x00y")
+    assert codediff.repo_of(repo / "a.txt") == repo
 
 
 # ---- a real turn ----------------------------------------------------------------------------------------------
@@ -336,6 +407,17 @@ def test_api_restore_then_undo(client, worked):
     assert (folder / "b.txt").exists()
 
 
+def test_api_undo_of_a_file_restore_leaves_files_changed_since(client, worked):
+    # Restore after undoing b.txt put c.txt back too: what was written to it after the undo was lost.
+    sid, folder = worked
+    r = client.get(f"/api/sessions/{sid}/changes").json()["repos"][0]
+    res = client.post("/api/code/restore", json={"repo": r["root"], "source": r["pre"], "paths": ["b.txt"]}).json()
+    (folder / "c.txt").write_text("written after the undo\n")
+    client.post("/api/code/undo", json={"repos": [{"root": r["root"], "undo": res["undo"], "paths": ["b.txt"]}]})
+    assert (folder / "b.txt").exists()
+    assert (folder / "c.txt").read_text() == "written after the undo\n"
+
+
 def test_api_revert_before_a_message(client, worked):
     sid, folder = worked
     out = client.post(f"/api/sessions/{sid}/revert", json={"n": 1}).json()
@@ -406,6 +488,18 @@ def test_api_commit_push_and_pull_request(client, worked, tmp_path, monkeypatch)
         assert st["dirty"] == 0 and st["pr"]["number"] == 12 and st["checks"] == {"total": 3, "ok": 1, "failed": 1, "pending": 1}
     finally:
         srv.close()
+
+
+def test_a_pull_request_from_the_base_branch_pushes_nothing(client, worked, tmp_path):
+    # "Commit, push and PR" on main pushed main to origin, then refused the pull request (same branch).
+    sid, folder = worked
+    bare = tmp_path / "origin.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(bare)], check=True)
+    _git(folder, "remote", "add", "origin", "https://github.com/acme/app.git")
+    _git(folder, "config", "remote.origin.pushurl", str(bare))
+    out = client.post("/api/code/pr", json={"repo": str(folder)})
+    assert out.status_code == 400 and out.json()["error"] == "same_branch"
+    assert not _git(bare, "for-each-ref")
 
 
 def test_api_commit_message_needs_a_change(client, worked):
@@ -515,3 +609,286 @@ def test_a_silent_git_is_killed_after_its_timeout(repo):
         codediff._git_capped(repo, "for-each-ref", chars=1000, timeout=2)
     assert e.value.code == "git_timeout"
     assert time.monotonic() - t0 < 6
+
+
+def test_restoring_a_renamed_dangling_link(repo, tmp_path):
+    """A link to nothing, renamed: going back removes the new name (exists() is False for it) and restores the old
+    one; two restores at once keep their own undo photo."""
+    (repo / "link").symlink_to(tmp_path / "gone")
+    pre = codediff.snapshot(repo)
+    (repo / "link").rename(repo / "link2")
+    assert any(f["status"] == "R" for f in codediff.numstat(repo, pre, codediff.snapshot(repo, "refs/maxxing/t")))
+    res = codediff.restore(repo, pre)
+    assert os.path.islink(repo / "link") and not os.path.lexists(repo / "link2")
+    assert codediff.restore(repo, pre)["undo"] != res["undo"]
+
+
+def test_push_falls_back_on_a_github_token_only_when_credentials_are_refused(repo, monkeypatch):
+    calls = []
+
+    def fake_git(r, *args, env=None, **kw):
+        calls.append(env)
+        if len(calls) == 1:
+            raise codediff.GitError(400, "git_failed", "fatal: could not read Username for 'https://github.com'")
+        return ""
+    monkeypatch.setattr(codediff, "repo_head", lambda r, counts=True: {"branch": "main", "upstream": "origin/main"})
+    monkeypatch.setattr(codediff, "_git", fake_git)
+    monkeypatch.setattr(codediff, "_push_tokens", lambda r: ["tok-a"])
+    codediff.push(repo)
+    assert calls[0] is None and calls[1]["GIT_CONFIG_KEY_0"] == "http.https://github.com/.extraHeader"
+    assert "tok-a" not in calls[1]["GIT_CONFIG_VALUE_0"]          # base64 in the header, never the bare token
+
+    calls.clear()
+
+    def refused(r, *args, env=None, **kw):
+        calls.append(env)
+        raise codediff.GitError(400, "git_failed", "! [rejected] main -> main (non-fast-forward)")
+    monkeypatch.setattr(codediff, "_git", refused)
+    with pytest.raises(codediff.GitError):
+        codediff.push(repo)
+    assert len(calls) == 1                                         # a refusal that is not about credentials: no retry
+def test_revert_skips_a_repository_deleted_since_and_keeps_the_undo(repo, monkeypatch):
+    # A later turn's repository was deleted: the first one was put back, then a 404 lost its undo.
+    import shutil
+
+    from maxxing.api import code as code_api
+    other = repo.parent / "other"
+    other.mkdir()
+    _git(other, "init", "-q", "-b", "main")
+    _git(other, "config", "user.name", "Ann")
+    _git(other, "config", "user.email", "a@example.com")
+    (other / "o.txt").write_text("o\n")
+    _git(other, "add", ".")
+    _git(other, "commit", "-qm", "start")
+    pre_a = codediff.snapshot(repo)
+    pre_b = codediff.snapshot(other)
+    entries = [{"n": 1, "repos": [{"root": str(repo), "pre": pre_a}]},
+               {"n": 2, "repos": [{"root": str(other), "pre": pre_b}]}]
+    monkeypatch.setattr(code_api, "_idle", lambda *a, **k: {})
+    monkeypatch.setattr(code_api, "_turn_entries", lambda sid: entries)
+    shutil.rmtree(other)
+    (repo / "a.txt").write_text("user work not committed\n")
+    out = code_api._revert("s1", 1)
+    assert (repo / "a.txt").read_text() == "one\ntwo\nthree\n"
+    [r] = out["repos"]
+    assert out["missing"] == [str(other)]
+    codediff.restore(repo, r["undo"])
+    assert (repo / "a.txt").read_text() == "user work not committed\n"
+
+
+def test_revert_failing_on_second_repo_keeps_first_undo(repo, monkeypatch):
+    # The second repository's photo was pruned: the first was already put back, then the error lost its undo.
+    from maxxing.api import code as code_api
+    other = repo.parent / "other"
+    other.mkdir()
+    _git(other, "init", "-q", "-b", "main")
+    (other / "o.txt").write_text("o\n")
+    _git(other, "add", ".")
+    _git(other, "-c", "user.name=Ann", "-c", "user.email=a@example.com", "commit", "-qm", "start")
+    pre_a = codediff.snapshot(repo)
+    entries = [{"n": 1, "repos": [{"root": str(repo), "pre": pre_a}, {"root": str(other), "pre": "0" * 40}]}]
+    monkeypatch.setattr(code_api, "_idle", lambda *a, **k: {})
+    monkeypatch.setattr(code_api, "_turn_entries", lambda sid: entries)
+    (repo / "a.txt").write_text("user work not committed\n")
+    out = code_api._revert("s1", 1)
+    assert (repo / "a.txt").read_text() == "one\ntwo\nthree\n"
+    [r] = out["repos"]
+    assert r["root"] == str(repo) and [f["root"] for f in out["failed"]] == [str(other)]
+    codediff.restore(repo, r["undo"])
+    assert (repo / "a.txt").read_text() == "user work not committed\n"
+    entries[0]["repos"] = entries[0]["repos"][1:]             # nothing put back anywhere: the error itself
+    with pytest.raises(GitError):
+        code_api._revert("s1", 1)
+
+def test_restores_of_the_same_repository_at_once_do_not_fail_halfway(repo):
+    # Two restores at once (a double click): both deleted the same files, the second hit FileNotFoundError (500)
+    # with only part of the files removed and its undo lost.
+    import threading
+
+    for i in range(400):
+        (repo / f"new{i}.txt").write_text("x\n")
+    errors, results = [], []
+    start = threading.Barrier(8)
+
+    def run():
+        start.wait()
+        try:
+            results.append(codediff.restore(repo, "HEAD"))
+        except Exception as e:  # noqa: BLE001
+            errors.append(repr(e))
+    threads = [threading.Thread(target=run) for _ in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert errors == []
+    assert not any(repo.glob("new*.txt")) and len(results) == 8
+    assert sum(len(r["removed"]) for r in results) == 400
+
+
+def test_a_failing_restore_of_a_rename_still_answers_the_undo(repo, monkeypatch):
+    # The new name was deleted, then git restore failed: nothing was in `removed`, so the error lost the undo.
+    pre = codediff.snapshot(repo)
+    os.rename(repo / "a.txt", repo / "b.txt")
+    real = codediff._git
+
+    def failing(r, *args, **kw):
+        if args[:1] == ("restore",):
+            raise GitError(504, "git_timeout", "git restore took more than 60 s")
+        return real(r, *args, **kw)
+    monkeypatch.setattr(codediff, "_git", failing)
+    res = codediff.restore(repo, pre)
+    assert res["error"] and res["undo"]
+    monkeypatch.setattr(codediff, "_git", real)
+    codediff.restore(repo, res["undo"])
+    assert (repo / "b.txt").read_text() == "one\ntwo\nthree\n"
+
+
+def test_restore_never_deletes_ignored_files_of_a_folder_that_replaced_a_file(repo):
+    # keep.txt became a folder holding an ignored file: the photo lacks it, git restore deleted it for good.
+    pre = codediff.snapshot(repo)
+    (repo / "a.txt").write_text("changed\n")
+    (repo / "keep.txt").unlink()
+    (repo / "keep.txt").mkdir()
+    (repo / "keep.txt" / "secret.env").write_text("s\n")
+    with pytest.raises(GitError) as e:
+        codediff.restore(repo, pre)
+    assert e.value.code == "ignored_files"
+    assert (repo / "keep.txt" / "secret.env").read_text() == "s\n" and (repo / "a.txt").read_text() == "changed\n"
+
+
+def test_restore_one_file_whose_name_is_not_utf8(repo):
+    # The view shows the name with U+FFFD and sends it back: as a literal pathspec it matched nothing.
+    name = os.fsdecode(b"caf\xe9.txt")
+    (repo / name).write_text("v1\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "odd name")
+    pre = codediff.snapshot(repo)
+    (repo / name).write_text("v2\n")
+    (repo / "a.txt").write_text("changed\n")
+    res = codediff.restore(repo, pre, ["caf�.txt"])
+    assert (repo / name).read_text() == "v1\n" and res["restored"] == ["caf�.txt"]
+    assert (repo / "a.txt").read_text() == "changed\n"
+    codediff.restore(repo, res["undo"], res["restored"])
+    assert (repo / name).read_text() == "v2\n"
+
+
+def test_api_undo_skips_a_repository_gone_after_putting_back_the_others(client, worked):
+    # The first repository was put back, then the missing one raised a 404: the client was told it failed.
+    sid, folder = worked
+    r = client.get(f"/api/sessions/{sid}/changes").json()["repos"][0]
+    res = client.post("/api/code/restore", json={"repo": r["root"], "source": r["pre"], "paths": ["b.txt"]}).json()
+    gone = r["root"] + "/gone"
+    out = client.post("/api/code/undo", json={"repos": [{"root": r["root"], "undo": res["undo"]},
+                                                        {"root": gone, "undo": res["undo"]}]})
+    assert out.status_code == 200 and (folder / "b.txt").exists()
+    assert [x["root"] for x in out.json()["repos"]] == [r["root"]] and out.json()["missing"] == [gone]
+
+
+def test_api_undo_refuses_more_repositories_than_it_puts_back(client, worked):
+    # Past 20 repositories the oldest were silently skipped: "Restore" left them undone.
+    sid, folder = worked
+    r = client.get(f"/api/sessions/{sid}/changes").json()["repos"][0]
+    res = client.post("/api/code/restore", json={"repo": r["root"], "source": r["pre"], "paths": ["b.txt"]}).json()
+    many = [{"root": r["root"] + f"/gone{i}", "undo": res["undo"]} for i in range(20)]
+    out = client.post("/api/code/undo", json={"repos": many + [{"root": r["root"], "undo": res["undo"]}]})
+    assert out.status_code == 400 and out.json()["error"] == "too_many"
+    assert not (folder / "b.txt").exists()
+
+
+def test_api_undo_refuses_paths_that_are_not_a_list(client, worked):
+    # A string was read letter by letter ("." = the whole repository), a number gave a 500.
+    sid, folder = worked
+    r = client.get(f"/api/sessions/{sid}/changes", params={"n": 1}).json()["repos"][0]
+    res = client.post("/api/code/restore", json={"repo": r["root"], "source": r["pre"]}).json()
+    assert not (folder / "a.txt").exists() and not (folder / "b.txt").exists()
+    for paths in ("a.txt", 5):
+        out = client.post("/api/code/undo", json={"repos": [{"root": r["root"], "undo": res["undo"], "paths": paths}]})
+        assert out.status_code == 422
+    assert not (folder / "a.txt").exists() and not (folder / "b.txt").exists()
+
+
+def test_the_photo_index_is_kept_between_photos(repo):
+    """The next photo starts from the last photo's index: untracked files that did not change are not hashed again."""
+    (repo / "notes.txt").write_text("untracked\n")
+    codediff.snapshot(repo, "refs/maxxing/t/1/pre")
+    kept = repo / ".git" / codediff.PHOTO_INDEX
+    assert kept.is_file()
+    listed = subprocess.run(["git", "-C", str(repo), "ls-files"], capture_output=True, text=True, check=True,
+                            env={**ENV, "HOME": str(repo), "GIT_INDEX_FILE": str(kept)}).stdout.split()
+    assert "notes.txt" in listed
+    assert "notes.txt" not in _git(repo, "ls-files").split()          # never the user's own index
+    (repo / "notes.txt").unlink()                                       # still exact after changes and a commit
+    (repo / "a.txt").write_text("x\n")
+    _git(repo, "commit", "-qam", "next")
+    (repo / "b.txt").write_text("b\n")
+    sha = codediff.snapshot(repo, "refs/maxxing/t/2/pre")
+    assert _git(repo, "ls-tree", "-r", "--name-only", sha).split() == [".gitignore", "a.txt", "b.txt", "keep.txt"]
+    assert not [p for p in (repo / ".git").iterdir() if p.name.startswith(codediff.PHOTO_INDEX + ".")]
+
+
+def test_a_big_untracked_file_is_never_copied_into_git(repo, monkeypatch):
+    monkeypatch.setattr(codediff, "MAX_PHOTO_BYTES", 1000)
+    (repo / "small.txt").write_text("s\n")
+    (repo / "dump.sql").write_text("y" * 500)                           # small at first: photographed
+    first = codediff.snapshot(repo, "refs/maxxing/t/1/pre")
+    assert "dump.sql" in _git(repo, "ls-tree", "-r", "--name-only", first)
+    for n in range(2, 5):                                              # then rewritten big before each turn
+        (repo / "dump.sql").write_text(str(n) * 5000)
+        sha = codediff.snapshot(repo, f"refs/maxxing/t/{n}/pre")
+        names = _git(repo, "ls-tree", "-r", "--name-only", sha).split()
+        assert "dump.sql" not in names and "small.txt" in names
+        blob = _git(repo, "hash-object", "dump.sql").strip()
+        assert subprocess.run(["git", "-C", str(repo), "cat-file", "-e", blob], capture_output=True).returncode != 0
+
+
+def test_a_file_ignored_after_a_photo_leaves_the_next_photos(repo):
+    """A file photographed while untracked, then ignored by the owner, is not kept by the photo index."""
+    (repo / "token.env").write_text("TOKEN=x\n")
+    codediff.snapshot(repo, "refs/maxxing/t/1/pre")
+    (repo / ".gitignore").write_text("secret.env\ntoken.env\n")
+    (repo / "token.env").write_text("TOKEN=new-secret\n")
+    sha = codediff.snapshot(repo, "refs/maxxing/t/2/pre")
+    assert "token.env" not in _git(repo, "ls-tree", "-r", "--name-only", sha).split()
+    blob = _git(repo, "hash-object", "token.env").strip()
+    assert subprocess.run(["git", "-C", str(repo), "cat-file", "-e", blob], capture_output=True).returncode != 0
+
+
+def test_an_ignored_file_that_grows_big_is_never_copied_into_git(repo, monkeypatch):
+    monkeypatch.setattr(codediff, "MAX_PHOTO_BYTES", 1000)
+    (repo / "dump.sql").write_text("y" * 500)
+    codediff.snapshot(repo, "refs/maxxing/t/1/pre")
+    (repo / ".gitignore").write_text("secret.env\ndump.sql\n")
+    (repo / "dump.sql").write_text("z" * 5000)
+    sha = codediff.snapshot(repo, "refs/maxxing/t/2/pre")
+    assert "dump.sql" not in _git(repo, "ls-tree", "-r", "--name-only", sha).split()
+    blob = _git(repo, "hash-object", "dump.sql").strip()
+    assert subprocess.run(["git", "-C", str(repo), "cat-file", "-e", blob], capture_output=True).returncode != 0
+
+
+def test_an_ignored_file_tracked_by_the_real_index_stays_in_the_photos(repo):
+    (repo / ".gitignore").write_text("secret.env\nkeep.txt\n")           # tracked, then matched by .gitignore
+    (repo / "keep.txt").write_text("changed\n")
+    codediff.snapshot(repo, "refs/maxxing/t/1/pre")
+    sha = codediff.snapshot(repo, "refs/maxxing/t/2/pre")
+    assert _git(repo, "show", f"{sha}:keep.txt") == "changed\n"
+
+
+def test_a_refused_path_leaves_no_undo_photo(repo):
+    sha = codediff.snapshot(repo, "refs/maxxing/t/1/pre")
+    with pytest.raises(GitError) as e:
+        codediff.restore(repo, sha, ["../x"])
+    assert e.value.status == 400
+    assert not _git(repo, "for-each-ref", "refs/maxxing/undo/").strip()
+
+
+def test_a_tab_in_a_file_name_keeps_its_line_counts(repo):
+    a = _git(repo, "rev-parse", "HEAD").strip()
+    (repo / "x\ty.txt").write_text("1\n2\n3\n")             # git's numstat -z prints "3\t0\tx\ty.txt"
+    (repo / "a.txt").write_text("one\nthree\n")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-qm", "tab")
+    b = _git(repo, "rev-parse", "HEAD").strip()
+    files = {f["path"]: f for f in codediff.numstat(repo, a, b)}
+    assert (files["x\ty.txt"]["add"], files["x\ty.txt"]["del"]) == (3, 0)
+    assert (files["a.txt"]["add"], files["a.txt"]["del"]) == (0, 1)

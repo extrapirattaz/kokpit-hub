@@ -28,18 +28,59 @@ def _file() -> Path:
     return config.state_dir("engines") / "prices.json"
 
 
+def _failed(f: Path, hit: dict, mem: dict, key: str) -> dict:
+    """A failed fetch, kept in the file too: every process (a turn, a CLI) waits RETRY_S, not only this one. The file is
+    read again first: a fresh list another process wrote during the fetch is kept (and returned), never replaced by
+    the old one read before it."""
+    mem["failed"] = time.time()
+    try:
+        now = json.loads(f.read_text())
+        now = now if isinstance(now, dict) else {}
+    except (OSError, ValueError):
+        now = {}
+    got, at = _kept(now, key)
+    if got and time.time() - at < MAX_AGE_S:
+        return got
+    try:
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(json.dumps({**hit, "failed": mem["failed"]}))
+    except OSError:
+        pass
+    return {}
+
+
+def _kept(hit: dict, key: str) -> tuple[dict, float]:
+    """(the list, when it was fetched) of a kept file; a list or a date that is not readable (a file written by hand) =
+    no list, out of date."""
+    got = hit.get(key)
+    if not isinstance(got, dict):
+        return {}, 0.0
+    try:
+        return got, float(hit.get("at") or 0)
+    except (TypeError, ValueError):
+        return got, 0.0
+
+
+def _last_failure(hit: dict, mem: dict) -> float:
+    try:
+        return max(mem["failed"], float(hit.get("failed") or 0))
+    except (TypeError, ValueError):
+        return mem["failed"]
+
+
 def table() -> dict[str, dict]:
-    """{model id: {prompt, completion, cache_read} dollars per token}; {} when unknown."""
+    """{model id: {prompt, completion, cache_read, cache_write} dollars per token}; {} when unknown."""
     if _mem["models"] is not None and time.time() - _mem["at"] < RETRY_S:
         return _mem["models"]
     f = _file()
     try:
         hit = json.loads(f.read_text())
+        hit = hit if isinstance(hit, dict) else {}
     except (OSError, ValueError):
         hit = {}
-    got = hit.get("models") or {}
-    fresh = time.time() - float(hit.get("at") or 0) < MAX_AGE_S
-    if not fresh and time.time() - _mem["failed"] >= RETRY_S:
+    got, at = _kept(hit, "models")
+    fresh = time.time() - at < MAX_AGE_S
+    if not fresh and time.time() - _last_failure(hit, _mem) >= RETRY_S:
         try:
             import urllib.request
             with urllib.request.urlopen(urllib.request.Request(URL, headers={"User-Agent": "harness"}),
@@ -47,11 +88,17 @@ def table() -> dict[str, dict]:
                 data = (json.loads(r.read()) or {}).get("data") or []
             new: dict[str, dict] = {}
             for m in data:
-                p = (m or {}).get("pricing") or {}
+                p = m.get("pricing") if isinstance(m, dict) else None
+                if not isinstance(p, dict):       # missing, null or odd ("free"): no list price
+                    continue
                 try:
-                    new[str(m["id"])] = {"prompt": float(p.get("prompt") or 0),
-                                         "completion": float(p.get("completion") or 0),
-                                         "cache_read": float(p.get("input_cache_read") or p.get("prompt") or 0)}
+                    row = {"prompt": float(p.get("prompt") or 0),
+                           "completion": float(p.get("completion") or 0),
+                           "cache_read": float(p.get("input_cache_read") or p.get("prompt") or 0),
+                           "cache_write": float(p.get("input_cache_write") or p.get("prompt") or 0)}
+                    if min(row.values()) < 0:      # "-1" = no fixed price (a router: openrouter/auto)
+                        continue
+                    new[str(m["id"])] = row
                 except (KeyError, TypeError, ValueError):
                     continue
             if new:
@@ -62,18 +109,19 @@ def table() -> dict[str, dict]:
                 except OSError:
                     pass
         except Exception:  # noqa: BLE001 - offline: the last list, else no estimate; asked again in RETRY_S
-            _mem["failed"] = time.time()
+            got = _failed(f, hit, _mem, "models") or got
     _mem.update(at=time.time(), models=got)
     return got
 
 
 def cost(model: str, usage: dict) -> float:
-    """Tokens (contract.usage: fresh input, cached input, output) of the catalogue's model `model` at list prices;
+    """Tokens (contract.usage: fresh input, cached input, cache writes, output) of the catalogue's model `model` at list prices;
     0.0 = unknown model."""
     p = table().get(model)
     if not p:
         return 0.0
     return round(int(usage.get("input") or 0) * p["prompt"] + int(usage.get("cache_read") or 0) * p["cache_read"]
+                 + int(usage.get("cache_write") or 0) * p.get("cache_write", p["prompt"])     # (a list kept before it)
                  + int(usage.get("output") or 0) * p["completion"], 6)
 
 
@@ -83,19 +131,20 @@ def _direct_ids() -> list[str]:
 
 
 def direct() -> dict[str, dict[str, dict]]:
-    """{provider id: {model id: {name, prompt, completion, cache_read}}} of the vendors' own APIs (models.dev: the
+    """{provider id: {model id: {name, prompt, completion, cache_read, cache_write}}} of the vendors' own APIs (models.dev: the
     models that write text and call tools; dollars per token); {} when unknown."""
     if _dmem["providers"] is not None and time.time() - _dmem["at"] < RETRY_S:
         return _dmem["providers"]
     f = _file().with_name("direct.json")
     try:
         hit = json.loads(f.read_text())
+        hit = hit if isinstance(hit, dict) else {}
     except (OSError, ValueError):
         hit = {}
-    got = hit.get("providers") or {}
+    got, at = _kept(hit, "providers")
     want = _direct_ids()
-    fresh = time.time() - float(hit.get("at") or 0) < MAX_AGE_S and all(p in got for p in want)
-    if not fresh and time.time() - _dmem["failed"] >= RETRY_S:
+    fresh = time.time() - at < MAX_AGE_S and all(p in got for p in want)
+    if not fresh and time.time() - _last_failure(hit, _dmem) >= RETRY_S:
         try:
             import urllib.request
             with urllib.request.urlopen(urllib.request.Request(DIRECT_URL, headers={"User-Agent": "harness"}),
@@ -109,24 +158,27 @@ def direct() -> dict[str, dict[str, dict]]:
                         continue
                     if "text" not in ((m.get("modalities") or {}).get("output") or ["text"]):
                         continue
-                    c = m.get("cost") or {}
+                    c = m.get("cost") if isinstance(m.get("cost"), dict) else {}
                     try:
                         models[str(mid)] = {
                             "name": str(m.get("name") or mid)[:120],
                             "prompt": float(c.get("input") or 0) / 1e6, "completion": float(c.get("output") or 0) / 1e6,
-                            "cache_read": float(c.get("cache_read") or c.get("input") or 0) / 1e6}
+                            "cache_read": float(c["cache_read"] if c.get("cache_read") is not None    # 0 = free
+                                                else c.get("input") or 0) / 1e6,
+                            "cache_write": float(c["cache_write"] if c.get("cache_write") is not None
+                                                 else c.get("input") or 0) / 1e6}
                     except (TypeError, ValueError):
                         continue
                 new[pid] = models
-            if any(new.values()):
-                got = new
+            if any(new.values()):                 # a vendor missing from this answer keeps its last list
+                got = {**got, **{pid: m for pid, m in new.items() if m or pid not in got}}
                 try:
                     f.parent.mkdir(parents=True, exist_ok=True)
                     f.write_text(json.dumps({"at": time.time(), "providers": got}))
                 except OSError:
                     pass
         except Exception:  # noqa: BLE001 - offline: the last list, else none; asked again in RETRY_S
-            _dmem["failed"] = time.time()
+            got = _failed(f, hit, _dmem, "providers") or got
     _dmem.update(at=time.time(), providers=got)
     return got
 
@@ -139,7 +191,7 @@ def name(model: str) -> str:
 
 
 def price_of(model: str) -> dict:
-    """{prompt, completion, cache_read} of a Harness model (`provider/model`), {} when unknown: a vendor's own API
+    """{prompt, completion, cache_read, cache_write} of a Harness model (`provider/model`), {} when unknown: a vendor's own API
     at its own prices, anything else at the catalogue's."""
     pid, _, rest = model.partition("/")
     if rest and pid in _direct_ids():
@@ -153,4 +205,5 @@ def cost_of(model: str, usage: dict) -> float:
     if not p:
         return 0.0
     return round(int(usage.get("input") or 0) * p["prompt"] + int(usage.get("cache_read") or 0) * p["cache_read"]
+                 + int(usage.get("cache_write") or 0) * p.get("cache_write", p["prompt"])     # (a list kept before it)
                  + int(usage.get("output") or 0) * p["completion"], 6)

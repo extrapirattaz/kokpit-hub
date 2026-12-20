@@ -223,7 +223,7 @@ class FakeTelegram:
         if method == "sendMessage":
             self.next_msg += 1
             return self._ok({"message_id": self.next_msg, "chat": {"id": params.get("chat_id")},
-                             "text": params.get("text")})
+                             "text": params.get("text"), **({"message_thread_id": tid} if tid is not None else {})})
         if method == "getFile":
             f = self.files.get(params.get("file_id"))
             if not f:
@@ -360,10 +360,15 @@ class FakeService(types.ModuleType):
     def stop(self, sid: str) -> None:
         self.stopped.append(sid)
         self.sessions[sid]["state"] = "idle"
-        self.queues.pop(sid, None)
+        held = [x for x in self.queues.pop(sid, []) if x.get("held")]   # held behind a summary: stays queued
+        if held:
+            self.queues[sid] = held
         self.current.pop(sid, None)
 
     def last_assistant_text(self, sid: str) -> str:
+        return self.replies.get(sid, "")
+
+    def ended_turn_text(self, sid: str, at: float | None = None, died: bool = False) -> str:
         return self.replies.get(sid, "")
 
     def last_user_message(self, sid: str) -> dict | None:

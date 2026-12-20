@@ -369,6 +369,86 @@ def test_requests_after_one_edit_share_a_single_rescan(client, org):
     assert count.read_text() == "x"
 
 
+def test_api_rewritten_with_the_same_size_in_the_same_second_is_reloaded(client, org):
+    """A .pyc is judged fresh on the source's size and whole-second mtime: the hot reload must not run the old code."""
+    import os
+    d = _ext(org, "same", {"type": "widget"}, "def card(ctx):\n    return {'title': 'v1'}\n")
+    t0 = 1_700_000_000 * 10**9
+    os.utime(d / "api.py", ns=(t0, t0))
+    assert extensions.get("same").module.card(None)["title"] == "v1"
+    (d / "api.py").write_text("def card(ctx):\n    return {'title': 'v2'}\n")
+    os.utime(d / "api.py", ns=(t0, t0 + 1000))
+    assert extensions.get("same").module.card(None)["title"] == "v2"
+
+
+def test_an_extension_in_error_is_retried_by_the_next_hot_reload(client, org, monkeypatch):
+    """An import over the deadline once is loaded again when any extension changes, not kept in error."""
+    import os
+    monkeypatch.setattr(extensions, "IMPORT_TIMEOUT_S", 0.3)
+    gate = org.ws / "slow.flag"
+    gate.write_text("1")
+    _ext(org, "slow", {"type": "widget"},
+         f"import os, time\nif os.path.exists({str(gate)!r}):\n    time.sleep(1)\ndef card(ctx):\n    return {{}}\n")
+    other = _ext(org, "other", {"type": "widget"}, "def card(ctx):\n    return {'title': 'v1'}\n")
+    assert "to load" in (extensions.get("slow").error or "")
+    gate.unlink()
+    extensions._stuck_imports["slow"].join(5)          # a retry waits for the stuck import to end
+    st = (other / "manifest.json").stat()
+    os.utime(other / "manifest.json", ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+    assert extensions.get("slow").error is None
+
+
+def test_a_stuck_import_is_not_started_again_by_each_hot_reload(client, org, monkeypatch):
+    """An api.py still stuck past the deadline is not imported again when another extension changes: each reload
+    would wait the deadline and leave one more stuck thread. It is retried once that import has ended."""
+    import os
+    import threading
+    monkeypatch.setattr(extensions, "IMPORT_TIMEOUT_S", 0.3)
+    gate = org.ws / "release.flag"
+    _ext(org, "hang", {"type": "widget"},
+         f"import os, time\nend = time.monotonic() + 20\nwhile not os.path.exists({str(gate)!r}) and time.monotonic() < end:\n"
+         "    time.sleep(0.02)\ndef card(ctx):\n    return {}\n")
+    other = _ext(org, "other", {"type": "widget"}, "def card(ctx):\n    return {}\n")
+
+    def bump():
+        st = (other / "manifest.json").stat()
+        os.utime(other / "manifest.json", ns=(st.st_atime_ns, st.st_mtime_ns + 10**9))
+
+    try:
+        assert "to load" in (extensions.get("hang").error or "")
+        for _ in range(4):
+            bump()
+            extensions.all_extensions()
+        assert len([t for t in threading.enumerate() if t.name == "mx-ext-import-hang" and t.is_alive()]) == 1
+    finally:
+        gate.write_text("1")
+    extensions._stuck_imports["hang"].join(5)
+    bump()
+    assert extensions.get("hang").error is None
+
+
+def test_a_stuck_import_is_not_started_again_by_each_full_scan(client, org, monkeypatch):
+    """The Reload button, startup and the update run a full scan: an api.py still stuck past the deadline is not
+    imported again by each one (one more stuck thread and the deadline waited every time)."""
+    import threading
+    monkeypatch.setattr(extensions, "IMPORT_TIMEOUT_S", 0.3)
+    gate = org.ws / "release-full.flag"
+    _ext(org, "hang", {"type": "widget"},
+         f"import os, time\nend = time.monotonic() + 20\nwhile not os.path.exists({str(gate)!r}) and time.monotonic() < end:\n"
+         "    time.sleep(0.02)\ndef card(ctx):\n    return {}\n")
+    try:
+        assert "to load" in (extensions.get("hang").error or "")
+        for _ in range(4):
+            extensions.scan()
+            assert "to load" in (extensions.get("hang").error or "")
+        assert len([t for t in threading.enumerate() if t.name == "mx-ext-import-hang" and t.is_alive()]) == 1
+    finally:
+        gate.write_text("1")
+    extensions._stuck_imports["hang"].join(5)
+    extensions.scan()
+    assert extensions.get("hang").error is None
+
+
 def test_a_folder_name_ending_with_a_newline_is_refused(client, org):
     _ext(org, "abc\n", {"type": "widget"}, "def card(ctx):\n    return {}\n")
     ext = next(e for e in extensions.all_extensions() if e.id == "abc\n")
@@ -576,3 +656,33 @@ def test_editing_one_extension_reloads_only_that_one(client, org):
     assert count.read_text().split() == ["mx_ext_two"]
     client.post("/api/extensions/reload")                       # the Reload button still reloads everything
     assert sorted(count.read_text().split()) == ["mx_ext_one", "mx_ext_two", "mx_ext_two"]
+
+
+def test_an_api_with_a_dataclass_and_postponed_annotations_loads(client, org):
+    """dataclasses looks its module up in sys.modules while api.py runs: it must be there already."""
+    _ext(org, "dc", {"type": "widget"},
+         "from __future__ import annotations\nfrom dataclasses import dataclass\n\n\n@dataclass\nclass Row:\n"
+         "    n: int\n\n\ndef card(ctx):\n    return {'blocks': [{'type': 'text', 'text': str(Row(1).n)}]}\n")
+    lst = {e["id"]: e for e in client.get("/api/extensions").json()}
+    assert lst["dc"]["error"] is None, lst["dc"]["error"]
+
+
+def test_a_card_computed_by_the_old_module_is_not_cached_after_a_rescan(client, org, monkeypatch):
+    _ext(org, "stale", {"type": "widget"}, "def card(ctx):\n    return {'blocks': []}\n")
+    client.get("/api/extensions")
+    old = extensions._registry["stale"]
+    monkeypatch.setitem(extensions._registry, "stale", object())       # reloaded while card() ran
+    extensions._cards.pop("stale", None)
+    extensions.widget_card(old)
+    assert extensions.cached_card("stale") is None
+
+
+def test_an_extension_switched_on_by_another_process_is_loaded(client, org):
+    """`maxxing backup release` takes an extension off the disabled list in config.json from the command line: the
+    server's next listing loads it (its files did not change)."""
+    _ext(org, "held", {"type": "widget"}, "def card(ctx):\n    return {'blocks': []}\n")
+    config.update_config(extensions={"disabled": ["held"]})
+    assert client.get("/api/extensions").json()[0]["enabled"] is False
+    config.update_config(extensions={"disabled": []})                   # what the other process writes
+    assert client.get("/api/extensions").json()[0]["enabled"] is True
+    assert extensions._registry["held"].module is not None

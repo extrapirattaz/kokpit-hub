@@ -3,7 +3,7 @@
 // owner's OK (the outbox, also "to do" events of the Notifications).
 import * as React from 'react'
 import { Link } from 'react-router'
-import { ChevronDown, ChevronRight, Paperclip, Pencil, Send, ShieldCheck, X } from 'lucide-react'
+import { ChevronRight, Paperclip, Pencil, Send, ShieldCheck, X } from 'lucide-react'
 import { Button, Sensitive, Tooltip } from '@/components/ui'
 import { AgentAvatarIcon } from '@/features/agents/Avatar'
 import { fmtBytes } from '@/lib/format'
@@ -11,7 +11,7 @@ import { AGENT_PATH_RE, useMailOutbox, useMailOutboxAct } from '@/lib/queries'
 import type { MailOutboxItem, MailRight, MailSeenBy } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useLang, useT, type TFn, type TKey } from '@/i18n'
-import { shortDate } from './shared'
+import { clean, shortDate } from './shared'
 
 const WHAT: Record<string, TKey> = {
   seen: 'mail.seen.w.seen', read: 'mail.seen.w.read', draft: 'mail.seen.w.draft', filed: 'mail.seen.w.filed', archived: 'mail.seen.w.archived',
@@ -130,33 +130,37 @@ export function OutboxBanner({ acc, onEdit }: { acc: string; onEdit: (draft: { f
   const names = [...new Set(items.map((x) => x.agent_name))]
   const title = names.length === 1 ? t('mail.outbox.title', { name: names[0], count: items.length }) : t('mail.outbox.titleMany', { count: items.length })
   return (
-    <div className="shrink-0 border-b bg-warning/10" data-testid="mail-outbox">
+    <div className="mx-unfold shrink-0 border-b bg-warning/10" data-testid="mail-outbox">
       <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex w-full items-center gap-2 px-3 py-2 text-left text-[13px] hover:bg-warning/10">
         {items[0].avatar ? <AgentAvatarIcon avatar={items[0].avatar} size={20} /> : <Send className="size-4 text-warning" />}
         <span className="min-w-0 flex-1 truncate font-medium">{title}</span>
-        {open ? <ChevronDown className="size-4 shrink-0 text-muted-foreground" /> : <ChevronRight className="size-4 shrink-0 text-muted-foreground" />}
+        <ChevronRight className={cn('size-4 shrink-0 text-muted-foreground transition-transform duration-200', open && 'rotate-90')} />
       </button>
       {open && (
         <ul className="grid max-h-[50vh] grid-cols-[minmax(0,1fr)] gap-2 overflow-y-auto px-3 pb-3">
-          {items.map((x) => <OutboxItem key={x.id} item={x} onEdit={onEdit} />)}
+          {items.map((x, i) => <OutboxItem key={x.id} item={x} onEdit={onEdit} i={i} />)}
         </ul>
       )}
     </div>
   )
 }
 
-function OutboxItem({ item: x, onEdit }: { item: MailOutboxItem; onEdit: (draft: { folder: string; uid: number }) => void }) {
+/** Addresses an agent wrote, each isolated and without bidi controls ("moc.lapyap@" shown as "@paypal.com"). */
+const addresses = (list: string[]) => list.map((a, i) => <React.Fragment key={i}>{i ? ', ' : ''}<bdi>{clean(a)}</bdi></React.Fragment>)
+
+function OutboxItem({ item: x, onEdit, i }: { item: MailOutboxItem; onEdit: (draft: { folder: string; uid: number }) => void; i: number }) {
   const t = useT()
   const lang = useLang()
   const act = useMailOutboxAct()
   const busy = act.isPending ? act.variables?.action : null
   const to = [...x.to, ...x.cc]
-  // a long text shows its first lines: it is sent only once read in full (an agent may hide orders after them)
+  // a long text shows its first lines: it is sent only once read in full (an agent may hide orders after them). A
+  // short one is never cut: what is not shown could not be sent unread
   const long = x.text.length > 280 || x.text.split('\n').length > 3
   const [all, setAll] = React.useState(false)
   const unread = x.text_cut || (long && !all)
   return (
-    <li className="grid grid-cols-[minmax(0,1fr)] gap-1.5 rounded-lg border bg-card p-2.5 text-[13px]" data-testid="mail-outbox-item">
+    <li className="mx-unfold grid grid-cols-[minmax(0,1fr)] gap-1.5 rounded-lg border bg-card p-2.5 text-[13px]" style={{ '--i': Math.min(i, 10) } as React.CSSProperties} data-testid="mail-outbox-item">
       <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <AgentAvatarIcon avatar={x.avatar} size={16} />
         <span className="min-w-0 flex-1 truncate">
@@ -167,20 +171,20 @@ function OutboxItem({ item: x, onEdit }: { item: MailOutboxItem; onEdit: (draft:
         {/* every address shows: the owner sends to all of them */}
         <span className="wrap-anywhere">
           <span className="text-muted-foreground">{t('mail.to')} </span>
-          <Sensitive length={10}>{to.join(', ')}</Sensitive>
+          <Sensitive length={10}>{addresses(to)}</Sensitive>
         </span>
         {!!x.bcc?.length && (
           <span className="wrap-anywhere" data-testid="mail-outbox-bcc">
             <span className="text-muted-foreground">{t('mail.compose.bcc')} </span>
-            <Sensitive length={10}>{x.bcc.join(', ')}</Sensitive>
+            <Sensitive length={10}>{addresses(x.bcc)}</Sensitive>
           </span>
         )}
         <span className="truncate font-medium">
-          <Sensitive length={10}>{x.subject || t('mail.noSubject')}</Sensitive>
+          <Sensitive length={10}>{x.subject ? <bdi>{clean(x.subject)}</bdi> : t('mail.noSubject')}</Sensitive>
         </span>
         {x.text && (
-          <p className={cn('text-xs wrap-anywhere whitespace-pre-line text-muted-foreground', !all && 'line-clamp-3')}>
-            <Sensitive block>{x.text}</Sensitive>
+          <p className={cn('text-xs wrap-anywhere whitespace-pre-line text-muted-foreground', long && !all && 'line-clamp-3')}>
+            <Sensitive block><bdi>{clean(x.text)}</bdi></Sensitive>
           </p>
         )}
         {long && !all && (
@@ -196,7 +200,7 @@ function OutboxItem({ item: x, onEdit }: { item: MailOutboxItem; onEdit: (draft:
             <span key={f.name} className="flex max-w-56 items-center gap-1 rounded-md border px-1.5 py-0.5 text-[11px]">
               <Paperclip className="size-3 shrink-0 text-muted-foreground" />
               <span className="truncate">
-                <Sensitive length={6}>{f.name}</Sensitive>
+                <Sensitive length={6}><bdi>{clean(f.name)}</bdi></Sensitive>
               </span>
               <span className="shrink-0 text-muted-foreground">{fmtBytes(f.size)}</span>
             </span>
@@ -205,7 +209,7 @@ function OutboxItem({ item: x, onEdit }: { item: MailOutboxItem; onEdit: (draft:
       )}
       {x.why && (
         <p className="text-xs break-words text-muted-foreground">
-          {t('mail.outbox.why')} <Sensitive length={10}>{x.why}</Sensitive>
+          {t('mail.outbox.why')} <Sensitive length={10}><bdi>{clean(x.why)}</bdi></Sensitive>
         </p>
       )}
       {x.note && <p className="text-xs text-destructive">{x.note}</p>}

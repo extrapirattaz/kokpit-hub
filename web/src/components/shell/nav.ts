@@ -31,7 +31,7 @@ export const iconBtn = (active?: boolean) =>
     active && 'bg-accent text-foreground [&_svg]:text-primary [&_svg]:[stroke-width:2]',
   )
 
-type FeatureSetting = 'tasks_page' | 'git_page' | 'infra_page' | 'team_page' | 'agents_page' | 'mail_page' | 'browser_feature' | 'jarvis_feature' | 'local_models_feature'
+type FeatureSetting = 'tasks_page' | 'git_page' | 'infra_page' | 'team_page' | 'agents_page' | 'mail_page' | 'browser_feature' | 'jarvis_feature' | 'local_models_feature' | 'accounts_feature'
 
 export type NavItem = {
   to: string

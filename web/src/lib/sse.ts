@@ -19,6 +19,8 @@ type UseEventSourceOptions = {
   onReconnect?: (downMs: number) => void
   /** Max backoff (ms). Default 15 s. */
   maxDelay?: number
+  /** With a function url: what the stream is about (e.g. the session id). A change re-subscribes. */
+  key?: string | null
 }
 
 export function useEventSource(url: string | null | (() => string | null), handlers: Handlers, opts: UseEventSourceOptions = {}): SSEStatus {
@@ -31,7 +33,7 @@ export function useEventSource(url: string | null | (() => string | null), handl
   urlRef.current = url
   reconnectRef.current = opts.onReconnect
   // Re-subscribe only when a *string* url changes (functions are read through the ref).
-  const key = typeof url === 'function' ? 'fn' : url
+  const key = typeof url === 'function' ? `fn:${opts.key ?? ''}` : url
 
   useEffect(() => {
     if (!enabled || key === null) {
@@ -163,11 +165,12 @@ export function useGlobalBus(enabled: boolean): SSEStatus {
     },
     {
       enabled,
-      // We may have missed invalidations while disconnected: refresh what the bus covers (mounted queries only).
-      // A blip shorter than RECONNECT_REFRESH_MS (proxy idle timeout, server reload) is not worth a refetch storm.
+      // We may have missed invalidations while disconnected (the bus replays nothing): refresh what the bus covers
+      // (mounted queries only). A blip shorter than RECONNECT_REFRESH_MS (proxy idle timeout, server reload) is not
+      // worth a refetch storm: only the data that never refreshes on its own (LIVE_KEYS) and the group conversations.
       onReconnect: (downMs) => {
         checkForUpdate() // the server restarted, maybe updated: the new build then loads by itself
-        if (downMs >= RECONNECT_REFRESH_MS) invalidate([...Object.values(BUS_KEYS).flat(), ...BUS_TURN_KEYS])
+        invalidate([...(downMs >= RECONNECT_REFRESH_MS ? [...Object.values(BUS_KEYS).flat(), ...BUS_TURN_KEYS] : LIVE_KEYS), ['agent-groups', 'messages']])
       },
     },
   )

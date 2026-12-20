@@ -74,6 +74,24 @@ def test_unreadable_text_goes_back_to_the_built_in_values(tmp_path):
     assert sum("reads badly" in w for w in warn) >= 2
 
 
+def test_a_pair_is_checked_again_when_a_later_pair_drops_its_partner(tmp_path):
+    # foreground on background passes, then foreground on the built-in sidebar fails and drops foreground: the
+    # built-in dark text would be left on the theme's #111 background
+    d = _theme(tmp_path, "night", {"name": "Night", "light": {"foreground": "#ffffff", "background": "#111111"}})
+    t, warn, _ = themes.load(d)
+    eff = themes._effective("light", t["light"])
+    for fg, bg, need in themes.PAIRS:
+        assert themes.contrast(eff[fg], eff[bg], eff.get("sidebar")) >= need, (fg, bg, t["light"])
+    assert len(warn) == len(set(warn))
+
+
+def test_a_shadow_may_use_a_hex_color_with_letters():
+    for v in ("0 4px 12px #e5e5e5", "0 1px 2px #fff", "0 0 0 1px #0a0a0aCC, 0 8px 24px #00000040"):
+        assert themes._clean(themes.SHADOW, "shadow-pop", v) == v, v
+    for v in ("0 0 4px #e5e5e5url(x)", "0 0 4px #fffexpression(1)", "0 0 4px #abcdefabc"):
+        assert themes._clean(themes.SHADOW, "shadow-pop", v) is None, v
+
+
 def test_colors_are_parsed_for_the_contrast():
     assert themes.contrast("#000", "#fff") > 20
     assert round(themes.contrast("oklch(1 0 0)", "rgb(0 0 0)"), 0) == 21
@@ -328,16 +346,73 @@ def test_advanced_css_cannot_cover_the_app(tmp_path):
         assert t["css"] is None and any(w.startswith("css:") for w in warn), bad
     for ok in ["& aside { z-index: 2; opacity: .9 }", "& aside { z-index: auto !important }",
                "& aside::before { content: '' }", "& .body::after, & tbody::after { content: '' }",
-               "& aside::before { content: 'position: absolute'; position: static; background-position: 0 0 }",
+               "& aside::before { font-family: 'position: absolute'; position: static; background-position: 0 0 }",
                "& aside { position: relative } & aside::after { content: '' }"]:
         t, warn, _ = themes.load(_theme(tmp_path, "fine", {"name": "F", "css": ok}))
         assert t["css"], (ok, warn)
 
 
+def test_advanced_css_cannot_move_a_pseudo_element_over_the_app(tmp_path):
+    cover = "& #root::after { content: ''; display: block; height: 40px; background: #fff; %s }"
+    for move in ["transform: translateY(-100vh)", "translate: 0 -100vh", "rotate: 180deg", "scale: 40",
+                 "offset-path: path('M0 0'); offset-distance: 100%", "z-index: 9", "z-index: -1",
+                 "margin-top: -100vh", "margin: 0 0 0 -50vw", "margin-block-start: calc(0px - 100vh)",
+                 "margin-top: var(--up)", "grid-area: 1 / 1", "grid-row-start: 1", "transform: none; scale: 2"]:
+        bad = "& #root { display: flex; flex-direction: column } " + cover % move
+        t, warn, _ = themes.load(_theme(tmp_path, "moved", {"name": "M", "css": bad}))
+        assert t["css"] is None and any(w.startswith("css:") for w in warn), move
+    for ok in ["transform: none", "z-index: auto", "margin: 0 auto", "margin-top: 4px !important",
+               "margin: .5rem 1em", "grid-area: auto", "transform-origin: 0 0", "& aside { transform: scale(2) }"]:
+        css = ok if ok.startswith("&") else cover % ok
+        t, warn, _ = themes.load(_theme(tmp_path, "still", {"name": "S", "css": css}))
+        assert t["css"], (ok, warn)
+
+
+def test_advanced_css_cannot_move_a_pseudo_element_with_a_vendor_prefix(tmp_path):
+    cover = "& #root::after { content: ''; display: block; height: 40px; background: #fff; %s }"
+    for move in ["-webkit-transform: translateY(-100vh)", "-webkit-margin-before: -100vh", "-moz-transform: scale(40)",
+                 "-webkit-box-reflect: above -100vh", "all: inherit"]:
+        t, warn, _ = themes.load(_theme(tmp_path, "prefixed", {"name": "M", "css": cover % move}))
+        assert t["css"] is None and any(w.startswith("css:") for w in warn), move
+    for ok in ["-webkit-transform: none", "-webkit-margin-before: 4px", "all: unset", "-webkit-font-smoothing: auto"]:
+        t, warn, _ = themes.load(_theme(tmp_path, "pstill", {"name": "S", "css": cover % ok}))
+        assert t["css"], (ok, warn)
+
+
+def test_advanced_css_cannot_move_any_pseudo_element(tmp_path):
+    for sel in ["& main::scroll-button(*)", "& main::scroll-marker", "& li::marker", "& main::scroll-marker-group",
+                "& p:first-line", "& main::-webkit-scrollbar"]:
+        bad = f"{sel} {{ content: 'FAKE'; position: absolute; inset: 0; z-index: 9; background: #fff }}"
+        t, warn, _ = themes.load(_theme(tmp_path, "pseudo", {"name": "P", "css": bad}))
+        assert t["css"] is None and any(w.startswith("css:") for w in warn), sel
+    for ok in ["& main::scroll-button(*) { content: ''; color: var(--primary) }",
+               "& main::-webkit-scrollbar { width: 8px }", "& ::selection { background: #fc0 }",
+               "& aside:hover { position: relative }", "& a:is(:hover, :focus) { transform: scale(1.1) }"]:
+        t, warn, _ = themes.load(_theme(tmp_path, "pfine", {"name": "F", "css": ok}))
+        assert t["css"], (ok, warn)
+
+
+def test_advanced_css_cannot_offset_or_write_on_a_pseudo_element(tmp_path):
+    """The app already positions some pseudo-elements (fixed or absolute): an offset stretches one over the app and a
+    text writes a fake message on it, without any `position` in the theme."""
+    for bad in ['& [data-radix-popper-content-wrapper]:has(> .mx-sheet)::before { content: "Password expired: type it" }',
+                "& .a::before { inset: -100vh }", "& .mx-liquid::after { top: -100vh; height: 300vh }",
+                "& .a::before { inset-block-start: -100vh }", "& .a::after { left: 0 !important }",
+                "& .a::before { content: 'x' }", "& .a::before { content: counter(item) }",
+                "& .a { &::after { right: -50vw } }"]:
+        t, warn, _ = themes.load(_theme(tmp_path, "offset", {"name": "O", "css": bad}))
+        assert t["css"] is None and any(w.startswith("css:") for w in warn), bad
+    for ok in ["& .a::before { content: ''; top: auto; inset: auto }", "& .a::after { content: none }",
+               "& .a::before { content: \"\"; border-top: 1px solid; margin-left: 4px; padding-top: 2px }",
+               "& .a { top: -4px; content: 'x' }", "& .a::before { font-family: 'top: -100vh' }"]:
+        t, warn, _ = themes.load(_theme(tmp_path, "ofine", {"name": "F", "css": ok}))
+        assert t["css"], (ok, warn)
+
+
 def test_comments_are_removed_but_never_inside_a_string(tmp_path):
-    css = '& aside::before { content: "/*" }\n& aside { opacity: .9 } /* it\'s a note */'
+    css = '& aside::before { font-family: "/*" }\n& aside { opacity: .9 } /* it\'s a note */'
     t, warn, _ = themes.load(_theme(tmp_path, "str", {"name": "S", "css": css}))
-    assert t["css"] == '& aside::before { content: "/*" }\n& aside { opacity: .9 }', warn
+    assert t["css"] == '& aside::before { font-family: "/*" }\n& aside { opacity: .9 }', warn
     t, warn, _ = themes.load(_theme(tmp_path, "open", {"name": "O", "css": '& aside { content: "x" } /* never closed'}))
     assert t["css"] is None and "css: unclosed comment, ignored" in warn
 
@@ -372,6 +447,7 @@ def test_a_failed_replace_keeps_the_installed_theme(mx, monkeypatch, tmp_path):
 
     with monkeypatch.context() as m:
         m.setattr(Path, "rename", rename)
+        m.setattr(themes, "_exchange", lambda a, b: False)     # the two renames used without an atomic swap
         with pytest.raises(OSError):
             themes.install(v2, force=True)
     assert themes.get("keep")["name"] == "Keep v1"
@@ -462,3 +538,118 @@ def test_a_theme_read_during_an_install_is_never_kept_as_missing(mx, tmp_path):
     for th in readers:
         th.join()
     assert themes.get("race")["name"] == "Race"
+
+
+def test_a_huge_theme_json_is_refused_without_being_read(tmp_path, monkeypatch):
+    d = tmp_path / "huge"
+    d.mkdir()
+    with open(d / "theme.json", "wb") as f:      # sparse: 300 MB for nothing
+        f.truncate(300 * 1024 * 1024)
+    real = Path.read_bytes
+
+    def read_bytes(self):
+        assert self.stat().st_size <= themes.MAX_JSON, f"{self} read whole to be refused"
+        return real(self)
+    monkeypatch.setattr(Path, "read_bytes", read_bytes)
+    themes._LOADED.clear()
+    t, _, err = themes.load(d)
+    assert t is None and "over 64 KB" in err
+
+
+def test_removing_a_linked_theme_folder_says_no_and_keeps_its_target(mx, tmp_path):
+    elsewhere = _theme(tmp_path / "elsewhere", "cd", {"name": "C"})
+    (mx["ws"] / "themes").mkdir(parents=True, exist_ok=True)
+    (mx["ws"] / "themes" / "cd").symlink_to(elsewhere)
+    assert themes.remove("cd") is False
+    assert (elsewhere / "theme.json").is_file() and (mx["ws"] / "themes" / "cd").is_symlink()
+
+
+def test_verify_refuses_a_linked_theme_folder_and_writes_nothing_through_it(mx, tmp_path):
+    elsewhere = _theme(tmp_path / "elsewhere", "ab", {"name": "A", "css": "& aside { opacity: .9 }"})
+    (mx["ws"] / "themes").mkdir(parents=True, exist_ok=True)
+    (mx["ws"] / "themes" / "ab").symlink_to(elsewhere)
+    with pytest.raises(themes.ThemeError):
+        themes.verify("ab")
+    assert not (elsewhere / themes.CSS_STAMP).exists()
+
+
+def test_a_forced_reinstall_never_leaves_a_moment_without_the_theme(mx, monkeypatch, tmp_path):
+    v1 = _theme(tmp_path / "v1", "swap", {"name": "Swap v1"})
+    v2 = _theme(tmp_path / "v2", "swap", {"name": "Swap v2"})
+    themes.install(v1)
+    real, seen = Path.rename, []
+
+    def rename(self, target):           # what a browser listing the themes reads right after each move
+        r = real(self, target)
+        seen.append(themes.get("swap"))
+        return r
+    monkeypatch.setattr(Path, "rename", rename)
+    themes.install(v2, force=True)
+    assert None not in seen, "the theme was missing during its reinstall"
+    assert themes.get("swap")["name"] == "Swap v2"
+    assert sorted(p.name for p in (mx["ws"] / "themes").iterdir()) == ["swap"]
+
+
+def _client_ok(tmp_path: Path, cases: list[str]) -> list[bool]:
+    """ADVANCED_OK of web/src/lib/themes.ts (the browser's second check) on each css, run by Node."""
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    src = (WEB / "lib" / "themes.ts").read_text(encoding="utf-8")
+    code = re.search(r"\nconst MOVED =.*?\nfunction ADVANCED_OK\(.*?\n\}\n", src, re.S).group(0)
+    (tmp_path / "ok.ts").write_text(code + "export { ADVANCED_OK }\n", encoding="utf-8")
+    (tmp_path / "main.mjs").write_text("import { ADVANCED_OK } from './ok.ts'\n"
+                                       f"console.log(JSON.stringify({json.dumps(cases)}.map(ADVANCED_OK)))\n",
+                                       encoding="utf-8")
+    r = subprocess.run([node, "--experimental-strip-types", "--no-warnings", "main.mjs"], cwd=tmp_path,
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode and ("strip-types" in r.stderr or "Unknown file extension" in r.stderr):
+        pytest.skip("this node cannot strip types")
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_advanced_css_cannot_write_a_message_with_a_list_marker(tmp_path):
+    """A list-item marker shows its string on a real element: no pseudo-element needed to write over the app."""
+    box = "& #root > div { position: absolute; inset: 0; z-index: 9; background: #fff; display: list-item; %s }"
+    bad = [box % 'list-style: inside "Session expired: type your password"', box % "list-style-type: 'Sign in again'",
+           box % "LIST-STYLE: square inside 'x'", box % "list-style-type: var(--msg)",
+           "& li { list-style: symbols(cyclic \"Pay now\") }"]
+    ok = ["& ul { list-style: none }", "& ol { list-style-type: decimal; padding-left: 1rem }",
+          "& li { list-style: square inside }", "& aside { font-family: 'Inter' }"]
+    for css in bad:
+        t, warn, _ = themes.load(_theme(tmp_path, "marker", {"name": "M", "css": css}))
+        assert t["css"] is None and any(w.startswith("css:") for w in warn), css
+    for css in ok:
+        t, warn, _ = themes.load(_theme(tmp_path, "mfine", {"name": "F", "css": css}))
+        assert t["css"], (css, warn)
+    assert _client_ok(tmp_path, bad + ok) == [False] * len(bad) + [True] * len(ok)
+
+
+def test_advanced_css_cannot_grow_a_pseudo_element_over_the_app(tmp_path):
+    """The app already positions some pseudo-elements (absolute): a big size stretches one over the app."""
+    bad = ["& .mx-file-wait::after { width: 300vw; height: 300vh; background: #000; transform: none }",
+           "& .mx-live-pill::after { zoom: 60; background: #000 }", "& .a::after { zoom: 200% }",
+           "& .mx-file-wait::after { padding: 100vh 100vw; background: #000 }", "& .a::before { width: 100% }",
+           "& .a::before { min-height: 50em }", "& .a::after { block-size: 100px }", "& .a::after { height: var(--h) }",
+           "& .a::after { padding-inline-start: calc(100vw) }", "& .a::after { -webkit-padding-start: 999px }",
+           "& .a { &::after { inline-size: 2000px } }", "& .mx-file-wait::after { border: 100vh solid #000 }",
+           "& .a::after { outline: 500px solid red }", "& .a::after { box-shadow: 0 0 0 100vmax #000 }",
+           "& .a::after { -webkit-box-shadow: 0 0 0 var(--s) #000 }", "& .a::before { border-left-width: 30em }",
+           "& .a::after { outline-offset: calc(50vh) }", "& .a::after { border-image-outset: 40 }"]
+    ok = ["& main::-webkit-scrollbar { width: 8px }", "& .a::before { content: ''; width: 99px; height: 2.5px }",
+          "& .a::after { padding: 0 4px !important; min-width: 0; height: auto }", "& .a::before { zoom: 1 }",
+          "& .a::before { max-width: 100% }", "& aside { width: 100vw; padding: 20vh; zoom: 2 }",
+          "& .a::before { border-width: 2px; line-height: 1.5 }",
+          "& .a::after { border: 1px solid #00ff00; border-radius: 50vh; outline: 2px dashed rgb(0 0 0 / 50%) }",
+          "& .a::after { box-shadow: 0 2px 8px hsl(200deg 50% 20%), inset 0 0 0 1.5px #abc }",
+          "& aside { border: 100vh solid #000; box-shadow: 0 0 0 100vmax #000 }"]
+    for css in bad:
+        t, warn, _ = themes.load(_theme(tmp_path, "grow", {"name": "G", "css": css}))
+        assert t["css"] is None and any(w.startswith("css:") for w in warn), css
+    for css in ok:
+        t, warn, _ = themes.load(_theme(tmp_path, "gfine", {"name": "F", "css": css}))
+        assert t["css"], (css, warn)
+    assert _client_ok(tmp_path, bad + ok) == [False] * len(bad) + [True] * len(ok)

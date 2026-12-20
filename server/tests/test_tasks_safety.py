@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import math
-from types import SimpleNamespace
 
 from maxxing import search
 from maxxing.api import tasks as tasks_api
@@ -111,8 +110,8 @@ def test_reading_the_tasks_does_not_copy_the_whole_file(client, mx, monkeypatch)
         {"id": f"t_{i}", "title": f"task {i}", "labels": ["a"]} for i in range(50)]}))
     assert client.get("/api/tasks").status_code == 200        # warm the cache and the workspace sync
     copies = []
-    real = tasks_api.copy.deepcopy                            # only the tasks module's copies (not the app's loops)
-    monkeypatch.setattr(tasks_api, "copy", SimpleNamespace(deepcopy=lambda x, *a: copies.append(1) or real(x, *a)))
+    real = tasks_api._clone                                   # only the tasks module's copies (not the app's loops)
+    monkeypatch.setattr(tasks_api, "_clone", lambda x: copies.append(1) or real(x))
     assert len(client.get("/api/tasks").json()["tasks"]) == 50
     assert tasks_api.summary()["open"] == 50
     assert copies == []
@@ -144,6 +143,24 @@ def test_an_edit_landing_while_the_server_writes_is_kept(client, mx, monkeypatch
     assert len(calls) == 2                                          # applied again on the fresh file
     titles = {x["title"] for x in client.get("/api/tasks").json()["tasks"]}
     assert titles == {"added by Claude", "ui 2"}
+
+
+def test_an_edit_landing_right_after_the_server_rename_is_kept(client, mx, monkeypatch):
+    """An edit by Claude just after the server's rename: its signature must not be taken for the server's copy (the
+    cache would then hold the server's data under it, and the next save would overwrite the edit)."""
+    t = client.post("/api/tasks", json={"title": "ui"}).json()
+    real = tasks_api.config._atomic_write
+
+    def claude_edits_right_after(*a, **k):
+        st = real(*a, **k)
+        _edit_on_disk("added right after")
+        return st
+
+    monkeypatch.setattr(tasks_api.config, "_atomic_write", claude_edits_right_after)
+    assert client.patch(f"/api/tasks/{t['id']}", json={"title": "ui 2"}).status_code == 200
+    monkeypatch.setattr(tasks_api.config, "_atomic_write", real)
+    titles = {x["title"] for x in client.get("/api/tasks").json()["tasks"]}
+    assert titles == {"added right after", "ui 2"}
 
 
 def test_a_server_write_keeps_hand_written_projects_and_values(client, mx):

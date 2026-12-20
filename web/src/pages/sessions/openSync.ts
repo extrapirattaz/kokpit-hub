@@ -18,7 +18,9 @@ import { normalizeCols, useSessionsUI, type Col } from './store'
 type Shared = { ids: string[] | null; rev: number; tabs?: boolean; front?: string }
 const BASE_KEY = 'mx-open-sync'
 
-const isSession = (c: Col): c is Extract<Col, { kind: 'session' }> => c.kind === 'session'
+/** A session id the server keeps in the list (server/maxxing/sessions/opened.py `_ID`): another one (a URL typed by
+ *  hand) is never sent - the server drops it, and each answer without it would send it again. */
+const isSession = (c: Col): c is Extract<Col, { kind: 'session' }> => c.kind === 'session' && /^[A-Za-z0-9_-]{1,64}$/.test(c.id)
 /** Every session open here, the ones the project filter keeps off the screen too (store `hidden`): still open. */
 const localIds = () => {
   const st = useSessionsUI.getState()
@@ -84,10 +86,11 @@ const sync = {
 
 let cache: QueryClient | null = null
 /** The answer to a change sent here: applied, and kept as the shared list (a Sessions page shown again starts from the
- *  cached one: an older one would bring back the session in front from before). */
-function sent(s: Shared) {
+ *  cached one: an older one would bring back the session in front from before). `opened`: the sessions this change
+ *  opened (one closed here since stays closed: its close is sent next). */
+function sent(s: Shared, opened?: string[]) {
   cache?.setQueryData<Shared>(qk.openSessions, (old) => (old && old.rev > s.rev ? old : s))
-  pull(s)
+  pull(s, opened)
 }
 
 /** Browser -> server: what was opened, closed or (a computer) moved here since `base`. */
@@ -112,17 +115,17 @@ function flush() {
   if (!Object.keys(body).length) return
   api
     .post<Shared>('/api/sessions/open', body)
-    .then(sent)
+    .then((s) => sent(s, body.open))
     .catch(() => {})                      // offline: sent again with the next change, or when the list comes back
 }
 
 /** Server -> browser: what the other devices opened and closed since `base`. */
-function pull(s: Shared) {
+function pull(s: Shared, opened: string[] = []) {
   const st = useSessionsUI.getState()
   const local = localIds()
   if (s.ids === null) {
     // nothing shared yet: a computer starts the list with its own sessions (and its view)
-    if (!sync.mobile) api.post<Shared>('/api/sessions/open', { open: local, tabs: st.tabs, front: frontId() ?? undefined }).then(sent).catch(() => {})
+    if (!sync.mobile) api.post<Shared>('/api/sessions/open', { open: local, tabs: st.tabs, front: frontId() ?? undefined }).then((r) => sent(r, local)).catch(() => {})
     return
   }
   if (s.rev < sync.rev) return
@@ -136,7 +139,7 @@ function pull(s: Shared) {
   const b = sync.base
   const shown = st.cols.find((c) => c.key === st.focused)
   const keep = shown && isSession(shown) ? shown.id : null
-  const toOpen = ids.filter((x) => !local.includes(x) && !(b || []).includes(x))
+  const toOpen = ids.filter((x) => !local.includes(x) && !(b || []).includes(x) && !opened.includes(x))
   const toClose = b === null ? (sync.mobile ? local.filter((x) => !ids.includes(x) && x !== keep) : []) : b.filter((x) => !ids.includes(x) && local.includes(x))
   sync.base = ids
   writeBase(ids)

@@ -32,11 +32,13 @@ import logging
 import os
 import re
 import shutil
+import stat
 import subprocess
 import tarfile
 import tempfile
 import threading
 import time
+import zlib
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Iterator
@@ -111,7 +113,7 @@ RESTORABLE_CONFIG = ("timezone", "language", "default_model", "subagent_model", 
                      "daily_budget_usd", "daily_budget_hard")
 # Settings a restore on a server already in use leaves as they are: they decide what Claude may do and spend.
 TELEGRAM_KEYS = ("notify_crons", "notify_system", "login_alerts", "reply_mode", "reply_mode_chosen")
-HELD_CONFIG = ("permission_mode", "daily_budget_usd", "daily_budget_hard")
+HELD_CONFIG = ("permission_mode", "daily_budget_usd", "daily_budget_hard", "local_models_backends")
 
 
 class BackupError(Exception):
@@ -448,9 +450,11 @@ def collect(root: Path | None = None, include: list[str] | None = None) -> dict[
         return out
     from .vault_files import files_dir
     vault_dir = files_dir().resolve()        # the Keys vault files, should the state dir sit inside the workspace
+    from . import managed
+    share = managed.share_path()             # the folder shared between accounts: not this installation's memory
     for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
         dirnames[:] = sorted(d for d in dirnames if d.lower() not in _PRUNE        # git refuses .GIT too
-                             and not (Path(dirpath) / d).is_symlink() and Path(dirpath, d) != vault_dir)
+                             and not (Path(dirpath) / d).is_symlink() and Path(dirpath, d) not in (vault_dir, share))
         base = Path(dirpath)
         for fn in sorted(filenames):
             p = base / fn
@@ -476,11 +480,127 @@ def scan_bytes(data: bytes) -> list[str]:
     return sorted({kind for kind, rx in LEAKS for b in blobs if rx.search(b)})
 
 
+# A product patch (`customizations/*.patch`) is code: its context and removed lines are the product's own (test
+# fixtures, mocks, translations with fake secrets). Its head (message, Why:) and the lines it adds are the user's:
+# those are scanned with every rule, whatever the file they go to.
+def _is_patch(rel: str) -> bool:
+    return rel.startswith("customizations/") and rel.endswith(".patch")
+
+
+_HUNK = re.compile(rb"@@ -\d+(?:,(\d{1,9}))? \+\d+(?:,(\d{1,9}))? @@")   # a giant count: no hunk, read as head
+_GIT_HEADER = re.compile(rb"(?:diff --git |index |--- |\+\+\+ |(?:old|new|deleted file|new file) mode |(?:dis)?similarity "
+                         rb"index |(?:rename|copy) (?:from|to) |Binary files |\\ )|---\Z|-- \Z")
+_INDEX = re.compile(rb"index [0-9a-f]{4,64}\.\.[0-9a-f]{4,64}(?: [0-7]{6})?")
+_BINARY_HUNK = re.compile(rb"(literal|delta) \d{1,12}")
+_B85 = re.compile(rb"[A-Za-z][0-9A-Za-z!#$%&()*+\-;<=>?@^_`{|}~]+")
+
+
+def _base85_line(line: bytes) -> bool:
+    """A line of a `GIT binary patch` block: its first letter gives the byte count, the length must match."""
+    if len(line) < 6 or not _B85.fullmatch(line):
+        return False
+    c = line[0]
+    n = c - 64 if c <= 90 else c - 70                # A-Z = 1-26, a-z = 27-52
+    return len(line) == 1 + (n + 3) // 4 * 5
+
+
+def _binary_data(kind: bytes, lines: list[bytes]) -> bytes:
+    """What the forward block of a `GIT binary patch` writes, for the scanner: git base85 per line (first letter =
+    byte count), then zlib. A `literal` block is the whole file; a `delta` block keeps the bytes it inserts (its copies
+    come from the product's own file). Data git could not apply either reads as nothing."""
+    try:
+        raw = b"".join(base64.b85decode(line[1:])[:line[0] - 64 if line[0] <= 90 else line[0] - 70] for line in lines)
+        data = zlib.decompressobj().decompress(raw, MAX_FILE)   # capped: a zlib bomb stays small
+    except (ValueError, zlib.error):
+        return b""
+    if kind == b"literal":
+        return data
+    i, inserted = 0, []
+    for _ in range(2):                                 # base and result sizes, varints
+        while i < len(data) and data[i] & 0x80:
+            i += 1
+        i += 1
+    while i < len(data):
+        op = data[i]
+        i += 1
+        if op & 0x80:                                  # copy from the base: skip its offset and size bytes
+            i += bin(op & 0x7F).count("1")
+        else:                                          # insert the next `op` bytes
+            inserted.append(data[i:i + op])
+            i += op
+    return b"".join(inserted)
+
+
+def _patch_parts(data: bytes) -> tuple[bytes, bytes]:
+    """A unified diff -> (its head: every line outside its hunks that is not a git header - the message and why,
+    wherever they quote a `diff --git` line; the lines its hunks add). Hunks are read by their counts; git headers are
+    only dropped between a `diff --git` line and its first hunk, and a binary block only skips its own lines
+    (`literal N` / `delta N` and base85 data); its first block (the new content) is decoded into the added part, the
+    second (the old content) is the product's. Not a diff: all of it is the head."""
+    lines = data.split(b"\n")
+    if not any(line.startswith(b"diff --git ") for line in lines):
+        return data, b""
+    head, out = [], []
+    old = new = 0
+    blocks: list[tuple[bytes, list[bytes]]] = []    # a binary patch's blocks, the first one is scanned
+    header = binary = in_diff = False            # in_diff: a file's diff, from `diff --git` to a line of the head
+    for line in lines:
+        if old > 0 or new > 0:                   # inside a hunk
+            if line.startswith(b"+"):
+                new -= 1
+                out.append(line[1:])
+                continue
+            if line.startswith(b"-"):
+                old -= 1
+                continue
+            if line.startswith(b" ") or line == b"":
+                old, new = old - 1, new - 1
+                continue
+            if line.startswith(b"\\"):
+                continue
+            old = new = 0                        # not a hunk line: read below
+        if binary:
+            if m := _BINARY_HUNK.fullmatch(line):
+                blocks.append((m[1], []))
+                continue
+            if _base85_line(line):
+                if blocks:
+                    blocks[-1][1].append(line)
+                continue
+            if line == b"":
+                continue
+            binary = False                       # not binary data: read below
+        if line.startswith(b"diff --git "):
+            header = in_diff = True
+            continue
+        if (header or in_diff) and (m := _HUNK.match(line)):   # a file's 2nd, 3rd... hunk too
+            header = False
+            old, new = (int(n) if n is not None else 1 for n in m.groups())
+            continue
+        if header and line == b"GIT binary patch":
+            if blocks:
+                out.append(_binary_data(*blocks[0]))
+            header, binary, blocks = False, True, []
+            continue
+        if header and _GIT_HEADER.match(line) and not (line.startswith(b"index ") and not _INDEX.fullmatch(line)):
+            continue
+        header = in_diff = False
+        head.append(line)
+    if blocks:
+        out.append(_binary_data(*blocks[0]))
+    return b"\n".join(head), b"\n".join(out)
+
+
 def scan(files: dict[str, bytes]) -> list[dict]:
     """-> [{file, kinds}] for every file containing a secret-shaped string."""
     hits = []
     for rel, data in sorted(files.items()):
-        kinds = sorted(set(scan_bytes(data)) | set(scan_bytes(rel.encode("utf-8", "replace"))))   # the path too
+        if _is_patch(rel):
+            head, added = _patch_parts(data)
+            found = set(scan_bytes(head)) | set(scan_bytes(added))
+        else:
+            found = set(scan_bytes(data))
+        kinds = sorted(found | set(scan_bytes(rel.encode("utf-8", "replace"))))   # the path too
         if kinds:
             hits.append({"file": rel, "kinds": kinds})
     return hits
@@ -606,7 +726,21 @@ def prepare(repo: str, tok: str) -> tuple[Path, str | None]:
     return wc, remote
 
 
-def _materialize(wc: Path, files: dict[str, bytes]) -> None:
+def _executables(files: dict[str, bytes]) -> set[str]:
+    """The collected files that are executable in the workspace (a skill's or an extension's script): git keeps the
+    bit (mode 100755) and a restore puts it back."""
+    root = config.workspace()
+    out = set()
+    for rel in files:
+        if rel.startswith(META_DIR + "/"):
+            continue
+        with contextlib.suppress(OSError):
+            if (root / rel).stat().st_mode & stat.S_IXUSR:
+                out.add(rel)
+    return out
+
+
+def _materialize(wc: Path, files: dict[str, bytes], executables: set[str] | frozenset[str] = frozenset()) -> None:
     for child in wc.iterdir():
         if child.name == ".git":
             continue
@@ -618,6 +752,8 @@ def _materialize(wc: Path, files: dict[str, bytes]) -> None:
         dest = wc / rel
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_bytes(data)
+        if rel in executables:
+            dest.chmod(0o755)
 
 
 def _head(wc: Path, ref: str = "HEAD") -> str | None:
@@ -700,6 +836,13 @@ def run() -> dict:
             repo, tok = _repo_and_token()
             check_private(repo, tok)
             files = snapshot()
+            big = [rel for rel, b in files.items() if len(b) > MAX_FILE]   # a restore skips them (`_extract`)
+            if big:
+                raise BackupError(f"{', '.join(big[:5])} is larger than {MAX_FILE // 2**20} MB, the most a restore "
+                                  "reads - nothing was pushed.", "too_large")
+            if sum(len(b) for b in files.values() if len(b) <= MAX_FILE) > MAX_RESTORE:   # what `_extract` counts
+                raise BackupError(f"The backup would be larger than {MAX_RESTORE // 2**20} MB, the most a restore "
+                                  "reads - nothing was pushed. Remove large files from the whitelist.", "too_large")
             leaks = scan(files)
             if leaks:
                 raise BackupError("Secret-looking content found - nothing was committed or pushed. "
@@ -707,7 +850,7 @@ def run() -> dict:
                                   + ", ".join(f"{h['file']} ({', '.join(h['kinds'])})" for h in leaks[:20]),
                                   "secret_found", leaks)
             wc, remote = prepare(repo, tok)
-            _materialize(wc, files)
+            _materialize(wc, files, _executables(files))
             # --force: a .gitignore copied from the workspace (or a global one) must not drop collected files
             git("add", "-A", "--force", cwd=wc)
             changed = git("diff", "--cached", "--quiet", cwd=wc, check=False).returncode != 0
@@ -766,9 +909,11 @@ def _utf8(rel: str) -> bool:
     return True
 
 
-def _extract(wc: Path, rev: str) -> dict[str, bytes]:
+def _extract(wc: Path, rev: str) -> tuple[dict[str, bytes], set[str]]:
+    """The backup's files at `rev` and the names of those saved executable (git mode 100755)."""
     data = git("archive", "--format=tar", rev, cwd=wc).stdout
     out: dict[str, bytes] = {}
+    executables: set[str] = set()
     total = 0
     with tarfile.open(fileobj=io.BytesIO(data)) as tf:
         for m in tf.getmembers():
@@ -781,7 +926,9 @@ def _extract(wc: Path, rev: str) -> dict[str, bytes]:
             f = tf.extractfile(m)
             if f is not None:
                 out[rel] = f.read()
-    return out
+                if m.mode & stat.S_IXUSR:
+                    executables.add(rel)
+    return out, executables
 
 
 def restore(ref: str | None = None, hold: bool | None = None) -> dict:
@@ -803,13 +950,14 @@ def restore(ref: str | None = None, hold: bool | None = None) -> dict:
                 raise BackupError("The backup repository is empty.", "empty")
             if ref and git("rev-parse", "--verify", "-q", f"{ref}^{{commit}}", cwd=wc, check=False).returncode:
                 raise BackupError(f"Unknown revision {ref!r}.", "bad_ref")
-            files = _extract(wc, rev)
-            return _apply(files, hold)
+            files, executables = _extract(wc, rev)
+            return _apply(files, hold, executables)
     except BackupError as e:
         return {"ok": False, "files": 0, "error": str(e), "code": e.code}
 
 
-def _apply(files: dict[str, bytes], hold: bool | None = None) -> dict:
+def _apply(files: dict[str, bytes], hold: bool | None = None,
+           executables: set[str] | frozenset[str] = frozenset()) -> dict:
     root = config.workspace()
     root.mkdir(parents=True, exist_ok=True)
     root = root.resolve()
@@ -829,30 +977,44 @@ def _apply(files: dict[str, bytes], hold: bool | None = None) -> dict:
     rules_held: list[str] = []
     skipped: list[str] = []
 
-    def put(dest: Path, data: bytes, rel_trash: str) -> bool:
+    def put(dest: Path, data: bytes, rel_trash: str, executable: bool = False) -> bool:
         nonlocal unchanged
         moved = None
         if dest.is_file():
             try:
                 if dest.read_bytes() == data:
                     unchanged += 1
+                    mode = dest.stat().st_mode
+                    if executable and not mode & stat.S_IXUSR:      # same text, its executable bit back
+                        dest.chmod(stat.S_IMODE(mode) | (mode & 0o444) >> 2)
                     return False
             except OSError:
                 pass
             t = trash / rel_trash
-            t.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(dest), str(t))
+            try:
+                t.parent.mkdir(parents=True, exist_ok=True)
+                shutil.move(str(dest), str(t))
+            except OSError as e:                   # a full disk: the file in place stays, the rest goes on
+                log.warning("restore: %s skipped: %s", rel_trash, e)
+                skipped.append(rel_trash)
+                return False
             moved = t
-        tmp = dest.with_name(dest.name + ".restore-tmp")
+        # a name of its own (O_EXCL, never a link followed): a file of the user's called `X.restore-tmp` is not touched
+        tmp = dest.with_name(f"{dest.name}.{os.urandom(3).hex()}.restore-tmp")
+        made = False
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
-            tmp.write_bytes(data)
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o777 if executable else 0o666)
+            made = True
+            with os.fdopen(fd, "wb") as f:
+                f.write(data)
             os.replace(tmp, dest)
         except OSError as e:                       # a folder where the file goes, a read-only disk...: the rest goes on
             log.warning("restore: %s skipped: %s", rel_trash, e)
             skipped.append(rel_trash)
-            with contextlib.suppress(OSError):
-                tmp.unlink(missing_ok=True)
+            if made:
+                with contextlib.suppress(OSError):
+                    tmp.unlink(missing_ok=True)
             if moved is not None and not dest.exists():  # the file in place stays in place, not in the trash
                 with contextlib.suppress(OSError):
                     shutil.move(str(moved), str(dest))
@@ -869,14 +1031,25 @@ def _apply(files: dict[str, bytes], hold: bool | None = None) -> dict:
             continue
         dest = (root / rel)
         try:
-            if root not in dest.resolve().parents:
+            real = dest.resolve()
+            if root not in real.parents:
                 continue
         except (OSError, RuntimeError):            # a name too long, a link loop: skipped like an unsafe path
             continue
-        if allowed is not None and not any(r.match(rel) for r in allowed):
+        # a link on the way (a folder linked to `.claude` or an extension): the rules below go by the name, so the
+        # file is kept aside as well
+        if allowed is not None and (real != root / rel or not any(r.match(rel) for r in allowed)):
             aside = trash / "outside" / rel
-            aside.parent.mkdir(parents=True, exist_ok=True)
-            aside.write_bytes(data)
+            try:
+                aside.parent.mkdir(parents=True, exist_ok=True)
+                aside.write_bytes(data)
+                if rel in executables:             # its bit is kept with it: release_held copies the mode back
+                    mode = aside.stat().st_mode
+                    aside.chmod(stat.S_IMODE(mode) | (mode & 0o444) >> 2)
+            except OSError as e:                   # a full disk: not kept aside, the rest goes on
+                log.warning("restore: %s not kept aside: %s", rel, e)
+                skipped.append("workspace/" + rel)
+                continue
             outside.append(rel)
             continue
         todo.append((rel, dest, data))
@@ -896,10 +1069,10 @@ def _apply(files: dict[str, bytes], hold: bool | None = None) -> dict:
                 data, kept = _keep_local_rules(rel, data, dest)
                 if kept:
                     rules_held.append(rel)
-            if put(dest, data, "workspace/" + rel):
+            if put(dest, data, "workspace/" + rel, rel in executables):
                 restored.append(rel)
 
-    crons_restored = False
+    crons_restored, crons_error = False, ""
     held: dict[str, list[str]] = {"crons": [], "extensions": []}
     held_job_ids: list[str] = []
     jobs = files.get(f"{META_DIR}/crons/jobs.json")
@@ -909,14 +1082,16 @@ def _apply(files: dict[str, bytes], hold: bool | None = None) -> dict:
             if not isinstance(doc, dict) or not isinstance(doc.get("jobs"), list) \
                     or not all(isinstance(j, dict) for j in doc["jobs"]):
                 raise ValueError("not a jobs file")        # never replaces the crons with something else
-            if hold:
-                jobs, held["crons"], held_job_ids = _hold_new_jobs(jobs)
-            if put(_cron_jobs_file(), jobs, "state/crons/jobs.json"):
-                crons_restored = True
-                from . import crons
-                crons.sync_crontab()
+            from . import crons
+            with crons._lock:                              # noqa: SLF001 - jobs.json + crontab, as `maxxing cron` does
+                if hold:
+                    jobs, held["crons"], held_job_ids = _hold_new_jobs(jobs)
+                written = put(_cron_jobs_file(), jobs, "state/crons/jobs.json")
+                crons.sync_crontab()                       # also when unchanged: a crontab lost or not written before
+                crons_restored = written
         except Exception as e:
             log.warning("restore: cron jobs not restored: %s", e)
+            crons_error = str(e)[:300]
     mcp_added = 0
     held["mcp"] = []
     mcp_blob = files.get(f"{META_DIR}/mcp.json")
@@ -951,7 +1126,7 @@ def _apply(files: dict[str, bytes], hold: bool | None = None) -> dict:
                     for k, clean in (("schedule", clean_schedule), ("include", clean_include)):
                         if hold and k == "include":       # what the next backups send out: this server's own list
                             continue
-                        if saved["backup"].get(k):
+                        if saved["backup"].get(k) is not None:   # an emptied include is a choice too
                             try:
                                 cfg["backup"][k] = clean(saved["backup"][k])
                             except BackupError as e:      # the same checks as Settings: else the current value stays
@@ -1007,12 +1182,15 @@ def _apply(files: dict[str, bytes], hold: bool | None = None) -> dict:
             gateway.system_alert("Restored but turned off - check them first\n" + body)
         except Exception:                          # the notice is a convenience: the restore itself is done
             log.warning("restore: notice not posted", exc_info=True)
+    else:                                          # nothing held now: `backup release` never turns on an older one's
+        _update_state(held=None)
     from . import trash as trash_mod
     trash_mod.invalidate_sizes()                   # previous versions were written into the trash
     bus.invalidate("backup", "workspace", "tasks", "crons", "extensions", "mcp")
     return {"ok": True, "files": len(restored), "restored": restored[:200], "unchanged": unchanged,
             "skipped": skipped[:200],
-            "crons": crons_restored, "mcp": mcp_added, "held": held, "trash": str(trash) if trash.exists() else None}
+            "crons": crons_restored, **({"crons_error": crons_error} if crons_error else {}),
+            "mcp": mcp_added, "held": held, "trash": str(trash) if trash.exists() else None}
 
 
 def _write_private(t: Path, data: object) -> None:
@@ -1045,19 +1223,23 @@ def _split_mcp(items: object) -> tuple[list[dict], list[dict]]:
     return remote, local
 
 
-_JOB_CODE = ("kind", "command", "prompt", "topic_path", "permission_mode", "model")   # what decides what a job runs
+_JOB_CODE = ("kind", "command", "prompt", "topic_path", "permission_mode", "model", "check", "schedule", "once_at",
+             "fallback", "reuse_session", "budget_usd", "timeout_s", "retries", "catch_up")   # what decides what a job runs, and when
 
 
 def _hold_new_jobs(blob: bytes) -> tuple[bytes, list[str], list[str]]:
     """Jobs of a restored jobs.json run code here (a shell command as root, a Claude prompt with its permission
     mode): the ones this server does not already have exactly the same come back disabled (whoever can push to the
     backup repository must not get code run here)."""
+    from .crons import SAFE_ID
     data = json.loads(blob)
     current = {_job_key(j) for j in _current_jobs() if j.get("enabled", True)}   # off here = never turned on
     names, ids = [], []
     for j in (data.get("jobs") if isinstance(data, dict) else None) or []:
-        if isinstance(j, dict) and j.get("enabled", True) and _job_key(j) not in current \
-                and not (j.get("kind", "shell") == "shell" and _is_own_job(str(j.get("command") or ""))):
+        if not isinstance(j, dict) or not j.get("enabled", True):
+            continue
+        own = j.get("kind", "shell") == "shell" and _is_own_job(str(j.get("command") or ""))
+        if not SAFE_ID.fullmatch(str(j.get("id"))) or (_job_key(j) not in current and not own):
             j["enabled"] = False
             names.append(str(j.get("name") or j.get("id")))
             ids.append(str(j.get("id")))
@@ -1065,7 +1247,11 @@ def _hold_new_jobs(blob: bytes) -> tuple[bytes, list[str], list[str]]:
 
 
 def _job_key(j: dict) -> tuple:
-    return (j.get("id"), *(str(j.get(k) or ("shell" if k == "kind" else "")) for k in _JOB_CODE))
+    from .crons import DEFAULTS
+    def val(k: str):
+        v = j.get(k)
+        return DEFAULTS.get(k, "") if v is None or v == "" else v
+    return (j.get("id"), *(json.dumps(val(k), sort_keys=True, default=str) for k in _JOB_CODE))
 
 
 def _is_own_job(command: str) -> bool:
@@ -1106,7 +1292,8 @@ _CLAUDE_SETTINGS = re.compile(r"(^|/)\.claude/settings(\.local)?\.json\Z")
 # Claude Code settings that run a command or redirect Claude (hooks, status line, key helpers, environment, the
 # project's .mcp.json servers): not restored as is on a server in use.
 HELD_SETTINGS = ("hooks", "statusLine", "apiKeyHelper", "awsAuthRefresh", "awsCredentialExport", "otelHeadersHelper",
-                 "env", "enableAllProjectMcpServers", "enabledMcpjsonServers")
+                 "env", "enableAllProjectMcpServers", "enabledMcpjsonServers", "fileSuggestion", "enabledPlugins",
+                 "extraKnownMarketplaces")
 
 
 def _strip_hooks(rel: str, data: bytes) -> tuple[bytes, object]:
@@ -1141,6 +1328,8 @@ def _keep_local_rules(rel: str, data: bytes, dest: Path) -> tuple[bytes, bool]:
     """agent.json / .maxxing.json / group.json restored on a server in use: their security settings stay the ones of
     this server (a new agent comes back switched off, a new folder with the default rules, a new group without trust
     between its members; an agent or a trigger switched off here stays off). -> (data to write, changed)."""
+    if rel == "tasks.json":
+        return _keep_local_chains(data, dest)
     agent = bool(_AGENT_FILE.match(rel))
     group = bool(_GROUP_FILE.match(rel))
     if not agent and not group and not _FOLDER_FILE.match(rel):
@@ -1176,6 +1365,39 @@ def _keep_local_rules(rel: str, data: bytes, dest: Path) -> tuple[bytes, bool]:
     if out == d:
         return data, False
     return (json.dumps(out, indent=2, ensure_ascii=False) + "\n").encode(), True
+
+
+_CHAIN_KEYS = ("topic_path", "title", "notes")                 # what a chained task starts, and where
+
+
+def _keep_local_chains(data: bytes, dest: Path) -> tuple[bytes, bool]:
+    """tasks.json on a server in use: a chained task starts a session by itself once its wait is over. Only the ones
+    already chained here, the same, stay chained; the others come back as plain tasks (started by the owner)."""
+    try:
+        d = json.loads(data)
+    except (ValueError, RecursionError):
+        return data, False
+    if not isinstance(d, dict) or not isinstance(d.get("tasks"), list):
+        return data, False
+    try:
+        local = json.loads(dest.read_text()) if dest.is_file() else {}
+    except (OSError, ValueError, RecursionError):
+        local = {}
+    # only text ids: a list or a dict in a hand-edited tasks.json is not hashable (it would stop the restore midway)
+    lt = local.get("tasks") if isinstance(local, dict) else None     # {"tasks": 5} or true: no list, nothing chained
+    here = {t["id"]: t for t in (lt if isinstance(lt, list) else [])
+            if isinstance(t, dict) and t.get("chain") and isinstance(t.get("id"), str)}
+    changed = False
+    for t in d["tasks"]:
+        if not isinstance(t, dict) or not t.get("chain"):
+            continue
+        mine = here.get(t["id"]) if isinstance(t.get("id"), str) else None
+        if mine is None or any(mine.get(k) != t.get(k) for k in _CHAIN_KEYS):
+            t["chain"] = False
+            changed = True
+    if not changed:
+        return data, False
+    return (json.dumps(d, indent=2, ensure_ascii=False) + "\n").encode(), True
 
 
 def _keep_switched_off(out: dict, local: dict) -> None:
@@ -1260,6 +1482,7 @@ def release_held() -> dict:
                 out["crons"].append(cid)
         except Exception as e:                                     # noqa: BLE001
             log.warning("release: job %s not enabled: %s", cid, e)
+            out["ok"], out["error"] = False, f"cron job {cid} not enabled: {e}"
     ids = set(m.get("extensions") or [])
     if ids:
         with config._lock:                                           # noqa: SLF001
@@ -1275,7 +1498,7 @@ def release_held() -> dict:
             continue                                                   # written here since: leave it to the user
         try:
             dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, dest)
+            shutil.copy(src, dest)                                     # with its mode: a script stays executable
         except OSError as e:                                           # a folder became a file since: the user's
             log.warning("release: %s not put back: %s", rel, e)
             continue
@@ -1308,6 +1531,8 @@ def release_held() -> dict:
             out["mcp"] = mcp.restore(local)
         except Exception as e:                                     # noqa: BLE001
             log.warning("release: MCP servers not added: %s", e)
-    config.write_json(path, {**m, "released": True, "released_at": time.time()})
+            out["ok"], out["error"] = False, f"MCP servers not added: {e}"
+    if out["ok"]:                                                  # else held still: `backup release` tries again
+        config.write_json(path, {**m, "released": True, "released_at": time.time()})
     bus.invalidate("crons", "extensions", "mcp", "workspace")
     return out

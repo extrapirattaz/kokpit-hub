@@ -14,7 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 from . import checks, journal, store, system
 from .store import MailServerError
 
-__all__ = ["MailServerError", "status", "install", "uninstall", "check", "publish_dns", "add_domain",
+__all__ = ["MailServerError", "status", "install", "uninstall", "check", "publish_dns", "unpublish_dns", "add_domain",
            "remove_domain", "refresh", "create_mailbox", "set_password", "mailbox_password", "delete_mailbox", "connection"]
 
 CF_COMMENT = "Harness Maxxing mail server"
@@ -47,6 +47,15 @@ def _save(last: dict) -> None:
     store.set_setting("checks", json.dumps(last))
 
 
+def _merge(change) -> None:
+    """Read the kept answers again, change(last) them, save: under the lock, so that two checks (or a check and a new
+    domain) at the same time each keep what they found."""
+    with store.lock():
+        last = _last()
+        change(last)
+        _save(last)
+
+
 def connection() -> dict:
     """What a mail app (phone, Thunderbird, Outlook) needs."""
     h = store.host()
@@ -60,12 +69,16 @@ def status() -> dict:
         return {"installed": False, "unsupported": system.unsupported(), "reason": system.unsupported_reason(),
                 "public": bool(checks.public_ipv4()), "unfinished": store.installed()}
     host = store.host()
-    if store.setting("rendered") != system.signature():  # Harness or Dovecot changed: the files are written again
-        refresh()
+    # Harness or Dovecot changed: the files are written again by refresh() (the daily timer, the CLI, the page's
+    # button), never here: the page asks every 30 s, from several tabs
+    stale = store.setting("rendered") != system.signature()
     cert = system.link_cert(host)
     if cert["changed"]:                                   # Caddy got the certificate since the last look
-        system.reload("postfix")
-        system.reload("dovecot")
+        try:                                              # the page shows the services' state; refresh() says why
+            system.reload("postfix")
+            system.reload("dovecot")
+        except MailServerError:
+            pass
     last = _last()
     sending = last.get("sending") or {}
     mode = "blocked" if sending.get("outbound25") is False else "direct"
@@ -87,7 +100,7 @@ def status() -> dict:
             "sending": {"mode": mode, "outbound25": sending.get("outbound25"), "ptr": sending.get("ptr"),
                         "checked": sending.get("checked")},
             "receiving": {"public": None, "ports": None, "last": None, "checked": None, **(last.get("receiving") or {})},
-            "queue": len(system.queue()), "domains": domains, "connection": connection()}
+            "queue": system.queue_count(), "domains": domains, "connection": connection(), "needs_refresh": stale}
 
 
 def install(domain: str, host: str | None = None, replace: bool = False) -> dict:
@@ -173,28 +186,71 @@ def refresh() -> dict:
     """Run every day (and by `maxxing mailserver refresh`): point to the certificate Caddy holds now, and write the
     configuration again when Dovecot or Harness changed since. {certificate, rewritten}."""
     _need()
-    host = store.host()
-    rewritten = store.setting("rendered") != system.signature()
-    if rewritten:
-        system.render(host)
-        system.start()
-        system.install_timer()
-        store.set_setting("rendered", system.signature())
-    cert = system.link_cert(host)
-    if cert["changed"] or not rewritten:                  # a renewed certificate is read again
-        system.reload("postfix")
-        system.reload("dovecot")
+    with store.lock():                                    # one at a time: the page, the CLI and the timer
+        host = store.host()
+        rewritten = store.setting("rendered") != system.signature()
+        if rewritten:
+            system.render(host)
+            system.start()
+            system.install_timer()
+            store.set_setting("rendered", system.signature())
+        cert = system.link_cert(host)
+        if cert["changed"] or not rewritten:              # a renewed certificate is read again
+            system.reload("postfix")
+            system.reload("dovecot")
     return {"certificate": "valid" if cert["real"] else "temporary", "rewritten": rewritten}
 
 
-def uninstall(purge: bool = False) -> None:
-    """Stop the mail server and remove its address from Caddy. The mail stays on disk unless purge; the mailboxes
-    leave the E-mail page."""
+def unpublish_dns(domains: list[str], host: str = "", keep: list[str] | None = None, keep_address: str = "") -> dict | None:
+    """Delete from Cloudflare the records publish_dns made (comment CF_COMMENT) for these domains (their names and
+    the names under them, except the mail name and the names of `keep`, hosted domains that stay, such as a
+    subdomain) and, when given, the mail name's own. keep_address: a name whose A/AAAA records stay (the mail
+    name of a server that keeps running; its other records, such as an MX when it is also a removed domain, go).
+    None without a Cloudflare key; else {removed: [..], errors: [..]}: a failure is told, never blocking."""
+    from ..infra import providers
+    _, token = providers._key(providers.CF_TOKEN_KEYS)
+    if not token:
+        return None
+    out: dict = {"removed": [], "errors": []}
+    cf = providers._CF(token)
+    try:
+        zones = cf.all("/zones", 50)
+        for name in [*domains, *([host] if host else [])]:
+            zone = next((z for z in sorted(zones, key=lambda z: -len(z["name"]))
+                         if name == z["name"] or name.endswith("." + z["name"])), None)
+            if not zone:
+                continue
+            for r in cf.all(f"/zones/{zone['id']}/dns_records", 100):
+                n = str(r.get("name") or "").rstrip(".").lower()
+                mine = n == name if name == host else (n == name or n.endswith("." + name)) and n != host \
+                    and not any(n == k or n.endswith("." + k) for k in keep or [] if k.endswith("." + name)) \
+                    and n not in (keep or []) and not (n == keep_address and r.get("type") in ("A", "AAAA"))
+                if r.get("comment") != CF_COMMENT or not mine:
+                    continue
+                label = f"{r.get('type')} {n}"
+                try:
+                    j = cf.c.delete(f"{providers.cf_api()}/zones/{zone['id']}/dns_records/{r['id']}").json()
+                    (out["removed"] if j.get("success") else out["errors"]).append(label)
+                except Exception as e:  # noqa: BLE001 - told, never blocking
+                    out["errors"].append(f"{label}: {type(e).__name__}")
+    except providers.ProviderError as e:
+        out["errors"].append(e.message)
+    except Exception as e:  # noqa: BLE001 - Cloudflare never blocks a removal
+        out["errors"].append(f"Cloudflare unreachable: {type(e).__name__}")
+    finally:
+        cf.c.close()
+    return out
+
+
+def uninstall(purge: bool = False) -> dict | None:
+    """Stop the mail server and remove its address from Caddy, and the DNS records it published on Cloudflare
+    (unpublish_dns, returned). The mail stays on disk unless purge; the mailboxes leave the E-mail page."""
     from .. import mail
     from ..infra import caddy
     if not store.installed():
         raise MailServerError("not_installed", "the mail server is not installed", 404)
     mine, host = {b["address"] for b in store.list_mailboxes()}, store.host()
+    names = [d["name"] for d in store.list_domains()]
     try:
         caddy.remove_site(system.SITE)
     except caddy.CaddyError:
@@ -203,6 +259,7 @@ def uninstall(purge: bool = False) -> None:
     for a in mail.list_accounts():
         if a.get("address") in mine and (a.get("imap_host") or "").lower() == host:   # the same address read elsewhere stays
             mail.delete_account(a["id"])
+    return unpublish_dns(names, host)
 
 
 def check(domain: str | None = None) -> dict:
@@ -211,29 +268,38 @@ def check(domain: str | None = None) -> dict:
     Returns status()."""
     from ..infra import providers
     _need()
-    host, last = store.host(), _last()
+    domain = store.clean_domain(domain) if domain else None
+    host = store.host()
     public = checks.public_ipv4()
-    ip = public or last.get("ip")
+    ip = public or _last().get("ip")
     doms = [d for d in store.list_domains() if not domain or d["name"] == domain]
     if domain and not doms:
         raise MailServerError("not_found", f"{domain} is not a domain of this server", 404)
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        f_dns = {d["name"]: ex.submit(checks.dns, d["name"], host, ip, d["selector"],
-                                      store.dkim_public(d["name"], d["selector"])) for d in doms}
-        f_zone = ex.submit(providers.cf_zones_of, [d["name"] for d in doms])
+    def one(d: dict) -> dict:
+        return checks.dns(d["name"], host, ip, d["selector"], store.dkim_public(d["name"], d["selector"]))
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        # everything at once: the ports and the log while DNS answers
+        f_recv = None if domain else (ex.submit(system.listening), ex.submit(system.logs, 3000))
         f_send = None if domain else (ex.submit(checks.outbound25), ex.submit(checks.ptr, ip, host))
+        f_zone = ex.submit(providers.cf_zones_of, [d["name"] for d in doms])
+        f_dns = {d["name"]: ex.submit(one, d) for d in doms}
         now = int(time.time())
-        for name, f in f_dns.items():
-            last.setdefault("dns", {})[name] = {**f.result(), "checked": now}
+        found = {name: {**f.result(), "checked": now} for name, f in f_dns.items()}
         zones = f_zone.result()
+        sending = receiving = None
+        if f_send and f_recv:
+            sending = {"checked": now, "outbound25": f_send[0].result(), "ptr": f_send[1].result()}
+            receiving = {"checked": now, "public": bool(public), "ports": f_recv[0].result(),
+                         "last": journal.last_received(f_recv[1].result(), [d["name"] for d in store.list_domains()])}
+
+    def change(last: dict) -> None:                       # only what this check found
+        last.setdefault("dns", {}).update(found)
         for d in doms:
             last.setdefault("cloudflare", {})[d["name"]] = bool(zones.get(d["name"]))
-        if f_send:
-            last["sending"] = {"checked": now, "outbound25": f_send[0].result(), "ptr": f_send[1].result()}
-            last["receiving"] = {"checked": now, "public": bool(public), "ports": system.listening(),
-                                 "last": journal.last_received(system.logs(3000), [d["name"] for d in store.list_domains()])}
-    last["ip"] = ip
-    _save(last)
+        if sending:
+            last["sending"], last["receiving"] = sending, receiving
+        last["ip"] = ip
+    _merge(change)
     return status()
 
 
@@ -250,18 +316,19 @@ def add_domain(name: str) -> dict:
     from ..infra import providers
     _need()
     d = store.add_domain(name)
-    last = _last()
-    last.setdefault("cloudflare", {})[d["name"]] = bool(providers.cf_zones_of([d["name"]]).get(d["name"]))
-    _save(last)
+    on_cf = bool(providers.cf_zones_of([d["name"]]).get(d["name"]))
+    _merge(lambda last: last.setdefault("cloudflare", {}).__setitem__(d["name"], on_cf))
     return d
 
 
-def remove_domain(name: str) -> None:
+def remove_domain(name: str) -> dict | None:
+    """Remove a domain, and the DNS records published for it on Cloudflare (unpublish_dns, returned)."""
     _need()
+    name = store.clean_domain(name)
+    store.remove_domain(name)                             # refuses the last one, in its transaction
     doms = store.list_domains()
-    if doms and doms[0]["name"] == store.clean_domain(name):
-        raise MailServerError("in_use", "the first domain of the server stays: its name is the server's", 409)
-    store.remove_domain(name)
+    # a hosted subdomain keeps its own, the mail name its A record
+    return unpublish_dns([name], "", [d["name"] for d in doms], keep_address=store.host())
 
 
 # ---- mailboxes: here and on the E-mail page -----------------------------------------------------------------------
@@ -302,6 +369,7 @@ def set_password(address: str, password: str | None = None) -> dict:
     _need()
     pw = password or store.new_password()
     box = store.set_password(address, pw)
+    system.kick(box["address"])                           # signed in with the old password: signed out
     acc = _account_of(box["address"])
     if acc:
         vault.put(mail.password_key(acc["id"]), pw, expose=False)
@@ -319,6 +387,7 @@ def delete_mailbox(address: str, purge: bool = False) -> None:
     from .. import mail
     _need()
     store.remove_mailbox(address, purge)
+    system.kick((address or "").strip().lower())
     acc = _account_of((address or "").strip().lower())
     if acc:
         mail.delete_account(acc["id"])

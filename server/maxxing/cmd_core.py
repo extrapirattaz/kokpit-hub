@@ -50,6 +50,7 @@ if mac.is_mac():                                    # macOS: a launchd agent of 
     LOGS_CMD = f"tail -n 50 {mac.log_path()}"
 PRODUCT_SKILLS_EXTRA = ("memory", "memory-compaction", "video-motion-design", "pdf-document", "image-edit",
                         "seo-audit", "web-scraping", "kokpit-advisor", "kokpit-creation")   # + every skill named maxxing-*
+FM_SKILL = "frame-maxxing"         # shipped from the Frame Maxxing clone (deps.py), so it follows the pinned commit
 UPDATE_TOKEN = "github_update_token"
 STDIN_SECRETS = (UPDATE_TOKEN, "claude_oauth_token", "anthropic_api_key")
 COMPACTION_JOB = {
@@ -196,9 +197,35 @@ def product_skill_names() -> list[str]:
     d = config.SKILLS_DIR
     if not d.is_dir():
         return []
-    return sorted(p.name for p in d.iterdir()
-                  if (p / "SKILL.md").is_file()
-                  and (p.name.startswith("maxxing-") or p.name in PRODUCT_SKILLS_EXTRA))
+    names = [p.name for p in d.iterdir() if (p / "SKILL.md").is_file()
+             and (p.name.startswith("maxxing-") or p.name in PRODUCT_SKILLS_EXTRA)]
+    fm = _fm_skill_dir()
+    return sorted(names + ([FM_SKILL] if fm and FM_SKILL not in names else []))
+
+
+def _fm_skill_dir() -> Path | None:
+    """The skill folder of the Frame Maxxing clone (no clone yet: no skill, silently)."""
+    from . import deps
+    d = deps.fm_dir() / "skill"
+    return d if (d / "SKILL.md").is_file() else None
+
+
+# Remotion is the default video tool: the skill of the Frame Maxxing clone says "any video", Harness narrows it
+FM_DESCRIPTION = ("description: Make a video with Frame Maxxing (`fm`): one HTML page rendered to MP4 with music, "
+                  "sound effects, voice and captions, or an edit of footage (`fm cut`). Use ONLY when the user asks "
+                  "for Frame Maxxing / fm or works in an existing Frame Maxxing project (index.html made by `fm new`); "
+                  "every other video is made with Remotion (skill video-motion-design).")
+
+
+def _skill_text(name: str, text: str) -> str:
+    if name != FM_SKILL:
+        return text
+    # the whole value: a folded or multi-line one goes on with indented lines
+    return re.sub(r"(?m)^description:.*(?:\n[ \t]+.*)*$", lambda _m: FM_DESCRIPTION, text, count=1)
+
+
+def skill_source(name: str) -> Path:
+    return (_fm_skill_dir() or config.SKILLS_DIR / name) if name == FM_SKILL else config.SKILLS_DIR / name
 
 
 def skills_target() -> Path:
@@ -239,8 +266,10 @@ def install_skills() -> dict:
             dst.unlink()
         elif dst.exists():
             shutil.rmtree(dst)
-        shutil.copytree(config.SKILLS_DIR / n, dst)
+        shutil.copytree(skill_source(n), dst, ignore=shutil.ignore_patterns(".git"))
         _render_skill_tree(dst, variables)
+        if n == FM_SKILL and (dst / "SKILL.md").is_file():
+            (dst / "SKILL.md").write_text(_skill_text(n, (dst / "SKILL.md").read_text(encoding="utf-8")), encoding="utf-8")
         installed.append(n)
     for n in sorted(previous - set(names)):
         dst = dst_root / n
@@ -255,10 +284,11 @@ def skills_status() -> list[dict]:
     out = []
     variables = _skill_vars()
     for n in product_skill_names():
-        src, dst = config.SKILLS_DIR / n / "SKILL.md", skills_target() / n / "SKILL.md"
+        src, dst = skill_source(n) / "SKILL.md", skills_target() / n / "SKILL.md"
         state = "missing" if not dst.is_file() else (
             "ok" if dst.read_text(encoding="utf-8", errors="replace")
-            == render_template(src.read_text(encoding="utf-8", errors="replace"), variables) else "outdated")
+            == _skill_text(n, render_template(src.read_text(encoding="utf-8", errors="replace"), variables))
+            else "outdated")
         out.append({"name": n, "state": state})
     return out
 
@@ -616,6 +646,7 @@ def do_init(a: argparse.Namespace) -> dict:
     if a.bind is not None and _is_public_bind(a.bind) and not _is_hostname(a.bind):
         raise SystemExit(f"Refusing to bind {a.bind!r}: use 127.0.0.1 (behind Caddy) or the Tailscale IP.")
     if a.timezone is not None:                    # same zone check as PUT /api/settings, before anything is written
+        a.timezone = flags["timezone"] = config.LEGACY_ZONES.get(a.timezone, a.timezone)
         try:
             if a.timezone in config.PSEUDO_ZONES:
                 raise ValueError
@@ -651,11 +682,18 @@ def do_init(a: argparse.Namespace) -> dict:
                  ("health_feed", not older), ("tasks_page", older), ("agents_page", not older),
                  ("usage_widget", not older)):
         raw.setdefault(k, v)
-    if not older and "permission_mode" not in raw and _sandbox_ready():
-        # a new install: sessions work inside their topic folder (mode sandbox), the `system` project keeps full
-        # access (it repairs and changes Harness itself); an older install keeps the mode it had
-        raw["permission_mode"] = "sandbox"
-        raw["sandbox_default"] = True
+    if not older and "permission_mode" not in raw:
+        if _sandbox_ready():
+            # a new install: sessions work inside their topic folder (mode sandbox), the `system` project keeps full
+            # access (it repairs and changes Harness itself); an older install keeps the mode it had
+            raw["permission_mode"] = "sandbox"
+            raw["sandbox_default"] = True
+        else:
+            # the sandbox cannot start here: full access stays, said at the install and by doctor until a mode is chosen
+            raw["sandbox_fallback"] = _sandbox_missing()
+            report["permission_warning"] = (
+                f"permissions full access: the sandbox cannot start on this server ({', '.join(raw['sandbox_fallback'])})"
+                " - `maxxing agents sandbox-setup` (as root), then Settings -> Claude -> Permissions -> Sandbox")
     if getattr(a, "count", None):                 # answered in the installer: never turned on by itself after that
         reg = raw.get("register") if isinstance(raw.get("register"), dict) else {}
         raw["register"] = {**reg, "count": a.count == "yes", "asked": True}
@@ -749,6 +787,8 @@ def cmd_init(a) -> int:
         line(WARN, f"an existing skill was replaced; previous copy kept in {b}")
     line(OK, f"claude     {r['claude_settings']}")
     line(INFO if "skipped" in r["crons"] or "not" in r["crons"] else OK, f"jobs       {r['crons']}")
+    if r.get("permission_warning"):
+        line(WARN, r["permission_warning"])
     if r.get("secret"):
         line(OK, f"secret     {r['secret']}")
     if r.get("setup_link"):
@@ -1360,12 +1400,28 @@ def check_voice() -> Check:
     return _c("voice", lvl, title, detail, fix)
 
 
+def _sandbox_missing() -> list[str]:
+    """What keeps the sandbox from starting (the result of the check `_sandbox_ready` just ran)."""
+    from . import agent_guard
+    try:
+        return [str(m) for m in agent_guard.available()["missing"]] or ["unknown"]
+    except Exception:  # noqa: BLE001
+        return ["unknown"]
+
+
 def check_permissions() -> Check | None:
     """The server's default permission mode: full access is said (not a problem: the owner's choice), a sandbox
     default that cannot start is one."""
     from . import agent_guard
     mode = config.load_config().get("permission_mode") or "bypass"
     if mode == "bypass":
+        raw = _cfg_raw()
+        fallback = raw.get("sandbox_fallback") if "permission_mode" not in raw else None
+        if isinstance(fallback, list) and fallback:
+            return _c("permissions", WARN, "sessions run with full access to the server: the sandbox could not start "
+                      f"at the installation ({', '.join(map(str, fallback))})",
+                      "full access was not chosen: pick a mode in Settings -> Claude -> Permissions to keep it or change it",
+                      "maxxing agents sandbox-setup   (as root), then Settings -> Claude -> Permissions -> Sandbox")
         return _c("permissions", INFO, "sessions run with full access to the server (permission mode: bypass)",
                   "a topic in mode Sandbox works inside its folder, without the server's keys, and asks before leaving it",
                   "Settings -> Claude -> Permissions -> Sandbox (or a topic's menu -> Permissions)")
@@ -1441,14 +1497,16 @@ def check_browser() -> Check | None:
 
 
 def check_tools() -> Check:
-    """Node.js + Remotion (videos) + headless browser (PDF) + Scrapling: optional, never a failure."""
+    """Node.js + Frame Maxxing and Remotion (videos) + headless browser (PDF) + Scrapling: optional, never a failure."""
     from . import cmd_video
     st = cmd_video.status()
-    if st["remotion"] and st["browser"] and st["scrapling"]:
-        return _c("tools", OK, f"tools ready (Node.js {st['node']}, Remotion, Scrapling)", st["tools_dir"])
-    missing = ", ".join(x for x, ok in (("Node.js", st["node"]), ("Remotion", st["remotion"]),
+    fm = st["fm"]
+    if fm["doctor"] and st["remotion"] and st["browser"] and st["scrapling"]:
+        return _c("tools", OK, f"tools ready (Node.js {st['node']}, Frame Maxxing {fm['commit'][:9]}, Remotion, Scrapling)",
+                  st["tools_dir"])
+    missing = ", ".join(x for x, ok in (("Node.js", st["node"]), ("Frame Maxxing", fm["doctor"]), ("Remotion", st["remotion"]),
                                          ("headless browser", st["browser"]), ("Scrapling", st["scrapling"])) if not ok)
-    return _c("tools", WARN, f"tools not ready ({missing})", "",
+    return _c("tools", WARN, f"tools not ready ({missing})", "fm: " + cmd_video.fm_line(fm) if not fm["doctor"] else "",
               "maxxing deps update  (or: bash " + str(config.CODE) + "/install.sh --tools)")
 
 
@@ -1738,7 +1796,7 @@ def check_update_signature(always: bool = False) -> Check | None:
 def check_license() -> Check:
     from . import license
     st = license.status()
-    if not st["enabled"]:                              # no license needed (fair source): git or a local copy
+    if not st["enabled"]:                              # no license needed (AGPL): git or a local copy
         if update_source() == "git":
             return _c("license", INFO, "updates from the git repository (no license needed)")
         return _c("license", INFO, "no license needed (local copy: updates come from a newer copy)")
@@ -2071,22 +2129,31 @@ def _interrupted() -> dict | None:
     return d
 
 
-def _goto_start(start: str | None, old: str) -> None:
+def _goto_start(start: str | None, old: str) -> bool:
     """Check out what ran before (`start` branch, or `old` detached) WITHOUT moving another branch: a reset --hard
-    on the branch an update switched to would rewrite it (and a detached start would rewrite main)."""
+    on the branch an update switched to would rewrite it (and a detached start would rewrite main). -> False when
+    the checkout failed (the branch is checked out in another worktree...): no reset --hard then."""
     from . import customs
     if start == "":
-        customs.git("checkout", "-q", "-f", "--detach", old)
-    elif start and start != _current_branch():
-        customs.git("checkout", "-q", "-f", start)
+        code, _ = customs.git("checkout", "-q", "-f", "--detach", old)
+        return code == 0 and _current_branch() == "HEAD"
+    if start and start != _current_branch():
+        code, _ = customs.git("checkout", "-q", "-f", start)
+        return code == 0 and _current_branch() == start
+    return True
 
 
-def _back_to(old: str) -> str:
+def _back_to(old: str) -> str | None:
     """The code directory as it was before the update: the branch it was on, its commit, the uncommitted changes
     (auto-saved on the new branch after a `--branch` switch: carried back as the same customization), the web/ edits
-    set aside. -> the commit it ends on (the rollback point, moved when the auto-save was carried back)."""
+    set aside. -> the commit it ends on (the rollback point, moved when the auto-save was carried back); None (said)
+    when what ran before cannot be checked out: the code directory still holds the new version then."""
     from . import customs
-    _goto_start(_UPDATE_CTX.get("branch"), old)
+    if not _goto_start(_UPDATE_CTX.get("branch"), old):
+        line(FAIL, f"cannot check out what ran before ({_UPDATE_CTX.get('branch') or old[:8]}): the code directory "
+                   f"was left as it is", f"inspect: git -C {config.CODE} status")
+        _unstash_web()
+        return None
     customs.git("reset", "-q", "--hard", old)
     saved = _UPDATE_CTX.pop("saved", None)
     if saved:
@@ -2115,15 +2182,25 @@ def _unstash_web() -> None:
                  f"git -C {config.CODE} stash list  (then: git stash pop)")
 
 
-def _rollback(old: str, reason: str, restart: bool, **info) -> None:
-    """Back to the code that was running before the update (customizations included)."""
+def _rollback(old: str, reason: str, restart: bool, **info) -> bool:
+    """Back to the code that was running before the update (customizations included). -> False (said, notified)
+    when the code cannot be put back: no restart then, the code directory still holds the new version."""
     from . import customs
-    old = _back_to(old)
+    back = _back_to(old)
+    if back is None:
+        customs.set_pending(reason=reason, **{"from": old}, rollback_failed=True, **info)
+        line(FAIL, f"could not roll back to {old[:8]} - the code directory still holds the new version",
+             f"free the branch, then: maxxing update --rollback  (inspect: git -C {config.CODE} worktree list)")
+        _notify(f"Harness Maxxing: the update failed ({reason}) and could not be rolled back - the code directory "
+                f"still holds the new version. Open the topic {update_topic()} and say: update")
+        return False
+    old = back
     _sync_deps()
     if restart:
         systemctl("restart", SERVICE, timeout=60)
     customs.set_pending(reason=reason, **{"from": old}, **info)
     line(WARN, f"rolled back to {old[:8]} - the previous version keeps running")
+    return True
 
 
 def _notify(text: str) -> None:
@@ -2140,6 +2217,11 @@ def cmd_update(a) -> int:
     start is rolled back."""
     if a.check:
         return cmd_update_check(a)
+    from . import managed
+    if managed.active():
+        print("This Harness is an account of an organization: its Hub updates it (maxxing hub update, on the host).",
+              file=sys.stderr)
+        return 1
     if a.preflight:
         return cmd_update_preflight(a)
     if getattr(a, "with_harness", False):
@@ -2217,7 +2299,7 @@ def _update_code(a) -> int:
              f"{config.CODE} rebase --abort)")
         return 1
     from . import license
-    if license.enabled():                              # fair source: an install still on archives moves to git first
+    if license.enabled():                              # open source: an install still on archives moves to git first
         dirty = [f for f in customs.dirty_files() if not f.startswith("web/dist/")]
         if dirty and not _autosave(dirty):             # the move needs a clean tree: keep them as a customization
             return 1
@@ -2302,7 +2384,10 @@ def _update_code(a) -> int:
                     included += 1
                     line(INFO, f"customization \"{c['title']}\" is now included in branch {branch}")
                 elif status != "ok":
-                    _back_to(old)
+                    if _back_to(old) is None:
+                        line(FAIL, f"customization \"{c['title']}\" cannot be carried to branch {branch}",
+                             out.strip()[-300:])
+                        return 1
                     line(FAIL, f"customization \"{c['title']}\" cannot be carried to branch {branch}"
                          f" - nothing changed, {__version__} keeps running", out.strip()[-300:])
                     print(f"\nFor Claude (topic {update_topic()}, skill maxxing-customize): adapt it on {branch}"
@@ -2341,8 +2426,9 @@ def _update_code(a) -> int:
         code, out = _git("merge", "--ff-only", "-q", pinned)
         if code != 0 and customs.same_code_upstream(branch):
             # The repository's history was rewritten upstream (same code, new commits): nothing local to keep, the
-            # code directory follows the new history (the rollback point stays the old commit).
-            code, out = _git("reset", "-q", "--hard", pinned)
+            # code directory follows the new history (the rollback point stays the old commit). --keep: a file edited
+            # since the dirty check above is kept, or the reset refuses.
+            code, out = _git("reset", "-q", "--keep", pinned)
             if code == 0:
                 line(OK, "the history of the repository was rewritten upstream: this server now follows it")
         elif code != 0:
@@ -2364,7 +2450,12 @@ def _update_code(a) -> int:
             files = customs.conflicts()
             customs.git("rebase", "--abort")
             web_back = bool(_UPDATE_CTX.get("stashed"))
-            old = _back_to(old)
+            back = _back_to(old)
+            if back is None:
+                line(FAIL, "your customizations conflict with the new version",
+                     "conflicting files: " + (", ".join(files) or "?"))
+                return 1
+            old = back
             _, remote_src = _git("show", f"{pinned}:server/maxxing/__init__.py")
             info = customs.set_pending(reason="conflict", **{"from": old}, from_version=_from_version(),
                                        target=target, target_version=_version_in(remote_src) or "",
@@ -2492,9 +2583,9 @@ def _update_finish(a, old: str) -> int:
     code, out = systemctl("restart", SERVICE, timeout=60)
     if code != 0 or not _healthy(new_version):
         line(FAIL, "the new version does not start" if code == 0 else "restart failed", out.strip()[-300:])
-        _rollback(old, "health", restart=True, target=new, target_version=new_version)
-        _notify(f"Kokpit Hub {new_version} did not start and was rolled back - nothing lost. "
-                f"Open the topic {update_topic()} and say: update")
+        if _rollback(old, "health", restart=True, target=new, target_version=new_version):
+            _notify(f"Kokpit Hub {new_version} did not start and was rolled back - nothing lost. "
+                    f"Open the topic {update_topic()} and say: update")
         return 4
     line(OK, f"service {SERVICE} restarted ({new_version} answers)")
     customs.clear_pending()
@@ -2666,7 +2757,11 @@ def _update_rollback(a) -> int:
         return 1
     if customs.rebase_in_progress():
         customs.git("rebase", "--abort")
-    dirty = customs.dirty_files()
+    try:
+        dirty = customs.dirty_files(strict=True)
+    except customs.CustomError as e:                   # unknown is not clean: no reset --hard
+        line(FAIL, f"cannot tell whether {config.CODE} has uncommitted changes - nothing changed", str(e))
+        return 1
     if dirty:                                          # a reset --hard would destroy them
         line(FAIL, f"{len(dirty)} uncommitted change(s) in {config.CODE} - nothing changed",
              f"put them aside (git -C {config.CODE} stash push -u -m \"before rollback\"), run the rollback again, "
@@ -2675,7 +2770,10 @@ def _update_rollback(a) -> int:
     start = _recorded_start(old)                       # after `--branch X`: back on the branch that ran, X untouched
     here, here_branch = _rev("HEAD"), _start_branch()
     running = customs.list_customs()                   # saved since the update (or auto-saved by it): kept
-    _goto_start(start, old)
+    if not _goto_start(start, old):                    # the reset would move the branch checked out now
+        line(FAIL, f"cannot check out {start or old[:8]} (in use by another worktree?) - nothing changed",
+             f"inspect: git -C {config.CODE} worktree list")
+        return 1
     customs.git("reset", "-q", "--hard", old)
     have = {c["id"] for c in customs.list_customs()}
     later = [c for c in running if c["id"] not in have]
@@ -3070,7 +3168,7 @@ def _uninstall_components(changed: list[str], purge: bool) -> None:
     if not purge:
         return
     removed = []
-    for name in ("remotion", "chromium", "scrapling", "whisper", "node", "python", "claude", "uv"):
+    for name in ("frame-maxxing", "remotion", "chromium", "scrapling", "whisper", "node", "python", "claude", "uv"):
         try:
             if name in ("claude", "uv") and f"{name} installed" not in changed and name not in deps.read_record():
                 continue                               # it was here before Harness Maxxing: not ours to remove

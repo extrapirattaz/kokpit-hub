@@ -9,8 +9,10 @@ import contextlib
 import contextvars
 import functools
 import hashlib
+import inspect
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -169,15 +171,21 @@ async def post_account(body: AccountIn):
     data = body.model_dump(exclude={"password"})
     if not data.get("username"):
         data["username"] = body.address.strip()
-    acc, result = await _run(mail.add_account, data, body.password)
-    return {"account": mail.public(acc), "test": result}
+
+    def added() -> dict:            # public() reads the vault and mail.db, may look up the MX: never on the event loop
+        acc, result = mail.add_account(data, body.password)
+        return {"account": mail.public(acc), "test": result}
+    return await _run(added)
 
 
 @router.patch("/accounts/{acc_id}")
 async def patch_account(acc_id: str, body: AccountPatch):
     data = body.model_dump(exclude={"password"}, exclude_none=True)
-    acc, result = await _run(mail.update_account, acc_id, data, body.password or None)
-    return {"account": mail.public(acc), "test": result}
+
+    def updated() -> dict:          # public() off the event loop, as in post_account
+        acc, result = mail.update_account(acc_id, data, body.password or None)
+        return {"account": mail.public(acc), "test": result}
+    return await _run(updated)
 
 
 @router.delete("/accounts/{acc_id}")
@@ -190,7 +198,7 @@ async def delete_account(acc_id: str):
 async def test_account(acc_id: str):
     from .. import vault
     acc = _acc(acc_id)
-    return await _run(mail.test, acc, vault.get(acc.get("password_key") or "") or "")
+    return await _run(lambda: mail.test(acc, vault.get(acc.get("password_key") or "") or ""))    # the vault: in the pool
 
 
 @router.get("/{acc_id}/folders")
@@ -418,6 +426,10 @@ async def get_compose(acc_id: str, mode: str, uid: int, folder: str = "INBOX"):
 
 
 MAX_FILES = 30
+# the `data` field holds the whole text: Starlette's default limit for a form field (1 MB) refused texts `send` allows
+# (MAX_TEXT characters) with a bare 400. At most 6 bytes a character in JSON (\u00XX) + the other fields
+_FORM = {"form_limits": {"max_part_size": send.MAX_TEXT * 6 + 1024 * 1024}} \
+    if "form_limits" in inspect.signature(APIRouter.post).parameters else {}
 
 
 async def _draft_and_files(data: str, files: list[UploadFile]) -> tuple[dict, list[tuple[str, str, bytes]]]:
@@ -438,21 +450,64 @@ async def _draft_and_files(data: str, files: list[UploadFile]) -> tuple[dict, li
     return draft, out
 
 
-@router.post("/{acc_id}/send")
+# drafts being sent from the page, (account, folder, uid): a second tab sending the same draft meanwhile gets a 409
+_sending_drafts: set[tuple[str, str, int]] = set()
+_sending_drafts_lock = threading.Lock()
+
+
+@router.post("/{acc_id}/send", **_FORM)
 async def post_send(acc_id: str, data: str = Form(...), files: list[UploadFile] = File(default=[])):
     """multipart: `data` = JSON {to, cc, bcc, subject, text, in_reply_to, references, reply: {folder, uid},
     forward: {folder, uid, indexes}, draft: {folder, uid}} + `files` (attachments)."""
     _need_on()
     draft, fs = await _draft_and_files(data, files)
-    res = await _run(send.send, _acc(acc_id), draft, fs)
     d = draft.get("draft") or {}
-    if d.get("uid"):                                    # a draft an agent wrote, sent by the owner from the page
+    acc = _acc(acc_id)
+    mine = isinstance(d, dict) and bool(d.get("uid"))  # a draft an agent wrote, sent by the owner from the page
+    try:
+        key = (acc_id, str(d.get("folder") or ""), int(d["uid"])) if mine else None
+    except (ValueError, TypeError, OverflowError):     # a badly typed draft: send.send refuses it (400)
+        key = None
+    if key is None:
+        return await _send(acc_id, acc, draft, d, fs, False)
+    with _sending_drafts_lock:
+        if key in _sending_drafts:
+            raise HTTPException(409, detail={"error": "sending", "message": "this draft is already being sent"})
+        _sending_drafts.add(key)
+    try:
+        return await _send(acc_id, acc, draft, d, fs, True)
+    finally:
+        with _sending_drafts_lock:
+            _sending_drafts.discard(key)
+
+
+async def _send(acc_id: str, acc: dict, draft: dict, d: dict, fs: list, mine: bool):
+    held: list[dict] = []
+    if mine:                                            # its request is held meanwhile: Allow never sends it again
         with contextlib.suppress(Exception):
-            await asyncio.to_thread(outbox.draft_done, acc_id, str(d.get("folder") or ""), int(d["uid"]), "sent")
+            held = await asyncio.to_thread(outbox.draft_hold, acc_id, str(d.get("folder") or ""), int(d["uid"]))
+    def on_sent(status: str) -> None:                   # the held requests are marked as soon as the SMTP server has
+        for row in held:                                # it: a restart before draft_done never offers them again
+            outbox._mark(row["id"], status)
+    try:
+        res = await _run(send.send, acc, draft, fs, on_sent=on_sent if held else None)
+    except Exception as e:
+        # probably sent (the connection broke after the message): an agent's request for this draft ends too, its
+        # Send button would send it a second time
+        if mine and isinstance(e, HTTPException) and isinstance(e.detail, dict) and e.detail.get("error") == "sent_unknown":
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(outbox.draft_done, acc_id, str(d.get("folder") or ""), int(d["uid"]), "sent_unknown", held)
+        elif held:
+            with contextlib.suppress(Exception):
+                await asyncio.to_thread(outbox.draft_release, held)
+        raise
+    if mine:
+        with contextlib.suppress(Exception):
+            await asyncio.to_thread(outbox.draft_done, acc_id, str(d.get("folder") or ""), int(d["uid"]), "sent", held)
     return res
 
 
-@router.post("/{acc_id}/draft")
+@router.post("/{acc_id}/draft", **_FORM)
 async def post_draft(acc_id: str, data: str = Form(...), files: list[UploadFile] = File(default=[])):
     """Same body as /send: files the message in Drafts (replacing `draft` when given). Returns {folder, uid}."""
     _need_on()
@@ -490,11 +545,23 @@ async def post_refresh(body: RefreshIn = RefreshIn()):
 
 
 @router.get("/all")
-async def get_all(limit: int = 100, before: Optional[float] = None):
-    """The newest mails of every mailbox, as the last checks saw them (not live)."""
+async def get_all(limit: int = 100, before: Optional[float] = None, cursor: Optional[str] = None):
+    """The newest mails of every mailbox, as the last checks saw them (not live). `cursor`: the `next` of the page
+    before (by arrival, the mails of the same second included; `before` is the arrival time only)."""
     _need_on()
+    after = None
+    if cursor:
+        with contextlib.suppress(ValueError, TypeError, OverflowError, RecursionError):
+            c = json.loads(cursor)
+            if isinstance(c, list) and len(c) == 4:
+                after = (float(c[0]), str(c[1]), str(c[2]), int(c[3]))
+                if not math.isfinite(after[0]) or not 0 <= after[3] < 2 ** 63:  # SQLite integers: 64 bits
+                    after = None
+        if after is None:
+            raise HTTPException(400, "invalid cursor")
     accs = {a["id"]: a for a in mail.list_accounts()}
-    rows = await asyncio.to_thread(store.recent, list(accs), max(1, min(500, limit)), before)
+    limit = max(1, min(500, limit))
+    rows = await asyncio.to_thread(store.recent, list(accs), limit, before, after)
     by: dict[str, list[dict]] = {}
     out = []
     for r in rows:
@@ -510,7 +577,9 @@ async def get_all(limit: int = 100, before: Optional[float] = None):
             acc_id, folder = k.split("\0", 1)
             _seen_by(acc_id, folder, ms)
         return {a: store.last_check(a) for a in accs}
-    return {"messages": out, "checks": await asyncio.to_thread(notes)}
+    last = rows[-1] if len(rows) == limit else None
+    nxt = json.dumps([last["arrived"], last["account"], last["folder"], last["uid"]]) if last else None
+    return {"messages": out, "checks": await asyncio.to_thread(notes), "next": nxt}
 
 
 @router.get("/outbox")

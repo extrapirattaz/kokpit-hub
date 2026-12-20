@@ -19,7 +19,7 @@ from ..vault import _is_text as _utf8
 
 router = APIRouter(prefix="/api/settings", tags=["settings"], dependencies=[Depends(require_auth)])
 
-KEYS = ("timezone", "language", "public_url", "files_root", "presentation_default", "usage_widget", "tasks_page", "git_page", "infra_page", "team_page", "agents_page", "mail_page", "browser_feature", "devices_feature", "local_models_feature", "jarvis_feature", "screenshot_button",
+KEYS = ("timezone", "language", "public_url", "files_root", "presentation_default", "usage_widget", "tasks_page", "git_page", "infra_page", "team_page", "agents_page", "mail_page", "browser_feature", "devices_feature", "local_models_feature", "accounts_feature", "jarvis_feature", "screenshot_button",
         "auto_agent", "maxxing_mode", "memory_max_lines", "archive_keep_days", "cpu_priorities", "result_line_hidden", "donation_hidden", "sidebar_order", "sidebar_hidden", "sidebar_added", "apps_layout", "app_icons", "nav_badges_hidden",
         "daily_budget_usd", "daily_budget_hard", "limit_retry", "limit_retry_delay_s", "session_limit_retry", "alert_spend_factor", "alert_turn_usd", "alert_tool_errors", "plan_alert_pct", "account_auto_switch")
 RESULT_FIELDS = ("model", "duration", "cost", "tokens", "cache")   # parts of the line under each answer
@@ -27,7 +27,7 @@ BADGE_PAGES = ("/", "/sessions", "/team", "/agents")                 # sidebar e
 SIDEBAR_OPT_IN = ("/settings",)                                         # pages out of the sidebar list until the user adds them
 # on / off settings, off by default (code_mode is read-only here: /api/term/enable|disable)
 FLAGS = ("presentation_default", "usage_widget", "tasks_page", "git_page", "code_mode", "infra_page", "team_page",
-         "agents_page", "mail_page", "browser_feature", "devices_feature", "local_models_feature", "jarvis_feature",
+         "agents_page", "mail_page", "browser_feature", "devices_feature", "local_models_feature", "accounts_feature", "jarvis_feature",
          "maxxing_mode", "donation_hidden", "daily_budget_hard", "screenshot_button", "auto_agent")
 _ROUTE = re.compile(r"^/(x/[a-z0-9][a-z0-9-]{0,47}|[a-z0-9-]{0,40})\Z")   # a page (/sessions) or a pinned extension page (/x/<id>)
 _URL = config.PUBLIC_URL_RE
@@ -42,7 +42,7 @@ class AppGroupIn(BaseModel):
 
 class SettingsIn(BaseModel):
     timezone: Optional[str] = None
-    language: Optional[Literal["en", "fr", "es", "de", "zh", "ja"]] = None
+    language: Optional[Literal["en", "fr", "es", "de", "it", "pt", "zh", "ja"]] = None
     public_url: Optional[str] = None
     files_root: Optional[str] = None
     presentation_default: Optional[bool] = None
@@ -58,6 +58,7 @@ class SettingsIn(BaseModel):
     browser_feature: Optional[bool] = None
     devices_feature: Optional[bool] = None
     local_models_feature: Optional[bool] = None
+    accounts_feature: Optional[bool] = None       # Settings -> Features: Accounts (the Hub)
     jarvis_feature: Optional[bool] = None
     screenshot_button: Optional[bool] = None      # Settings -> Features: the sidebar Screenshot button (PNG download)
     memory_max_lines: Optional[int] = None
@@ -113,7 +114,14 @@ def current() -> dict:
             "sidebar_added": [r for r in SIDEBAR_OPT_IN if r in _list(cfg.get("sidebar_added"))],
             "apps_layout": apps_layout(cfg.get("apps_layout")),
             "app_icons": app_icons(cfg.get("app_icons")),
-            "nav_badges_hidden": [p for p in BADGE_PAGES if p in _list(cfg.get("nav_badges_hidden"))]}
+            "nav_badges_hidden": [p for p in BADGE_PAGES if p in _list(cfg.get("nav_badges_hidden"))],
+            "managed": _managed()}
+
+
+def _managed() -> dict | None:
+    """An account of a Hub: what its organization decides (locked features, organization keys, brand); else None."""
+    from .. import managed
+    return managed.public()
 
 
 def _archive_keep_days(cfg: dict) -> int:
@@ -141,6 +149,7 @@ def apps_layout(raw: object) -> list[dict]:
         items = [r for r in sidebar_order(g.get("items")) if r not in seen]
         title = g.get("title") if isinstance(g.get("title"), str) else ""
         kind = "extensions" if g.get("kind") == "extensions" or g["id"] == "extensions" else "features"
+        kind = g["id"] if g["id"] in ("features", "extensions") else kind   # a base group keeps to its own section
         items = [r for r in items if r.startswith("/x/") == (kind == "extensions")]   # an app stays in its section
         seen.update(items)
         out.append({"id": g["id"][:40], "title": title.strip()[:60], "kind": kind, "items": items})
@@ -375,45 +384,6 @@ async def post_feedback_check(body: FeedbackCheckIn):
         raise HTTPException(e.status, detail={"error": e.code, "message": str(e)}) from None
 
 
-class LicenseIn(BaseModel):
-    key: str
-
-
-def _license_state() -> dict:
-    from .. import license
-    st = license.status()
-    return {k: st.get(k) for k in ("has_key", "key_hint", "kind", "email", "max_servers", "expires_at", "activated_at",
-                                   "enabled", "moved_to_git")}
-
-
-@router.get("/license")
-def get_license():
-    """The optional Enterprise key (docs/user/23-license.md). Never the key itself."""
-    return _license_state()
-
-
-@router.put("/license")
-async def put_license(body: LicenseIn):
-    from .. import license
-    key = body.key.strip()
-    if not re.fullmatch(r"(?i)HM(-[A-Z0-9]{4}){4}", key):
-        raise _err("invalid_key", "a key looks like HM-XXXX-XXXX-XXXX-XXXX")
-    try:
-        await asyncio.to_thread(license.activate, key)
-    except license.LicenseError as e:
-        raise _err(e.code or "license", str(e)) from None
-    bus.invalidate("license")
-    return _license_state()
-
-
-@router.delete("/license")
-async def delete_license():
-    from .. import license
-    await asyncio.to_thread(license.remove_key)
-    bus.invalidate("license")
-    return _license_state()
-
-
 @router.get("")
 def get_settings():
     return current()
@@ -422,10 +392,18 @@ def get_settings():
 @router.put("")
 def put_settings(body: SettingsIn):
     changes = body.model_dump(exclude_none=True)
-    cfg = config.load_config()      # the UI sends back every setting: the unchanged ones are neither checked nor applied
+    cfg = config.load_config()      # a client may send back every setting: the unchanged ones are neither checked nor applied
     shown = current()               # ... nor a damaged value it was shown cleaned (memory_max_lines 30.5 shown as 30)
     changes = {k: v for k, v in changes.items() if (k not in cfg or cfg[k] != v) and (k not in shown or shown[k] != v)}
+    from .. import managed
+    try:
+        managed.guard(changes)                       # an account of a Hub: the features its organization decides
+    except managed.ManagedError as e:
+        raise HTTPException(403, detail={"error": e.code, "message": str(e)}) from None
+    if changes.get("accounts_feature") and managed.active():
+        raise HTTPException(403, detail={"error": "managed", "message": "An account of an organization cannot host accounts"})
     if "timezone" in changes:
+        changes["timezone"] = config.LEGACY_ZONES.get(changes["timezone"], changes["timezone"])
         try:
             if changes["timezone"] in config.PSEUDO_ZONES:
                 raise ValueError
@@ -498,11 +476,14 @@ def put_settings(body: SettingsIn):
             p = Path(changes["files_root"]).expanduser() if len(changes["files_root"]) <= 4096 else None
             ok = p is not None and p.is_absolute() and p.is_dir()
             if ok:
-                changes["files_root"] = str(p.resolve())
-        except (RuntimeError, OSError):               # ~user that does not exist, a name too long (ENAMETOOLONG)
+                p = p.resolve()
+                state = config.STATE.resolve()
+                ok = not (p == state or state in p.parents)          # the state folder holds the keys
+                changes["files_root"] = str(p)
+        except (RuntimeError, OSError, ValueError):   # ~user that does not exist, ENAMETOOLONG, a NUL byte
             ok = False
         if not ok:
-            raise _err("invalid_files_root", "files_root must be an existing absolute folder")
+            raise _err("invalid_files_root", "files_root must be an existing absolute folder, outside Harness's state folder")
     if changes:
         # a map the user edits as a whole (an icon taken back): replaced, not merged into the saved one
         whole = {k: changes.pop(k) for k in ("app_icons",) if k in changes}

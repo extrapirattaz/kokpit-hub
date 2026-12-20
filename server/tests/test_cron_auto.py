@@ -275,6 +275,29 @@ def test_a_retry_is_cancelled_when_the_job_is_switched_off_or_ran_again(org, mon
     assert crons.run_job(j["id"], "retry", 2)["skipped"] == "retry cancelled"        # a newer run exists
 
 
+def test_a_retry_is_cancelled_when_the_job_is_given_another_run(org):
+    """A new date, schedule or command: the retry planned for the old one never runs it early."""
+    j = crons.create_job({"name": "Flaky", "command": "exit 1", "retries": 3, "notify": "never"})
+    crons.run_job(j["id"])
+    assert crons._read_retries()
+    crons.update_job(j["id"], {"command": "exit 0"})
+    assert crons._read_retries() == {}
+    crons.run_job(j["id"], "manual")
+    crons.update_job(j["id"], {"command": "exit 1"})
+    crons.run_job(j["id"])
+    assert crons._read_retries()
+    crons.update_job(j["id"], {"name": "Flaky job"})                                  # a new name only: kept
+    assert crons._read_retries()
+
+
+def test_a_job_switched_off_while_its_worker_starts_does_not_run(org):
+    """cron started the worker, then the job was switched off: the scheduled run is skipped, Run now still runs."""
+    j = crons.create_job({"name": "Nightly", "command": "true", "schedule": "0 3 * * *", "notify": "never"})
+    crons.update_job(j["id"], {"enabled": False})
+    assert crons.run_job(j["id"], "schedule")["skipped"] == "disabled"
+    assert crons.run_job(j["id"], "manual")["ok"]
+
+
 def test_a_timed_out_shell_job_is_not_retried(org):
     j = crons.create_job({"name": "slow", "command": "sleep 30", "retries": 3, "notify": "never"})
     raw = crons._load_raw()
@@ -290,7 +313,7 @@ def test_claude_job_retried_after_an_overloaded_api(org, monkeypatch):
     svc.create_session = lambda path, **kw: {"id": "s-1"}
     svc.get_session = lambda sid: None
     svc.wait_turn = lambda sid, timeout: {"id": sid, "state": "error", "error": "API Error: 529 Overloaded"}
-    svc.last_assistant_text = lambda sid: ""
+    svc.last_assistant_text = lambda sid, **kw: ""
     monkeypatch.setitem(sys.modules, "maxxing.sessions.service", svc)
     import maxxing.sessions as pkg
     monkeypatch.setattr(pkg, "service", svc, raising=False)
@@ -334,6 +357,18 @@ def test_once_at_out_of_range_is_a_clean_error(org, client):
     assert r.status_code == 400 and r.json()["error"] == "invalid_once"
     soon = dt.datetime.fromtimestamp(time.time() + 4 * 365 * 86400, crons.tz()).strftime("%Y-%m-%dT%H:%M")
     assert crons.create_job({"name": "Ok", "command": "true", "once_at": soon})["once_at"] == soon
+
+
+def test_a_new_schedule_alone_turns_a_one_time_job_into_a_repeating_one(org, client):
+    when = dt.datetime.fromtimestamp(time.time() + 1800, crons.tz()).strftime("%Y-%m-%dT%H:%M")
+    j = crons.create_job({"name": "Once", "command": "true", "once_at": when})
+    j2 = crons.update_job(j["id"], {"schedule": "0 9 * * *"})       # `maxxing cron edit ID --schedule ...`
+    assert j2["schedule"] == "0 9 * * *" and j2["once_at"] == "" and not j2["once_ts"]
+    k = crons.create_job({"name": "Once 2", "command": "true", "once_at": when})
+    r = client.patch(f"/api/crons/{k['id']}", json={"schedule": "30 8 * * 1"})
+    assert r.status_code == 200 and (r.json()["schedule"], r.json()["once_at"]) == ("30 8 * * 1", "")
+    both = crons.update_job(k["id"], {"schedule": "0 9 * * *", "once_at": when})   # both given: the date wins
+    assert (both["schedule"], both["once_at"]) == ("", when)
 
 
 def test_one_time_job_fires_once_then_is_disabled(org, monkeypatch):
@@ -473,7 +508,7 @@ def test_silent_claude_run_sends_nothing_on_telegram(org, monkeypatch):
     svc.get_session = lambda sid: None
     svc.wait_turn = lambda sid, timeout: {"id": sid, "state": "idle", "error": None}
     answer = ["[SILENT]"]
-    svc.last_assistant_text = lambda sid: answer[0]
+    svc.last_assistant_text = lambda sid, **kw: answer[0]
     monkeypatch.setitem(sys.modules, "maxxing.sessions.service", svc)
     import maxxing.sessions as pkg
     monkeypatch.setattr(pkg, "service", svc, raising=False)

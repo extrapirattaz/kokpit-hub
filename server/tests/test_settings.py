@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 
 import pytest
 
@@ -12,7 +13,8 @@ def test_get_defaults(client, org):
                  "presentation_default": False, "daily_budget_usd": 0.0, "daily_budget_hard": False, "limit_retry": True, "account_auto_switch": False, "limit_retry_delay_s": 60, "session_limit_retry": False, "alert_spend_factor": 3.0, "alert_turn_usd": 0.0, "alert_tool_errors": True, "plan_alert_pct": 80, "usage_widget": False, "tasks_page": False, "git_page": False, "code_mode": False, "infra_page": False, "team_page": False, "agents_page": False, "mail_page": False, "browser_feature": False, "devices_feature": False, "local_models_feature": False, "jarvis_feature": False, "screenshot_button": False,
                  "maxxing_mode": False, "auto_agent": False,
                  "memory_max_lines": 100, "archive_keep_days": 90, "cpu_priorities": True, "result_line_hidden": [], "donation_hidden": False, "sidebar_order": [],
-                 "sidebar_hidden": [], "sidebar_added": [], "apps_layout": [], "app_icons": {}, "nav_badges_hidden": []}
+                 "sidebar_hidden": [], "sidebar_added": [], "apps_layout": [], "app_icons": {}, "nav_badges_hidden": [],
+                 "accounts_feature": False, "managed": None}
 
 
 def test_screenshot_button_is_off_by_default(client, org):
@@ -78,6 +80,9 @@ def test_put_and_validate(client, org):
     assert client.put("/api/settings", json={"timezone": "localtime"}).json()["error"] == "invalid_timezone"
     # `Factory` is a zone for Python but not for browsers (Intl.DateTimeFormat throws: the Crons page broke)
     assert client.put("/api/settings", json={"timezone": "Factory"}).json()["error"] == "invalid_timezone"
+    # Chrome reports India as Asia/Calcutta, a name a system without tzdata-legacy does not ship: stored under its IANA name
+    assert client.put("/api/settings", json={"timezone": "Asia/Calcutta"}).json()["timezone"] == "Asia/Kolkata"
+    assert config.load_config()["timezone"] == "Asia/Kolkata"
     assert client.put("/api/settings", json={"language": "xx"}).status_code == 422
     assert client.put("/api/settings", json={"public_url": "ftp://x"}).json()["error"] == "invalid_url"
     assert client.put("/api/settings", json={"files_root": "/does/not/exist"}).json()["error"] == "invalid_files_root"
@@ -188,6 +193,10 @@ def test_apps_panel_layout(client, org):
     assert bad(id="Bad Id") == 422 and bad(title="x" * 61) == 422 and bad(kind="other") == 422
     assert client.put("/api/settings", json={"apps_layout": [{"id": f"g{i}"} for i in range(31)]}).status_code == 422
 
+    # a base group keeps to its own section whatever kind it is sent with
+    r = client.put("/api/settings", json={"apps_layout": [{"id": "features", "kind": "extensions", "items": ["/x/a", "/git"]}]})
+    assert r.json()["apps_layout"] == [{"id": "features", "title": "", "kind": "features", "items": ["/git"]}]
+
 
 def test_a_broken_saved_apps_layout_never_breaks_the_settings(client, org):
     config.update_config(apps_layout={"no": "list"}, app_icons=["no"], sidebar_hidden="no")
@@ -267,3 +276,14 @@ def test_archive_keep_days_is_checked(client, org):
     assert client.put("/api/settings", json={"archive_keep_days": -1}).status_code == 400
     assert client.put("/api/settings", json={"archive_keep_days": 0}).json()["archive_keep_days"] == 0
     assert client.put("/api/settings", json={"archive_keep_days": 30}).json()["archive_keep_days"] == 30
+
+
+def test_the_files_root_never_shows_the_state_folder(client, org):
+    """The state folder holds the password hash, the cookie key and the vault: never the files root, nor a folder
+    inside it."""
+    state = config.STATE.resolve()
+    (state / "sub").mkdir(exist_ok=True)
+    for root in (str(state), str(state / "sub"), "/root/x\x00y"):
+        r = client.put("/api/settings", json={"files_root": root})
+        assert r.status_code == 400 and r.json()["error"] == "invalid_files_root", root
+    assert Path(config.files_root()).resolve() != state

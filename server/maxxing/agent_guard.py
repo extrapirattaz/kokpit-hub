@@ -20,6 +20,7 @@ AppArmor profile allowing them (`APPARMOR_PROFILE`), or every sandboxed command 
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import json
 import logging
 import os
@@ -220,7 +221,39 @@ def secret_paths() -> list[str]:
     ws = config.workspace()
     paths += [ws / "infra.json", ws / "team"]       # where every site / server is; the Team chats and their files
     paths += [Path(p) for p in SYSTEM_SECRETS if os.path.lexists(p)]
+    paths += _other_homes()
     return list(dict.fromkeys(map(str, paths)))
+
+
+HOMES = Path("/home")
+
+
+def _other_homes() -> list[Path]:
+    """The other users' home folders: all of /home, but for the entry that holds this server's home folder or its
+    workspace (an install without root lives in /home/<user>: denying /home would deny the workspace itself)."""
+    if not os.path.lexists(HOMES):
+        return []
+    try:
+        root = HOMES.resolve()
+        mine = [_home().resolve(), config.workspace().resolve()]
+    except (OSError, RuntimeError):
+        return [HOMES]
+    if not any(m == root or root in m.parents for m in mine):
+        return [HOMES]                              # the usual install: the whole of /home, as before
+    try:
+        kids = sorted(HOMES.iterdir())
+    except OSError:
+        return []
+    out: list[Path] = []
+    for k in kids:
+        try:
+            r = k.resolve()
+        except (OSError, RuntimeError):             # a link in a loop: denied as it is
+            out.append(k)
+            continue
+        if not any(m == r or r in m.parents for m in mine):
+            out.append(k)
+    return out
 
 
 # logins and histories in the home folder (the sandbox hides the whole home anyway: these also hold for Read/Edit)
@@ -228,11 +261,12 @@ HOME_SECRETS = (".bash_history", ".zsh_history", ".python_history", ".psql_histo
                 ".viminfo", ".npmrc", ".pypirc", ".pgpass", ".my.cnf", ".gnupg", ".kube", ".cloudflared", ".wrangler",
                 ".terraform.d", ".azure", ".oci", ".gcloud", ".vault-token")
 # the server's own secrets outside the home folder (only those that exist: the sandbox would mount the others):
-# password hashes, SSH host keys, TLS keys and certificates, the web server's data, databases, logs, other users
+# password hashes, SSH host keys, TLS keys and certificates, the web server's data, databases, logs (the other users'
+# home folders: `_other_homes`)
 SYSTEM_SECRETS = ("/etc/shadow", "/etc/shadow-", "/etc/gshadow", "/etc/gshadow-", "/etc/ssh", "/etc/letsencrypt",
                   "/etc/ssl/private", "/etc/caddy", "/var/lib/caddy", "/etc/credstore", "/etc/credstore.encrypted",
                   "/run/credentials", "/etc/garage.toml", "/var/lib/garage", "/var/lib/postgresql", "/var/lib/mysql",
-                  "/etc/mysql/debian.cnf", "/var/backups", "/var/log", "/home")
+                  "/etc/mysql/debian.cnf", "/var/backups", "/var/log")
 # under the denied ~/.local/share: Claude Code itself (its sandbox helper), the interpreters and tools its commands
 # run (the product's venv python is uv's)
 READ_BACK = ("claude", "uv/python", "uv/tools", "pnpm", "fnm", "mise/installs")
@@ -275,7 +309,7 @@ ENV_GLOBS = (".env", ".env.*", "*/.env", "*/.env.*", "*/*/.env", "*/*/.env.*")
 def private_paths(path: str) -> list[str]:
     """What a sandboxed agent never reads in the workspace: the other projects, the other topics of its project, the
     other agents of its topic, the groups of its project it is not a member of (and the kept folders of deleted
-    groups), and the `.env` files of its topic (globs, expanded by Claude Code at sandbox start)."""
+    groups), the folder shared between the accounts of an organization, and the `.env` files of its topic (globs, expanded by Claude Code at sandbox start)."""
     root = config.workspace()
     folder = root / path
     topic = folder.parent.parent
@@ -290,6 +324,10 @@ def private_paths(path: str) -> list[str]:
     except OSError:
         groups = []
     out += [str(g) for g in groups if g.is_dir() and not _member(g, path)]
+    from . import managed
+    share = managed.share_path()            # the folder shared with the other accounts: other people's files
+    if share:
+        out.append(str(share))
     return out + [f"{topic}/{g}" for g in ENV_GLOBS]
 
 
@@ -553,6 +591,15 @@ def policy(path: str, a: dict, approvals: bool = False, chat: bool = False) -> P
 # path it is given, such as `pdf` or `video`, which would reach any file of the server)
 TOPIC_CLI = ("status", "tasks", "feed", "mcp load", "cron list", "sessions list", "infra status", "infra list",
              "team list", "memory")
+RELAY_ENV = "MAXXING_CLI_RELAY"     # engines/sandbox.py: set on the `maxxing` its relay runs outside the walls
+
+
+def topic_cli(argv: list[str]) -> bool:
+    """`maxxing <argv>` is one of TOPIC_CLI, its words first (no option before them: what an option takes as its
+    value would not be the command the words say)."""
+    return any(argv[:len(c.split())] == c.split() for c in TOPIC_CLI)
+
+
 TOPIC_OWNED = (".maxxing.json", ".mcp.json", ".claude/settings.json", ".claude/settings.local.json", "agents")
 
 
@@ -571,11 +618,19 @@ def topic_policy(path: str, cwd: str = "") -> Policy:
     # the separate copy is the session's cwd: its own .claude/settings.json and .mcp.json (hooks, MCP servers, rules
     # loaded by the next turn outside the sandbox) are kept off as the topic's
     owned = [str(Path(w) / p) for w in write for p in TOPIC_OWNED]
-    memory = [str(ws / "memory.md"), str(folder.parent.parent / "memory.md")]     # the levels above: the memory skill
+    deny = [_deny_edit_owned(Path(w), p) for w in write for p in TOPIC_OWNED]
+    # a session above the topics (the workspace's, a project's) writes their folders too: what the server loads
+    # (engines, extensions, settings) and the files that decide what each topic below may do stay the owner's
+    below = _below_owned(ws, folder)
+    owned += [p for p in below if p not in owned]
+    deny += [_deny_edit(p) if not p.endswith(("/agents", "/engines", "/extensions")) else rules.edit(p + "/**")
+             for p in below]
+    memory = [str(m) for m in dict.fromkeys((ws / "memory.md", folder.parent.parent / "memory.md"))
+              if m.is_relative_to(ws)]                       # the levels above (the memory skill), in the workspace
     return Policy(
         walled=True, retry_outside=True, auto_shell=True, outside=["maxxing"],
         hidden=secrets + [p for p in home_wall() if p not in secrets], read=read_back(), write=write, read_only=owned,
-        deny=_deny_secrets(secrets) + [_deny_edit_owned(Path(w), p) for w in write for p in TOPIC_OWNED],
+        deny=_deny_secrets(secrets) + deny,
         allow=[rules.fetch("*"), "web_search"] + [rules.shell(f"maxxing {c}:*") for c in TOPIC_CLI]
         + [rules.edit(m) for m in memory])
 
@@ -589,6 +644,22 @@ def temp_policy(box: str) -> Policy:
         walled=True, retry_outside=False, auto_shell=True, outside=[],
         hidden=secrets + [p for p in home_wall() if p not in secrets], read=read_back(), write=[box], read_only=[],
         deny=_deny_secrets(secrets), allow=[rules.fetch("*"), "web_search"])
+def _below_owned(ws: Path, folder: Path) -> list[str]:
+    """For a session of the workspace or of a project (not a topic): the existing paths below its folder that are
+    the owner's - the server's engines and extensions, the settings of each level, each topic's TOPIC_OWNED."""
+    try:
+        depth = len(folder.relative_to(ws).parts)
+    except ValueError:
+        return []
+    if depth >= 4:                                           # a topic (or below): its own TOPIC_OWNED only
+        return []
+    out = [ws / "engines", ws / "extensions", ws / ".claude"] if depth == 0 else []
+    projects = sorted(ws.glob("projects/*")) if depth == 0 else [folder] if depth == 2 else []
+    for p in projects:
+        out.append(p / ".claude")
+        for t in sorted(p.glob("topics/*")):
+            out += [t / o for o in TOPIC_OWNED]
+    return [str(p) for p in out if p.exists() and str(p).startswith(str(folder).rstrip("/") + "/")]
 
 
 def _deny_secrets(paths: list[str]) -> list[str]:
@@ -658,12 +729,25 @@ def add_dirs(path: str, a: dict) -> list[str]:
 
 
 # ---- rules (PreToolUse hook) -----------------------------------------------------------------------
+def _strings(v: object) -> list[str]:
+    """Every string value of a tool's input (nested), as the agent wrote it."""
+    if isinstance(v, str):
+        return [v]
+    if isinstance(v, dict):
+        return [s for x in v.values() for s in _strings(x)]
+    if isinstance(v, (list, tuple)):
+        return [s for x in v for s in _strings(x)]
+    return []
+
+
 def check_rules(rules: list[dict], tool: str, tool_input: object, kind: str | None = None) -> str | None:
     """The reason a tool call breaks one of the rules, else None. A rule watches a kind of tool (`shell`, `write`,
     `edit`, `fetch`, `*`; the names written before kinds - Bash, Write, Edit, WebFetch - count the same): the call's
     `kind` when its engine says it, else the kind of its native name."""
     from .agents import RULE_OLD_NAMES
-    text = json.dumps(tool_input, ensure_ascii=False).lower() if tool_input is not None else ""
+    # the values as written too: in JSON a quote, a backslash or a line break of the command is escaped
+    text = (json.dumps(tool_input, ensure_ascii=False) + "\n" + "\n".join(_strings(tool_input))).lower() \
+        if tool_input is not None else ""
     kind = kind or parse_rule(tool)[0]
     for r in rules:
         watched = str(r.get("tool"))
@@ -673,20 +757,27 @@ def check_rules(rules: list[dict], tool: str, tool_input: object, kind: str | No
 
 
 def hook(path: str) -> int:
-    """PreToolUse hook: read the call on stdin, answer deny (with the reason) when a rule matches."""
+    """PreToolUse hook: read the call on stdin, answer deny (with the reason) when a rule matches. A call it cannot
+    check against the agent's rules (rules unreadable, an input nested too deep to read) is refused: a crash of the
+    hook would let it run."""
     from . import agents
-    try:
-        ev = json.load(sys.stdin)
-    except ValueError:
+
+    def deny(why: str) -> int:
+        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
+                                                 "permissionDecisionReason": why}}))
         return 0
     try:
         rules = agents.load(path)["rules"] if agents.exists(path) else []
-    except Exception:                                   # never block a turn because the hook broke
+    except Exception:
+        return deny("The rules of this agent could not be read")
+    if not rules:
         return 0
-    if why := check_rules(rules, str(ev.get("tool_name") or ""), ev.get("tool_input")):
-        print(json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "permissionDecision": "deny",
-                                                 "permissionDecisionReason": why}}))
-    return 0
+    try:
+        ev = json.load(sys.stdin)
+        why = check_rules(rules, str(ev.get("tool_name") or ""), ev.get("tool_input"))
+    except (ValueError, RecursionError, AttributeError):
+        return deny("This call could not be checked against the rules of this agent")
+    return deny(why) if why else 0
 
 
 # ---- the maxxing CLI inside a sandboxed turn ---------------------------------------------------------
@@ -701,14 +792,28 @@ def _unit() -> re.Match | None:
         return None
 
 
+_held: contextvars.ContextVar[list | None] = contextvars.ContextVar("turn_meta_held", default=None)
+
+
 def turn_meta() -> dict | None:
-    """The session of the turn this process belongs to (its systemd unit maxxing-<sid8>), else None."""
+    """The session of the turn this process belongs to (its systemd unit maxxing-<sid8>), else None. Read once per
+    check_cli (it walks every session), whatever asks for it there."""
+    held = _held.get()
+    if held:
+        return held[0]
+    meta = _turn_meta()
+    if held is not None:
+        held.append(meta)
+    return meta
+
+
+def _turn_meta() -> dict | None:
     if not (m := _unit()):
         return None
     from .sessions import store
     for sid in store.list_ids():
         if sid.startswith(m.group(1)):
-            return store.read(sid) or {}
+            return store.read(sid)      # unreadable or corrupt: None, the environment decides (never "no agent")
     return None
 
 
@@ -718,7 +823,8 @@ def agent_turn() -> dict:
     change (`env -u MAXXING_AGENT ...`); outside a unit (direct spawn, the owner's shell) the environment is all
     there is. `tampered`: an agent turn whose environment says something else (refused by check_cli)."""
     meta = turn_meta()
-    env = os.environ if meta is None else (meta.get("env") or {})
+    env = os.environ if meta is None else meta.get("env")
+    env = env if isinstance(env, dict) or env is os.environ else {}  # a damaged session file: no agent, no trace
     path = (env.get("MAXXING_AGENT") or "").strip()
     try:
         depth = max(0, int(env.get("MAXXING_AGENT_DEPTH") or 0))
@@ -826,11 +932,26 @@ OWNER_SUBS = {      # command -> (sub-commands of the owner only in any agent tu
                                                  "what should be checked in your answer."),
     "webhooks": (WEBHOOKS_OWNER_ONLY, "webhooks and events run commands and calls with the owner's rights, without "
                                       "an agent's budget or guards. Say what should be done in your answer."),
+    "messaging": (frozenset({"link", "on", "off", "restart"}), "the messaging apps are the owner's: a link code lets "
+                                                               "someone talk to Harness. Say what should change in "
+                                                               "your answer."),
+    "backup": (frozenset({"restore", "release"}), "restoring the memory or turning on what a restore kept off is the "
+                                                  "owner's call. Say what should be done in your answer."),
+    "engines": (frozenset({"use", "install", "provider", "model", "favorite"}), "the engine of the whole of Harness, "
+                "its models and its keys are the owner's. Say what should change in your answer."),
 }
 
 
 def check_cli(argv: list[str]) -> str | None:
     """Why `maxxing <argv>` is refused in an agent turn, else None."""
+    token = _held.set([])                   # agent_turn() and sandboxed_turn() share one read of the turn's session
+    try:
+        return _check_cli(argv)
+    finally:
+        _held.reset(token)
+
+
+def _check_cli(argv: list[str]) -> str | None:
     words = [a for a in argv if not a.startswith("-")]
     head = argv[:argv.index("--")] if "--" in argv else argv    # after `--`, a "-h" is a value, not help
     if words and words[0] == "heavy" and len(words) > 1:        # its command takes the rest (REMAINDER): a "-h"
@@ -853,6 +974,8 @@ def check_cli(argv: list[str]) -> str | None:
     subs, why = OWNER_SUBS.get(cmd, ((), ""))
     if turn["path"] and sub in subs:
         return f"`maxxing {cmd} {sub}` is not allowed in an agent turn: {why}"
+    if turn["path"] and words[:3] == ["engines", "accounts", "use"]:
+        return f"`maxxing engines accounts use` is not allowed in an agent turn: {OWNER_SUBS['engines'][1]}"
     kept, why = OWNER_KEPT.get(cmd, ((), ""))
     if turn["path"] and not turn.get("manager") and sub in kept:
         return f"`maxxing {cmd} {sub}` is not allowed in an agent run: {why}"
@@ -863,6 +986,14 @@ def check_cli(argv: list[str]) -> str | None:
                 "what should be done in your answer.")
     path = sandboxed_turn()
     if not path:
+        if os.environ.get(RELAY_ENV) == "1" and not topic_cli(argv) \
+                and not (turn["path"] and argv[:1] in (["agents"], ["feed"])):
+            # run from inside the walls of a topic's sandbox by an engine Harness walls itself (sandbox.CliRelay),
+            # where nothing asks the owner: what Claude Code passes there without asking (TOPIC_CLI; an agent's run
+            # also hands work over and posts to the feed, FREE_CLI, limited above), nothing else
+            ok = ", ".join(f"maxxing {c}" for c in TOPIC_CLI)
+            return (f"`maxxing {cmd}{' ' + sub if sub else ''}` is not allowed in a sandboxed topic. Allowed: {ok}. "
+                    "The owner can run it, or change the topic's mode.")
         return None
     allowed = CLI_ALLOWED.get(cmd, set())
     if allowed is None or sub in allowed:

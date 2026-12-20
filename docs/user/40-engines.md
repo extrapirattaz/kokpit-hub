@@ -7,7 +7,8 @@ An engine is the coding agent that does the work: it reads your files, runs comm
 the whole of Harness**: every session (archived ones too), agent, Jarvis, scheduled job and Telegram message, plus the
 small calls Harness makes for you (session titles, summaries, commit messages). Nothing changes until you switch: a new
 installation runs on Claude Code (or the engine chosen at installation), and looking at the other engines in Settings
-never moves anything.
+never moves anything. **A session can run on another engine than the rest**: you choose it in the session, where you
+choose its model (see [Another engine for one session](#another-engine-for-one-session)).
 
 ## The principle
 
@@ -38,7 +39,8 @@ Code runs on your Claude subscription, and also on OpenRouter models with an Ope
   the agent Moonshot AI, DeepSeek, Alibaba, Mistral AI, xAI or Google built for their own models; **GitHub Copilot
   CLI**: you want GitHub's agent. Beta, with a key for now (OpenRouter, or the vendor's own API key: Mistral, xAI,
   Alibaba, Moonshot AI, DeepSeek; a Gemini API key for Antigravity; the token of a GitHub Copilot plan for Copilot). A monthly plan that works with a key or a
-  token is chosen the same way (Kimi Code plan, Alibaba Coding Plan, GitHub Copilot plan); the plans that need a
+  token is chosen the same way (Kimi Code plan, Alibaba Coding Plan, GitHub Copilot plan; OpenCode Zen and OpenCode Go
+  for OpenCode and Maxxing Code); the plans that need a
   sign-in in a browser (SuperGrok, Google AI) are not supported yet; the table below does not list them, **Compare** in Settings -> Engine does,
   and each has its page.
 - **Maxxing Code**: you want an open source agent that reads Harness's folders as they are and applies your deny
@@ -130,7 +132,8 @@ agent's forbidden tools and **own rules**, and the **Sandbox** mode. Who applies
 So on Codex and OpenCode, **turn on Sandbox** (for a topic, a job or an agent) when you want rules to hold. Inside
 the sandbox nothing is retried outside: a command that needs more fails and says so. The engine also cannot reach the
 server's own services, cannot see the other programs running on the server, and cannot change what would run later
-outside it (system settings, scheduled jobs, start-up files, Harness itself), even where it may write. It only gets
+outside it (system settings, scheduled jobs, start-up files, Harness itself, the engine's own settings and start
+files such as Codex's `AGENTS.md`, `.env` or hooks), even where it may write. It only gets
 the key you chose for it in Settings -> Providers, never your Claude sign-in nor the keys of other providers. The
 sandbox needs `bubblewrap` and `socat` on the server (`maxxing agents sandbox-setup`); outside it, nothing more is
 needed.
@@ -211,8 +214,8 @@ modes in use that it cannot do, and side questions. For a Beta engine it also sh
 silently: what is listed stops with a message until you change it or come back to an engine that can. Once you
 confirm:
 
-- every session, agent, job and Telegram message continues on the new engine **at its next message**; nothing running
-  is cut;
+- every session that has not chosen its own engine (see below), every agent, job and Telegram message continues on
+  the new engine **at its next message**; nothing running is cut;
 - the new engine **catches up**: it is given what was said and done in the conversation since it last took part
   (Harness keeps the history; a very long one is shortened in the middle). The session shows a line saying so;
 - the history stays displayed, and switching back goes on with the previous engine's own thread, which also catches
@@ -223,6 +226,28 @@ another engine behind your back. In the chat, these stay in their place, greyed,
 (in their description, or their tooltip on a computer and a line under them on a phone): plan mode (the session's options, a new session, `/plan`), **Question** and **Add to task** on the
 messages waiting during a turn, and a favourite model whose provider has no key (**no key**). Change the setting
 (permission mode, plan mode, the agent's settings) or switch to an engine that can.
+
+## Another engine for one session
+
+The engine of Settings -> Engine is the default of everything. A session can use another one, chosen like its model:
+
+- open the **model menu** of the session (in the message box) or of a new session. When more than one engine is ready
+  (installed, and signed in or with its key selected), the menu lists them above the models; the one marked
+  **default** is the engine of the whole of Harness;
+- pick an engine: the menu then lists **its** models, and the session's **next message** runs on it. The model goes
+  back to that engine's default when the one you had is not one of its models;
+- the new engine **catches up** as after a switch of the whole of Harness: it is given what was said since it last
+  took part, and the session shows a line saying so. Past 50k tokens of context the menu asks first, because that first
+  message costs more (the new engine reads the conversation as plain text, without cache). Coming back to the previous
+  engine goes on with its own thread;
+- pick the engine marked **default** to follow Settings -> Engine again;
+- from a terminal: `maxxing sessions new acme/blog "..." --engine codex`.
+
+What the session's engine cannot do is greyed or refused with the reason, as above: plan mode, **Question**, **Add
+to task**, and the rules of its topic outside the Sandbox mode (see Rules and the Sandbox). An engine that is not ready
+is not listed: finish it in Settings -> Engine. Agents, scheduled jobs, Jarvis and the small calls (titles, summaries)
+stay on the engine of the whole of Harness. A message sent from Telegram to that session runs on its engine, and a
+model picked from Telegram is taken from that engine's list. **Switch all of Harness to …** does not move it.
 
 ## An engine of your own
 
@@ -237,7 +262,10 @@ keep working and `maxxing doctor` names the file and the reason.
 ## At installation
 
 The installer asks which engine runs your sessions (Claude Code recommended, Codex or OpenCode; `ENGINE=` without a
-terminal). Claude Code is installed in every case. The web onboarding then asks you to connect that engine: its
+terminal). Claude Code is installed in every case; with another engine it is optional: if Anthropic refuses the
+server (country, provider's addresses), the installer warns and goes on, the Claude engine stays unavailable and
+Settings -> MCP cannot add, remove or check servers (they use Claude Code) until `maxxing deps update claude`
+installs it. The web onboarding then asks you to connect that engine: its
 sign-in, or the key of its provider.
 
 ## From a terminal

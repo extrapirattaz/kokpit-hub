@@ -57,6 +57,12 @@ def test_a_zone_the_browser_refuses_falls_back_instead_of_throwing(tmp_path):
     assert out == [True, "11/16/26, 8:00 AM"]
 
 
+def test_a_legacy_zone_of_the_browser_is_listed_under_the_name_the_server_accepts(tmp_path):
+    out = _run_ts(tmp_path, WEB / "lib" / "timezones.ts", """const zones = m.timezoneOptions().map((o) => o.value)
+        return [m.canonicalTimezone('Asia/Calcutta'), m.canonicalTimezone('Europe/Paris'), zones.includes('Asia/Calcutta'),
+                zones.includes('Asia/Kolkata'), zones.length === new Set(zones).size]""")
+    assert out == ["Asia/Kolkata", "Europe/Paris", False, True, True]
+
 def test_a_task_whose_project_is_gone_is_listed_where_it_is_counted(tmp_path):
     out = _run_ts(tmp_path, WEB / "features" / "tasks" / "model.ts", """
         const task = (id, project_id) => ({ id, title: id, notes: '', status: 'todo', priority: 0, project_id, labels: [], due: null })
@@ -237,6 +243,37 @@ def test_the_context_window_and_the_draft_attachments_read_stored_data_with_thei
     assert "typeof a.name === 'string'" in atts and "Number.isFinite(a.size)" in atts
 
 
+def test_the_project_filter_puts_stacked_sessions_and_widths_back(tmp_path):
+    store = (WEB / "pages" / "sessions" / "store.ts").read_text(encoding="utf-8")   # (runtime imports: cut out the strip helpers)
+    mod = tmp_path / "strip.ts"
+    mod.write_text("type Col = any\n" + store[store.index("export const MAX_STACK"):store.index("export const ROW_SPLIT_MIN")],
+                   encoding="utf-8")
+    run = tmp_path / "run"
+    run.mkdir()
+    out = _run_ts(run, mod, """const proj = {a: 'A', b: 'A', c: 'B', d: 'B', e: 'A', f: 'A'}
+        const inA = (c) => proj[c.key] === 'A'
+        const S = (cols, widths = {}) => ({cols, widths, hidden: [], hiddenOrder: [], hiddenLayout: {above: {}, widths: {}}, focused: null})
+        const round = (s) => m.filterCols(m.filterCols(s, inA), null)
+        const fmt = (s) => [s.cols.map((c) => c.key + (c.below ? '^' : '')).join(' '), s.widths, s.hidden.length]
+        return [fmt(round(S([{key: 'a'}, {key: 'b', below: true}, {key: 'c'}], {a: 400, c: 300}))),
+                fmt(round(S([{key: 'd'}, {key: 'e', below: true}, {key: 'f'}]))),
+                m.filterCols(S([{key: 'a'}]), null)]""")
+    assert out == [["a b^ c", {"a": 400, "c": 300}, 0], ["d e^ f", {}, 0], None]
+
+
+def test_own_text_starting_with_a_quote_mark_is_not_read_back_as_one_more_quote(tmp_path):
+    util = (WEB / "pages" / "sessions" / "util.ts").read_text(encoding="utf-8")   # (runtime imports: cut out the quote helpers)
+    mod = tmp_path / "quotes.ts"
+    mod.write_text(util[util.index("export type QuoteNotes"):util.index("/* ---------------------------------------------------------------- Line diff")],
+                   encoding="utf-8")
+    run = tmp_path / "run"
+    run.mkdir()
+    out = _run_ts(run, mod, """const sent = m.quotesMarkdown(['hello']) + '\\n\\n' + m.ownText('> mine\\nmore')
+        const r = m.splitQuotes(sent)
+        return [r.quotes, r.rest.replace('\\u200b', ''), m.ownText('plain'), m.splitQuotes(m.quotesMarkdown(['a', 'b'])).quotes]""")
+    assert out == [["hello"], "> mine\nmore", "plain", ["a", "b"]]
+
+
 def test_durations_and_tokens_are_rounded_before_they_are_split(tmp_path):
     util = (WEB / "pages" / "sessions" / "util.ts").read_text(encoding="utf-8")   # (it has runtime imports: cut out two helpers)
     pick = lambda a, b: util[util.index(a):util.index(b)]  # noqa: E731
@@ -247,6 +284,23 @@ def test_durations_and_tokens_are_rounded_before_they_are_split(tmp_path):
     run.mkdir()
     out = _run_ts(run, mod, "return [m.fmtMs(119600), m.fmtMs(59600), m.fmtMs(65000), m.fmtTokens(999999), m.fmtTokens(999400)]")
     assert out == ["2 min 0 s", "1 min 0 s", "1 min 5 s", "1.0M", "999k"]
+
+
+def test_a_claude_artifact_is_embedded_whatever_its_name_and_only_inside_the_files_root(tmp_path):
+    util = (WEB / "pages" / "sessions" / "util.ts").read_text(encoding="utf-8")   # (runtime imports: cut out the helpers)
+    mod = tmp_path / "artifact.ts"
+    mod.write_text(util[util.index("const HTML = "):util.index("function pathsOf")], encoding="utf-8")
+    run = tmp_path / "run"
+    run.mkdir()
+    out = _run_ts(run, mod, """const t = '/root/maxxing/projects/p/topics/t'
+        return ['rapport (v2).html', "l'offre.html", './my report.html', '/root/out/a b.html', 'sub/../x.html',
+                '~/x.html', '../../../../../../etc/x.html', '../../../../../../../../x.html', '/etc/x.html', 'x.txt'].map((f) => m.claudeArtifactFile('Artifact', { file_path: f }, t, '/root'))""")
+    assert out == ["/root/maxxing/projects/p/topics/t/rapport (v2).html", "/root/maxxing/projects/p/topics/t/l'offre.html",
+                   "/root/maxxing/projects/p/topics/t/my report.html", "/root/out/a b.html", "/root/maxxing/projects/p/topics/t/x.html",
+                   None, None, None, None, None]
+    items = (WEB / "pages" / "sessions" / "Items.tsx").read_text(encoding="utf-8")
+    body = items[items.index("function ClaudeArtifact("):items.index("export function MessageMedia")]
+    assert "artifactPaths(" not in body   # the path is not parsed again (a space or a parenthesis cut it)
 
 
 def test_a_name_glued_to_a_word_is_not_a_mention():
@@ -519,11 +573,44 @@ def test_media_positions_of_two_tabs_are_merged_not_erased(tmp_path):
       m.setMediaPos('a', 40); await new Promise((r) => setTimeout(r, 1100))
       b.setMediaPos('b', 50); await new Promise((r) => setTimeout(r, 1100))
       m.clearMediaPos('a'); await new Promise((r) => setTimeout(r, 1100))
-      return Object.keys(JSON.parse(globalThis.S.get('mx-media-pos'))).sort()""",
+      return Object.entries(JSON.parse(globalThis.S.get('mx-media-pos'))).filter(([, v]) => v.t >= 0).map(([k]) => k)""",
                           prelude="const s = new Map()\nglobalThis.S = { get: (k) => s.get(k) ?? null, "
                                   "set: (k, v) => s.set(k, v) }\n",
                           swap={"import { store } from '@/lib/utils'": "const store = globalThis.S"})
     assert out == ["b"]                                   # b's position kept, the one cleared in a stays cleared
+
+
+def test_a_media_position_cleared_in_one_tab_is_not_brought_back_by_another(tmp_path):
+    # tab B still held the position cleared in A (the video watched to its end): B's next write stored it again
+    out = _run_ts_stubbed(tmp_path, WEB / "features/files/mediaMemory.ts", """
+      const flush = () => globalThis.window.dispatchEvent(new Event('pagehide'))
+      const b = await load('?tab-b')
+      m.setMediaPos('v', 120); flush()
+      const before = b.resumePos('v', 600)                    // B opens the video: reads the key
+      await new Promise((r) => setTimeout(r, 5))
+      m.clearMediaPos('v'); flush()                           // watched to the end in A
+      await new Promise((r) => setTimeout(r, 5))
+      b.setMediaPos('other', 50); flush()                     // B saves another file
+      const c = await load('?tab-c')                          // a tab opened afterwards
+      return [before, c.resumePos('v', 600), b.resumePos('v', 600)]""",
+                          prelude="const s = new Map()\nglobalThis.S = { get: (k) => s.get(k) ?? null, "
+                                  "set: (k, v) => s.set(k, v) }\nglobalThis.window = new EventTarget()\n",
+                          swap={"import { store } from '@/lib/utils'": "const store = globalThis.S"})
+    assert out == [120, None, None]
+
+
+def test_a_tab_already_open_resumes_where_another_tab_left_the_file(tmp_path):
+    # tab A read the key once at load: a position B saved afterwards was unknown to A until A wrote something
+    out = _run_ts_stubbed(tmp_path, WEB / "features/files/mediaMemory.ts", """
+      const flush = () => globalThis.window.dispatchEvent(new Event('pagehide'))
+      const b = await load('?tab-b')
+      const before = m.resumePos('x', 600)                    // A already loaded
+      b.setMediaPos('x', 300); flush()                        // watched up to 300 s in B
+      return [before, m.resumePos('x', 600)]""",
+                          prelude="const s = new Map()\nglobalThis.S = { get: (k) => s.get(k) ?? null, "
+                                  "set: (k, v) => s.set(k, v) }\nglobalThis.window = new EventTarget()\n",
+                          swap={"import { store } from '@/lib/utils'": "const store = globalThis.S"})
+    assert out == [None, 300]
 
 
 def test_a_long_pasted_quick_add_normalizes_each_project_name_once(tmp_path):
@@ -598,6 +685,101 @@ def test_a_live_batch_of_text_does_not_copy_the_tool_index_nor_the_hidden_messag
     assert use.index("toolIdx = { ...toolIdx }") < use.index("toolIdx[ev.id] = items.length")
 
 
+def test_a_stopped_harness_turn_leaves_the_turn_before_it_clean(tmp_path):
+    """Stop during a compaction summary (a request, source system): the result of the user's turn before it, ended
+    cleanly, was marked stopped (red). A turn stopped after its own result line still is."""
+    stub = "const noop = () => {}\n"
+    swap = {
+        "import { useQueryClient, type QueryClient } from '@tanstack/react-query'": "type QueryClient = unknown",
+        "import { fetchBefore, fetchTail, liveStreams, qk, setLogProbe, takeEarlyTail, TAIL_EVENTS, useSetSessionCache } "
+        "from '@/lib/queries'": stub + "const setLogProbe = noop",
+        "import { refreshFileStamps } from '@/lib/queries/files'": "",
+        "import { errorMessage } from '@/lib/api'": "",
+        "import { useEventSource } from '@/lib/sse'": "",
+        "import { usePending } from './store'": "const usePending = { getState: () => ({ settle: noop }) }",
+        "import { turnMs } from './turnTime'": "const turnMs = () => 0",
+        "function fold(": "export function fold(",
+    }
+    out = _run_ts_stubbed(tmp_path, WEB / "pages" / "sessions" / "log.ts", """
+      const user = { type: 'user', text: 'hi', source: 'web', at: 1 }
+      const res = { type: 'result', ok: true, at: 2 }
+      const stop = { type: 'note', text: 'Stopped.', level: 'warn', stopped: true, at: 5 }
+      const marks = (evs) => m.fold(m.getLog('x'), evs, evs.length, 'x', 'e', false).items
+        .filter((it) => it.kind === 'result').map((it) => !!it.stopped)
+      return [marks([user, res, { type: 'user', text: 'sum', source: 'system', at: 4 }, stop]),
+              marks([user, res, stop])]""", swap=swap)
+    assert out == [[False], [True]]
+
+
+def _log_ts(tmp_path, script, swap=None):
+    """Run `script` against web/src/pages/sessions/log.ts with its imports stubbed; `fold` and `foldBefore` exported."""
+    stub = "const noop = () => {}\n"
+    base = {
+        "import { useQueryClient, type QueryClient } from '@tanstack/react-query'": "type QueryClient = unknown",
+        "import { fetchBefore, fetchTail, liveStreams, qk, setLogProbe, takeEarlyTail, TAIL_EVENTS, useSetSessionCache } "
+        "from '@/lib/queries'": stub + "const setLogProbe = noop\nconst takeEarlyTail = () => null\nconst TAIL_EVENTS = 100\n"
+        "const fetchTail = (...a) => globalThis.fetchTail(...a)",
+        "import { refreshFileStamps } from '@/lib/queries/files'": "",
+        "import { errorMessage } from '@/lib/api'": "const errorMessage = String",
+        "import { useEventSource } from '@/lib/sse'": "",
+        "import { usePending } from './store'": "const usePending = { getState: () => ({ settle: noop }) }",
+        "import { turnMs } from './turnTime'": "const turnMs = () => 0",
+        "function fold(": "export function fold(",
+        "function foldBefore(": "export function foldBefore(",
+    }
+    return _run_ts_stubbed(tmp_path, WEB / "pages" / "sessions" / "log.ts", script, swap={**base, **(swap or {})})
+
+
+def test_revert_is_offered_on_the_message_that_started_the_turn_not_on_one_added_to_it(tmp_path):
+    """The runner takes its snapshot before the turn: a message added to it (injected) cannot be reverted to, in
+    one page or across two."""
+    out = _log_ts(tmp_path, """
+      const a = { type: 'user', text: 'A', source: 'web', at: 1 }
+      const b = { type: 'user', text: 'B', source: 'web', at: 2, injected: true }
+      const end = [{ type: 'result', ok: true, at: 3 }, { type: 'changes', n: 4, repos: [], at: 4 }]
+      const marks = (st) => st.items.filter((it) => it.kind === 'user').map((it) => [it.ev.text, it.changed ?? null])
+      const ready = { ...m.getLog('x'), status: 'ready' }
+      const one = m.fold(ready, [a, b, ...end], 4, 'x', 'e', false)
+      const newer = m.fold(ready, end, 4, 'x', 'e', false)
+      return [marks(one), marks(m.foldBefore(newer, [a, b], 0, false, 'x'))]""")
+    assert out == [[["A", 4], ["B", None]], [["A", 4], ["B", None]]]
+
+
+def test_a_voice_message_on_an_older_page_gets_its_transcript(tmp_path):
+    out = _log_ts(tmp_path, """
+      const ready = { ...m.getLog('x'), status: 'ready' }
+      const newer = m.fold(ready, [{ type: 'voice_text', text: 'hello there', error: null, at: 2 }], 1, 'x', 'e', false)
+      const st = m.foldBefore(newer, [{ type: 'user', text: '', source: 'web', at: 1, voice: ['/a.webm'] }], 0, false, 'x')
+      return st.items.map((it) => it.heard?.text ?? null)""")
+    assert out == ["hello there"]
+
+
+def test_waiting_for_a_log_still_loading_waits_for_its_events(tmp_path):
+    out = _log_ts(tmp_path, """
+      let release
+      globalThis.fetchTail = () => new Promise((r) => (release = r))
+      m.loadLog('x')
+      let early = null
+      const p = m.loadLog('x').then(() => (early ??= m.getLog('x').status))
+      await new Promise((r) => setTimeout(r, 10))
+      const before = early
+      release({ events: [], next: 0, start: 0, more_before: false })
+      await p
+      return [before, early]""")
+    assert out == [None, "ready"]
+
+
+def test_only_a_summary_turn_folds_its_answer_into_its_request(tmp_path):
+    """A message of Harness that asks for real work (a failed check to fix, a review) shows its answer; a compaction
+    or a handoff folds its summary under « Summary requested »."""
+    out = _log_ts(tmp_path, """
+      const ready = { ...m.getLog('x'), status: 'ready' }
+      const turn = (kind) => m.fold(ready, [{ type: 'user', text: 'do it', source: 'system', at: 1, ...(kind ? { kind } : {}) },
+        { type: 'assistant', text: 'done', at: 2 }], 2, 'x', 'e', false).items.map((it) => [it.kind, it.summary ?? null])
+      return [turn(undefined), turn('compact'), turn('handoff')]""")
+    assert out == [[["request", None], ["assistant", None]], [["request", "done"]], [["request", "done"]]]
+
+
 def test_the_space_office_pauses_what_cannot_be_seen():
     """Each desk runs about ten endless animations: a bay far from the screen pauses them, and past CALM_ABOVE agents
     only the desks of agents at work or waiting keep theirs."""
@@ -609,6 +791,16 @@ def test_the_space_office_pauses_what_cannot_be_seen():
     assert "> CALM_ABOVE" in src and "calm={calm}" in src
     css = (WEB / "styles" / "globals.css").read_text(encoding="utf-8")
     assert ".mx-wait, .mx-wait * { animation-play-state: paused !important; }" in css
+def test_a_long_project_name_never_widens_its_space_bay():
+    """The bay is w-fit: a wall sized by its sign made a long project name widen the bay (half of it empty, one bay a
+    row) and the sign's max-w-[60%] never cut the name. The wall takes the floor's width instead."""
+    src = (WEB / "features" / "agents" / "OfficeFuture.tsx").read_text(encoding="utf-8")
+    bay = src[src.index("function Bay("):]
+    assert "'relative w-fit max-w-full border-2'" in bay
+    wall = bay[bay.index("<Wall"):bay.index("sign={")]
+    assert re.search(r"className=\{cn\('w-0 min-w-full'", wall)
+
+
 def test_the_demo_server_knows_the_phone_notifications(tmp_path):
     """The demo server (screenshots, UI checks): a phone registered, `push` kept at creation and by PATCH (with
     favorite and effort), so the per-session switch shows as on the real server."""
@@ -764,8 +956,9 @@ def test_a_mail_port_corrected_after_a_known_one_keeps_its_security(tmp_path):
         }
         return [walk('ssl', ['465', '46', '5', '58', '587', '58', '588']), walk('ssl', ['587', '58', '2525']),
                 walk('starttls', ['143', '14', '1', '19', '199', '1993']), walk('ssl', ['2', '25', '252', '2525']),
-                walk('ssl', ['587']), walk('ssl', ['constructor'])]""")
-    assert out == ["starttls", "starttls", "starttls", "ssl", "starttls", "ssl"]
+                walk('ssl', ['587']), walk('ssl', ['constructor']),
+                walk('ssl', ['465', '587', '25', '2525']), walk('ssl', ['587', '2', '25', '252', '2525'])]""")
+    assert out == ["starttls", "starttls", "starttls", "ssl", "starttls", "ssl", "starttls", "starttls"]
 
 
 def test_quick_add_labels_that_look_the_same_are_one_and_count_characters(tmp_path):
@@ -907,6 +1100,39 @@ def test_a_team_preview_never_cuts_an_emoji_in_half(tmp_path):
     assert "const body = who + clip(" in live and ".slice(0, 160)" not in live
 
 
+TEAM_TEXT = WEB / "features" / "team" / "text.ts"
+
+
+def test_a_team_link_keeps_the_closing_paren_it_opened_itself(tmp_path):
+    out = _run_ts(tmp_path, TEAM_TEXT, """return [m.linkParts('see https://x.io/a_(b) now'), m.linkParts('(see https://x.io/a)'),
+        m.linkParts('https://x.io/a_(b))')]""")
+    assert out == [["see ", "https://x.io/a_(b)", " now"], ["(see ", "https://x.io/a", ")"], ["", "https://x.io/a_(b)", ")"]]
+    chat = (WEB / "features" / "team" / "Chat.tsx").read_text(encoding="utf-8")
+    assert "linkParts(text)" in chat and "URL_RE" not in chat
+
+
+def test_a_team_link_keeps_the_bracket_it_opened(tmp_path):
+    out = _run_ts(tmp_path, TEAM_TEXT, """return [m.linkParts('open http://[::1] now'), m.linkParts('[see https://x.io/a]'),
+        m.linkParts('https://x.io/items[1]/b_(c)].')]""")
+    assert out == [["open ", "http://[::1]", " now"], ["[see ", "https://x.io/a", "]"], ["", "https://x.io/items[1]/b_(c)", "]."]]
+
+
+def test_a_team_copy_the_browser_refuses_says_so(tmp_path):
+    out = _run_ts(tmp_path, TEAM_TEXT, """const seen = []
+        let unhandled = 0
+        process.on('unhandledRejection', () => { unhandled++ })
+        const refuse = { writeText: () => Promise.reject(new Error('NotAllowedError')) }
+        const accept = { writeText: () => Promise.resolve() }
+        await m.copyText('a', () => seen.push('ok'), () => seen.push('failed'), refuse)
+        await m.copyText('b', () => seen.push('ok'), () => seen.push('failed'), accept)
+        await new Promise((r) => setTimeout(r, 20))
+        return [seen, unhandled]""")
+    assert out == [["failed", "ok"], 0]
+    for name in ("Chat.tsx", "Friends.tsx"):
+        src = (WEB / "features" / "team" / name).read_text(encoding="utf-8")
+        assert "navigator.clipboard?.writeText" not in src and "t('team.copyFailed')" in src
+
+
 def test_a_task_started_in_a_session_survives_an_emoji_at_the_cut(tmp_path):
     out = _run_ts(tmp_path, WEB / "lib" / "format.ts", r"""const cut = ('a'.repeat(5999) + '😀').slice(0, 6000)
         const ok = (s) => { try { encodeURIComponent(s); return true } catch { return false } }
@@ -1041,6 +1267,12 @@ def test_a_size_that_rounds_up_to_the_next_unit_is_shown_in_it(tmp_path):
     out = _run_ts(tmp_path, WEB / "lib" / "format.ts",
                   "return [1023.5, 1048575, 1024 * 1024 * 1023.9, 1023, -2048, 512].map((n) => m.fmtBytes(n))")
     assert out == ["1.0 KB", "1.0 MB", "1.0 GB", "1023 B", "-2.0 KB", "512 B"]
+
+
+def test_a_size_that_rounds_up_to_ten_is_shown_whole(tmp_path):
+    out = _run_ts(tmp_path, WEB / "lib" / "format.ts",
+                  "return [10189, 10239, 10240, 10137, -10220, 1024 * 1024 * 9.97].map((n) => m.fmtBytes(n))")
+    assert out == ["10 KB", "10 KB", "10 KB", "9.9 KB", "-10 KB", "10 MB"]
 
 
 def test_a_zone_the_browser_refuses_builds_its_fallback_formatter_once(tmp_path):
@@ -1266,6 +1498,16 @@ def test_a_shortcut_with_shift_on_a_driven_computer_keeps_its_shift(tmp_path):
                    {"a": "key", "keys": "shift+tab"}, None]
 
 
+def test_altgr_or_option_on_a_driven_computer_types_the_character(tmp_path):
+    out = _run_ts(tmp_path, WEB / "features" / "devices" / "keys.ts", """
+        const k = (key, o = {}, mac = true) => m.keyInput({ key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...o }, mac)
+        return [k('@', { altGraph: true, ctrlKey: true, altKey: true }, false), k('€', { altGraph: true, ctrlKey: true, altKey: true }, false),
+                k('~', { altKey: true }), k('t', { ctrlKey: true, altKey: true }), k('e', { altGraph: true }),
+                k('@', { metaKey: true, altKey: true })]""")
+    assert out == [{"a": "type", "text": "@"}, {"a": "type", "text": "€"}, {"a": "type", "text": "~"},
+                   {"a": "key", "keys": "ctrl+alt+t"}, {"a": "type", "text": "e"}, {"a": "key", "keys": "alt+cmd+@"}]
+
+
 def test_the_device_view_ignores_the_late_close_of_the_previous_devices_socket():
     src = (WEB / "features" / "devices" / "DeviceLive.tsx").read_text(encoding="utf-8")
     assert "if (ws.current === s) ws.current = null" in src
@@ -1349,6 +1591,15 @@ def test_one_kana_in_an_answer_does_not_disable_listen(tmp_path):
     assert out == [False, True, False, False, False, False, True]   # a short answer quoting a word stays readable
 
 
+def test_japanese_in_a_code_block_does_not_disable_listen(tmp_path):
+    """The server skips code blocks when it reads an answer: Japanese inside one says nothing of the answer's language."""
+    out = _run_ts(tmp_path, LISTEN_AUDIO, """return [
+        m.isJapanese('Here is the file:\\n```\\nラーメンの作り方を説明します。お湯を沸かしてください。\\n```\\nRun it.'),
+        m.isJapanese('Unclosed:\\n```\\nラーメンの作り方を説明します。'),
+        m.isJapanese('ラーメンの作り方を説明します。\\n```\\nprint(1)\\n```')]""")
+    assert out == [False, False, True]
+
+
 def test_a_listen_part_the_browser_refuses_to_play_is_said(tmp_path):
     """play() rejected by the autoplay rules used to end each part silently: it now says why, and listen.tsx shows
     an error when no part could be heard. The element is made in the click and reused for every part."""
@@ -1396,8 +1647,808 @@ def test_the_csv_delimiter_is_guessed_on_the_first_record_even_with_a_line_break
     assert out == [";", ";", ";", ",", "\t"]
 
 
+
+def test_a_lone_inch_mark_in_a_csv_header_does_not_hide_its_semicolons(tmp_path):
+    src = (WEB / "features" / "files" / "rich.tsx").read_text(encoding="utf-8")
+    part = src[src.index("function guessDelimiter("):src.index("const ROWS_STEP")]
+    (tmp_path / "mod.ts").write_text("const extOf = (n: string) => n.split('.').pop()\nexport " + part, encoding="utf-8")
+    out = _run_ts(tmp_path, tmp_path / "mod.ts", """return [
+        m.guessDelimiter('ref;taille 5";description\\n1;10;"rouge, vert, bleu, jaune"\\n2;12;"a, b, c"', 'a.csv'),
+        m.guessDelimiter('"a ""x"", y";b;c\\n1,2,3,4,5', 'a.csv'),
+        m.guessDelimiter('"Nom\\ncomplet";"Ville";"Pays"\\nA,B,C,D', 'a.csv')]""")
+    assert out == [";", ";", ";"]
+
+
+def test_an_inch_mark_before_a_quoted_csv_header_cell_does_not_hide_its_commas(tmp_path):
+    """The quoted text was cut by a regex that took 5" for an opening quote: the commas up to the next quote went."""
+    src = (WEB / "features" / "files" / "rich.tsx").read_text(encoding="utf-8")
+    part = src[src.index("function guessDelimiter("):src.index("const ROWS_STEP")]
+    (tmp_path / "mod.ts").write_text("const extOf = (n: string) => n.split('.').pop()\nexport " + part, encoding="utf-8")
+    out = _run_ts(tmp_path, tmp_path / "mod.ts", """return [
+        m.guessDelimiter('id,size 5",h3,h4,"x;y;z"\\n1,2,3,4,5', 'a.csv'),
+        m.guessDelimiter('a,b 5",c\\n1,2,3', 'a.csv'),
+        m.guessDelimiter('"a;b";c;d\\n1;2;3', 'a.csv'),
+        m.guessDelimiter('"a ""x;y"", z";b;c\\r\\n1;2;3', 'a.csv'),
+        m.guessDelimiter('a|b|c', 'a.csv')]""")
+    assert out == [",", ",", ";", ";", "|"]
+
 def test_a_pdf_page_keeps_its_picture_when_the_sharper_one_fails_after_a_zoom():
     src = (WEB / "features" / "files" / "pdfPages.tsx").read_text(encoding="utf-8")
     assert "const failed = src !== null && failedUrl === src" in src     # not the address wanted after the zoom
     assert "img.onerror = () => live && setFailedUrl(want)" in src        # a failed preload is not tried again
     assert "onError={() => setFailedUrl(src)}" in src                     # the picture shown failed: the error
+
+
+def test_names_and_previews_cut_at_a_length_never_keep_half_an_emoji():
+    """A cut on .slice could keep half of an emoji: a broken name sent to the server, encodeURIComponent throwing."""
+    cuts = {"agents/GroupForm.tsx": "clip(s, 59)", "agents/AgentPage.tsx": ".split('\\n')[0], 90)",
+            "agents/OfficeCustom.tsx": "clip(last.text || '', 300)", "team/SendTo.tsx": "clip(initial.trim(), TEXT_MAX)"}
+    for f, cut in cuts.items():
+        src = (WEB / "features" / f).read_text(encoding="utf-8")
+        assert cut in src and re.search(r"import \{[^}]*\bclip\b[^}]*\} from '@/lib/format'", src), f
+    assert "const firstLine = (s: string) => clip(" in (WEB / "features" / "agents" / "AgentPage.tsx").read_text()
+
+
+def test_clip_never_ends_on_half_an_emoji(tmp_path):
+    out = _run_ts(tmp_path, WEB / "lib" / "format.ts",
+                  "const s = 'A'.repeat(58) + '🚀 extra'; return [m.clip(s, 59), m.clip('x'.repeat(89) + '🎉 fin', 90)]"
+                  ".map((c) => { try { encodeURIComponent(c); return c.length } catch { return -1 } })")
+    assert out == [58, 89]
+
+
+
+def test_flicking_through_heavy_videos_queues_no_copy_only_one_left_open_does(tmp_path):
+    # each preview opened then left at once asked the server for an encode (never cancelled): 20 queued, then refused
+    out = _run_ts_stubbed(tmp_path, WEB / "features/files/preloadCopy.ts", """
+      const info = { auto: 1080, qualities: [{ q: 1080, state: 'none' }] }
+      for (let i = 0; i < 25; i++) {
+        m.usePreloadCopy(`clip${i}.mp4`, info, true)
+        globalThis.left.splice(0).forEach((f) => f())     // the next video replaces this preview
+      }
+      m.usePreloadCopy('kept.mp4', info, true)
+      await new Promise((r) => setTimeout(r, 5200))
+      return globalThis.asked""",
+                          prelude="globalThis.asked = []\nglobalThis.left = []\n"
+                                  "globalThis.R = { useRef: (v) => ({ current: v }), "
+                                  "useEffect: (f) => { const c = f(); if (c) globalThis.left.push(c) } }\n",
+                          swap={"import * as React from 'react'": "const React = globalThis.R",
+                                "import { useQueryClient } from '@tanstack/react-query'":
+                                    "const useQueryClient = () => ({ setQueryData() {} })",
+                                "import { api } from '@/lib/api'":
+                                    "const api = { post: (u, b) => (globalThis.asked.push(b.path), Promise.resolve({})) }",
+                                "import { videoInfoKey, type VideoInfo } from './videoQuality'":
+                                    "const videoInfoKey = (p, v) => ['files', 'video', p, v ?? null]"})
+    assert out == ["kept.mp4"]
+
+
+def test_a_hidden_browser_line_stays_hidden_at_the_end_of_its_turn(tmp_path):
+    out = _run_ts(tmp_path, WEB / "features" / "browser" / "hidden.ts", """
+        m.hideLine('s', true)
+        return [m.lineHidden('s', true), m.lineHidden('s', true), m.lineHidden('s', false), m.lineHidden('s', true)]""")
+    assert out == [True, True, True, False]
+
+
+def test_a_tab_back_from_the_browser_cache_never_writes_a_message_another_tab_took(tmp_path):
+    out = _run_ts(tmp_path, WEB / "features" / "mail" / "localDraft.ts", """
+        const store = new Map()
+        globalThis.localStorage = {getItem: (k) => store.has(k) ? store.get(k) : null, get length() { return store.size },
+          key: (i) => [...store.keys()][i] ?? null,
+          setItem: (k, v) => { if (globalThis.full) throw new Error('QuotaExceededError'); store.set(k, String(v)) },
+          removeItem: (k) => store.delete(k)}
+        globalThis.document = {addEventListener() {}}
+        globalThis.indexedDB = {open() { const r = {}; setTimeout(() => r.onerror && r.onerror()); return r }}
+        const held = new Map(), queue = []
+        const grant = (name, cb) => { held.set(name, true); Promise.resolve(cb({name})).then(() => {
+          held.delete(name); const i = queue.findIndex((q) => q.name === name)
+          if (i >= 0) { const [q] = queue.splice(i, 1); grant(q.name, q.cb) } }) }
+        Object.defineProperty(globalThis, 'navigator', {configurable: true, value: {locks: {
+          request(name, opts, cb) { if (!held.has(name)) grant(name, cb); else if (opts.ifAvailable) cb(null)
+            else queue.push({name, cb}); return Promise.resolve() },
+          query: async () => ({held: [...held.keys()].map((name) => ({name})), pending: queue.map((q) => ({name: q.name}))})}}})
+        const win = () => { const l = {}; return {setInterval: () => 0, clearInterval() {},
+          addEventListener(t, f) { (l[t] ||= []).push(f) }, removeEventListener(t, f) { l[t] = (l[t] || []).filter((x) => x !== f) },
+          fire(t) { for (const f of [...(l[t] || [])]) f() }} }
+        const tick = () => new Promise((r) => setTimeout(r, 5))
+        const wa = win(); globalThis.window = wa
+        const A = await import('./mod.ts?tab=A')
+        const wb = win(); globalThis.window = wb
+        const B = await import('./mod.ts?tab=B')
+        const msg = {mode: 'new', acc: 'x', to: ['bob@example.com'], cc: [], bcc: [], subject: 's', text: 'hi', kept: [],
+                     showCc: false, files: 0}
+        let lostA = 0
+        globalThis.window = wa
+        const slot = A.newSlot()
+        A.holdCompose(slot, false, () => lostA++)
+        A.saveCompose(slot, msg)
+        await tick()
+        wa.fire('pagehide'); await tick()                     // A leaves; B opens the page and takes the message
+        globalThis.window = wb
+        const got = B.loadCompose()
+        B.holdCompose(slot, true, () => {})
+        await tick()
+        globalThis.window = wa
+        wa.fire('pageshow'); await tick()                     // Back in A: B holds the message, A is told
+        if (!lostA) A.saveCompose(slot, {...msg, text: 'edited in A'})   // (Compose: a closed dialog writes nothing)
+        // an untouched dialog (no copy left) comes back as it was
+        let lostC = 0
+        const other = A.newSlot()
+        A.holdCompose(other, false, () => lostC++)
+        wa.fire('pagehide'); wa.fire('pageshow'); await tick()
+        // a full storage drops the copy: coming back, the dialog keeps its message (it was closed, text lost)
+        let lostF = 0
+        const full = A.newSlot()
+        A.holdCompose(full, false, () => lostF++)
+        A.saveCompose(full, msg)
+        globalThis.full = true
+        A.saveCompose(full, {...msg, text: 'too long'})
+        globalThis.full = false
+        await tick()
+        wa.fire('pagehide'); await tick(); wa.fire('pageshow'); await tick()
+        return [got && got.slot === slot, lostA, JSON.parse(store.get('mx-mail-compose:' + slot)).text, lostC,
+                held.has('mx-mail-compose:' + other), store.has('mx-mail-compose:' + full), lostF,
+                held.has('mx-mail-compose:' + full)]""")
+    assert out == [True, 1, "hi", 0, True, False, 0, True]
+
+
+def test_a_browser_line_hidden_just_after_its_turn_comes_back_in_the_next_turn(tmp_path):
+    # x within the 15 s after a turn (idle, `using` still true): the next turn that uses the browser shows the line
+    out = _run_ts(tmp_path, WEB / "features" / "browser" / "hidden.ts", """
+        m.hideLine('s', true)
+        return [m.lineHidden('s', true), m.lineHidden('s', false), m.lineHidden('s', true)]""")
+    assert out == [True, True, False]
+
+
+def test_a_hidden_browser_line_follows_the_browser_use_not_the_turn_count_when_a_message_is_queued(tmp_path):
+    # With a message queued the session stays running from one turn to the next while the count goes up at the end of
+    # each turn, and `using` stays true up to 15 s after it. Each step: the server state (using, turns, running), only
+    # `using` being read.
+    out = _run_ts(tmp_path, WEB / "features" / "browser" / "hidden.ts", """
+        const seen = (sid, steps) => steps.map(([u, t, r]) => m.lineHidden(sid, u))
+        m.hideLine('a', true)                               // x during turn 1, Claude using the browser
+        const a = seen('a', [[true, 1, true], [false, 1, true]])   // queued turn 2 starts without the browser
+        m.hideLine('b', true)                               // x after turn 1, before the queued turn starts
+        const b = seen('b', [[false, 1, true], [true, 1, true]])   // turn 2: Claude uses the browser again
+        return [a, b]""")
+    assert out == [[True, True], [True, False]]
+
+
+def test_a_hidden_browser_line_comes_back_for_a_new_browser_use_begun_while_the_session_was_away(tmp_path):
+    # x during use 1, the user leaves the session (the line is not mounted: lineHidden not called), use 1 ends and use 2
+    # begins; on return the first render already sees `using`: the start of the use tells them apart
+    out = _run_ts(tmp_path, WEB / "features" / "browser" / "hidden.ts", """
+        m.hideLine('s', true, 100)
+        const same = m.lineHidden('s', true, 100)
+        return [same, m.lineHidden('s', true, 200)]""")
+    assert out == [True, False]
+
+
+def test_a_damaged_list_of_reply_drafts_never_stops_a_reply_from_being_saved(tmp_path):
+    out = _run_ts(tmp_path, WEB / "features" / "mail" / "localDraft.ts", """
+        const store = new Map()
+        globalThis.localStorage = {getItem: (k) => store.has(k) ? store.get(k) : null,
+                                   setItem: (k, v) => { store.set(k, String(v)) }, removeItem: (k) => store.delete(k)}
+        const res = []
+        for (const bad of ['{"u|INBOX|1":null,"u|INBOX|2":{"folder":"INBOX"}}', '[1,2]', '"x"']) {
+          store.set('mx-mail-replies', bad)
+          m.rememberReply('u', {folder: 'Drafts', uid: 9}, {folder: 'INBOX', uid: 4})
+          res.push(m.replyOf('u', {folder: 'Drafts', uid: 9}))
+        }
+        return res""")
+    assert out == [{"folder": "INBOX", "uid": 4}] * 3
+
+
+def test_a_long_pdf_mounts_only_the_pages_around_the_one_read(tmp_path):
+    out = _run_ts(tmp_path, WEB / "features" / "files" / "pdfWindow.ts", """
+        return [m.pageWindow(1, 12), m.pageWindow(1, 50000), m.pageWindow(25000, 50000), m.pageWindow(50000, 50000),
+                m.pageWindow(5, 201)]""")
+    assert out == [[1, 12], [1, 61], [24970, 25030], [49940, 50000], [1, 61]]
+
+
+def test_a_segmented_control_whose_value_is_not_an_option_can_still_be_reached_with_tab():
+    # Usage -> Tokens with a custom period passes value='': every option had tabIndex=-1 and Tab skipped the group
+    src = (WEB / "components" / "ui" / "segmented.tsx").read_text(encoding="utf-8")
+    assert "tabIndex={active || (at < 0 && i === 0) ? 0 : -1}" in src
+    assert "const at = options.findIndex((o) => o.value === value)" in src
+
+
+def test_a_path_that_the_browser_reads_as_another_host_is_not_internal(tmp_path):
+    # '/\\site' and '/<tab>/site' are '//site' for the browser: react-router failed then loaded that site in the tab
+    out = _run_ts_stubbed(tmp_path, WEB / "lib" / "utils.ts", r"""
+        return ['/tasks', '/sessions/x?y=1', '/\\example.org/login', '/\t/example.org', '//example.org', 'https://x.org', '']
+          .map((p) => m.isInternalPath(p))""",
+                          swap={"import { clsx, type ClassValue } from 'clsx'\n": "",
+                                "import { twMerge } from 'tailwind-merge'\n": ""})
+    assert out == [True, True, False, False, False, False, False]
+
+
+def test_a_base_group_saved_with_the_other_kind_shows_once_in_its_own_section(tmp_path):
+    out = _run_ts(tmp_path, WEB / "components" / "shell" / "appsLayout.ts",
+                  "return m.resolveLayout([{id: 'features', title: '', kind: 'extensions', items: ['/x/a']}],"
+                  " ['/files', '/git'], ['/x/a']).map((g) => [g.id, g.kind, g.items])")
+    assert out == [["features", "features", ["/files", "/git"]], ["extensions", "extensions", ["/x/a"]]]
+
+
+TURN_TIME = WEB / "pages" / "sessions" / "turnTime.ts"
+
+
+def test_a_result_line_shows_the_time_since_the_turn_started_not_claude_codes_last_stretch(tmp_path):
+    out = _run_ts(tmp_path, TURN_TIME, """return [
+        m.turnMs(4000, 2000, 602),      // woken again by a background sub-agent: 23 min 18 s, not 4 s
+        m.turnMs(58409, 1050, 1000),    // a plain turn: Claude Code's figure when the clock says less
+        m.turnMs(30000, 1100, 1000),    // the start of the process counts too
+        m.turnMs(4000, 2000, null),     // turn start in an older page not loaded: Claude Code's figure
+        m.turnMs(0, 900, 1000),         // a result written before the turn start (clock): never negative
+      ]""")
+    assert out == [1_398_000, 58_409, 100_000, 4000, 0]
+
+
+def test_alt_with_a_symbol_off_a_mac_stays_a_shortcut_on_a_driven_computer(tmp_path):
+    # Alt+. in bash on Windows (last argument) was typed as "." since Option-on-a-Mac characters are typed
+    out = _run_ts(tmp_path, WEB / "features" / "devices" / "keys.ts", """
+        const k = (key, o = {}, mac = false) => m.keyInput({ key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...o }, mac)
+        return [k('.', { altKey: true }), k('-', { altKey: true }), k('-', { ctrlKey: true, altKey: true }),
+                k('[', { altKey: true }), k('<', { altKey: true, shiftKey: true }),
+                k('-', { ctrlKey: true, altKey: true }, true), k('@', { altKey: true, altGraph: true }),
+                k('.', { altKey: true }, true)]""")
+    assert out == [{"a": "key", "keys": "alt+."}, {"a": "key", "keys": "alt+-"}, {"a": "key", "keys": "ctrl+alt+-"},
+                   {"a": "key", "keys": "alt+["}, {"a": "key", "keys": "alt+shift+<"}, {"a": "key", "keys": "ctrl+alt+-"},
+                   {"a": "type", "text": "@"}, {"a": "type", "text": "."}]
+
+
+def test_ctrl_alt_with_a_symbol_without_the_altgraph_state_is_typed_on_a_driven_computer(tmp_path):
+    # left Ctrl+Alt used as AltGr (or a remote desktop) reports no AltGraph: "@" went out as the shortcut "ctrl+alt+@"
+    out = _run_ts(tmp_path, WEB / "features" / "devices" / "keys.ts", """
+        const k = (key, o = {}) => m.keyInput({ key, ctrlKey: true, altKey: true, metaKey: false, shiftKey: false,
+                                                 getModifierState: () => false, ...o }, false)
+        return [k('@', { code: 'Digit0' }), k('€', { code: 'KeyE' }), k('€'), k('{', { code: 'Digit7' }),
+                k('-', { code: 'Minus' }), k('t', { code: 'KeyT' }), k('5', { code: 'Digit5' }),
+                k('.', { code: 'Period', ctrlKey: false })]""")
+    assert out == [{"a": "type", "text": "@"}, {"a": "type", "text": "€"}, {"a": "type", "text": "€"},
+                   {"a": "type", "text": "{"}, {"a": "key", "keys": "ctrl+alt+-"}, {"a": "key", "keys": "ctrl+alt+t"},
+                   {"a": "key", "keys": "ctrl+alt+5"}, {"a": "key", "keys": "alt+."}]
+
+
+def test_dead_keys_ime_text_and_function_keys_reach_a_driven_computer(tmp_path):
+    # ^ then e typed "e" (the dead key was dropped), an IME typed nothing, F1-F12 and Insert were ignored
+    out = _run_ts(tmp_path, WEB / "features" / "devices" / "keys.ts", """
+        const k = (key, o = {}) => m.keyInput({ key, ctrlKey: false, altKey: false, metaKey: false, shiftKey: false, ...o }, false)
+        return [k('F5'), k('F12', { ctrlKey: true }), k('Insert', { shiftKey: true }),
+                k('e', { isComposing: true }), k('Enter', { isComposing: true }),
+                m.composedText?.('ê', false), m.composedText?.('ê', true), m.composedText?.('', false)]""")
+    assert out == [{"a": "key", "keys": "f5"}, {"a": "key", "keys": "ctrl+f12"}, {"a": "key", "keys": "shift+insert"},
+                   None, None, {"a": "type", "text": "ê"}, None, None]
+    live = (WEB / "features" / "devices" / "DeviceLive.tsx").read_text(encoding="utf-8")
+    field = live[live.index("<textarea"):live.index("<img")]
+    assert "onKeyDown={onKeyDown}" in field and "onCompositionEnd=" in field and "onInput=" in field
+    assert "isComposing: e.nativeEvent.isComposing" in live and "keyField.current?.focus(" in live
+
+
+def _drawer_release(tmp_path: Path, moves: list) -> bool:
+    """Drive the drawer's swipe hook (drawer.tsx, its JSX left out) through touches [(x, ms)], True when it closes."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    src = (WEB / "components" / "ui" / "drawer.tsx").read_text(encoding="utf-8")
+    hook = src[src.index("function useSwipeClose"):]
+    hook = hook[:hook.index("\n}\n") + 3]
+    (tmp_path / "hook.ts").write_text("const React = { useRef: (v) => ({ current: v }), useCallback: (f) => f }\n"
+                                      "const NO_DRAG = '[data-no-drag]'\nexport " + hook, encoding="utf-8")
+    (tmp_path / "main.mjs").write_text(f"""
+let now = 0
+globalThis.performance = {{ now: () => now }}
+globalThis.MutationObserver = class {{ observe() {{}} disconnect() {{}} }}
+const on = {{}}
+const node = {{ style: {{}}, offsetWidth: 320, addEventListener: (k, f) => {{ on[k] = f }}, getAttribute: () => 'open' }}
+const {{ useSwipeClose }} = await import('./hook.ts')
+let closed = false
+useSwipeClose('right', () => {{ closed = true }}, {{ current: null }})(node)
+const t = (x) => ({{ touches: [{{ clientX: x, clientY: 0 }}], target: {{ closest: () => null }}, preventDefault() {{}} }})
+on.touchstart(t(0))
+for (const [x, ms] of {json.dumps(moves)}) {{ now = ms; on.touchmove(t(x)) }}
+on.touchend()
+console.log(JSON.stringify(closed))
+""", encoding="utf-8")
+    r = subprocess.run([node, "--experimental-strip-types", "--no-warnings", "main.mjs"], cwd=tmp_path,
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode and ("strip-types" in r.stderr or "Unknown file extension" in r.stderr):
+        pytest.skip("this node cannot strip types")
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_a_drawer_pushed_back_fast_towards_its_place_stays_open(tmp_path):
+    slow = [[10, 0], [30, 300], [60, 600], [96, 900]]            # slowly to 90 px (under 30 % of 320 px)...
+    assert _drawer_release(tmp_path, slow + [[46, 940]]) is False   # ...then fast back to 40 px: no close
+    assert _drawer_release(tmp_path, slow[:3] + [[90, 640]]) is True   # a fast flick towards the edge closes
+
+
+def _sheet_follows(tmp_path: Path, chain: str) -> bool:
+    """A finger put on the innermost element of `chain` (sheet > ... > input, `!` = data-no-drag) then moved down:
+    True when the sheet follows it (sheet-drag.ts on a small fake DOM)."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    src = (WEB / "components" / "ui" / "sheet-drag.ts").read_text(encoding="utf-8")
+    (tmp_path / "drag.ts").write_text(src.replace("from 'react'", "from './react.mjs'")
+                                      .replace("from '@/stores/media'", "from './media.mjs'"), encoding="utf-8")
+    (tmp_path / "react.mjs").write_text("export const useRef = (v) => ({ current: v })\n"
+                                        "export const useCallback = (f) => f\nexport const useMemo = (f) => f()\n")
+    (tmp_path / "media.mjs").write_text("export const isCompact = () => true\n")
+    (tmp_path / "main.mjs").write_text(f"""
+globalThis.HTMLElement = class {{
+  constructor(tag, noDrag, parent) {{ this.tag = tag; this.noDrag = noDrag; this.parentElement = parent; this.style = {{}} }}
+  matches(sel) {{ return sel.split(',').map((s) => s.trim()).some((s) => s === this.tag || (s === '[data-no-drag]' && this.noDrag)) }}
+  closest(sel) {{ for (let e = this; e; e = e.parentElement) if (e.matches(sel)) return e; return null }}
+}}
+globalThis.HTMLInputElement = class extends HTMLElement {{ type = 'text' }}
+globalThis.document = {{ activeElement: null }}
+globalThis.getComputedStyle = () => ({{ overflowY: 'visible' }})
+globalThis.MutationObserver = class {{ observe() {{}} disconnect() {{}} }}
+const on = {{}}
+let el = new HTMLElement('div', false, null)
+const sheet = Object.assign(el, {{ offsetHeight: 400, addEventListener: (k, f) => {{ on[k] = f }}, getAttribute: () => 'open' }})
+for (const part of {json.dumps(chain.split(">")[1:])}) {{
+  const tag = part.replace('!', '')
+  el = tag === 'input' ? new HTMLInputElement(tag, part.includes('!'), el) : new HTMLElement(tag, part.includes('!'), el)
+}}
+const {{ useSheetDrag }} = await import('./drag.ts')
+useSheetDrag(() => {{}}, () => true)(sheet)
+const t = (y) => ({{ touches: [{{ clientX: 0, clientY: y }}], target: el, preventDefault() {{}} }})
+on.touchstart(t(0)); on.touchmove(t(20)); on.touchmove(t(60))
+console.log(JSON.stringify(!!sheet.style.transform))
+""", encoding="utf-8")
+    r = subprocess.run([node, "--experimental-strip-types", "--no-warnings", "main.mjs"], cwd=tmp_path,
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode and ("strip-types" in r.stderr or "Unknown file extension" in r.stderr):
+        pytest.skip("this node cannot strip types")
+    assert r.returncode == 0, r.stderr
+    return json.loads(r.stdout)
+
+
+def test_an_unfocused_field_in_a_no_drag_area_never_drags_the_sheet(tmp_path):
+    assert _sheet_follows(tmp_path, "sheet>div>input") is True          # a search at the top of a sheet: it drags
+    assert _sheet_follows(tmp_path, "sheet>div!>div>form>input") is False   # the address bar of a no-drag panel
+
+
+def test_the_restore_of_an_undone_file_sends_only_its_paths():
+    # Without paths, /api/code/undo put back every file changed since the undo, not only the undone one.
+    src = (WEB / "features" / "code" / "ChangesPane.tsx").read_text(encoding="utf-8")
+    body = src[src.index("function useRestore("):src.index("function UndoBarView()")]
+    assert "codeApi.restore(repo.root, repo.pre, paths)" in body and "undo: out.undo, paths: done }" in body
+
+
+def test_a_second_undo_keeps_the_restore_of_the_first(tmp_path):
+    # The bar held one undo: undoing b.ts after a.ts made a.ts impossible to restore.
+    out = _run_ts(tmp_path, WEB / "features" / "code" / "undoStack.ts", """
+        const a = m.stackUndo(null, {id: 1, label: 'a.ts', files: 1, back: [{root: '/r', undo: 'A', paths: ['a.ts']}], expires: 20}, 5)
+        const b = m.stackUndo(a, {id: 2, label: 'b.ts', files: 1, back: [{root: '/r', undo: 'B', paths: ['b.ts']}], expires: 30}, 10)
+        return [a.back.map((u) => u.undo), b.back.map((u) => u.undo), b.files, b.id]""")
+    assert out == [["A"], ["B", "A"], 2, 2]
+    src = (WEB / "features" / "code" / "ChangesPane.tsx").read_text(encoding="utf-8")
+    assert "set(stackUndo(bar, " in src
+
+
+def test_an_expired_undo_bar_is_never_joined_or_shown_again(tmp_path):
+    # The 10 s timer lived in the view: reopened later, the old bar came back with 10 s more and Restore put back
+    # an old photo together with the new one.
+    out = _run_ts(tmp_path, WEB / "features" / "code" / "undoStack.ts", """
+        const a = {id: 1, label: 'a.ts', files: 1, back: [{root: '/r', undo: 'A'}], expires: 10}
+        const b = m.stackUndo(a, {id: 2, label: 'b.ts', files: 1, back: [{root: '/r', undo: 'B'}], expires: 60}, 50)
+        return [b.back.map((u) => u.undo), b.files]""")
+    assert out == [["B"], 1]
+    src = (WEB / "features" / "code" / "ChangesPane.tsx").read_text(encoding="utf-8")
+    view = src[src.index("function UndoBarView()"):]
+    assert "bar.expires <= Date.now()" in view and "bar.expires - Date.now()" in view
+
+
+def test_commit_and_push_waits_for_the_verification_even_before_it_is_loaded():
+    # guarded was false while useVerify loaded (or failed): commit(push=true) went out without the check.
+    # Push and PR now always go through the check (ensure() reads the verification itself).
+    src = (WEB / "features" / "code" / "ChangesPane.tsx").read_text(encoding="utf-8")
+    line = re.search(r"const guarded = (.*)\n", src)[1]
+    assert line == "then !== 'commit'"
+
+
+def test_the_repo_header_of_the_changes_pane_stays_on_one_line():
+    # At 360 px the header wrapped: the "undo all" button fell alone onto a second line, at the left.
+    src = (WEB / "features" / "code" / "ChangesPane.tsx").read_text(encoding="utf-8")
+    block = src[src.index("function RepoBlock("):src.index("{repo.error && <p")]
+    assert "flex-wrap" not in block
+    right = block[block.index('<div className="ml-auto flex shrink-0 items-center gap-1">'):]
+    assert "+{repo.add}" in right and "aria-label={t('code.undoAll')}" in right
+    chip = src[src.index("function BranchChip("):src.index("function PrBadge(")]
+    assert 'inline-flex min-w-0 ' in chip and '<span className="min-w-0 truncate">' in chip
+
+
+def test_the_terminal_shortcut_of_the_small_session_menu_is_hidden_on_touch_screens():
+    # "Ctrl J" showed next to "Open a terminal" on touch screens, where there is no keyboard shortcut.
+    src = (WEB / "pages" / "sessions" / "SessionOptions.tsx").read_text(encoding="utf-8")
+    row = src[src.index("function MiniRow("):]
+    line = next(l for l in row.splitlines() if "{kbd &&" in l)
+    assert "pointer-coarse:hidden" in line
+
+
+WAKE = WEB / "features" / "voice" / "call" / "wake.ts"
+
+
+def test_a_refused_wake_listener_takes_the_microphone_when_the_owner_stops(tmp_path):
+    """Split view: the column holding the wake word closes -> the other one listens, not nobody."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    src = WAKE.read_text(encoding="utf-8")
+    assert "from './capture'" in src
+    (tmp_path / "wake.ts").write_text(src.replace("from './capture'", "from './capture.ts'"), encoding="utf-8")
+    (tmp_path / "capture.ts").write_text(
+        "export const live: string[] = []\n"
+        "export type Capture = { stop: () => void }\n"
+        "export function toWav(c: unknown) { return c }\n"
+        "let n = 0\n"
+        "export async function startCapture(_f: unknown): Promise<Capture> {\n"
+        "  const id = String(++n); live.push(id)\n"
+        "  return { stop: () => { live.splice(live.indexOf(id), 1) } }\n"
+        "}\n", encoding="utf-8")
+    (tmp_path / "main.mjs").write_text(
+        "import { WakeListener } from './wake.ts'\nimport { live } from './capture.ts'\n"
+        "const none = () => {}\n"
+        "const a = new WakeListener(undefined, none, none), b = new WakeListener(undefined, none, none)\n"
+        "const c = new WakeListener(undefined, none, none)\n"
+        "const out = [await a.start(), await b.start(), await c.start(), live.length]\n"
+        "c.stop()\n"   # gone while waiting: never takes the microphone
+        "a.stop(); await new Promise((r) => setTimeout(r, 10))\n"
+        "out.push(live.length, await a.start())\n"
+        "b.stop(); await new Promise((r) => setTimeout(r, 10))\n"
+        "out.push(live.length)\n"
+        "console.log(JSON.stringify(out))\n", encoding="utf-8")
+    # transform, not strip: WakeListener's constructor has parameter properties
+    r = subprocess.run([node, "--experimental-transform-types", "--no-warnings", "main.mjs"], cwd=tmp_path,
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode and ("transform-types" in r.stderr or "Unknown file extension" in r.stderr):
+        pytest.skip("this node cannot transform types")
+    assert r.returncode == 0, r.stderr
+    # a holds it, b and c refused; a stops -> b holds it (c left); a closed cannot start again; b stops -> none
+    assert json.loads(r.stdout) == [True, False, False, 1, 1, False, 0]
+
+
+def test_a_late_microphone_refusal_of_a_stopped_wake_listener_does_not_start_a_second_one(tmp_path):
+    """A asks for the microphone, B and C wait; A's column closes (B takes it), then A's permission is refused:
+    C took the microphone too, two captures ran at once."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    src = WAKE.read_text(encoding="utf-8")
+    assert "from './capture'" in src
+    (tmp_path / "wake.ts").write_text(src.replace("from './capture'", "from './capture.ts'"), encoding="utf-8")
+    (tmp_path / "capture.ts").write_text(
+        "export const live: string[] = []\n"
+        "export const pending: { res: () => void; rej: (e: Error) => void }[] = []\n"
+        "export type Capture = { stop: () => void }\n"
+        "export function toWav(c: unknown) { return c }\n"
+        "let n = 0\n"
+        "export function startCapture(_f: unknown): Promise<Capture> {\n"
+        "  const id = String(++n)\n"
+        "  return new Promise((res, rej) => pending.push({ rej, res: () => { live.push(id); "
+        "res({ stop: () => { live.splice(live.indexOf(id), 1) } }) } }))\n"
+        "}\n", encoding="utf-8")
+    (tmp_path / "main.mjs").write_text(
+        "import { WakeListener } from './wake.ts'\nimport { live, pending } from './capture.ts'\n"
+        "const none = () => {}, tick = () => new Promise((r) => setTimeout(r, 10))\n"
+        "const a = new WakeListener(undefined, none, none), b = new WakeListener(undefined, none, none)\n"
+        "const c = new WakeListener(undefined, none, none)\n"
+        "const pa = a.start().catch((e) => e.message)\n"
+        "const out = [await b.start(), await c.start()]\n"
+        "a.stop(); await tick()\n"           # b takes the microphone (its start is pending)
+        "pending[0].rej(new Error('NotAllowedError')); out.push(await pa); await tick()\n"
+        "for (const p of pending.slice(1)) p.res()\n"
+        "await tick()\n"
+        "out.push(pending.length, live.length)\n"
+        "console.log(JSON.stringify(out))\n", encoding="utf-8")
+    r = subprocess.run([node, "--experimental-transform-types", "--no-warnings", "main.mjs"], cwd=tmp_path,
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode and ("transform-types" in r.stderr or "Unknown file extension" in r.stderr):
+        pytest.skip("this node cannot transform types")
+    assert r.returncode == 0, r.stderr
+    # only b asked for the microphone after a: one capture alive
+    assert json.loads(r.stdout) == [False, False, "NotAllowedError", 2, 1]
+
+
+def test_no_wake_word_listens_in_another_column_during_a_call(tmp_path):
+    """Split view: a call in column 1 stopped only its own listener; column 2's took the microphone, heard the
+    conversation and could start a second call."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    src = WAKE.read_text(encoding="utf-8")
+    (tmp_path / "wake.ts").write_text(src.replace("from './capture'", "from './capture.ts'"), encoding="utf-8")
+    (tmp_path / "capture.ts").write_text(
+        "export const live: string[] = []\n"
+        "export type Capture = { stop: () => void }\n"
+        "export function toWav(c: unknown) { return c }\n"
+        "let n = 0\n"
+        "export async function startCapture(_f: unknown): Promise<Capture> {\n"
+        "  const id = String(++n); live.push(id)\n"
+        "  return { stop: () => { live.splice(live.indexOf(id), 1) } }\n"
+        "}\n", encoding="utf-8")
+    (tmp_path / "main.mjs").write_text(
+        "import * as w from './wake.ts'\nimport { live } from './capture.ts'\n"
+        "const none = () => {}, tick = () => new Promise((r) => setTimeout(r, 10))\n"
+        "const a = new w.WakeListener(undefined, none, none), b = new w.WakeListener(undefined, none, none)\n"
+        "const out = [await a.start(), await b.start()]\n"
+        "w.holdWake?.(); a.stop(); await tick()\n"     # call in a's column: its listener stops
+        "out.push(live.length)\n"
+        "w.releaseWake?.(); await tick()\n"            # call ended: b listens
+        "out.push(live.length)\n"
+        "w.holdWake?.(); await tick(); out.push(live.length)\n"  # call in a's column again, b holds the microphone
+        "w.releaseWake?.(); await tick(); out.push(live.length)\n"
+        "console.log(JSON.stringify(out))\n", encoding="utf-8")
+    r = subprocess.run([node, "--experimental-transform-types", "--no-warnings", "main.mjs"], cwd=tmp_path,
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode and ("transform-types" in r.stderr or "Unknown file extension" in r.stderr):
+        pytest.skip("this node cannot transform types")
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == [True, False, 0, 1, 0, 1]
+    call = (WEB / "features" / "voice" / "VoiceCall.tsx").read_text(encoding="utf-8")
+    assert "holdWake()" in call and "releaseWake()" in call
+
+
+def test_a_failed_audio_setup_after_the_microphone_permission_turns_the_microphone_off(tmp_path):
+    """One AudioContext too many after getUserMedia was granted: the tracks stayed live (browser mic light on)."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not installed")
+    src = (WEB / "features" / "voice" / "call" / "capture.ts").read_text(encoding="utf-8")
+    assert "from '../mic'" in src
+    (tmp_path / "capture.ts").write_text(src.replace("from '../mic'", "from './mic.ts'"), encoding="utf-8")
+    (tmp_path / "mic.ts").write_text(
+        "export const tracks: { live: boolean; stop: () => void }[] = []\n"
+        "export async function openMic() {\n"
+        "  const t = { live: true, stop() { t.live = false } }; tracks.push(t)\n"
+        "  return { getTracks: () => [t] }\n"
+        "}\n", encoding="utf-8")
+    (tmp_path / "main.mjs").write_text(
+        "import { startCapture } from './capture.ts'\nimport { tracks } from './mic.ts'\n"
+        "let closed = 0\n"
+        "globalThis.window = { AudioContext: class { state = 'running'; sampleRate = 48000\n"
+        "  createMediaStreamSource() { return {} }\n"
+        "  createScriptProcessor() { throw new Error('NotSupportedError') }\n"
+        "  close() { closed++; return Promise.resolve() } } }\n"
+        "const err = await startCapture(() => {}).then(() => 'started', (e) => e.message)\n"
+        "console.log(JSON.stringify([err, tracks.filter((t) => t.live).length, closed]))\n", encoding="utf-8")
+    r = subprocess.run([node, "--experimental-strip-types", "--no-warnings", "main.mjs"], cwd=tmp_path,
+                       capture_output=True, text=True, timeout=60)
+    if r.returncode and ("strip-types" in r.stderr or "Unknown file extension" in r.stderr):
+        pytest.skip("this node cannot strip types")
+    assert r.returncode == 0, r.stderr
+    assert json.loads(r.stdout) == ["NotSupportedError", 0, 1]
+
+
+def test_the_characters_read_of_local_models_usage_are_compact_like_the_other_numbers():
+    # "15230 characters read" next to "1.4M" and "234.6K"; a count of 1 stays a number for the "#one" form
+    src = (WEB / "features" / "localModels" / "Usage.tsx").read_text(encoding="utf-8")
+    call = re.search(r"t\('local\.usage\.chars', \{([^}]*)\}\)", src)
+    assert call, "the characters read"
+    assert "compact(c.chars, lang)" in call.group(1) and "c.chars === 1 ? 1" in call.group(1)
+
+
+def test_an_upload_that_fails_with_no_box_open_is_kept_for_its_draft(tmp_path):
+    """Its composer gone, a failed upload vanished: the message armed to leave once its files were up went without it."""
+    src = (WEB / "pages" / "sessions" / "uploads.ts").read_text(encoding="utf-8")
+    swap = {"import { uploadAttachment } from '@/lib/queries'": "const uploadAttachment = (...a) => globalThis.up(...a)",
+            "import { busyEnd, busyStart } from '@/lib/busy'": "const busyEnd = () => {}, busyStart = () => {}",
+            "import { loadAtts, saveAtts } from './store'": "const loadAtts = () => [], saveAtts = () => {}"}
+    if "import { errorMessage } from '@/lib/api'" in src:
+        swap["import { errorMessage } from '@/lib/api'"] = "const errorMessage = (e) => e.message"
+    out = _run_ts_stubbed(tmp_path, WEB / "pages" / "sessions" / "uploads.ts", """
+      globalThis.up = () => Promise.reject(new Error('disk full'))
+      m.startUpload('draft-1', 'topic', { name: 'a.png', size: 3 }, 'L1')
+      await new Promise((r) => setTimeout(r, 10))
+      const kept = m.uploadsOf('draft-1').map((u) => [u.lid, u.error])
+      m.cancelUpload('L1')                              // removed from the box: gone
+      return [kept, m.uploadsOf('draft-1').length]""", swap=swap)
+    assert out == [[["L1", "disk full"]], 0]
+
+
+def test_a_task_link_waiting_for_its_new_session_survives_a_reload(tmp_path):
+    out = _run_ts_stubbed(tmp_path, WEB / "lib" / "taskStart.ts", """
+      m.giveTask('new:a', 't1', 'Fix the bug')
+      const again = await load('?reloaded')            // the page was reloaded before the first message
+      return [again.hasTask('new:a'), again.takeTask('new:a', 'Fix the bug today'), again.hasTask('new:a')]""",
+                          prelude="const box = new Map()\nglobalThis.sessionStorage = { getItem: (k) => box.get(k) ?? null, "
+                                  "setItem: (k, v) => box.set(k, String(v)), removeItem: (k) => box.delete(k) }\n")
+    assert out == [True, "t1", False]
+
+
+def test_a_task_link_left_aside_does_not_take_a_later_session(tmp_path):
+    out = _run_ts_stubbed(tmp_path, WEB / "lib" / "taskStart.ts", """
+      const now = Date.now()
+      m.giveTask('new:a', 't1', 'Docs')
+      const middle = m.takeTask('new:a', 'Update the Docs page')     // the title in the middle: something else
+      m.giveTask('new:a', 't1', 'Docs')
+      Date.now = () => now + 60 * 60_000                             // the draft was left aside an hour ago
+      const late = [m.hasTask('new:a'), m.takeTask('new:a', 'Docs')]
+      Date.now = () => now
+      m.giveTask('new:a', 't1', 'Docs')
+      return [middle, late, m.takeTask('new:a', 'Docs\\n\\nnotes')]""",
+                          prelude="const box = new Map()\nglobalThis.sessionStorage = { getItem: (k) => box.get(k) ?? null, "
+                                  "setItem: (k, v) => box.set(k, String(v)), removeItem: (k) => box.delete(k) }\n")
+    assert out == [None, [False, None], "t1"]
+
+
+CODE = WEB / "features" / "code"
+
+
+def _src(*parts: str) -> str:
+    return WEB.joinpath(*parts).read_text(encoding="utf-8")
+
+
+def _fn(src: str, start: str, end: str) -> str:
+    return src[src.index(start):src.index(end, src.index(start))]
+
+
+def test_a_file_deleted_elsewhere_while_edited_keeps_its_editor():
+    # The Files page swapped the editor for "not found": the unsaved text was lost.
+    page = _src("pages", "files", "index.tsx")
+    assert "kindQ.data === 'missing' && !keepGone ?" in page and "useUnsaved((s) => !!s.paths[path])" in page
+    view = _src("pages", "files", "FileView.tsx")
+    assert "useUnsaved.getState().set(path, dirty)" in view and "{gone && (" in view
+
+
+def test_a_session_of_another_project_asks_before_the_files_window_loses_an_unsaved_file(tmp_path):
+    # A notification / the palette opened a session of "shop" from the space "acme": the new space sent the Files
+    # window (draft.md, not saved) to shop's folder without the question of the top bar, the edit was lost.
+    files = "/files?path=" + "%2Froot%2Fws%2Fprojects%2Facme%2Ftopics%2Fblog%2Fdraft.md"
+    ws = '{root: "/root/ws", projects: [{name: "acme", path: "projects/acme"}, {name: "shop", path: "projects/shop"}]}'
+    got = _run_ts(tmp_path, WEB / "features" / "desktop" / "paths.ts",
+                  f"const ws = {ws}; return [m.spaceMovesFiles({files!r}, 'acme', 'shop', ws), "
+                  f"m.spaceMovesFiles({files!r}, 'acme', 'acme', ws), m.spaceMovesFiles(undefined, 'acme', 'shop', ws), "
+                  f"m.spaceMovesFiles('/files?path=%2Froot%2Fws%2Fnotes', 'acme', 'shop', ws)]")
+    assert got == [True, False, False, False]
+    guard = _src("features", "desktop", "unsaved.ts")
+    assert "dirty && spaceMovesFiles(" in guard and "filesMayLeave(t).then(" in guard
+    desk = _src("features", "desktop", "Desktop.tsx")
+    assert "setFocusProject(" not in desk                     # every space change goes through the question
+    assert desk.count("spaceForAddress(") == 3 and "chooseFocusProject(there, tree, t)" in desk
+
+def test_a_commit_from_a_past_view_says_what_it_takes():
+    # "This turn" listed a.ts while Commit took every uncommitted file (git add -A): b.ts went out unseen.
+    body = _fn(_src("features", "code", "ChangesPane.tsx"), "function GitActions(", "\nfunction ")
+    assert "st.dirty > 0 && scope !== 'uncommitted'" in body and "t('code.commitTakes', { count: st.dirty })" in body
+
+
+def test_commit_push_and_pr_is_off_on_the_base_branch():
+    # The combined action pushed main, then the pull request failed (same branch).
+    src = _src("features", "code", "ChangesPane.tsx")
+    assert "onSelect={() => void commit('pr')} disabled={!st.github || !st.branch || BASES.includes(st.branch)}" in src
+
+
+def test_a_verification_that_is_no_longer_fresh_holds_the_push():
+    # A commit made while the check ran: the check passed on the old commit and the push went out unchecked.
+    body = _fn(_src("features", "code", "Verify.tsx"), "const ensure = ", "}, [root, put])")
+    assert "return v.run?.state === 'passed' && v.run.fresh" in body
+
+
+def test_a_separate_copy_is_never_dropped_while_the_repositories_are_read():
+    # Sent before the repositories were read, the session started without the separate copy asked for.
+    assert "const pending = on && want && !!path && q.isLoading" in _src("features", "code", "NewCopy.tsx")
+    start = _fn(_src("pages", "sessions", "Column.tsx"), "const start = async", "const onSend = ")
+    assert start.index("if (copy.pending) {") < start.index("create.mutateAsync(")
+
+
+def test_a_partial_revert_names_what_did_not_go_back():
+    src = _src("features", "code", "useRevert.ts")
+    assert "out.missing ?? []" in src and "out.failed ?? []" in src and "t('code.revertPartial'" in src
+
+
+def test_more_than_20_undos_are_sent_in_batches(tmp_path):
+    # The server put back the first 20 repositories only: Restore skipped the others.
+    out = _run_ts(tmp_path, CODE / "undoStack.ts", "return m.undoBatches(Array.from({length: 45}, (_, i) => i)).map((b) => b.length)")
+    assert out == [20, 20, 5]
+    assert "for (const part of undoBatches(repos))" in _src("features", "code", "api.ts")
+
+
+def test_a_line_comment_being_written_does_not_follow_the_next_file():
+    assert "<PrFileBody key={file.path} " in _src("features", "code", "PrPane.tsx")
+
+
+def test_review_drafts_written_on_an_older_commit_ask_first():
+    src = _src("features", "code", "PrPane.tsx")
+    assert "body: text.trim(), sha: pr.head_sha })" in src
+    review = _fn(src, "const review = async", "const failed = ")
+    assert review.index("d.sha && d.sha !== pr.head_sha") < review.index("prApi.review(")
+
+
+def test_a_sent_review_keeps_the_comments_added_meanwhile():
+    review = _fn(_src("features", "code", "PrPane.tsx"), "const review = async", "const failed = ")
+    assert "useDrafts.getState().sent(key, sent)" in review and ".clear(key)" not in review and "setText(keep)" in review
+
+
+def test_a_refused_push_still_shows_the_commit_that_was_made():
+    run = _fn(_src("features", "code", "ChangesPane.tsx"), "const run = async (what: Act", "const deliver = ")
+    catch = run[run.index("} catch (e) {"):]
+    assert "refresh()" in catch[:catch.index("return false")]
+
+
+def test_closed_pull_requests_stay_reachable_on_a_narrow_screen():
+    body = _fn(_src("features", "git", "GitPage.tsx"), "function PullList(", "\nfunction ")
+    assert "return null" not in body.split("return (")[0] and "{quiet ? null : pulls.isLoading" in body
+
+
+def test_refresh_on_the_git_page_reloads_the_pull_requests():
+    body = _fn(_src("features", "git", "GitPage.tsx"), "const doRefresh = async", "} finally {")
+    assert "queryKey: ['git', 'pulls']" in body
+
+
+VNC_LOOP = WEB / "features" / "browser" / "vncReconnect.ts"
+# a fake noVNC client and the clock of vncLoop: `live` = the clients whose stream is still open, `waits` = the
+# delays of the new tries it planned, `prepared` = view tokens asked
+_VNC_FAKES = """
+const live = new Set(); let made = 0, prepared = 0, asked = 0; const waits = [], phases = []; let st = { state: 'running' }
+class Fake extends EventTarget { constructor() { super(); this.id = ++made; live.add(this) }
+  open() { this.dispatchEvent(new Event('connect')) }
+  drop(code = 1006) { this.code = code; if (live.delete(this)) this.dispatchEvent(new Event('disconnect')) }
+  disconnect() { this.drop(1000) } }
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
+const loop = m.vncLoop({
+  prepare: async () => { prepared++; await tick(20); return () => { const c = new Fake(); return { client: c, code: () => c.code || 0 } } },
+  state: async () => { asked++; return st },
+  phase: (p) => phases.push(p),
+  wait: (fn, ms) => { waits.push(ms); return setTimeout(fn, 0) },
+  cancel: (t) => clearTimeout(t),
+})
+"""
+
+
+def test_a_vnc_window_does_not_restart_a_stopped_browser_nor_retry_a_refused_screen(tmp_path):
+    out = _run_ts(tmp_path, VNC_LOOP, _VNC_FAKES + """
+        loop.connect(); await tick(40); loop.current().open()
+        // the person clicks Stop: the profile stops, its stream drops
+        st = { state: 'stopped' }; loop.current().drop(); await tick(60)
+        const stop = [prepared, waits.length, live.size, phases.at(-1)]
+        // the server refuses the screen (not installed): no new try, the state is not even asked
+        loop.connect(); await tick(40); const a = asked; loop.current().drop(4409); await tick(60)
+        const refused = [prepared, waits.length, asked - a, phases.at(-1)]
+        // a running profile whose stream drops: new tries, a longer wait each time, 2 s again once connected
+        st = { state: 'running' }; loop.connect(); await tick(40)
+        for (let i = 0; i < 3; i++) { loop.current().drop(); await tick(60) }
+        loop.current().open(); loop.current().drop(); await tick(60)
+        loop.close()
+        return { stop, refused, waits, phase: phases.at(-1) }""")
+    assert out["stop"] == [1, 0, 0, "stopped"]
+    assert out["refused"] == [2, 0, 0, "closed"]
+    assert out["waits"] == [2000, 4000, 8000, 2000]
+
+
+def test_a_vnc_window_keeps_one_client_and_closes_it_with_the_window(tmp_path):
+    out = _run_ts(tmp_path, VNC_LOOP, _VNC_FAKES + """
+        loop.connect(); loop.connect(); await tick(40)       // a double click on "Show this browser again"
+        const double = [prepared, made, live.size]
+        loop.connect(); await tick(40)                       // once more: the previous client is closed first
+        const again = [made, live.size, waits.length]
+        loop.connect(); loop.close(); await tick(40)         // the window closes while a connection is prepared
+        return { double, again, after: [made, live.size, waits.length] }""")
+    assert out["double"] == [1, 1, 1]
+    assert out["again"] == [2, 1, 0]
+    assert out["after"] == [2, 0, 0]
+
+
+def test_a_vnc_window_tries_again_when_its_token_could_not_be_had_but_not_when_signed_out(tmp_path):
+    out = _run_ts(tmp_path, VNC_LOOP, """
+const tick = (ms = 0) => new Promise((r) => setTimeout(r, ms))
+const run = async (err, n) => {
+  let prepared = 0; const waits = [], phases = []
+  const loop = m.vncLoop({
+    prepare: async () => { prepared++; throw err },
+    state: async () => ({ state: 'running' }),
+    phase: (p) => phases.push(p),
+    final: (e) => e.status === 401,
+    wait: (fn, ms) => { waits.push(ms); return prepared < n ? setTimeout(fn, 0) : null },
+    cancel: (t) => clearTimeout(t),
+  })
+  loop.connect(); await tick(40); loop.close()
+  return { prepared, waits, phase: phases.at(-1) }
+}
+return { offline: await run({ status: 0 }, 3), signedOut: await run({ status: 401 }, 3) }""")
+    # offline a moment: new tries, a longer wait each time (the window shows it failed meanwhile)
+    assert out["offline"] == {"prepared": 3, "waits": [2000, 4000, 8000], "phase": "failed"}
+    # signed out: the sign-in page takes over, no new try
+    assert out["signedOut"] == {"prepared": 1, "waits": [], "phase": "failed"}

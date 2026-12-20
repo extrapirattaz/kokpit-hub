@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { api } from '../api'
-import type { LicenseState, Ok, Profile, RegisterState, Settings } from '../types'
+import type { Ok, Profile, RegisterState, Settings } from '../types'
 import { qk } from './keys'
 import { useMut } from './util'
 
@@ -9,14 +9,12 @@ export function useSettings(enabled = true) {
   return useQuery({ ...settingsQuery(), enabled })
 }
 
-/** Optimistic: PUT the merged object, write it to the cache immediately. */
+/** Optimistic: PUT only the changed fields (the server takes a partial object, so a setting changed elsewhere since
+ *  the cache was read is not sent back), write the merged object to the cache immediately. */
 export function useSaveSettings() {
   const qc = useQueryClient()
   return useMut(
-    (patch: Partial<Settings>) => {
-      const cur = qc.getQueryData<Settings>(qk.settings)
-      return api.put<Ok>('/api/settings', { ...(cur || {}), ...patch })
-    },
+    (patch: Partial<Settings>) => api.put<Ok>('/api/settings', patch),
     {
       onMutate: async (patch) => {
         await qc.cancelQueries({ queryKey: qk.settings })
@@ -101,13 +99,3 @@ export function useSaveRegister() {
   })
 }
 
-// optional Enterprise key (Settings -> License, onboarding step "About you")
-export function useLicense() {
-  return useQuery({ queryKey: qk.license, queryFn: () => api.get<LicenseState>('/api/settings/license') })
-}
-export function useSaveLicense() {
-  return useMut((key: string) => api.put<LicenseState>('/api/settings/license', { key }), { invalidate: [qk.license, ['system']], errorToast: false })
-}
-export function useRemoveLicense() {
-  return useMut(() => api.del<LicenseState>('/api/settings/license'), { invalidate: [qk.license, ['system']] })
-}

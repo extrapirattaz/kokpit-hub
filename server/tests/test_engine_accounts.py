@@ -144,6 +144,46 @@ def test_a_hand_made_login_file_is_an_account_too(mx):
     assert json.loads((config.claude_dir() / ".credentials.json").read_text()) == cred
 
 
+def _login(who: str, turn: int = 1, org: str = "org-1") -> dict:
+    """The content of the `claude` login file; `turn`: each renewal gives new tokens."""
+    return {"claudeAiOauth": {"accessToken": f"{who}-access-{turn}", "refreshToken": f"{who}-refresh-{turn}",
+                              "accountUuid": f"uuid-{who}", "organizationUuid": org}}
+
+
+def test_claude_code_tells_accounts_apart():
+    def cred(doc):
+        return {"kind": "file", "content": json.dumps(doc)}
+    same = claude_code.account_same
+    assert same(cred(_login("a")), cred(_login("a", turn=2)))
+    assert not same(cred(_login("a")), cred(_login("b")))
+    assert not same(cred(_login("a")), cred(_login("a", org="org-2")))     # their own plan and a team's seat
+    old = {"claudeAiOauth": {"accessToken": "x", "refreshToken": "r"}}       # names nobody
+    assert same(cred(old), cred({"claudeAiOauth": {"accessToken": "y", "refreshToken": "r"}}))
+    assert not same(cred(old), cred(_login("a")))
+    assert same({"kind": "token", "token": T1}, {"kind": "token", "token": T1})
+    assert not same({"kind": "token", "token": T1}, cred(old)) and not same({}, {})
+
+
+def test_a_renewal_by_the_previous_claude_account_goes_back_to_it(mx):
+    """A turn started before the switch renews its tokens after it: they are kept for its own account and the chosen
+    one is put back (they used to replace the chosen account's copy, which was lost)."""
+    f = config.claude_dir() / ".credentials.json"
+    f.parent.mkdir(parents=True)
+    f.write_text(json.dumps(_login("home")))
+    accounts.sync("claude-code")
+    accounts.begin_add("claude-code", "Work")
+    f.write_text(json.dumps(_login("work")))
+    ids = {a["label"]: a["id"] for a in accounts.public("claude-code")["accounts"]}
+    accounts.use("claude-code", ids["Account 1"])
+    f.write_text(json.dumps(_login("work", turn=2)))
+    accounts.ensure("claude-code")                                          # what each launch does
+    assert json.loads(f.read_text()) == _login("home")
+    got = accounts._rec("claude-code")
+    assert got["active"] == ids["Account 1"]
+    assert {i["label"]: json.loads(i["cred"]["content"]) for i in got["items"]} == {
+        "Account 1": _login("home"), "Work": _login("work", turn=2)}
+
+
 def _auth(who: str, refresh: str = "r1") -> dict:
     def part(d):
         return base64.urlsafe_b64encode(json.dumps(d).encode()).decode().rstrip("=")
@@ -299,6 +339,39 @@ def test_a_turn_stopped_by_the_limit_runs_again_under_the_other_account(client, 
     assert ev and ev[0]["title"] == "Switched to another account" and T1 not in json.dumps(ev) and T2 not in json.dumps(ev)
 
 
+def test_the_limit_goes_to_the_account_the_turn_ran_on(mx):
+    """Two turns started on Account 1; the first hit the limit and switched to Work. The second one's limit used to be
+    put on the active account - Work, wrongly - and switched back."""
+    ids = _two()
+    accounts.use("claude-code", ids["Account 1"])
+    config.update_config(account_auto_switch=True)
+    limit = "You've hit your session limit · resets 4pm (UTC)"
+    assert accounts.on_limit("claude-code", limit, account=ids["Account 1"])["switched"]
+    got = accounts.on_limit("claude-code", limit, account=ids["Account 1"])            # the second turn
+    assert got["switched"] and got["to"] == "Work"                                     # it runs again on Work
+    st = {a["label"]: a for a in accounts.public("claude-code")["accounts"]}
+    assert st["Work"]["active"] and not st["Work"].get("limited_until")
+    assert st["Account 1"]["limited_until"] > time.time()
+
+
+def test_a_late_limit_takes_a_third_free_account_when_the_active_one_is_limited_too(mx):
+    """Turn 1 on Account 1 hit the limit and switched to Work, its retry on Work hit it too (no switch on a retry).
+    Turn 2, started on Account 1 before, hits the limit now: it used to neither switch to the free Spare nor report
+    every account limited, so it stopped without a word."""
+    _sign_in(T1)
+    _sign_in(T2, "Work")
+    _sign_in(T3, "Spare")
+    ids = {a["label"]: a["id"] for a in accounts.public("claude-code")["accounts"]}
+    accounts.use("claude-code", ids["Account 1"])
+    config.update_config(account_auto_switch=True)
+    limit = "You've hit your session limit · resets 4pm (UTC)"
+    assert accounts.on_limit("claude-code", limit, account=ids["Account 1"])["to"] == "Work"
+    assert accounts.on_limit("claude-code", limit, account=ids["Work"], switch=False)["switched"] is False
+    got = accounts.on_limit("claude-code", limit, account=ids["Account 1"])             # the late turn
+    assert got["switched"] and got["to"] == "Spare", got
+    assert {a["label"]: a for a in accounts.public("claude-code")["accounts"]}["Spare"]["active"]
+
+
 def test_option_off_is_todays_behaviour(client, topic, mx, monkeypatch):
     ids = _two()
     accounts.use("claude-code", ids["Account 1"])
@@ -400,3 +473,17 @@ def test_a_cron_run_switches_without_a_retry_in_waiting(client, topic, mx, monke
     config.update_config(account_auto_switch=False)
     r = crons.run_job(j["id"], trigger="schedule")
     assert not r["ok"] and crons._read_retries().get(j["id"], {}).get("reason") == "limit"
+
+
+def test_a_new_account_never_takes_the_name_of_another(mx, capsys):
+    from maxxing import cli, cmd_engines  # noqa: F401
+    rec = {"items": [{"id": "a_2", "label": "Account 2"}]}
+    assert accounts._new(rec, {})["label"] == "Account 1"
+    assert accounts._new(rec, {})["label"] == "Account 3"
+    rec2 = {"items": [{"id": "a_x", "label": "Work"}, {"id": "a_y", "label": "work"}]}
+    import unittest.mock as um
+    with um.patch.object(accounts, "supported", lambda e: True), \
+            um.patch.object(accounts, "public", lambda e: {"accounts": rec2["items"]}), \
+            um.patch.object(accounts, "use", lambda e, i: (_ for _ in ()).throw(AssertionError("used"))):
+        assert cli.main(["engines", "accounts", "use", "claude-code", "Work"]) == 2
+    assert "a_x, a_y" in capsys.readouterr().err

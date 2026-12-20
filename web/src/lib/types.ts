@@ -4,7 +4,7 @@ import type { Look } from '@/stores/ui'
 
 export type Ok = { ok: boolean }
 /** The interface languages: one dictionary each in src/i18n/<id>.ts (en and fr by hand, the others by scripts/translate_ui.py). */
-export const LANGUAGE_IDS = ['en', 'fr', 'es', 'de', 'zh', 'ja'] as const
+export const LANGUAGE_IDS = ['en', 'fr', 'es', 'de', 'it', 'pt', 'zh', 'ja'] as const
 export type Language = (typeof LANGUAGE_IDS)[number]
 export type Tone = 'ok' | 'warn' | 'error'
 
@@ -17,7 +17,11 @@ export type AuthState = {
   language: Language
   /** Look last chosen in a signed-in browser (null: never): the sign-in page shows it. */
   look: Look | null
+  /** An organization's product name and logo (Accounts: on its Hub and in its accounts), null without one. */
+  brand?: Brand | null
 }
+/** `logo` / `logo_dark`: there is one at /api/brand/logo (?dark=1); `rev` changes with the files. */
+export type Brand = { name: string; logo: boolean; logo_dark: boolean; rev: string }
 export type SetupBody = { token: string; password: string; name?: string; email?: string }
 /** `name`: an admin account made in People (empty: the owner) */
 export type LoginBody = { password: string; name?: string }
@@ -443,8 +447,12 @@ export type Session = {
   device_asks?: number
   /** Its own compaction threshold (Jarvis's conversation), else null: the server's auto_compact_tokens. */
   compact_tokens?: number | null
-  /** The engine that answered it last (one active engine for all, Settings -> Engine). */
+  /** The engine that answered it last. */
   engine?: string
+  /** Its own engine for the next turns (the model picker); "" = the engine of the whole of Harness (Settings -> Engine). */
+  engine_choice?: string
+  /** The engines its turns ran on: several = its total mixes their ways of counting. */
+  engines_used?: string[]
 }
 /** A session's separate copy (server: maxxing/worktrees.py). */
 type SessionCopy = {
@@ -489,8 +497,8 @@ export type Approval = {
 }
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 export type Effort = (typeof EFFORTS)[number]
-export type CreateSessionBody = { path: string; message?: string; title?: string; model?: string; /** This conversation's engine. */ harness?: string; effort?: Effort | ''; attachments?: string[]; plan_mode?: boolean; /** false: never rings the phones. */ push?: boolean; /** Absolute path of a voice message sent directly. */ voice?: string; /** This page's id for the first message (see SendMessageBody). */ client_id?: string; /** Work on a separate copy (Code mode). */ worktree?: { repo: string; base?: string; prepare?: string; copy_env?: boolean; remember?: boolean }; temp_box?: boolean; full_access?: boolean }
-export type PatchSessionBody = { title?: string; model?: string; effort?: Effort | ''; archived?: boolean; notify?: boolean; push?: boolean; plan_mode?: boolean; favorite?: boolean; /** Move to another topic (idle sessions only). */ path?: string; full_access?: boolean }
+export type CreateSessionBody = { path: string; message?: string; title?: string; model?: string; /** This conversation's engine (Kokpit). */ harness?: string; /** Its own engine (none: the engine of the whole of Harness). */ engine?: string; effort?: Effort | ''; attachments?: string[]; plan_mode?: boolean; /** false: never rings the phones. */ push?: boolean; /** Absolute path of a voice message sent directly. */ voice?: string; /** This page's id for the first message (see SendMessageBody). */ client_id?: string; /** Work on a separate copy (Code mode). */ worktree?: { repo: string; base?: string; prepare?: string; copy_env?: boolean; remember?: boolean }; temp_box?: boolean; full_access?: boolean }
+export type PatchSessionBody = { title?: string; model?: string; /** Its own engine for the next turns; "" = back to the engine of the whole of Harness. */ engine?: string; effort?: Effort | ''; archived?: boolean; notify?: boolean; push?: boolean; plan_mode?: boolean; favorite?: boolean; /** Move to another topic (idle sessions only). */ path?: string; full_access?: boolean }
 export type SendMessageBody = { text: string; attachments?: string[]; /** Sent during a voice call, in that language: Claude answers short and easy to say. */ call?: string; /** Absolute path of a voice message sent directly: the server transcribes it, then sends it. */ voice?: string; /** This page's id for the message, found again in `client_ids` of its queue item and its log event (a reload mid-send checks it). */ client_id?: string; /** The @ of the composer: the server tells Claude how to write to each. */ mentions?: Mention[] }
 export type SendMessageResult = { queued: boolean; session: Session }
 /** Who the composer's @ can name (GET /api/sessions/{id}/mentions). */
@@ -512,7 +520,7 @@ type StopReason = 'done' | 'error' | 'interrupted' | 'budget' | 'auth' | 'rate_l
 
 type Usage = { input: number; output: number; cache_read: number; cache_write: number }
 export type SessionEvent =
-  | { type: 'user'; text: string; attachments: string[]; at: number; source: SessionSource; /** Audio of a voice message sent directly. */ voice?: string[]; /** The web pages' ids of the message(s) it carries (SendMessageBody.client_id). */ client_ids?: string[]; /** Added to a running turn (Add to task): read at Claude's next step. */ injected?: boolean; /** Not typed by the owner (another session, an agent, a job, Harness): shown as a folded card (MessageCard). */ from?: MessageFrom; /** The part of the text for the owner when the rest is instructions for Claude. */ shown?: string; /** The @ it names (composer menu): drawn as chips. */ mentions?: SentMention[] }
+  | { type: 'user'; text: string; attachments: string[]; at: number; source: SessionSource; /** Audio of a voice message sent directly. */ voice?: string[]; /** The web pages' ids of the message(s) it carries (SendMessageBody.client_id). */ client_ids?: string[]; /** Added to a running turn (Add to task): read at Claude's next step. */ injected?: boolean; /** A summary turn of Harness (compaction, handoff, the summary a handed-off session starts with): its answer folds into it. */ kind?: 'compact' | 'handoff' | 'seed'; /** Not typed by the owner (another session, an agent, a job, Harness): shown as a folded card (MessageCard). */ from?: MessageFrom; /** The part of the text for the owner when the rest is instructions for Claude. */ shown?: string; /** The @ it names (composer menu): drawn as chips. */ mentions?: SentMention[] }
   /** Transcript of the voice message just above (or why it failed). */
   | { type: 'voice_text'; text: string; error: string | null; stopped?: boolean; at: number }
   | { type: 'assistant'; text: string; at: number; /** Written by Claude Code in place of an answer, the API refused the call: why (rate_limit, server_error…). */ error?: string }
@@ -520,8 +528,8 @@ export type SessionEvent =
   | { type: 'tool_use'; id: string; name: string; input: unknown; input_lines?: Record<string, number>; summary: string; at: number; /** What the tool does; `name` is the engine's own label. */ kind: ToolKind; /** kind mcp: the MCP server. */ server?: string; /** kind write / edit: the files written. */ paths?: string[] }
   | { type: 'tool_result'; tool_use_id: string; text: string; is_error: boolean; at: number }
   | { type: 'init'; model: string; cwd: string; at: number; /** A turn of a Claude process that already ran one: its background tasks run on. */ same?: boolean; /** The id of the engine that runs the turn. */ engine?: string }
-  | { type: 'result'; ok: boolean; cost_usd: number; duration_ms: number; model: string; usage: Usage; at: number; stop_reason?: StopReason; /** Dollars said by the engine, computed from its tokens, or unknown. */ cost_kind?: 'reported' | 'estimated' | 'none'; context_tokens?: number; context_window?: number; errors?: string[] }
-  | { type: 'note'; text: string; level: 'info' | 'warn' | 'error'; at: number; /** The turn's process ended on a failure (its last lines). */ failed?: boolean; /** Claude Code started compacting its context (the next note says it ended). */ compacting?: boolean }
+  | { type: 'result'; ok: boolean; cost_usd: number; duration_ms: number; model: string; usage: Usage; at: number; stop_reason?: StopReason; /** Dollars said by the engine, computed from its tokens, or unknown. */ cost_kind?: 'reported' | 'estimated' | 'none'; /** The engine that answered (absent before 2.2). */ engine?: string; context_tokens?: number; context_window?: number; errors?: string[] }
+  | { type: 'note'; text: string; level: 'info' | 'warn' | 'error'; at: number; /** The turn's process ended on a failure (its last lines). */ failed?: boolean; /** Claude Code started compacting its context (the next note says it ended). */ compacting?: boolean; /** The turn was stopped (Stop, timeout, a restart): its result line, if any, is not a clean end. */ stopped?: boolean }
   /** What turn `n` changed in git repositories (Changes view, features/code). */
   | ChangesEvent
   /** `ref` = `at` of a user event: hidden from the thread (or shown again). */
@@ -568,7 +576,7 @@ export type SessionEventsBackPage = {
 export type SessionStreamEvents = { events: SessionEvent[]; next: number }
 
 /* ---------------------------------------------------------------- Global bus */
-export type BusTopic = 'agents' | 'agents_layout' | 'agent-groups' | 'sessions' | 'workspace' | 'tasks' | 'crons' | 'telegram' | 'backup' | 'health' | 'extensions' | 'trash' | 'feed' | 'profile' | 'register' | 'license' | 'infra' | 'mcp' | 'team' | 'team_live' | 'approvals' | 'open_sessions' | 'browser' | 'devices' | 'jarvis' | 'webhooks' | 'engines' | 'messaging'
+export type BusTopic = 'agents' | 'agents_layout' | 'agent-groups' | 'sessions' | 'workspace' | 'tasks' | 'crons' | 'telegram' | 'backup' | 'health' | 'extensions' | 'trash' | 'feed' | 'profile' | 'register' | 'infra' | 'mcp' | 'team' | 'team_live' | 'approvals' | 'open_sessions' | 'browser' | 'devices' | 'jarvis' | 'webhooks' | 'engines' | 'messaging'
 
 /* ---------------------------------------------------------------- MCP servers (Settings -> MCP) */
 export type McpState = 'connected' | 'needs_auth' | 'failed' | 'pending' | 'unknown'
@@ -728,7 +736,8 @@ export type InvalidatePayload = { topics: BusTopic[] }
 
 /* ---------------------------------------------------------------- Files */
 export type FileEntry = { name: string; path: string; type: 'file' | 'dir'; size: number; mtime: number; mime: string }
-export type FileList = { path: string; parent: string | null; root: string; entries: FileEntry[] }
+/** shared: the folder shared between the accounts of an organization, when it is on (a shortcut in the header). */
+export type FileList = { path: string; parent: string | null; root: string; entries: FileEntry[]; shared?: string | null }
 export type FileContent = { path: string; content: string; mtime: number; size: number; mime: string; editable: boolean }
 /** An office document read by the server: text and slides as Markdown, a spreadsheet as the rows of its sheets. */
 export type FileSheet = { name: string; rows: string[][]; truncated: boolean }
@@ -1057,7 +1066,6 @@ export type ProfileColor = 'clay' | 'blue' | 'violet' | 'green' | 'amber' | 'ros
 /** `photo`: version of the profile photo ("" = none); `photo_url`: where to show it (wins over emoji and initials). */
 export type Profile = { name: string; color: ProfileColor | ''; emoji: string; photo?: string; photo_url?: string }
 /** Saying hello to the authors (all optional): anonymous counter, email (+ product news). */
-export type LicenseState = { has_key: boolean; key_hint: string; kind?: string | null; email?: string | null; max_servers?: number | null; expires_at?: number | null; activated_at?: number | null; enabled: boolean; moved_to_git?: number | null }
 export type RegisterState = { count: boolean; /** MAXXING_NO_TELEMETRY / DO_NOT_TRACK set on the server: counter off whatever `count`. */ count_blocked: boolean; email: string; news: boolean; asked: boolean; registered: boolean; error: string; synced_at: number }
 
 /* ---------------------------------------------------------------- Settings & secrets */
@@ -1118,6 +1126,10 @@ export type Settings = {
   /** Settings -> Features: Devices (Claude uses the person's computers and phones running Harness Link) */
   devices_feature?: boolean
   local_models_feature?: boolean
+  /** Settings -> Features: Accounts (the Hub: one container and one Harness per account, /accounts) */
+  accounts_feature?: boolean
+  /** This Harness is an account of a Hub: what its organization decides (read-only, null on an installation of its own) */
+  managed?: Managed | null
   /** Settings -> Features: Jarvis (one assistant who runs Harness: /jarvis) */
   jarvis_feature?: boolean
   /** Settings -> Features: the sidebar Screenshot button (a PNG of a part of the page, downloaded) */
@@ -1128,7 +1140,7 @@ export type Settings = {
   archive_keep_days: number
   /** Parts of the line under each answer that are hidden (every browser of the installation). */
   result_line_hidden?: ResultField[]
-  /** Settings -> About: hide the donation links of What's new, Feedback and License (every browser). */
+  /** Settings -> About: hide the donation links of What's new and Feedback (every browser). */
   donation_hidden?: boolean
 }
 export type ResultField = 'model' | 'duration' | 'cost' | 'tokens' | 'cache'
@@ -1163,9 +1175,15 @@ export type TokenStats = {
   sessions: (Omit<TokenCounts, 'sessions'> & { id: string; title: string; path: string; archived: boolean; updated: number })[]
   /** What each engine used (Claude Code, OpenCode...): tokens, cost, sessions that used it. */
   engines?: { engine: string; label: string; total: number; cost_usd: number; sessions: number }[]
+  /** Who paid: a subscription (`kind` subscription: the value at the API price, paid by the plan) or a key provider
+   *  (`kind` key: the real cost of its key, `key` = the vault entry used); `kind` "" = not known. */
+  billing?: { id: string; label: string; kind: 'subscription' | 'key' | ''; plan?: boolean; key: string; total: number; cost_usd: number; sessions: number }[]
   days: { date: string; tokens: number; cost_usd: number }[]
   /** Recent turns: median seconds until Claude Code's first event (start) and its first answer. */
   latency?: { start_s: number | null; first_answer_s: number | null; turns: number }
+  /** The server's day (YYYY-MM-DD, Harness time zone) and the period asked (`from` / `to`), null = every day. */
+  today?: string
+  period?: { from: string; to: string } | null
   at: number
 }
 export type ChangelogEntry = { version: string; label: string; current: boolean; body: string }
@@ -1231,6 +1249,8 @@ export type TurnStep =
   | { kind: 'note'; at: number | null; level: string; text: string }
 export type TurnDetail = TurnInfo & { steps: TurnStep[]; steps_dropped: number }
 export type VersionInfo = {
+  /** An account of a Hub: its organization updates it (no Update button). */
+  managed?: boolean
   version: string
   commit: string
   latest_commit: string | null
@@ -1241,8 +1261,8 @@ export type VersionInfo = {
   custom?: { count: number; titles: string[]; dirty: number; rebase: boolean }
   /** Last update stopped: customizations conflict, or the new version did not start (rolled back). */
   pending?: { at: number; reason: 'conflict' | 'health' | 'dependencies' | string; target_version?: string; conflicts?: string[] } | null
-  /** License of this server (licensed installs get their updates from the license server). */
-  license?: { enabled: boolean; key_hint: string; email?: string | null; kind?: string | null; updates_until?: number | null; expires_at?: number | null; channel?: string | null; latest?: string | null; message?: string | null; max_servers?: number | null; moved_to_git?: number | null; move_error?: string | null }
+  /** Installs from before 2.0.0a87 (code of a signed archive): `enabled` until they move to the git repository. */
+  license?: { enabled: boolean; moved_to_git?: number | null; move_error?: string | null }
   /** Last verification (after an update, or on demand): extensions load, customization checks pass. */
   report?: { at: number; version: string; ok: boolean; problems: number } | null
   /** Last update seen by the restarted server; notes_session = the Harness session applying its upgrade notes. */
@@ -1766,6 +1786,8 @@ export type BrowserSettings = {
   /** the address bar's search engine */
   search: 'google' | 'duckduckgo' | 'bing'
 }
+/** stream = Chromium without a window + the Harness live view; vnc = a real window on a virtual screen + noVNC */
+export type BrowserDisplay = 'stream' | 'vnc'
 /** A profile: its own Chromium (sign-ins) and its exit. `main` always exists (name "" = "Personal");
  *  one per project (made at its first use, or when the project has agents). */
 export type BrowserProfile = {
@@ -1780,6 +1802,9 @@ export type BrowserProfile = {
 }
 type BrowserProfileRow = BrowserProfile & {
   state: 'starting' | 'running' | 'stopped'
+  /** how it runs now (running), else how its next start runs: "vnc" = its real window (noVNC), "stream" = headless
+   *  with the live view, only while this server lacks the browser's screen (no setting) */
+  shown: BrowserDisplay
   tabs: number
   awake: number
   mem: number
@@ -1936,14 +1961,16 @@ export type BrowserStatus = {
   navigators: BrowserNavigator[]
   settings: BrowserSettings
   available: { ok: boolean; missing: string[] }
+  /** the browser's screen on this server (Xvfb, x11vnc, noVNC): missing = headless with the live view, Install offered */
+  vnc: { ok: boolean; missing: string[] }
   /** the exits' tools are on this server */
   tools: { tailscale: boolean; wireguard: boolean }
-  setup: { running: boolean; log: string[]; error: string | null }
+  setup: { running: boolean; log: string[]; error: string | null; screen_error?: string | null }
   profiles: BrowserProfileRow[]
   exits: BrowserExit[]
   direct: { test: BrowserExitTest | null; checking?: boolean }
   /** turns: session id -> the profile it uses now */
-  summary: { running: string[]; mem: number; turns: Record<string, string>; tabs: Record<string, number>; cap: number; server_used: number; server_total: number; level: 'ok' | 'warn' | 'critical' }
+  summary: { running: string[]; mem: number; turns: Record<string, string>; /** When each session's current use of the browser began (absent before this version). */ since?: Record<string, number>; tabs: Record<string, number>; cap: number; server_used: number; server_total: number; level: 'ok' | 'warn' | 'critical' }
   asks: BrowserAsk[]
   waiting: BrowserWaiter[]
 }
@@ -2209,6 +2236,17 @@ export interface LocalServer { source: string; base: string; ok: boolean; count:
 export type LocalKind = 'text' | 'vision' | 'embeddings' | 'image' | 'transcript' | 'tts' | 'video' | '3d'
 /** A model the Suggestions card offers (installed by a session). */
 export interface LocalSuggestion { name: string; kind: LocalKind; gb: number; use: string; engine: string; fits: boolean; installed: boolean }
+/** Counters of the Usage tab (api/local_models.py /usage): `in`/`out` tokens, `ms` total time, `tps` output tokens per
+ * second, `audio_s` seconds heard (dictation) or spoken (voice), `chars` characters read aloud. */
+export interface LocalUsageCounts { req: number; err: number; in: number; out: number; ms: number; gen_ms: number; audio_s: number; chars: number; avg_ms: number; tps: number | null }
+export interface LocalUsage {
+  days: number
+  total: LocalUsageCounts
+  per_day: (LocalUsageCounts & { date: string })[]
+  models: (LocalUsageCounts & { model: string; last_day: string; callers: string[] })[]
+  /** `via`: `key:<id>` (an API key: its `name`, `default`, `revoked`) or `harness` (Harness itself). */
+  callers: (LocalUsageCounts & { via: string; name: string; default: boolean; revoked: boolean; models: string[] })[]
+}
 export interface LocalModelsStatus {
   on: boolean
   url: string
@@ -2221,3 +2259,59 @@ export interface LocalModelsStatus {
   machine?: { ram_gb: number; gpu: boolean; os: string; cpus: number }
   suggestions?: LocalSuggestion[]
 }
+
+// ---- Accounts (api/hub.py: the Hub; maxxing/managed.py: an account) ----
+/** Features a Hub may decide for its accounts (server: managed.FEATURES). */
+export type HubFeature = 'agents_page' | 'tasks_page' | 'git_page' | 'infra_page' | 'team_page' | 'mail_page' | 'browser_feature' | 'devices_feature' | 'local_models_feature' | 'jarvis_feature' | 'code_mode'
+/** all: the same for every account; account: the administrator, account by account; free: each account decides. */
+export type HubRuleMode = 'all' | 'account' | 'free'
+export type HubRule = { mode: HubRuleMode; value: boolean }
+export type HubLimits = { cpu: number; memory_gb: number; disk_gb: number }
+export type Managed = { org: string; account: string; display: string; locked: Partial<Record<HubFeature, boolean>>; keys: string[]; claude: 'api_key' | 'token' | null; updates: 'hub'; brand: Brand }
+export interface HubOrg {
+  name: string
+  domain: string
+  image: string
+  limits: HubLimits
+  features: Record<HubFeature, HubRule>
+  keys: string[]
+  claude: 'api_key' | 'token' | null
+  brand: { name: string; logo: boolean; logo_dark: boolean }
+  share: boolean
+}
+export type HubProblem = 'no_incus' | 'no_pool' | 'no_network' | 'no_disk_quota' | 'no_domain' | 'no_caddy' | 'managed'
+export interface HubAccount {
+  id: string
+  name: string
+  created: number
+  status: 'creating' | 'running' | 'stopped' | 'error'
+  step: string
+  error: string
+  port: number
+  limits: HubLimits
+  features: Partial<Record<HubFeature, boolean>>
+  claude: 'own' | 'org'
+  version: string
+  url: string
+  container: string
+  rules: Partial<Record<HubFeature, { value: boolean; locked: boolean }>>
+  live?: { state: string; memory: number; disk: number; cpu_pct: number | null; processes: number } | null
+}
+export interface HubStatus {
+  on: boolean
+  managed?: boolean
+  version?: string
+  org?: HubOrg
+  check?: { ready: boolean; incus: boolean; version: string; pool: { name: string; driver: string } | null; network: boolean; domain: string; problems: HubProblem[] }
+  host?: { cpus: number; memory: number; disk_total: number; disk_free: number }
+  accounts?: HubAccount[]
+  features?: HubFeature[]
+  /** The folder every account and the host read and write: `size` in bytes, null when not measured. */
+  share?: { on: boolean; path: string; size: number | null; warn: boolean }
+}
+/** GET /api/hub/dns: `ok` null when it cannot be told (no domain, or this server's own name does not resolve). */
+export type HubDns = { domain: string; record: string; ok: boolean | null; found: string[]; expected: string[] }
+export type HubEvent = { at: number; action: string; account: string; detail: string }
+export type HubOrgBody = { name?: string; domain?: string; brand_name?: string; limits?: Partial<HubLimits>; features?: Partial<Record<HubFeature, HubRule>>; keys?: string[]; share?: boolean }
+export type HubAccountBody = { id: string; name?: string; password: string; limits?: Partial<HubLimits>; features?: Partial<Record<HubFeature, boolean>>; claude?: 'own' | 'org' }
+export type HubAccountEdit = { name?: string; limits?: Partial<HubLimits>; features?: Partial<Record<HubFeature, boolean>>; claude?: 'own' | 'org' }

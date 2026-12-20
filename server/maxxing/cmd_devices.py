@@ -35,6 +35,8 @@ def _configure(p) -> None:
     s.add_argument("--json", action="store_true")
     s = sub.add_parser("add", help="a one-time code to connect a device (15 min)")
     s.add_argument("--os", choices=["linux", "darwin", "windows", "android"], default="")
+    s.add_argument("--url", default="", help="the address the device reaches this server at (default: the public "
+                                              "address of Settings)")
     s = sub.add_parser("confirm", help="accept a device waiting (or --refuse it)")
     s.add_argument("id")
     s.add_argument("--refuse", action="store_true")
@@ -70,10 +72,26 @@ def _ago(t: float | None) -> str:
         f"{s // 86400} d ago"
 
 
-def _server_url() -> str:
+def _server_url(url: str = "") -> str:
     from . import config
-    base = (config.load_config().get("public_url") or "").rstrip("/")
+    base = (url or config.load_config().get("public_url") or "").strip().rstrip("/")
     return base or f"http://{config.local_host()}:{config.local_port()}"
+
+
+def _local_only(url: str) -> bool:
+    """An address that leads back to the device itself (127.0.0.1, localhost, ::1) or to no machine (0.0.0.0), not to
+    this server."""
+    import ipaddress
+    from urllib.parse import urlsplit
+    host = (urlsplit(url).hostname or "").lower().rstrip(".")
+    if host == "localhost" or host.endswith(".localhost"):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    ip = getattr(ip, "ipv4_mapped", None) or ip                  # ::ffff:127.0.0.1
+    return ip.is_loopback or ip.is_unspecified                   # 0.0.0.0 / :: is not an address to reach
 
 
 def _handler(a) -> int:
@@ -123,8 +141,18 @@ def _handler(a) -> int:
             if not devices.feature_on():
                 print("Devices are off: maxxing devices enable", file=sys.stderr)
                 return 1
-            inv = store.new_invite(a.os)
-            base, code = _server_url(), inv["code"]
+            url = (getattr(a, "url", "") or "").strip()
+            if url and not url.lower().startswith(("http://", "https://")):
+                print(f"--url {url}: give the whole address, with http:// or https:// (e.g. https://ui.example.com)",
+                      file=sys.stderr)
+                return 1
+            base = _server_url(getattr(a, "url", ""))
+            inv = store.new_invite(a.os, url=base if getattr(a, "url", "") else "")
+            code = inv["code"]
+            if _local_only(base):
+                print(f"Warning: {base} only works on this server itself, not from another device. Give the address "
+                      "the device reaches this server at: maxxing devices add --url https://ui.example.com (or set the "
+                      "public address of Harness).", file=sys.stderr)
             cmds = dist.commands(base, code)
             print(f"Code {code} - valid 15 minutes, once. Do not share it.")
             if a.os in ("", "linux", "darwin"):

@@ -223,6 +223,13 @@ def active(cfg: dict) -> str:
     return e if usable(e) else DEFAULT
 
 
+def of_session(meta: dict, cfg: dict) -> str:
+    """The engine the next turns of a session run on: its own choice (meta `engine_choice`, the chat's picker) while
+    this version can run it, else the engine of the whole of Harness (Settings -> Engine)."""
+    e = str((meta or {}).get("engine_choice") or "")
+    return e if e and usable(e) else active(cfg)
+
+
 def state(engine: str, *parts: str) -> Path:
     from maxxing import config
     return config.state_dir("engines", engine, *parts)
@@ -252,13 +259,15 @@ def provider_of(model: str) -> str:
 
 
 def model_fits(engine: str, model: str) -> bool:
-    """Is `model` a model this engine runs? OpenCode: any `provider/model`; Claude Code and Codex: a bare id of their
+    """Is `model` a model this engine runs? OpenCode: any `provider/model`; another engine that names its key
+    providers (its module's PROVIDERS): `provider/model` of one of them; Claude Code and Codex: a bare id of their
     own provider, or `<provider>/...` of a provider listed in their `via`."""
     if not model:
         return True
     p = provider_of(model)
     if caps(engine)["models"] == "provider":
-        return bool(p)
+        own = getattr(module(engine), "PROVIDERS", None)
+        return bool(p) and (own is None or p in own)
     if p:
         return p in caps(engine).get("via", ())
     if engine == DEFAULT:
@@ -283,7 +292,7 @@ def settings_of(cfg: dict, engine: str) -> dict:
 
 
 FAVORITES_MAX = 40
-_MODEL_REF = re.compile(r"[\w.:@/+\[\]-]{1,200}")
+_MODEL_REF = re.compile(r"(?!.*(?:^|/)-)[\w.:@/+\[\]-]{1,200}")   # no part starts with "-" (an option)
 
 
 def settings_changes(cfg: dict, engine: str, patch: dict) -> dict:
@@ -443,6 +452,26 @@ def module(engine: str):
     that is not an engine. Same shape for every engine, Claude Code included (engines/claude_code.py)."""
     registry()
     return _REG["modules"].get(engine)
+
+
+def install(engine: str) -> tuple[bool, str]:
+    """Run an engine module's `install()` - one at a time per engine across the server and `maxxing` commands (the
+    installs write their downloads to fixed paths of the engine's home): a second one is refused while one runs."""
+    import fcntl
+
+    from maxxing import config
+    mod = module(engine)
+    if mod is None or not hasattr(mod, "install"):
+        return False, f"nothing to install for {engine}"
+    fd = os.open(config.STATE / f".engine-install-{engine}.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False, f"{caps(engine)['label']} is already being installed: try again when it is done"
+        return mod.install()
+    finally:
+        os.close(fd)                           # (the lock goes with it)
 
 
 class McpUnavailable(RuntimeError):

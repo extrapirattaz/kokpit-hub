@@ -28,7 +28,7 @@ import { TouchSessionsButton } from '@/components/shell/TouchNav'
 import { Logo } from '@/components/shell/Logo'
 import { useQueryClient } from '@tanstack/react-query'
 import { costTip, useCostIsBilled, useResultLine } from './resultLine'
-import { useT, withGroups } from '@/i18n'
+import { loadGroups, useT, withGroups } from '@/i18n'
 import {
   useClaudeStatus,
   useClearQueue,
@@ -49,10 +49,10 @@ import {
   useWorkspace,
   uploadAttachment,
   sessionsQuery,
-  useActiveEngine,
+  useSessionEngine,
 } from '@/lib/queries'
 import { api, errorMessage, isApiError, seg } from '@/lib/api'
-import type { Effort, SentMention, Session } from '@/lib/types'
+import type { Effort, SentMention, Session, SessionEvent } from '@/lib/types'
 import {
   Button,
   confirm,
@@ -77,11 +77,12 @@ import { SessionDevicesBar } from '@/features/devices/SessionDevices'
 import { MaxxingControls, MaxxingMeter } from './MaxxingMeter'
 import { notifySendFailed, notifySent, useMaxxingEnabled } from './maxxing'
 import { MobileTabsSlot, ViewSwitch } from './Tabs'
+import { PeekPage, PhoneTabsButton } from './phone'
 import { AsidePanel, useAside } from './Aside'
 import { LayoutPicker } from './LayoutPicker'
 import { MIN_W } from './layouts'
 import { EASE_OUT, reducedMotion } from '@/lib/presence'
-import { focusComposer, groupAt, MAX_STACK, outboxMove, saveDraft, saveQuotes, seedComposer, useSessionsUI, usePending, usePendingFor, type Col, type OutboxEntry, type Seed } from './store'
+import { focusComposer, groupAt, loadDraft, MAX_STACK, outboxMove, saveDraft, saveQuotes, seedComposer, useSessionsUI, usePending, usePendingFor, type Col, type OutboxEntry, type Seed } from './store'
 import { Thread, type ThreadHandle } from './Thread'
 import { Composer, type ComposerHandle } from './Composer'
 import { VoiceCall } from '@/features/voice/VoiceCall'
@@ -125,7 +126,15 @@ export const StripContext = React.createContext<{
   resetRowSplit: () => void
 } | null>(null)
 
-/** Phone, tabs view: the open sessions' chips, under the app bar of the session's header. */
+/** Phone, Zones: where the session is among the open ones (dots), under the app bar of the session's header. */
+/** A change of a session's engine on its way to the server: a message sent meanwhile waits for it (it must run on the
+ *  engine shown, never the previous one), and stays in the box when the change is refused. */
+const engineSwitching = new Map<string, Promise<boolean>>()
+async function engineSettled(sid: string): Promise<boolean> {
+  const p = engineSwitching.get(sid)
+  return !p || (await p)
+}
+
 function MobileTabs() {
   const tabs = React.useContext(MobileTabsSlot)
   // steps aside while typing, like the place row (but stays on a phone held sideways: globals.css)
@@ -438,6 +447,11 @@ function useSlimHeader(head: React.RefObject<HTMLElement | null>, stacked: boole
 
 const TermDrawer = React.lazy(withGroups(['term'], () => import('@/features/terminal/TermDrawer')))
 
+/** The page came over HTTP/1.1 (local mode, Tailscale: no HTTP/2 proxy in front): 6 connections per host. */
+const HTTP1 = /^http\/1/.test((globalThis.performance?.getEntriesByType?.('navigation')[0] as PerformanceNavigationTiming | undefined)?.nextHopProtocol ?? '')
+/** How long a zone keeps its stream after its turn ended (its last lines come after the end of the turn). */
+const IDLE_STREAM_MS = 15_000
+
 /** `agentRun`: a run of an agent shown on the Agents page - it stays where it is (no move, archive or delete: the
  *  agent manages its runs, archiving them by itself), and the archived banner is not shown.
  *  `own`: the conversation of a feature page (Jarvis): like an agent run, and no session header at all - no title,
@@ -454,10 +468,6 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
   const t = useT()
   const navigate = useNavigate()
   const { data: session, isError, error } = useSessionSeeded(sid)
-  // The stream lives here; only the thread re-renders on new events (LiveThread), not the column and its composer.
-  // A hidden tab keeps no stream: over HTTP/1.1 (local mode) the browser allows 6 connections per host, and
-  // one stream per open tab queued the sends. Shown again, it resumes from the last event (?from=next).
-  useSessionStream(place?.hidden ? null : sid)
   const deleted = useLogSelect(sid, (st) => st.deleted)
   const pending = usePendingFor(sid)
   const { data: ws } = useWorkspace()
@@ -465,6 +475,19 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
   const { data: claude } = useClaudeStatus()
   const { data: tg } = useTelegram()
   const focused = useSessionsUI((s) => s.focused === col.key)
+  // The stream lives here; only the thread re-renders on new events (LiveThread), not the column and its composer.
+  // A hidden tab keeps no stream: over HTTP/1.1 (local mode) the browser allows 6 connections per host, and
+  // one stream per open tab queued the sends. Neither does a zone there that is not focused and has been idle for a
+  // while (5 zones held every connection): the bus says when it runs again. Back, it resumes from the last event
+  // (?from=next).
+  const busy = session?.state === 'running'
+  const [lately, setLately] = React.useState(busy)
+  React.useEffect(() => {
+    if (busy) return setLately(true)
+    const id = window.setTimeout(() => setLately(false), IDLE_STREAM_MS)
+    return () => window.clearTimeout(id)
+  }, [busy])
+  useSessionStream(place?.hidden ? null : sid, !HTTP1 || focused || lately)
   const onRetry = React.useCallback(() => void loadLog(sid, true), [sid])
   const onLoadEarlier = React.useCallback(() => void loadEarlier(sid), [sid])
   const close = useSessionsUI((s) => s.close)
@@ -498,12 +521,16 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
       return // already shown as a toast; the messages stay in the queue
     }
     usePending.getState().clearQueued(sid)
-    aside.start(r.messages.map((m) => [m.text, ...m.attachments.map((a) => `- ${a}`)].filter(Boolean).join('\n')).join('\n\n'))
+    // the queue is already emptied: a question refused or failed puts its messages back in the composer, not lost
+    const back = () =>
+      composer.current?.bringBack({ text: r.messages.map((m) => m.text).filter(Boolean).join('\n\n'), quotes: [], attachments: r.messages.flatMap((m) => m.attachments) })
+    aside.start(r.messages.map((m) => [m.text, ...m.attachments.map((a) => `- ${a}`)].filter(Boolean).join('\n')).join('\n\n'), back)
   }
   const compact = useCompactSession()
   const handoff = useHandoffSession()
   const del = useDeleteSession()
   const seen = useMarkSeen()
+  const peek = React.useContext(PeekPage) // drawn beside the one on screen (phone, Zones): not seen yet
   const thread = React.useRef<ThreadHandle>(null)
   const composer = React.useRef<ComposerHandle>(null)
   const body = React.useRef<HTMLDivElement>(null)
@@ -547,12 +574,12 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
     if (!session) return
     // Read when shown: a later "Mark as unread" (same `updated`) stays, only a new answer is marked seen again.
     if (!session.unread) return void (seenFor.current = session.updated)
-    if (!visible) return
+    if (!visible || peek) return
     if (!(focused || variant !== 'column' || count === 1)) return
     if (seenFor.current === session.updated) return
     seenFor.current = session.updated
     seen.mutate(session)
-  }, [session, focused, visible, variant, count]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [session, focused, visible, variant, count, peek]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Queued messages of this tab that the server no longer holds (cleared elsewhere) disappear.
   const trimQueued = usePending((s) => s.trimQueued)
@@ -561,6 +588,7 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
   }, [session?.queue, sid, trimQueued]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const onSend = async (text: string, attachments: string[], clientId?: string, named?: SentMention[], call?: string) => {
+    if (!(await engineSettled(sid))) return false // the engine picked just before was refused: the message stays
     const add = usePending.getState().add
     const remove = usePending.getState().remove
     const mentions = named?.map((m) => ({ kind: m.kind, ref: m.ref }))
@@ -610,16 +638,15 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
 
   // Voice message sent directly: an optimistic voice bubble while the recording uploads, then sent with `voice`.
   const onSendVoice = async (file: File) => {
+    if (!(await engineSettled(sid))) return false
     const { add, remove } = usePending.getState()
     const lid = add(sid, { text: '', attachments: [], queued: running, voice: true })
     thread.current?.scrollToBottom()
     try {
       const up = await uploadAttachment(path, file)
       const r = await send.mutateAsync({ id: sid, text: '', voice: up.path })
-      if (r.queued !== running) {
-        remove(sid, lid)
-        add(sid, { text: '', attachments: [], queued: r.queued, voice: true })
-      }
+      // in place: the live stream may have settled it already, it must not come back
+      if (r.queued !== running) usePending.getState().setQueued(sid, lid, r.queued)
       return true
     } catch (e) {
       remove(sid, lid)
@@ -637,7 +664,7 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
 
   const tgLinked = !!tg?.configured && !!tg?.chat
   // a session on another engine (Settings -> Engine) does not need Claude's sign-in
-  const eng = useActiveEngine()                     // one engine for all Harness: what the chat offers comes from it
+  const eng = useSessionEngine(session?.engine_choice)   // the session's engine (its own, else Harness's): what the chat offers comes from it
   const planOk = !eng.caps || eng.caps.plan_mode      // no plan mode: greyed (an old one can still be switched off)
   // what the active engine cannot do is greyed with this reason, never hidden
   const notWith = t('engoff.notWith', { engine: eng.caps?.label || eng.id })
@@ -664,6 +691,16 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
   const actions = {
     rename: (title: string) => patch.mutate({ id: sid, title }),
     model: (model: string) => patch.mutate({ id: sid, model }),
+    // its own engine for the next turns ("" = Harness's); the server drops a model that engine does not run
+    engine: (engine: string) => {
+      const before = engineSwitching.get(sid) || Promise.resolve(true) // one after the other, in the order picked
+      const p = before.then(() => patch.mutateAsync({ id: sid, engine })).then(
+        () => true,
+        () => false,
+      )
+      engineSwitching.set(sid, p)
+      void p.then(() => engineSwitching.get(sid) === p && engineSwitching.delete(sid))
+    },
     effort: (effort: Effort | '') => patch.mutate({ id: sid, effort }),
     notify: () => session && patch.mutate({ id: sid, notify: !session.notify }),
     archive: () =>
@@ -701,24 +738,27 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
 
   // The card of a failed turn the thread ends on (Cut.tsx): Resume is a message like any other, and the model of
   // the next turn is the composer's picker.
-  const cutDo = React.useRef({ send: onSend, model: actions.model })
-  cutDo.current = { send: onSend, model: actions.model }
+  const cutDo = React.useRef({ send: onSend, model: actions.model, engine: actions.engine })
+  cutDo.current = { send: onSend, model: actions.model, engine: actions.engine }
   const endsOnCut = useLogSelect(sid, (st) => !!endingCut(st.items))
   const cutModel = session?.model
   const cutReal = session?.real_model
   const cutTokens = session?.context_tokens
   const cutError = session?.state === 'error' ? session.error : null
   const cutOff = !session || !!authReason
+  const cutEngine = session?.engine_choice || ''
+  const cutLabel = eng.caps?.label                  // the card names the session's engine, not Harness's
   const cut = React.useMemo<CutActions>(
     () =>
       cutOff
-        ? { error: cutError }
+        ? { error: cutError, engine: cutLabel }
         : {
+            engine: cutLabel,
             resume: (text) => void cutDo.current.send(text, []),
-            model: <ModelPicker chosen={cutModel || ''} real={cutReal} contextTokens={cutTokens} onChange={(m) => cutDo.current.model(m)} />,
+            model: <ModelPicker chosen={cutModel || ''} real={cutReal} contextTokens={cutTokens} onChange={(m) => cutDo.current.model(m)} engine={cutEngine} onEngine={(e) => cutDo.current.engine(e)} />,
             error: cutError,
           },
-    [cutOff, cutModel, cutReal, cutTokens, cutError],
+    [cutOff, cutModel, cutReal, cutTokens, cutError, cutEngine, cutLabel],
   )
 
   // The composer's "/" menu: the commands of this session, then the skills of its topic.
@@ -731,6 +771,7 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
     onModel: actions.model,
     effort: session?.effort || '',
     onEffort: actions.effort,
+    engine: session?.engine_choice || '',
     plan: !!session?.plan_mode,
     onPlan: session && (planOk || session.plan_mode) ? () => patch.mutate({ id: sid, plan_mode: !session.plan_mode }) : undefined,
     planOff: planOk ? undefined : notWith,
@@ -984,7 +1025,7 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
             toolbar={
               session ? (
                 <>
-                  <ModelPicker chosen={session.model} real={session.real_model} contextTokens={session.context_tokens} onChange={actions.model} effort={session.effort || ''} onEffort={actions.effort} />
+                  <ModelPicker chosen={session.model} real={session.real_model} contextTokens={session.context_tokens} onChange={actions.model} effort={session.effort || ''} onEffort={actions.effort} engine={session.engine_choice || ''} onEngine={actions.engine} lastEngine={session.engine} />
                   <CompactGauge tokens={session.context_tokens} window={session.context_window} model={session.model} realModel={session.real_model} setting={session.compact_tokens} />
                   {session.plan_mode && <PlanChip session={session} />}
                   {session.temp_box && <TempBoxToggle on folder={session.temp_box} />}
@@ -1040,11 +1081,13 @@ function ColumnHeader({
 }) {
   const t = useT()
   const billed = useCostIsBilled()
-  const engineId = useActiveEngine().id
+  const nextEngine = useSessionEngine(session?.engine_choice).id
+  const used = session?.engines_used || []
+  const engineId = used.length === 1 ? used[0] : session?.engine || nextEngine // the engine its cost comes from
   const showCost = !useResultLine().hidden.includes('cost')
   const maxxing = useMaxxingEnabled()
   const cost = session && session.cost_usd > 0 && showCost && (
-    <Tooltip content={<span className="block max-w-72 whitespace-normal">{costTip(t, billed, session.turns, undefined, ownCostTexts(engineId))}</span>}>
+    <Tooltip content={<span className="block max-w-72 whitespace-normal">{costTip(t, billed, session.turns, undefined, ownCostTexts(engineId), used.length > 1)}</span>}>
       <span tabIndex={0} className="rounded outline-none focus-visible:ring-2 focus-visible:ring-ring">
         <Sensitive length={4}>{fmtCost(session.cost_usd)}</Sensitive>
       </span>
@@ -1055,12 +1098,13 @@ function ColumnHeader({
     return (
       <header {...headProps} data-kbd-short-hide="" className="relative shrink-0 border-b bg-background px-3 pb-2 pt-[calc(0.25rem+var(--safe-top))]">
         {maxxing && <MaxxingMeter strip />}
-        <div className="flex h-11 min-w-0 items-center gap-1">
+        <div className="flex h-11 min-w-0 items-center gap-1" data-appbar="">
           <TouchSessionsButton className="-ml-2" />
           <Logo className="min-w-0 flex-1 gap-2 [&_img]:size-6" nameClassName={maxxing ? 'max-[479px]:sr-only' : undefined} />
           <div className="flex shrink-0 items-center">
             {maxxing && <MaxxingControls compact />}
             <ViewSwitch className="pointer-coarse:size-10" />
+            <PhoneTabsButton />
             {menu}
           </div>
         </div>
@@ -1325,12 +1369,12 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
   const [model, setModel] = React.useState('')
   const [effort, setEffort] = React.useState<Effort | ''>('')
   const [planMode, setPlanMode] = React.useState(false)
-  const [tempBox, setTempBox] = React.useState(false)
   const [fullAccess, setFullAccess] = React.useState(false)
   const copy = useNewCopy(col.path, hasTask(`new:${col.path}`))
-  const eng = useActiveEngine()
+  const engine = ''   // Kokpit: the harness picker (useHarness) chooses the engine, not upstream's per-session one
+  const eng = useSessionEngine(engine)
   const planOk = !eng.caps || eng.caps.plan_mode
-  const newCommands = useSlashCommands(col.path, { model, onModel: setModel, effort, onEffort: setEffort, plan: planMode, onPlan: planOk ? () => setPlanMode((p) => !p) : undefined, planOff: planOk ? undefined : t('engoff.notWith', { engine: eng.caps?.label || eng.id }), copy: copy.want, onCopy: copy.available ? () => copy.toggle(!copy.want) : undefined })
+  const newCommands = useSlashCommands(col.path, { model, onModel: setModel, effort, onEffort: setEffort, engine, plan: planMode, onPlan: planOk ? () => setPlanMode((p) => !p) : undefined, planOff: planOk ? undefined : t('engoff.notWith', { engine: eng.caps?.label || eng.id }), copy: copy.want, onCopy: copy.available ? () => copy.toggle(!copy.want) : undefined })
   const composer = React.useRef<ComposerHandle>(null)
   const drop = useFileDrop(col.key, null, composer)
   const mask = useMask()
@@ -1346,10 +1390,7 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
     const lid = add(sid, { text, attachments, queued: true, ...voice })
     try {
       const r = await send.mutateAsync({ id: sid, text, attachments, ...extra })
-      if (!r.queued) {
-        remove(sid, lid)
-        add(sid, { text, attachments, queued: false, ...voice })
-      }
+      if (!r.queued) usePending.getState().setQueued(sid, lid, false) // in place: it may be settled already
       return true
     } catch {
       remove(sid, lid)
@@ -1359,14 +1400,23 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
 
   // The first message (or voice note) creates the session, which then takes the column.
   const start = async (body: { message?: string; client_id?: string; attachments?: string[]; voice?: string }, pending: Parameters<ReturnType<typeof usePending.getState>['add']>[1]) => {
+    if (copy.pending || copy.failed) await loadGroups(['code'])
+    if (copy.pending) {
+      toast.info(t('copy.detecting')) // the separate copy asked for is not known yet: never a session without it
+      return false
+    }
+    if (copy.failed) toast.info(t('copy.detectFailed'))
     try {
-      const s = await create.mutateAsync({ path: col.path, title: title.trim() || undefined, model: model || undefined, effort: (eng.caps?.effort.length !== 0 && effort) || undefined, plan_mode: (planOk && planMode) || undefined, worktree: copy.value, harness: harness.pick, temp_box: tempBox || undefined, full_access: fullAccess || undefined, ...body })
+      const s = await create.mutateAsync({ path: col.path, title: title.trim() || undefined, model: model || undefined, effort: (effort && eng.caps?.effort.includes(effort) && effort) || undefined, plan_mode: (planOk && planMode) || undefined, worktree: copy.value, harness: harness.pick, full_access: fullAccess || undefined, ...body })
       made.current = s.id
       const task = takeTask(`new:${col.path}`, body.message || '')
       if (task) void api.post(`/api/tasks/${seg(task)}/session`, { session: s.id }).catch(() => undefined)   // the task follows this session
       seedEmptyLog(s.id)
       usePending.getState().add(s.id, pending)
-      if (!body.voice) saveDraft(`new:${col.path}`, '')
+      // what was typed while the session was being created (the next message) goes on in it
+      const next = loadDraft(`new:${col.path}`)
+      saveDraft(`new:${col.path}`, '')
+      if (next.trim()) saveDraft(s.id, next)
       becomeSession(col.key, s.id)
       requestAnimationFrame(() => focusComposer(col.key))
       return true
@@ -1409,11 +1459,23 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
         await loadLog(x.id)
         const st = getLog(x.id)
         if (st.status !== 'ready') return null
-        const got = (e: OutboxEntry) =>
-          e.tagged
-            ? st.items.some((it) => it.kind === 'user' && it.ev.client_ids?.includes(e.id)) || !!x.queue_items?.some((q) => q.client_ids?.includes(e.id)) || !!x.sent_items?.some((q) => q.client_ids?.includes(e.id))
-            : st.items.some((it) => it.kind === 'user' && it.ev.text.trim() === e.text.trim())
-        if (!left.some(got)) continue
+        const has = (users: Extract<SessionEvent, { type: 'user' }>[], e: OutboxEntry) =>
+          users.some((u) => (e.tagged ? u.client_ids?.includes(e.id) : u.text.trim() === e.text.trim()))
+        const users = st.items.flatMap((it) => (it.kind === 'user' ? [it.ev] : []))
+        const got = (e: OutboxEntry) => has(users, e) || (!!e.tagged && (!!x.queue_items?.some((q) => q.client_ids?.includes(e.id)) || !!x.sent_items?.some((q) => q.client_ids?.includes(e.id))))
+        let found = left.some(got)
+        if (!found && st.moreBefore) {
+          // a long first turn: its message is before the loaded tail, at the start of the log
+          let head: SessionEvent[]
+          try {
+            head = (await api.get<{ events: SessionEvent[] }>(`/api/sessions/${seg(x.id)}/events`, { from: 0 })).events
+          } catch {
+            return null
+          }
+          const first = head.filter((ev): ev is Extract<SessionEvent, { type: 'user' }> => ev.type === 'user')
+          found = left.some((e) => has(first, e))
+        }
+        if (!found) continue
         made.current = x.id
         outboxMove(`new:${col.path}`, x.id)
         becomeSession(col.key, x.id)
@@ -1431,11 +1493,12 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
         {...drop.props}
       >
         <header data-col-head className={cn('shrink-0 border-b px-3 py-1.5', variant !== 'column' && 'pt-[calc(0.375rem+var(--safe-top))]')}>
-          <div className="flex h-9 items-center gap-1">
+          <div className="flex h-9 items-center gap-1" data-appbar={variant === 'mobile' ? '' : undefined}>
             {variant === 'mobile' && <TouchSessionsButton className="-ml-2" />}
             {variant === 'column' && <DragGrip colKey={col.key} />}
             <span className="truncate px-1 text-sm font-semibold max-md:flex-1 max-md:text-[15px]">{t('sessions.new.title')}</span>
-            {variant === 'mobile' && <ViewSwitch className="pointer-coarse:size-10" />}
+            {variant === 'mobile' && <ViewSwitch className="ml-auto pointer-coarse:size-10" />}
+            {variant === 'mobile' && <PhoneTabsButton />}
             {variant === 'column' && (
               <Tooltip content={t('sessions.closeColumn')}>
                 <Button variant="ghost" size="icon-sm" className="ml-auto" aria-label={t('sessions.closeColumn')} onClick={() => close(col.key)}>
@@ -1469,7 +1532,6 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
           toolbar={
             <>
               <ModelPicker chosen={model} onChange={setModel} effort={effort} onEffort={setEffort} />
-              <TempBoxToggle on={tempBox} onChange={setTempBox} />
               <FullAccessToggle on={fullAccess} onChange={setFullAccess} />
               {/* plan mode (`/plan`) shows once on, as in a session: a click turns it off */}
               {planOk && planMode && (

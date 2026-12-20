@@ -15,23 +15,13 @@ import { Button } from '@/components/ui'
 import { openBrowserOf, useBrowserWanted } from './open'
 import { BrowserWindow } from './BrowserWindow'
 import { exitName, navOf } from './profiles'
+import { hideLine, lineHidden } from './hidden'
 
 /** A topic or an agent folder: the folders that may use the browser. */
 const BROWSER_PATH = /^projects\/[^/]+\/topics\/[^/]+(\/agents\/[^/]+)?$/
 
 /** Requests already shown once: a new one opens the window by itself, never again after the user closed it. */
 const opened = new Set<string>()
-/** Sessions whose line the user hid, with whether Claude was using the browser then and the session's turn count:
- * the line comes back when Claude uses the browser again, in a later turn when it was hidden during one. Kept for the
- * session, not for the line: the line is mounted again on each return to the session and would miss a turn begun
- * while it was away. */
-const hidden = new Map<string, { using: boolean; turns: number }>()
-
-function lineHidden(sid: string, using: boolean, turns: number): boolean {
-  const h = hidden.get(sid)
-  if (h && using && (!h.using || turns !== h.turns)) hidden.delete(sid)
-  return hidden.has(sid)
-}
 
 /** Above the composer: nothing unless the browser feature is on and the session is in a topic or an agent. */
 export function SessionBrowserBar({ session }: { session: Session | undefined }) {
@@ -54,21 +44,25 @@ function Bar({ session }: { session: Session }) {
   const pid = turnProfile || st?.navigators.find((n) => n.id === nav)?.profile || o?.profile || 'main'
   const { data: v } = useBrowserProfile(pid, !!st?.summary.running.includes(pid))
   const b = v?.browser
-  const running = b?.state === 'running'
+  // the profile stopped meanwhile: its query is off and keeps its last answer, the summary is the truth
+  const running = b?.state === 'running' && !!st?.summary.running.includes(pid)
   // Asked only while the session has some: once the count drops to 0 the query stops and keeps its last answer, which
   // still lists the request just handed back. The count is the truth then.
   const waiting = session.browser_asks ? asks || [] : []
   const using = !!turnProfile
+  // an agent's navigator is shared by all its runs: from one run, the x never closes the tabs another may be using
+  const shared = nav.startsWith('agent:')
+  const since = st?.summary.since?.[session.id]
   const tabs = running ? (b?.tabs || []).filter((x) => !x.asleep && x.nav === nav) : []
   const tab = [...tabs].sort((x, y) => y.used - x.used)[0]
   const down = session.browser_exit
   // hidden until Claude starts using the browser again (not while it still is: the x did nothing then)
-  const isHidden = lineHidden(session.id, using, session.turns || 0)
+  const isHidden = lineHidden(session.id, using, since)
   // x: the session's tabs close (hiding the line alone lasted until a reload or another device, as long as the tab
   // stayed open); while Claude is using them it only hides the line
   const close = () => {
-    if (!using) for (const x of tabs) closeTab.mutate({ profile: pid, op: 'close', key: x.key })
-    hidden.set(session.id, { using, turns: session.turns || 0 })
+    if (!using && !shared) for (const x of tabs) closeTab.mutate({ profile: pid, op: 'close', key: x.key })
+    hideLine(session.id, using, since)
     redraw()
   }
 
@@ -109,12 +103,12 @@ function Bar({ session }: { session: Session }) {
           <Button size="sm" variant="outline" className="h-6 px-2 text-xs" onClick={() => openBrowserOf(session.id)} data-testid="session-browser-watch">
             {t('browser.bar.watch')}
           </Button>
-          <Button size="icon-sm" variant="ghost" className="size-6" onClick={close} title={t(using ? 'browser.bar.hide' : 'browser.bar.closeTabs')} aria-label={t(using ? 'browser.bar.hide' : 'browser.bar.closeTabs')} data-testid="session-browser-close">
+          <Button size="icon-sm" variant="ghost" className="size-6" onClick={close} title={t(using || shared ? 'browser.bar.hide' : 'browser.bar.closeTabs')} aria-label={t(using || shared ? 'browser.bar.hide' : 'browser.bar.closeTabs')} data-testid="session-browser-close">
             <X className="size-3.5" />
           </Button>
         </div>
       )}
-      <BrowserWindow context={session.path} profile={pid} nav={nav} session={session.id} open={open} onOpenChange={(v) => openBrowserOf(v ? session.id : null)} start />
+      <BrowserWindow context={session.path} profile={pid} nav={nav} session={session.id} who={session.title || undefined} open={open} onOpenChange={(v) => openBrowserOf(v ? session.id : null)} start />
     </div>
   )
 }

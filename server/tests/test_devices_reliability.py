@@ -372,3 +372,86 @@ def test_windows_commands_answer_in_utf8(monkeypatch):
     assert fake.sent[-1]["cmd"].startswith(tools.PS_UTF8) and fake.sent[-1]["cmd"].endswith("Get-Date")
     asyncio.run(tools._terminal("d", {"name": "Mac", "os": "darwin"}, "run", {"command": "date"}, ""))
     assert fake.sent[-1]["cmd"] == "date"
+
+
+class _FileHub:
+    """A device that answers file requests with the chunks of `chunks` (one dict per request)."""
+
+    def __init__(self, chunks):
+        self.chunks, self.sent = list(chunks), []
+
+    async def request(self, did, msg, timeout=None, claude=False):
+        self.sent.append(dict(msg))
+        return self.chunks.pop(0) if self.chunks else {"data": "", "eof": True, "size": 0}
+
+    def online(self, did):
+        return True
+
+
+def test_a_copy_from_a_device_never_shares_its_partial_file(monkeypatch, tmp_path):
+    """Another copy to the same name is writing `.report.txt.part`: this one neither writes into it nor removes it."""
+    import base64
+    other = tmp_path / ".report.txt.part"
+    other.write_bytes(b"the other copy")
+    fake = _FileHub([{"data": base64.b64encode(b"mine").decode(), "size": 4, "eof": True}])
+    monkeypatch.setattr(tools, "hub", lambda: fake)
+    monkeypatch.setattr(tools, "server_path", lambda turn, raw: tmp_path / raw)
+    asyncio.run(tools._terminal("d", {"name": "PC", "os": "linux"}, "get_file", {"src": "~/r", "dest": "report.txt"}, ""))
+    assert (tmp_path / "report.txt").read_bytes() == b"mine"
+    assert other.read_bytes() == b"the other copy"
+
+
+class _ShotHub:
+    """A device whose pictures come in the size given by `size` and on the screen `display`."""
+
+    def __init__(self):
+        self.shots, self.size, self.display = {}, (1280, 720), 0
+
+    async def request(self, did, msg, timeout=None, claude=False):
+        return {"jpeg": "AAAA", "w": self.size[0], "h": self.size[1], "display": self.display}
+
+    def conn(self, did):
+        return None
+
+
+def test_a_screenshot_of_another_session_never_moves_where_this_one_clicks(monkeypatch):
+    """Session B looks at another screen (and another size) while A works: A's clicks keep A's picture."""
+    fake = _ShotHub()
+    monkeypatch.setattr(tools, "hub", lambda: fake)
+    dev = {"id": "d", "name": "PC"}
+
+    async def run():
+        async def look(sid):
+            tools._session.set(sid)
+            await tools._picture("d", dev, "")
+        await asyncio.create_task(look("A"))
+        fake.size, fake.display = (640, 400), 1
+        await asyncio.create_task(look("B"))
+        tools._session.set("A")
+        return tools._space("d", dev), tools._screen_of.get(tools._k("d"))
+    assert asyncio.run(run()) == ((1280, 720), 0)
+
+
+def test_a_file_replaced_on_the_device_during_a_copy_is_not_kept(monkeypatch, tmp_path):
+    """Each chunk opens the file again: when it changed in between, the copy stops instead of mixing two versions."""
+    import base64
+    b = base64.b64encode(b"x" * 4).decode()
+    fake = _FileHub([{"data": b, "size": 8, "mtime": 1, "eof": False}, {"data": b, "size": 8, "mtime": 2, "eof": True}])
+    monkeypatch.setattr(tools, "hub", lambda: fake)
+    monkeypatch.setattr(tools, "server_path", lambda turn, raw: tmp_path / raw)
+    with pytest.raises(tools.Refused, match="changed"):
+        asyncio.run(tools._terminal("d", {"name": "PC", "os": "linux"}, "get_file", {"src": "~/r", "dest": "r.txt"}, ""))
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_send_file_writes_beside_the_file_and_replaces_it_at_the_end(monkeypatch, tmp_path):
+    """Every chunk goes to the same part on the device; only the last one puts it in place (a cut copy keeps the file)."""
+    src = tmp_path / "big.bin"
+    src.write_bytes(b"y" * (tools.FILE_CHUNK + 10))
+    fake = _FileHub([])
+    monkeypatch.setattr(tools, "hub", lambda: fake)
+    monkeypatch.setattr(tools, "server_path", lambda turn, raw: tmp_path / raw)
+    asyncio.run(tools._terminal("d", {"name": "PC", "os": "linux"}, "send_file", {"src": "big.bin", "dest": "~/b"}, ""))
+    parts = {m["part"] for m in fake.sent}
+    assert len(fake.sent) == 2 and len(parts) == 1 and parts != {""}
+    assert [m["done"] for m in fake.sent] == [False, True]

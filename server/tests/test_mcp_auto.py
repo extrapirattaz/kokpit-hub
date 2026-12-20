@@ -122,6 +122,8 @@ def test_usage_is_kept_60_days(mx):
     mcp_auto.record_used("projects/a/topics/b", {"facebook-ads"}, now)
     assert set(mcp_auto.used("projects/a/topics/b", now)) == {"facebook-ads"}
     assert mcp_auto.used("projects/a/topics/other", now) == {}
+    mcp_auto.record_used("projects/a/topics/c", {"tools.prod"}, now)       # a name with punctuation: as _plan reads it
+    assert mcp_auto.norm("tools.prod") in mcp_auto.used("projects/a/topics/c", now)
 
 
 # ---- turns ----------------------------------------------------------------------------------
@@ -436,3 +438,10 @@ def test_mcp_json_server_approved_in_a_settings_file_is_a_candidate(tmp_path, re
     assert [s.name for s in a.candidates(str(cwd), cj)[1]] == ["probe-srv"]
     (cwd / rel).write_text(json.dumps({"enableAllProjectMcpServers": True, "disabledMcpjsonServers": ["other-srv"]}))
     assert [s.name for s in a.candidates(str(cwd), cj)[1]] == ["probe-srv"]
+
+
+@pytest.mark.parametrize("value", ["false", "no", 1, float("nan"), {"a": 1}])
+def test_enable_all_project_mcp_servers_must_be_true_to_approve(value):
+    from maxxing.engines import claude_mcp_auto as a
+    assert not a.mcpjson_approved("srv", [{"enableAllProjectMcpServers": value}])
+    assert a.mcpjson_approved("srv", [{"enableAllProjectMcpServers": True}])

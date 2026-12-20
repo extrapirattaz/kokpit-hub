@@ -1033,6 +1033,54 @@ def test_failed_rdap_lookup_is_retried_within_the_day(org, monkeypatch):
     assert calls == ["flaky.example"] * 2                                      # 2 h later: asked again, not after 24 h
 
 
+
+def test_rdap_date_is_read_again_so_a_renewed_domain_is_no_longer_expired(org, monkeypatch):
+    """Issue #261: a date that came from RDAP was never read again, a renewed domain stayed domain_expired."""
+    from maxxing.infra import dnsinfo, platforms
+    calls, answer = [], {"expires": "2020-01-01T00:00:00Z"}
+
+    def rdap(name):
+        calls.append(name) if name.endswith(".example") else None
+        if name == "reg.example":
+            return {"expires": "2040-01-01T00:00:00Z", "registrar": "x", "checked": int(time.time())}
+        if answer.get("expires"):
+            return {"expires": answer["expires"], "registrar": "R", "checked": int(time.time())}
+        return {"expires": None, "registrar": None, "checked": int(time.time()), "error": "unreachable"}
+    registry.add_domain("renew.example")
+    registry.add_domain("reg.example")
+    monkeypatch.setattr(providers, "rdap_expiry", rdap)
+    monkeypatch.setattr(dnsinfo, "refresh_cache", lambda cache, names: cache)
+    monkeypatch.setattr(infra, "probe_local", lambda opts: _probes(str(org.ws))["local"])
+    monkeypatch.setattr(infra, "run_checks", lambda res: None)
+    monkeypatch.setattr(providers, "cloudflare", lambda: {"connected": False, "key": None})
+    monkeypatch.setattr(providers, "hostinger", lambda: {"connected": True, "key": "k", "domains": [
+        {"name": "reg.example", "status": "active", "expires": "2031-01-01T00:00:00Z"}]})
+    monkeypatch.setattr(platforms, "read_all", lambda: {})
+
+    def stale():
+        cache = config.read_json(infra._dir() / "rdap.json", {})
+        cache["renew.example"]["checked"] -= 25 * 3600
+        config.write_json(infra._dir() / "rdap.json", cache)
+
+    def expires():
+        return {r["name"]: r["details"].get("expires") for r in infra.load_snapshot()["resources"]
+                if r["kind"] == "domain" and r["name"].endswith(".example")}
+    infra.refresh()
+    assert calls == ["renew.example"]                                          # the registrar's date is never asked to RDAP
+    assert expires()["renew.example"] == 1577836800
+    infra.refresh()
+    assert calls == ["renew.example"]                                          # read less than a day ago: not asked again
+    stale()
+    answer["expires"] = "2030-01-01T00:00:00Z"                                 # renewed at the registry
+    infra.refresh()
+    assert calls == ["renew.example"] * 2
+    assert expires() == {"renew.example": 1893456000, "reg.example": 1924992000}
+    stale()
+    answer.clear()                                                             # RDAP down (429, timeout): the last date stays
+    infra.refresh()
+    assert calls == ["renew.example"] * 3 and expires()["renew.example"] == 1893456000
+    assert config.read_json(infra._dir() / "rdap.json", {})["renew.example"]["expires"] == "2030-01-01T00:00:00Z"
+
 def _raw_http(*answers: list):
     """Raw HTTP server: the n-th connection gets answers[n], a list of byte chunks (a float = a pause in seconds)."""
     import socket
@@ -1437,3 +1485,60 @@ def test_the_harness_ssh_key_is_a_protected_path(mx):
     assert str(connect.key_path().parent) + "/**" in spawn.protected_paths()
     rules = claude_code.policy_settings(spawn.base_policy({}))["permissions"]["deny"]
     assert f"Read(/{connect.key_path().parent}/**)" in rules and f"Edit(/{connect.key_path().parent}/**)" in rules
+
+
+
+def test_a_failed_backup_in_the_same_minute_keeps_the_good_one(monkeypatch, tmp_path):
+    bk = tmp_path / "bk"
+    monkeypatch.setenv("MAXXING_INFRA_BACKUP_DIR", str(bk))
+    monkeypatch.setattr(actions, "pg_installed", lambda: True)
+    monkeypatch.setattr(actions, "pg_databases", lambda: ["app"])
+    monkeypatch.setattr(actions.time, "strftime", lambda fmt: "20261215-0330")
+    codes = [0, 1]
+
+    def run(cmd, stdout=None, **kw):
+        stdout.write(b"PGDMP-partial")
+        return subprocess.CompletedProcess(cmd, codes.pop(0), b"", b"boom")
+    monkeypatch.setattr(actions.subprocess, "run", run)
+    first = actions.backup_all()[0]
+    assert first["ok"]
+    second = actions.backup_all()[0]
+    assert not second["ok"]
+    assert Path(first["file"]).read_bytes() == b"PGDMP-partial"       # the first dump is still there
+    assert sorted(p.name for p in bk.iterdir()) == ["pg-app-20261215-0330.dump"]
+
+
+
+def test_backup_job_is_not_mistaken_for_a_job_that_only_mentions_it(org):
+    crons.create_job({"name": "notes", "schedule": "0 1 * * *", "kind": "shell",
+                      "command": "echo 'maxxing infra db backup is at 3:30' >> /tmp/x"})
+    crons.create_job({"name": "old copy", "schedule": "0 2 * * *", "kind": "shell",
+                      "command": "maxxing infra db backup", "enabled": False})
+    actions.ensure_backup_job()
+    assert [j["name"] for j in crons.list_jobs() if j["name"] == actions.BACKUP_JOB] == [actions.BACKUP_JOB]
+    actions.ensure_backup_job()
+    assert sum(j["name"] == actions.BACKUP_JOB for j in crons.list_jobs()) == 1
+
+
+def test_a_damaged_infra_json_is_kept_before_being_replaced(org):
+    registry.path().write_text('{"servers": [], "resources": {"site:local:a.example.com": {"kind": "site"}},')
+    registry.add_domain("example.com")
+    copies = config.damaged_copies(registry.path())
+    assert len(copies) == 1 and '"site:local:a.example.com"' in copies[0].read_text()
+
+
+def test_registry_writes_wait_for_another_process(org):
+    import fcntl
+    import threading
+    fd = os.open(config.STATE / ".infra-registry.lock", os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)                  # as a `maxxing infra` command in the middle of its change
+        t = threading.Thread(target=registry.add_domain, args=("example.org",))
+        t.start()
+        t.join(0.5)
+        assert t.is_alive() and "example.org" not in registry.load()["domains"]
+        fcntl.flock(fd, fcntl.LOCK_UN)
+        t.join(5)
+        assert not t.is_alive() and "example.org" in registry.load()["domains"]
+    finally:
+        os.close(fd)

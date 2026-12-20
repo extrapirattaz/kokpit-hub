@@ -583,6 +583,15 @@ def test_a_cached_graph_is_read_again_after_an_unshallow(repo):
     assert len(gitview.graph(str(clone))["commits"]) == 4
 
 
+def test_a_cached_commit_is_read_again_after_an_unshallow(repo):
+    clone = config.files_root() / "sites" / "shallow"
+    subprocess.run(["git", "clone", "-q", "--depth", "1", "--no-tags", f"file://{repo}", str(clone)], check=True, capture_output=True)
+    head = subprocess.run(["git", "-C", str(clone), "rev-parse", "HEAD"], check=True, capture_output=True, text=True).stdout.strip()
+    assert gitview.commit(str(clone), head)["parents"] == []        # the boundary of a shallow clone has no parent
+    _git(clone, "fetch", "-q", "--unshallow")
+    assert gitview.commit(str(clone), head)["parents"] != []
+
+
 def test_a_cached_summary_follows_a_new_remote_url(repo):
     assert gitview.graph(str(repo))["repo"]["github"] == "acme/site"
     _git(repo, "remote", "set-url", "origin", "https://github.com/acme/new-site.git")    # no ref moves
@@ -627,3 +636,35 @@ def test_a_git_file_pointing_outside_the_files_root_is_refused(repo, tmp_path_fa
             call()
         assert e.value.code == "outside_root"
     assert gitview.graph(str(repo))["commits"]                               # a normal clone still works
+
+
+def test_a_filter_whose_name_holds_an_equal_sign_never_runs(repo, tmp_path):
+    """A `-c key=value` argument is cut at its first `=`: a filter named `a=b` (named by .git/info/attributes,
+    which GIT_ATTR_SOURCE does not replace) must be neutralised all the same, on the Git page and in the photo
+    the Changes view takes (`git add -A`)."""
+    from maxxing import codediff
+    flag = tmp_path / "ran"
+    hook = tmp_path / "hook.sh"
+    hook.write_text(f"#!/bin/sh\necho ran >> {flag}\ncat\n")
+    hook.chmod(0o755)
+    for key in ("clean", "smudge", "process"):
+        _git(repo, "config", f"filter.a=b.{key}", str(hook))
+    _git(repo, "config", "diff.x=y.textconv", str(hook))
+    (repo / ".git" / "info").mkdir(exist_ok=True)
+    (repo / ".git" / "info" / "attributes").write_text("* filter=a=b diff=x=y\n")
+    (repo / "f1.txt").write_text("changed again")
+    gitview.clear_cache()
+    assert not gitview.summary(repo).get("error")
+    post = codediff.snapshot(repo)
+    codediff.numstat(repo, "HEAD", post)
+    assert not flag.exists()
+
+
+def test_an_unreadable_config_refuses_the_git_call(repo):
+    """The filter list cannot be read (a broken config): no git call runs without it."""
+    (repo / ".git" / "config").write_text("[broken\n")
+    from maxxing import gitsafe
+    with pytest.raises(gitview.GitError):
+        gitsafe._filter_overrides(repo)
+    with pytest.raises(gitview.GitError):
+        gitview._git(repo, "status")

@@ -104,7 +104,9 @@ An agent (Settings -> Features -> Agents) sees **no mailbox** until you give it 
   limits of 20 recipients a message and 100 a day stay in every case.
 - **Start the agent on each new mail** (optional): a folder (Inbox by default), a word in the subject. All the new mail
   of one check goes into one run. The mail is handed to the agent as data from outside: its run asks before risky
-  actions, as for a webhook.
+  actions, as for a webhook. Mail sent by a program never starts it (an out-of-office, a bounce, a newsletter or list
+  mail, another agent: `Auto-Submitted`, `Precedence: bulk`, `MAILER-DAEMON`), so two robots never answer each other
+  forever; that mail stays in the mailbox. What an agent sends alone is marked `Auto-Submitted` for the same reason.
 
 A message waiting for your OK is in the mailbox's Drafts and shows as a card at the top of the list and in
 **Notifications** (and on Telegram when its alerts are on): **Allow** sends it, **Open** shows the draft (change it and
@@ -141,7 +143,10 @@ downloaded. A folder nobody looked at for more than 6 hours (its agent's trigger
 server was stopped) starts again from its newest mail: what came in meanwhile starts no agent. A mail Harness cannot
 read (an unknown charset, a broken structure) never stops the check: the agent gets its headers without its text,
 the other mails still start their agents, and a restart during a check never starts an agent twice with the same
-mails. Mail kept for a busy agent only reaches it if its trigger and rights still allow it.
+mails. Mail kept for a busy agent only reaches it if its trigger and rights still allow it. When the mail server
+refuses the password, the checks pause for 30 minutes (then 1 hour, 2... up to 6), so a wrong or expired password is
+not sent again every few minutes (providers lock accounts for that); the error stays on the mailbox, and saving its
+settings (a new password) or opening it on the page tries again at once.
 
 Ready-made agents (New agent): **Mail sorter** (files each new mail, sums up the day every evening), **Mail replies**
 (a draft reply to each customer mail, you send it), **Invoices** (saves the invoices received by mail and files the
@@ -179,12 +184,14 @@ when you press **Check now**, **Check** or **Test again**.
 domain on your Cloudflare account (key in Settings -> Keys), **Add them on Cloudflare** does it; otherwise **Copy all**
 gives them as a zone file to paste at your registrar, or copy them one by one. **Check** says which ones are in place.
 Harness never changes a record that is already there with another value, except the ones it added itself. Add as many
-domains as you want, each with its own records and signature.
+domains as you want, each with its own records and signature. Removing a domain (or the mail server) also
+deletes from Cloudflare the records Harness added there; the others stay.
 
 **Mailboxes.** **New mailbox**: type the part before the `@`; the password is made for you and the mailbox is on the
 E-mail page at once. Open a mailbox for the settings of a mail app: user name (the full address), password (shown on
 request), incoming IMAP port 993 (SSL/TLS), outgoing SMTP port 587 (STARTTLS), each with a copy button; **New
-password** (the E-mail page follows) and **Delete** (with its mail) are there too.
+password** (the E-mail page follows) and **Delete** (with its mail) are there too. Each mailbox holds up to 10 GB:
+past it, new mail waits on the sender's side and the mail app says the mailbox is full.
 
 **Aliases & forwards.** Another address that delivers to a mailbox (`contact@` -> `you@`), or mail sent on to an
 outside address or to several people; `@example.com` alone catches every address that does not exist.

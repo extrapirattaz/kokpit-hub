@@ -26,9 +26,9 @@ import {
   uploadAttachment, useCompactSession, usePatchSession, useSession,
 } from '@/lib/queries'
 import type { AgentDetail, AgentMessage, Approval, Cron, Effort, ToolKind } from '@/lib/types'
-import { fmtDuration, fmtRelative } from '@/lib/format'
+import { clip, fmtDuration, fmtRelative } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { useMediaQuery } from '@/stores/media'
+import { useCompact, useMediaQuery } from '@/stores/media'
 import {
   Badge, Button, EmptyState, Sensitive, Skeleton, StatusDot, Switch, Textarea, Tooltip, toast,
 } from '@/components/ui'
@@ -61,6 +61,7 @@ import { AnswerContext, AnswerText, Markdown } from './answer'
 import { ReviewCard } from './review'
 import { FoldedAnswer, PageFallback, RunLink, SideSheet, When, useBack, useBoxInput, useFold, useLatest, useMarkSeen } from './chat'
 import { useSessionLog } from '@/pages/sessions/log'
+import { startUpload } from '@/pages/sessions/uploads'
 
 /** The memory is the agent's own writing: no picture of this site loads without a click (Markdown localImage). */
 const clickToLoad = () => null
@@ -98,6 +99,7 @@ export default function AgentPage({ at }: { at?: { project: string; topic: strin
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [wantSettings])
   const back = useBack()
+  const touch = useCompact()
 
   if (on === false) return <AgentsOff />
   if (isLoading || on === undefined || error || !a)
@@ -105,7 +107,8 @@ export default function AgentPage({ at }: { at?: { project: string; topic: strin
 
   const running = (a.running_now || 0) > 0
   return (
-    <div className="flex h-full min-h-0 flex-col">
+    // touch: the agent slides in from the side, as a screen pushed over the list (the computer keeps both on screen)
+    <div className={cn('flex h-full min-h-0 flex-col', touch && 'mx-enter-side')}>
       <PageHeader
         leading={
           <div className="flex items-center gap-2">
@@ -335,6 +338,9 @@ function Divider({ children, testid }: { children: React.ReactNode; testid?: str
 }
 
 const THREAD_PAGE = 200
+/** Rows drawn at first (the newest); the older ones of the page already loaded come by this many when the reader
+ *  scrolls up: a long thread opens without laying out 200 answers (seconds on a phone). */
+const THREAD_WINDOW = 40
 
 type FlowApi = { toBottom: () => void }
 
@@ -346,6 +352,8 @@ function Flow({ agent: a, onReply, onSuggest, ref }: { agent: AgentDetail; onRep
   const [older, setOlder] = React.useState<AgentMessage[]>([])
   const [olderDone, setOlderDone] = React.useState(false)
   const [loadingOlder, setLoadingOlder] = React.useState(false)
+  // the last page of older messages failed (not the end of the history): a button tries again, scrolling does not
+  const [olderError, setOlderError] = React.useState(false)
   const msgs = React.useMemo(() => {
     if (!older.length) return latest
     const ids = new Set(latest.map((m) => m.id))
@@ -405,16 +413,24 @@ function Flow({ agent: a, onReply, onSuggest, ref }: { agent: AgentDetail; onRep
   // Loading older messages keeps what is on screen in place (the page grows above it). The scroller has no
   // browser scroll anchoring (`overflow-anchor: none`), so this correction is the only one, applied once.
   const keep = React.useRef<number | null>(null)
+  // The newest THREAD_WINDOW rows are drawn, more as the reader goes up (grow); a row coming in while they read
+  // further up widens the window by as much, so nothing above them moves.
+  const [win, setWin] = React.useState(THREAD_WINDOW)
+  const grow = React.useCallback(() => {
+    keep.current = box.current?.scrollHeight ?? null
+    setWin((w) => w + THREAD_WINDOW)
+  }, [])
   React.useLayoutEffect(() => {
     const el = box.current
     const k = keep.current
     keep.current = null
     if (el && k !== null) el.scrollTop += el.scrollHeight - k
-  }, [older])
+  }, [older, win])
   const loadOlder = React.useCallback(() => {
     const first = msgs[0]
     if (!more || loadingOlder || !first) return
     setLoadingOlder(true)
+    setOlderError(false)
     const shown = msgs // the live page may move on during the request: what it pushed out is kept below
     fetchAgentThreadBefore(a.path, first.at, THREAD_PAGE)
       .then((r) => {
@@ -427,7 +443,7 @@ function Flow({ agent: a, onReply, onSuggest, ref }: { agent: AgentDetail; onRep
           return [...r.messages, ...o, ...gone].filter((m) => !seen.has(m.id) && !!seen.add(m.id))
         })
       })
-      .catch(() => setOlderDone(true))
+      .catch(() => setOlderError(true))
       .finally(() => setLoadingOlder(false))
   }, [a.path, msgs, more, loadingOlder])
 
@@ -500,13 +516,20 @@ function Flow({ agent: a, onReply, onSuggest, ref }: { agent: AgentDetail; onRep
     rows.splice(ask >= 0 ? ask : at < 0 ? rows.length : at + 1, 0, { key: `live:${s.id}`, node })
   }
 
+  const hidden = Math.max(0, rows.length - win)
+  const rowCount = React.useRef(rows.length)
+  React.useLayoutEffect(() => {
+    const added = rows.length - rowCount.current
+    rowCount.current = rows.length
+    if (added > 0 && !stick.current && hidden > 0) setWin((w) => w + added)
+  }, [rows.length, hidden])
   return (
     <div
       ref={box}
       onScroll={(e) => {
         const el = e.currentTarget
         stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 80
-        if (el.scrollTop < 200) loadOlder()
+        if (el.scrollTop < 200) (hidden > 0 ? grow() : !olderError && loadOlder())
       }}
       className="min-h-0 flex-1 overflow-y-auto [overflow-anchor:none]"
       aria-live="polite"
@@ -522,16 +545,16 @@ function Flow({ agent: a, onReply, onSuggest, ref }: { agent: AgentDetail; onRep
             <EmptyState tone="error" compact title={t('agents.thread.error')} description={errorMessage(error)} />
           ) : (
             <>
-              {more && (
+              {(hidden > 0 || more) && (
                 <div className="flex justify-center py-1" data-testid="agent-thread-older">
                   {loadingOlder ? (
                     <Skeleton className="h-6 w-40 rounded-full" />
                   ) : (
-                    <Button variant="ghost" size="sm" onClick={loadOlder}>{t('agents.flow.older')}</Button>
+                    <Button variant="ghost" size="sm" onClick={hidden > 0 ? grow : loadOlder}>{t(hidden <= 0 && olderError ? 'common.retry' : 'agents.flow.older')}</Button>
                   )}
                 </div>
               )}
-              {rows.map((r) => <React.Fragment key={r.key}>{r.node}</React.Fragment>)}
+              {rows.slice(hidden).map((r) => <React.Fragment key={r.key}>{r.node}</React.Fragment>)}
               {/* nothing said yet (notes such as "Agent created" aside): its greeting, and ideas when it has no role */}
               {!running.length && !msgs.some((m) => m.kind !== 'note') && (
                 <div className="grid justify-items-center gap-3 py-10 text-center" data-testid="agent-start-chat">
@@ -587,7 +610,7 @@ function Suggestions({ onPick }: { onPick: (text: string) => void }) {
   )
 }
 
-const firstLine = (s: string) => (s || '').replace(/^[#>*\s-]+/, '').split('\n')[0].slice(0, 90)
+const firstLine = (s: string) => clip((s || '').replace(/^[#>*\s-]+/, '').split('\n')[0], 90)
 
 /** What the owner wrote (the page, Telegram): on the right, as in a session. */
 function OwnerMessage({ m, agentPath, answers }: { m: AgentMessage; agentPath: string; answers?: AgentMessage }) {
@@ -1056,6 +1079,8 @@ function Composer({ agent: a, replyTo, onCancelReply, onSend, ref }: { agent: Ag
   const onVoiceMessage = (file: File) => {
     if (busy) return void files.add([file])
     const reply = replyTo?.id
+    // not sent: back attached, or in the draft when the page was left meanwhile (shown when it comes back)
+    const keepVoice = () => (alive.current ? files.add([file]) : startUpload(key, a.path, file, Math.random().toString(36).slice(2)))
     onSend?.()
     setVoiceUp(true)
     uploadAttachment(a.path, file)
@@ -1063,12 +1088,12 @@ function Composer({ agent: a, replyTo, onCancelReply, onSend, ref }: { agent: Ag
       .then(
         (r) => {
           if (!r.started) {
-            if (alive.current) files.add([file])
+            keepVoice()
             toast.error(t('agents.run.notStarted'), reasonText(t, r.reason))
           } else if (alive.current && reply) onCancelReply()
         },
         (e) => {
-          if (alive.current) files.add([file])
+          keepVoice()
           toast.error(errorMessage(e))
         },
       )
@@ -1439,6 +1464,8 @@ function MemoryEditor({ agent: a }: { agent: AgentDetail }) {
   const { file, data, isLoading, error, refetch } = useMemoryFile(a)
   const write = useWriteFile()
   const [edit, setEdit] = React.useState<string | null>(null)
+  // The file's mtime when editing started: a write made meanwhile (the agent, another tab) must get a 409, not be overwritten.
+  const baseMtime = React.useRef<number | undefined>(undefined)
   if (isLoading || !file) return <Skeleton className="h-60 rounded-xl" />
   if (error) return <EmptyState compact icon={StickyNote} title={t('agents.memory.none')} description={t('agents.memory.noneDesc')} />
   const content = data?.content || ''
@@ -1447,7 +1474,7 @@ function MemoryEditor({ agent: a }: { agent: AgentDetail }) {
       <div className="flex flex-wrap items-center gap-2">
         <p className="min-w-0 flex-1 text-sm text-muted-foreground">{t('agents.memory.desc')}</p>
         {edit === null && data?.editable !== false && (
-          <Button size="sm" variant="outline" onClick={() => setEdit(content)} data-testid="agent-memory-edit">
+          <Button size="sm" variant="outline" onClick={() => ((baseMtime.current = data?.mtime), setEdit(content))} data-testid="agent-memory-edit">
             <Pencil /> {t('common.edit')}
           </Button>
         )}
@@ -1462,7 +1489,7 @@ function MemoryEditor({ agent: a }: { agent: AgentDetail }) {
           <Textarea minRows={10} maxRows={40} value={edit} onChange={(e) => setEdit(e.target.value)} className="font-mono text-[13px]" />
           {write.error && <p className="text-sm text-destructive">{errorMessage(write.error)}</p>}
           <div className="flex gap-2">
-            <Button loading={write.isPending} onClick={() => write.mutate({ path: file, content: edit, expected_mtime: data?.mtime }, { onSuccess: () => (setEdit(null), toast.success(t('agents.memory.saved')), refetch()) })}>
+            <Button loading={write.isPending} onClick={() => write.mutate({ path: file, content: edit, expected_mtime: baseMtime.current }, { onSuccess: () => (setEdit(null), toast.success(t('agents.memory.saved')), refetch()) })}>
               {t('common.save')}
             </Button>
             <Button variant="ghost" onClick={() => setEdit(null)}>

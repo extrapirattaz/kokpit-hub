@@ -9,6 +9,14 @@ import sys
 from . import cli
 
 
+def _unpublished(dns: dict | None) -> None:
+    """What was deleted from Cloudflare with a domain or the server."""
+    if dns and dns["removed"]:
+        print("DNS records removed from Cloudflare: " + ", ".join(dns["removed"]))
+    if dns and dns["errors"]:
+        print("DNS records left on Cloudflare (remove them there): " + "; ".join(dns["errors"]), file=sys.stderr)
+
+
 def _configure(p) -> None:
     sub = p.add_subparsers(dest="action", required=True)
     sub.add_parser("status", help="installed? services, sending, domains")
@@ -128,28 +136,41 @@ def _handler(a) -> int:
                 _json(st)
                 return 0
             _status(st)
-            print(f"Next: publish the DNS records (maxxing mailserver dns {a.domain} [--publish]), then "
-                  f"maxxing mailserver box add you@{a.domain}")
+            dom = store.clean_domain(a.domain)
+            print(f"Next: publish the DNS records (maxxing mailserver dns {dom} [--publish]), then "
+                  f"maxxing mailserver box add you@{dom}")
             return 0
         if a.action == "uninstall":
             if not a.yes:
                 print("mailserver uninstall: add --yes (every mailbox stops working" +
                       (" and its mail is deleted)" if a.purge else "; the mail stays on disk)"), file=sys.stderr)
                 return 2
-            mailserver.uninstall(a.purge)
-            print("mail server stopped" + (" and its data deleted" if a.purge else f"; its data stays in {store.root()}"))
-            return 0
+            dns = mailserver.uninstall(a.purge)
+            left = system.purge_left() if a.purge else []
+            if left:
+                print("mailserver: some of its data could not be deleted, delete it by hand: " + ", ".join(left),
+                      file=sys.stderr)
+            if a.json:
+                _json({"uninstalled": True, "purged": a.purge and not left, "left": left, "dns": dns})
+                return 1 if left else 0
+            print("mail server stopped" + ("" if not a.purge else " but its data was not all deleted" if left
+                                           else " and its data deleted") + ("" if a.purge else f"; its data stays in {store.root()}"))
+            _unpublished(dns)
+            return 1 if left else 0
         if a.action == "check":
             st = mailserver.check(a.domain)
             _json(st) if a.json else _status(st)
             return 0
         if a.action == "logs":
             text = system.logs(a.tail)
-            if a.raw:
+            if a.json:
+                from .mailserver import journal
+                _json(text.splitlines() if a.raw else journal.events(text, limit=max(a.tail, 1)))
+            elif a.raw:
                 print(text)
             else:
                 from .mailserver import journal
-                for e in journal.events(text)[::-1]:
+                for e in journal.events(text, limit=max(a.tail, 1))[::-1]:
                     print(f"{e['at']}  {e['kind']:<8}  {e['from'] or '(report)'} -> {e['to']}" + (f"  {e['detail']}" if e["detail"] else ""))
             return 0
         if a.action == "domain":
@@ -157,15 +178,19 @@ def _handler(a) -> int:
                 d = mailserver.add_domain(a.name)
                 _json(d) if a.json else print(f"{d['name']} added: publish its records (maxxing mailserver dns {d['name']})")
             else:
-                mailserver.remove_domain(a.name)
+                dns = mailserver.remove_domain(a.name)
+                if a.json:
+                    _json({"removed": a.name, "dns": dns})
+                    return 0
                 print(f"{a.name} removed")
+                _unpublished(dns)
             return 0
         if a.action == "dns":
             if a.publish:
-                _json(mailserver.publish_dns(a.domain))
+                _json(mailserver.publish_dns(store.clean_domain(a.domain)))
                 return 0
             st = mailserver.status()
-            d = next((d for d in st.get("domains", []) if d["name"] == a.domain.lower()), None)
+            d = next((d for d in st.get("domains", []) if d["name"] == store.clean_domain(a.domain)), None)
             if not d:
                 raise mailserver.MailServerError("not_found", f"{a.domain} is not a domain of this server")
             _json(d["records"]) if a.json else print(zone(d["records"]))
@@ -197,11 +222,17 @@ def _handler(a) -> int:
                 return 0
             if a.verb == "remove":
                 mailserver.delete_mailbox(a.address, a.purge)
+                if a.json:
+                    _json({"removed": a.address, "purged": a.purge})
+                    return 0
                 print(f"{a.address} removed" + (" with its mail" if a.purge else " (its mail stays on disk)"))
                 return 0
             b = mailserver.set_password(a.address, _stdin())
             if not b.get("kept"):                         # not on the E-mail page: printed, or it is lost
                 a.show_password = True
+            if a.json:
+                _json({k: v for k, v in b.items() if k != "password" or a.show_password})
+                return 0
             print(f"new password for {b['address']}" + (f": {b['password']}" if a.show_password else
                                                          " (kept in the vault)"))
             return 0
@@ -213,10 +244,10 @@ def _handler(a) -> int:
                 _json(al) if a.json else print("\n".join(f"{x['source']} -> {', '.join(x['targets'])}" for x in al))
             elif a.verb == "set":
                 x = store.set_alias(a.source or "", (a.targets or "").split(","))
-                print(f"{x['source']} -> {', '.join(x['targets'])}")
+                _json(x) if a.json else print(f"{x['source']} -> {', '.join(x['targets'])}")
             else:
                 store.remove_alias(a.source or "")
-                print(f"alias {a.source} removed")
+                _json({"removed": a.source}) if a.json else print(f"alias {a.source} removed")
             return 0
     except mailserver.MailServerError as e:
         print(f"mailserver: {e.message}", file=sys.stderr)

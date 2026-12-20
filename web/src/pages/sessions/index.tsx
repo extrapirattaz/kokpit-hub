@@ -13,7 +13,7 @@ import { useT } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { animateBack, animateIn, animateOut, EASE_OUT, reducedMotion, usePresence } from '@/lib/presence'
 import { useModeMotion, useTabSwitchMotion } from './tabMotion'
-import { useOpenSync } from './openSync'
+import { useOpenSync, useShared } from './openSync'
 import { useRegisterCommands } from '@/commands/registry'
 import { useHotkey } from '@/commands/shortcuts'
 import { agentRunRoute, isAgentSession, useSessions, useSessionSeeded, useSettings } from '@/lib/queries'
@@ -36,7 +36,8 @@ import { PageList } from '@/components/shell/PageList'
 import { useUI } from '@/stores/ui'
 import { enter, MaxxingDriver, promoteColumn, useMaxxing, useMaxxingEnabled } from './maxxing'
 import { MaxxingControls } from './MaxxingMeter'
-import { MobileTabsSlot, stepCol, TabsArrows, TabsBar, ViewSwitch, useSwipe } from './Tabs'
+import { MobileTabsSlot, TabsArrows, TabsBar, ViewSwitch } from './Tabs'
+import { PagerDots, PeekPage, PhoneTabs, PhoneTabsMenu, placePages, usePager } from './phone'
 import { openBrowserOf } from '@/features/browser/open'
 
 /** Sessions sliding to their new place (reorder, stack, layout): short, the content is heavy. */
@@ -208,7 +209,33 @@ function Workspace() {
   // Touch layout: /sessions is the list of projects and conversations (Auto IA's way); a session asked opens full
   // screen over it. Blank while the asked one is set up, so the list does not flash.
   const asked = !!params.get('session') || params.get('new') === '1'
-  const touchPicking = mobile && !mobileOpen && asked && !(sessionsFailed && !sessions)
+  const touchPicking = mobile && !mobileOpen && !(sessionsFailed && !sessions) && (asked || !sessions || sessions.length > 0)
+  // Touch layout: /sessions always shows a session, full screen - the one on screen last time, else the most recent.
+  // The list lives in the sessions drawer (☰).
+  // A phone with nothing on screen yet waits for the session in front on the other devices (openSync).
+  const { data: shared, isPending: sharedPending } = useShared()
+  React.useEffect(() => {
+    if (!mobile || params.get('session') || params.get('new') === '1' || !sessions || sharedPending) return
+    const f = useSessionsUI.getState().cols.find((c) => c.key === useSessionsUI.getState().focused)
+    const show = params.get('show')
+    const keep = show ? `&show=${show}` : ''
+    // a project or topic asked (path=, e.g. the Sessions button of a task project): what is shown is in it, its most
+    // recent session first
+    const want = params.get('path')
+    const within = (p: string) => !want || p === want || p.startsWith(`${want}/`)
+    if (f?.kind === 'new' && within(f.path)) {
+      navigate(`/sessions?path=${encodeURIComponent(f.path)}&new=1${keep}`, { replace: true })
+      return
+    }
+    const pick = (s: Session | undefined | false) => (s && within(s.path) ? s : undefined)
+    const recent = [...sessions].sort((a, b) => b.updated - a.updated)
+    const last =
+      pick(f?.kind === 'session' && sessions.find((s) => s.id === f.id)) ||
+      pick(shared?.front ? sessions.find((s) => s.id === shared.front) : undefined) ||
+      recent.find((s) => within(s.path)) ||
+      recent[0]
+    if (last) navigate(`/sessions?path=${encodeURIComponent(last.path)}&session=${last.id}${keep}`, { replace: true })
+  }, [mobile, location.search, !!sessions, sharedPending]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const openSession = React.useCallback(
     (s: Pick<Session, 'id' | 'path'>) => {
@@ -256,14 +283,20 @@ function Workspace() {
   )
 
   // Phone: the URL names the session on screen and the state -> URL effect is off. When its column goes (tab closed,
-  // session deleted), show the column now focused, else the most recent other session - never a blank screen.
+  // session deleted), show the column now focused, else the most recent other session - never a blank screen. A new
+  // session's column that became its session (or moved to another topic) is shown as it is now.
   const prevCols = React.useRef(cols)
   React.useEffect(() => {
     const before = prevCols.current
     prevCols.current = cols
+    if (!mobile) return
     const id = params.get('session')
-    const has = (list: Col[]) => list.some((c) => c.kind === 'session' && c.id === id)
-    if (!mobile || !id || has(cols) || !has(before)) return
+    const newPath = params.get('new') === '1' ? (params.get('path') ?? '') : null
+    const has = (list: Col[]) => list.some((c) => (newPath !== null ? c.kind === 'new' && c.path === newPath : c.kind === 'session' && c.id === id))
+    if ((!id && newPath === null) || has(cols) || !has(before)) return
+    const was = newPath !== null ? before.find((c) => c.kind === 'new' && c.path === newPath) : undefined
+    const now = was && cols.find((c) => c.key === was.key)
+    if (now) return pickTab(now)
     const f = cols.find((c) => c.key === focused)
     if (f) return pickTab(f)
     const other = sessions?.filter((s) => s.id !== id).sort((a, b) => b.updated - a.updated)[0]
@@ -290,11 +323,12 @@ function Workspace() {
   const defaultTopic = currentTopic ?? ''     // "": a conversation without a project
   const newInCurrent = () => defaultTopic !== null && newSession(defaultTopic)
 
-  // shared=1: another app shared a text, a link or files to the installed one (service worker -> pwa/share.ts). A new
+  // shared=<id>: another app shared a text, a link or files to the installed one (service worker -> pwa/share.ts). A new
   // session of the current topic opens with them in its composer; nothing is sent before the user sends it.
   React.useEffect(() => {
-    if (params.get('shared') !== '1' || defaultTopic === null) return
-    void takeShare().then((s) => {
+    const shared = params.get('shared')
+    if (!shared || defaultTopic === null) return
+    void takeShare(shared).then((s) => {
       if (!s) return navigate('/sessions', { replace: true })    // read already (a reload): only the address is tidied
       if (s.text) prefillDraft(`new:${defaultTopic}`, s.text)
       giveFiles(`new:${defaultTopic}`, s.files)
@@ -795,22 +829,82 @@ const ColumnFor = React.memo(function ColumnFor({ col, index, count, variant, pl
 })
 
 /** Touch layout: the session is a full-screen layer, sized to the visual viewport so the composer stays pinned right
- *  above the on-screen keyboard. Its header opens the sessions (☰) and the app menu (⊞). */
+ *  above the on-screen keyboard. Its header opens the sessions (☰), the open sessions (the tabs button, phone.tsx)
+ *  and the app menu. Zones: the open sessions lie side by side, a sideways swipe drags the next one in (usePager);
+ *  Tabs: a session changes only from the tabs button. */
 function MobileOverlay({ col, sessions, onPick }: { col: Col; sessions: Session[] | undefined; onPick: (c: Col) => void }) {
-  const several = useSessionsUI((s) => s.cols.length > 1) // a swipe goes to the next open session
-  const tabs = useSessionsUI((s) => s.tabs) // the switch in the session's header: Tabs shows the chips, Zones hides them
+  const navigate = useNavigate()
+  const tabs = useSessionsUI((s) => s.tabs)
+  const cols = useSessionsUI((s) => s.cols)
   const ref = React.useRef<HTMLDivElement>(null)
-  const body = React.useRef<HTMLDivElement>(null)
+  const track = React.useRef<HTMLDivElement>(null)
+  const at = cols.findIndex((c) => c.key === col.key)
+  const prev = !tabs && at > 0 ? cols[at - 1] : undefined
+  const next = !tabs && at >= 0 && at < cols.length - 1 ? cols[at + 1] : undefined
+  // A neighbour that was not on the track yet (a whole session to draw) comes a moment after the session changed, or
+  // as soon as a finger lands: not in the frames of the slide. One already there (the session just left) stays.
+  const [warmFor, setWarmFor] = React.useState(col.key)
+  const warm = warmFor === col.key
+  const shownKey = React.useRef(col.key)
+  shownKey.current = col.key
+  const warmUp = React.useCallback(() => setWarmFor(shownKey.current), [])
+  const onTrack = React.useRef(new Set<string>())
+  const shows = (c: Col | undefined) => !!c && (warm || onTrack.current.has(c.key))
+  React.useEffect(() => {
+    if (warm) return
+    const id = window.setTimeout(warmUp, 380)
+    return () => window.clearTimeout(id)
+  }, [warm, warmUp])
+  React.useLayoutEffect(() => {
+    onTrack.current = new Set([col.key, ...[prev, next].filter((c): c is Col => shows(c)).map((c) => c.key)])
+  })
+  const fromPager = React.useRef(false)
   const go = React.useCallback(
     (dir: -1 | 1) => {
-      const c = stepCol(dir)
-      if (c) onPick(c)
+      const st = useSessionsUI.getState()
+      const i = st.cols.findIndex((c) => c.key === st.focused)
+      const c = st.cols[i + dir]
+      if (!c) return
+      fromPager.current = true
+      onPick(c)
     },
     [onPick],
   )
-  // A phone shows one session at a time in both modes: the open sessions stay on top as tabs (a swipe goes to the
-  // next one), else the others of a Zones layout could only be found again in the list.
-  useSwipe(body, several, go)
+  usePager(track, !tabs && cols.length > 1, { prev: !!prev, next: !!next }, go, warmUp)
+  // The session changed: after a swipe the neighbour is already in place (the drag offset goes back to 0 in the same
+  // frame); any other way (the tabs button, the sessions list, a closed tab) it slides in a little from its side.
+  const order = React.useRef(cols.map((c) => c.key))
+  const shown = React.useRef(col.key)
+  React.useLayoutEffect(() => {
+    const was = shown.current
+    shown.current = col.key
+    const keys = order.current
+    order.current = cols.map((c) => c.key)
+    const el = track.current
+    if (!el || was === col.key) return
+    placePages(el, 0)
+    if (fromPager.current) return void (fromPager.current = false)
+    if (reducedMotion()) return
+    const a = keys.indexOf(was)
+    const b = keys.indexOf(col.key)
+    const dx = a < 0 || b < 0 ? 0 : b > a ? 56 : -56
+    // the session part slides in from its side (the pages' own offset: the app bar stays, as during a swipe) while
+    // its conversation fades in
+    placePages(el, dx)
+    void el.offsetWidth
+    placePages(el, 0, 300)
+    el.querySelector<HTMLElement>('[data-page="0"] [data-thread]')?.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 260, easing: EASE_OUT })
+  }, [col.key]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Tabs <-> Zones: what the mode brings in the header pops in (the tabs button, or the dots)
+  const modeWas = React.useRef(tabs)
+  React.useLayoutEffect(() => {
+    if (modeWas.current === tabs) return
+    modeWas.current = tabs
+    if (reducedMotion()) return
+    const page = track.current?.querySelector<HTMLElement>('[data-page="0"]')
+    const el = page?.querySelector<HTMLElement>(tabs ? '[data-testid=phone-tabs]' : '[data-tabs]')
+    el?.animate([{ opacity: 0, transform: tabs ? 'scale(0.6)' : 'translateY(-6px)' }, { opacity: 1, transform: 'none' }], { duration: 260, easing: EASE_OUT })
+  }, [tabs])
   React.useLayoutEffect(() => {
     const vv = window.visualViewport
     const el = ref.current
@@ -841,14 +935,50 @@ function MobileOverlay({ col, sessions, onPick }: { col: Col; sessions: Session[
       document.body.style.overflow = prev
     }
   }, [])
+  const path = col.kind === 'new' ? col.path : sessions?.find((s) => s.id === col.id)?.path
+  const [listOpen, setListOpen] = React.useState(false)
+  // where the menu hangs: the button's place when it was tapped (the button itself goes when the session on screen changes)
+  const listFrom = React.useRef<{ getBoundingClientRect: () => DOMRect } | null>(null)
+  const ctx = React.useMemo(
+    () => ({
+      sessions,
+      onPick,
+      onNew: () => path !== undefined && navigate(`/sessions?path=${encodeURIComponent(path)}&new=1`, { state: { mxPushed: true } }),
+      openList: (from: HTMLElement) => {
+        const r = from.getBoundingClientRect()
+        listFrom.current = { getBoundingClientRect: () => r }
+        setListOpen(true)
+      },
+    }),
+    [sessions, onPick, navigate, path],
+  )
+  const page = (c: Col, k: -1 | 0 | 1) => (
+    <div
+      key={c.key}
+      data-page={k}
+      inert={k !== 0}
+      aria-hidden={k !== 0 || undefined}
+      className={cn('absolute inset-0 flex flex-col bg-background pr-[var(--safe-right)] pl-[var(--safe-left)] will-change-transform', k === 0 ? 'z-[1]' : 'z-0')} // the page on screen above: its app bar stays over the one coming in
+      style={{ transform: `translate3d(calc(${k * 100}% + ${k * 0.75}rem), 0, 0)` }} // placePages moves it during a swipe
+    >
+      <PeekPage.Provider value={k !== 0}>
+        <MobileTabsSlot.Provider value={tabs ? null : <PagerDots index={Math.max(0, cols.findIndex((x) => x.key === c.key))} count={cols.length} />}>
+          <ColumnFor col={c} index={0} count={1} variant="mobile" />
+        </MobileTabsSlot.Provider>
+      </PeekPage.Provider>
+    </div>
+  )
   return (
     <div ref={ref} className="fixed inset-0 z-[45] flex flex-col bg-background [--safe-bottom-ui:0px]" data-touch-layer data-testid="touch-session">
-      {/* the side insets on the page only (the tab bar has its own); no bottom inset above the bar */}
-      <div ref={body} className="flex min-h-0 flex-1 flex-col pr-[var(--safe-right)] pl-[var(--safe-left)]">
-        <MobileTabsSlot.Provider value={tabs ? <TabsBar sessions={sessions} onPick={onPick} edge className="-mx-3 border-b-0 bg-transparent px-0 py-1 [&>button]:mr-3" /> : null}>
-          <ColumnFor col={col} index={0} count={1} variant="mobile" />
-        </MobileTabsSlot.Provider>
-      </div>
+      {/* the side insets on each page; no bottom inset above the bar */}
+      <PhoneTabs.Provider value={ctx}>
+        <div ref={track} className="relative min-h-0 flex-1 overflow-hidden overscroll-x-none" data-testid="pager">
+          {shows(prev) && page(prev!, -1)}
+          {page(col, 0)}
+          {shows(next) && page(next!, 1)}
+        </div>
+        {tabs && <PhoneTabsMenu open={listOpen} onOpenChange={setListOpen} anchor={listFrom} />}
+      </PhoneTabs.Provider>
       {/* this layer covers the shell: the tab bar comes again at its foot (hidden while the keyboard is up) */}
       <TouchTabBar />
     </div>

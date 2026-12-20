@@ -26,7 +26,7 @@ import { DiagramView, warmCodeEditor, warmMarkdown } from './viewers'
 import { FileSkeleton } from './skeletons'
 import { videoInfoQuery } from './videoQuality'
 import { CodeBlock, CopyButton } from '@/components/ui/code-block'
-import { DIAGRAM_PREFIX, diagramCode } from '@/components/ui/diagram'
+import { DIAGRAM_PREFIX, DiagramSave, diagramCode } from '@/components/ui/diagram'
 import { useFileViewer } from './viewerStore'
 import { downloadProps, useDownloadZip } from './download'
 import { CopyTextItems } from './copyText'
@@ -153,17 +153,20 @@ function ViewerPane({ path, index, count, fullscreen, canFull, onFull }: { path:
           </span>
         </div>
         {!isDir && (isTextDoc(name) || (isTextual(kind) && content.data && zoomsText(kind, view === 'preview'))) && <span className="contents max-sm:hidden"><TextZoomControl inlineFrom={100000} /></span>}
+        {/* Preview / source: in the menu on a phone, where the name kept only 42 px of a 360 px header. */}
         {!isDir && isRendered(kind) && (
-          <Segmented
-            size="sm"
-            value={view}
-            onChange={setView}
-            aria-label={t('files.view')}
-            options={[
-              { value: 'preview', label: <span className="sr-only">{t('files.preview')}</span>, icon: <Eye /> },
-              { value: 'source', label: <span className="sr-only">{t('files.source')}</span>, icon: <Code2 /> },
-            ]}
-          />
+          <span className="contents max-sm:hidden" data-testid="viewer-view">
+            <Segmented
+              size="sm"
+              value={view}
+              onChange={setView}
+              aria-label={t('files.view')}
+              options={[
+                { value: 'preview', label: <span className="sr-only">{t('files.preview')}</span>, icon: <Eye /> },
+                { value: 'source', label: <span className="sr-only">{t('files.source')}</span>, icon: <Code2 /> },
+              ]}
+            />
+          </span>
         )}
         {editable && (
           <Tooltip content={canFull ? t('viewer.editNewTab') : t('common.edit')}>
@@ -217,6 +220,12 @@ function ViewerPane({ path, index, count, fullscreen, canFull, onFull }: { path:
               >
                 <Pencil />
                 {t('common.edit')}
+              </DropdownMenuItem>
+            )}
+            {!isDir && isRendered(kind) && (
+              <DropdownMenuItem className="sm:hidden" onSelect={() => setView(view === 'preview' ? 'source' : 'preview')} data-testid="viewer-more-view">
+                {view === 'preview' ? <Code2 /> : <Eye />}
+                {view === 'preview' ? t('files.source') : t('files.preview')}
               </DropdownMenuItem>
             )}
             {isFile && <CopyTextItems path={path} kind={kind} text={content.data?.content} />}
@@ -340,6 +349,7 @@ function DiagramPane({ id, index, count, fullscreen, canFull, onFull }: { id: st
                 { value: 'source', label: <span className="sr-only">{t('files.source')}</span>, icon: <Code2 /> },
               ]}
             />
+            <DiagramSave code={code} className="size-8" />
             <CopyButton text={code} className="size-8" />
           </>
         )}
@@ -405,8 +415,10 @@ function usePrefetchNeighbours(list: string[], index: number) {
         const k = kindOf(basename(p))
         if (k === 'image') void fileStamp(p).then((v) => prefetchImage(filePreviewUrl(p, PREVIEW_W, v)))
         else if (k === 'video') {
-          void fileStamp(p).then((v) => prefetchImage(fileThumbUrl(p, 1280, v)))
-          void qc.prefetchQuery(videoInfoQuery(p)) // the player's box gets the video's shape at once
+          void fileStamp(p).then((v) => {
+            prefetchImage(fileThumbUrl(p, 1280, v))
+            void qc.prefetchQuery(videoInfoQuery(p, v)) // the player's box gets the video's shape at once
+          })
         }
         else if (k === 'pdf') prefetchImage(fileThumbUrl(p, 240, null))
         else if (k === 'document') void qc.prefetchQuery(fileDocQuery(p))

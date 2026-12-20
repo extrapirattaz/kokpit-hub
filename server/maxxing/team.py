@@ -6,7 +6,8 @@ the user clicks "Summarize" (one short call to the engine, without tools, on the
 message (the text goes to a session as a normal web message, quoted and labelled with its author).
 
 Document: {"me": "me", "chats": [{id, kind: dm|group, name,
-emoji, members: [ids], created, read_at, remote, admin, messages: [Message]}]}; Message = {id, author, at, text,
+emoji, members: [ids], created, read_at, remote, admin, pins?: [{msg, by, at}] (shared with every member, newest
+last, at most PINS_MAX), messages: [Message]}]}; Message = {id, author, at, text,
 kind: text|summary|poll, reply_to?, files?: [{path, name, size, mime, fid?, pending?, failed?}], poll?: {question,
 multi, options: [{id, label, votes: [ids]}]}, sent?: [{session, title, at}], reactions?: {emoji: [ids]}, pending?:
 [ids not delivered yet], recv?: when it reached this server (messages of others: unread counts on it, not
@@ -23,7 +24,7 @@ import os
 import re
 import secrets
 import shutil
-import subprocess  # noqa: F401 - the tests patch subprocess.run (engines.quick runs it)
+import subprocess  # noqa: F401 - the tests patch subprocess.Popen (engines.quick runs it)
 import threading
 import time
 import unicodedata
@@ -47,6 +48,7 @@ GROUPS_PER_CREATOR = 50         # groups another server's user may open here (th
 COLORS = ("clay", "blue", "violet", "green", "amber", "rose", "teal", "zinc")
 _ID = re.compile(r"^[a-z]_[0-9a-f]{8,32}\Z")         # message and poll option ids (the same on every server)
 REACTIONS = ("👍", "❤️", "😂", "🎉", "🤔", "👀")
+PINS_MAX = 50                   # pinned messages per chat (the oldest pin goes first)
 
 _lock = config.ProcessLock("team")          # team.json: also written by `maxxing team send` in other processes
 _slots = threading.BoundedSemaphore(4)          # files of the others: 4 downloads at a time
@@ -77,7 +79,10 @@ def _load() -> dict:
     doc = config.read_json(_path(), None)
     if not isinstance(doc, dict):
         if doc is not None or _path().exists():      # unreadable: moved aside (never overwritten, no chat lost)
-            dest = _path().with_name(f"team.json.damaged-{time.strftime('%Y%m%d-%H%M%S')}")
+            stamp = time.strftime('%Y%m%d-%H%M%S')
+            dest, n = _path().with_name(f"team.json.damaged-{stamp}"), 1
+            while dest.exists():                     # two in the same second: the first copy stays
+                dest, n = _path().with_name(f"team.json.damaged-{stamp}-{n}"), n + 1
             with contextlib.suppress(OSError):
                 os.replace(_path(), dest)
                 log.error("team.json is damaged: kept as %s", dest)
@@ -133,7 +138,7 @@ def _id(prefix: str) -> str:
     return f"{prefix}_{secrets.token_hex(4)}"
 
 
-ME_NAME = {"en": "Me", "fr": "Moi", "es": "Yo", "de": "Ich", "zh": "我", "ja": "自分"}   # the owner without a profile name
+ME_NAME = {"en": "Me", "fr": "Moi", "es": "Yo", "de": "Ich", "it": "Io", "pt": "Eu", "zh": "我", "ja": "自分"}   # the owner without a profile name
 
 
 def _me() -> dict:
@@ -483,6 +488,48 @@ def vote(cid: str, mid: str, option: str) -> dict:
     return msg
 
 
+def _set_pin(chat: dict, mid: str, on: bool, who: str) -> bool:
+    """Pin (newest last, at most PINS_MAX) or unpin a message of the chat. -> whether something changed."""
+    pins = [p for p in chat.get("pins") or [] if isinstance(p, dict)]
+    there = any(p.get("msg") == mid for p in pins)
+    if on == there:
+        return False
+    pins = pins + [{"msg": mid, "by": who, "at": time.time()}] if on else [p for p in pins if p.get("msg") != mid]
+    chat["pins"] = pins[-PINS_MAX:]
+    if not chat["pins"]:
+        chat.pop("pins")
+    return True
+
+
+def _drop_gone_pins(chat: dict) -> None:
+    """Pins of messages deleted or no longer kept go."""
+    if not chat.get("pins"):
+        return
+    alive = {m["id"] for m in chat["messages"] if not m.get("deleted")}
+    chat["pins"] = [p for p in chat["pins"] if isinstance(p, dict) and p.get("msg") in alive]
+    if not chat["pins"]:
+        chat.pop("pins")
+
+
+def pin(cid: str, mid: str, pinned: bool) -> dict:
+    """Pin or unpin a message for everybody in the chat (any member may, as for reactions). -> the chat."""
+    with _lock:
+        doc = _load()
+        chat = _writable(doc, cid)
+        msg = _message(chat, mid)
+        if msg.get("deleted"):
+            raise TeamError(409, "deleted", "This message was deleted")
+        if msg.get("kind") == "info":
+            raise TeamError(400, "not_pinnable", "This line cannot be pinned")
+        changed = _set_pin(chat, mid, bool(pinned), ME)
+        if changed:
+            _save(doc)
+        out = _summary(chat, doc)
+    if changed:
+        _broadcast(cid, chat, {"type": "pin", "msg": mid, "on": bool(pinned)})
+    return out
+
+
 def mark_sent(cid: str, mid: str, session: str, title: str) -> dict:
     with _lock:
         doc = _load()
@@ -534,6 +581,7 @@ def delete_message(cid: str, mid: str) -> dict:
         for f in _blank(msg):
             if f.get("fid"):
                 teampeer.unshare_file(f["fid"])
+        _drop_gone_pins(chat)
         _save(doc)
     _broadcast(cid, chat, {"type": "delete", "msg": mid})
     return msg
@@ -646,14 +694,15 @@ def summarize(cid: str, ids: list[str] | None = None, since: float | None = None
             raise TeamError(409, "busy", "A summary of this chat is already being written")
         doc = _load()
         chat = _writable(doc, cid)           # a group left: refused before Claude is paid (the summary could not be posted)
-        msgs = [m for m in chat["messages"] if m.get("kind") != "summary"]
+        # only what Claude reads counts (a summary, a "joined" line or a deleted message has no line for it)
+        msgs = [m for m in chat["messages"] if m.get("kind") not in ("summary", "info") and not m.get("deleted")]
         if ids:
             want = set(ids)
             part = [m for m in msgs if m["id"] in want]
         else:
-            if since is None:
-                since = next((m["at"] for m in reversed(chat["messages"]) if m.get("kind") == "summary"), 0)
-            part = [m for m in msgs if m["at"] > since]
+            if since is None:                # on this server's clock: a contact's clock may be slow (`at` is theirs)
+                since = next((m.get("recv", m["at"]) for m in reversed(chat["messages"]) if m.get("kind") == "summary"), 0)
+            part = [m for m in msgs if m.get("recv", m["at"]) > since]
         part = part[-SUMMARY_MESSAGES:]
         if len(part) < 2:
             raise TeamError(409, "nothing_new", "Choose at least two messages to summarize")
@@ -751,9 +800,11 @@ def _attach(paths: list[str]) -> list[dict]:
             os.close(fd)
             out.append({"path": str(dest)})
             shutil.copyfile(src, dest)
-    except BaseException:                          # a copy failed: the ones already made go away
+    except BaseException as e:                     # a copy failed: the ones already made go away
         for f in out:
             Path(f["path"]).unlink(missing_ok=True)
+        if isinstance(e, OSError):                 # gone meanwhile, disk full...: said, not a trace
+            raise TeamError(400, "bad_file", f"Cannot copy a file: {e}") from None
         raise
     return out
 
@@ -915,7 +966,7 @@ def apply_remote(frm: str, contact: bool, event: dict) -> None:
                 chat = {"id": cid, "kind": "dm", "name": "", "emoji": "", "members": [who], "created": time.time(),
                         "read_at": 0, "messages": [], "remote": True, "admin": None}
                 doc["chats"].append(chat)
-            elif kind in ("vote", "react", "edit", "delete"):   # gone here: nothing to change (a 404 is retried)
+            elif kind in ("vote", "react", "edit", "delete", "pin"):   # gone here: nothing to change (a 404 is retried)
                 return
             else:
                 raise TeamError(404, "not_found", "Unknown chat")
@@ -945,6 +996,7 @@ def apply_remote(frm: str, contact: bool, event: dict) -> None:
             elif not msg.get("deleted"):
                 for f in _blank(msg):
                     _drop_received_file(f)
+                _drop_gone_pins(chat)
             _save(doc)
             return
         if kind == "message":
@@ -961,6 +1013,7 @@ def apply_remote(frm: str, contact: bool, event: dict) -> None:
                     for f in _blank(old):
                         _drop_received_file(f)
                 del chat["messages"][:-MAX_CHAT_MESSAGES]
+                _drop_gone_pins(chat)
             _typing.get(cid, {}).pop(who, None)     # the message is there: no more "is writing"
             _typing_gen.pop((cid, who), None)
             fetch = [(msg["id"], f) for f in msg.get("files") or []]
@@ -989,6 +1042,12 @@ def apply_remote(frm: str, contact: bool, event: dict) -> None:
             if bool(event.get("on")) != (who in who_list):
                 who_list.remove(who) if who in who_list else who_list.append(who)
             msg["reactions"] = {e: w for e, w in msg["reactions"].items() if w}
+        elif kind == "pin":                      # shared by every member (same rights as a reaction)
+            msg = next((m for m in chat["messages"] if m["id"] == str(event.get("msg"))[:40]), None)
+            if msg is None or msg.get("deleted") or msg.get("kind") == "info":   # never arrived or deleted here
+                return
+            if not _set_pin(chat, msg["id"], bool(event.get("on")), who):
+                return                           # already so: nothing to write
         else:
             raise TeamError(400, "unknown_event", "Unknown event")
         _save(doc)
@@ -1077,7 +1136,9 @@ def fail_stale_downloads() -> None:
     root = (config.workspace() / "team" / "attachments").resolve()
     for f in root.glob("*/*") if root.is_dir() else []:
         try:
-            if str(f.resolve()) in kept or not f.is_file():
+            real = f.resolve()
+            # a month folder (or a file) that is a link out of the attachments is never cleaned through
+            if str(real) in kept or not f.is_file() or not real.is_relative_to(root) or f.parent.resolve().parent != root:
                 continue
             if _DOWNLOAD_TMP.search(f.name) or f.stat().st_size == 0:
                 f.unlink(missing_ok=True)

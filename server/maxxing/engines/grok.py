@@ -77,7 +77,7 @@ TOOLS: dict[str, tuple[str, dict[str, str]]] = {
     "write": ("write", {}),
     "search_replace": ("edit", {}),
     "grep": ("search", {}), "list_dir": ("search", {"target_directory": "path"}),
-    "web_search": ("fetch", {}),
+    "web_search": ("web_search", {}),
     "spawn_subagent": ("subagent", {}),
     "todo_write": ("todo", {}),
     "enter_plan_mode": ("plan", {}), "exit_plan_mode": ("plan", {}),
@@ -106,16 +106,8 @@ def version() -> str | None:
     if not b:
         return None
     with tempfile.TemporaryDirectory(prefix="grok-v-") as d:
-        saved = {k: os.environ.get(k) for k in ("GROK_HOME", "HOME")}
-        os.environ.update(GROK_HOME=d, HOME=d)
-        try:
-            return helper.version_of(b)
-        finally:
-            for k, v in saved.items():
-                if v is None:
-                    os.environ.pop(k, None)
-                else:
-                    os.environ[k] = v
+        # its own environment: the server's is shared by the threads that ask for versions at the same time
+        return helper.version_of(b, env={**os.environ, "GROK_HOME": d, "HOME": d})
 
 
 UNPACK = ("const z=require('zlib'),f=require('fs');"
@@ -147,7 +139,11 @@ def install(version_: str = PIN) -> tuple[bool, str]:
     out = home() / BIN_PATH                  # noqa: F821
     out.parent.mkdir(parents=True, exist_ok=True)
     tmp = out.with_name(out.name + ".tmp")
-    p = subprocess.run([node, "-e", UNPACK, str(br), str(tmp)], capture_output=True, text=True, timeout=300)
+    try:
+        p = subprocess.run([node, "-e", UNPACK, str(br), str(tmp)], capture_output=True, text=True, timeout=300)
+    except (OSError, subprocess.SubprocessError) as e:      # a slow machine: past 300 s
+        tmp.unlink(missing_ok=True)
+        return False, f"could not decompress the Grok Build program: {e}"[-800:]
     if p.returncode or not tmp.is_file():
         tmp.unlink(missing_ok=True)
         return False, (p.stderr or "could not decompress the Grok Build program").strip()[-800:]
@@ -208,14 +204,18 @@ class Turn(acp.Turn):
         if what == "session" and isinstance(err, dict) and not self._missing(err):
             # "Path not found." for another reason than a missing session file is an error like any other
             msg = {**msg, "error": {**err, "message": f"{err.get('message') or 'error'} (code {err.get('code')})"}}
-        elif what in ("prompt", "session") and isinstance(err, dict) and isinstance((err.get("data") or {}), dict):
+        elif what in ("prompt", "session") and isinstance(err, dict) and isinstance(err.get("data"), dict):
             # its JSON-RPC message is "Internal error": what the provider said (a 401, an unknown model) is in data
-            said = str((err["data"] or {}).get("message") or "").split("\n\n")[0].strip()
+            said = str(err["data"].get("message") or "").split("\n\n")[0].strip()
             if said and not (what == "session" and self.LOST.search(str(err.get("message") or ""))):
                 msg = {**msg, "error": {**err, "message": said[:600]}}
         elif what == "session" and not err:
             if self._wrong_model(res):
                 return
+        elif what == "before session/set_model" and err:
+            # the answer would come from the session's old model (and be priced as the new one)
+            return self._fail(f"{LABEL} refused to switch to the model {priced(self.model)}: "
+                              f"{str((err or {}).get('message') or 'error')[:200]}")
         super()._reply(what, msg)
 
     def _wrong_model(self, res: dict) -> bool:
@@ -269,7 +269,7 @@ class Turn(acp.Turn):
         self.total(contract.usage(max(int(u.get("inputTokens") or 0) - cached, 0), u.get("outputTokens"), cached))
 
     def price(self) -> float | None:
-        return pricelist.cost_of(self.model, self.usage)
+        return pricelist.cost_of(self.real_model or self.model, self.usage)
 
 
 class Driver(helper.HelperEngine):

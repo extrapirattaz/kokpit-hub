@@ -73,7 +73,7 @@ Any other failure -> reconnect with backoff 1 s, 2 s, 4 s ... 60 s (+ up to 20 %
 ### server -> device; reply `{"t":"ok","id",...}` or `{"t":"err","id","code","message"}`
 Requests are run one at a time, in order (input never interleaves). At most 16 may wait; more -> `busy`.
 Desktop (after 0.1.1): a request is run only on the connection it came on: those still waiting when it drops are dropped,
-never run on the next one (the server retries them); one that waited more than 20 s -> `failed`, not run.
+never run on the next one (the server retries them); one that waited more than 20 s (14 s for `input`, `tap_node`, `set_text`: the server gives them up after 15 s) -> `failed`, not run.
 
 - `{"t":"shot","id","max_w":1280,"quality":70}` ->
   `{"t":"ok","id","jpeg":"<base64>","w":1280,"h":720,"sw_screen":2560,"sh_screen":1440}`.
@@ -115,7 +115,8 @@ never run on the next one (the server retries them); one that waited more than 2
   anything else -> `not_found`. Linux: its `Exec` line (field codes removed), detached; macOS: `open -a`;
   Windows: `ShellExecute` of the shortcut.
 - `{"t":"tree","id"}` -> Android: `{"t":"ok","id","nodes":[{"id","role","text","desc","b":[x,y,w,h],"click",
-  "edit","focus"}],"sw","sh"}`; `{"t":"tap_node","id","node"}`, `{"t":"set_text","id","node","text"}`.
+  "edit","focus"}],"sw","sh"}`; `{"t":"tap_node","id","node"}`, `{"t":"set_text","id","node","text"}`. Node ids
+  are never reused from one tree to the next: an id of an older tree -> `bad_request` (ask for a new tree).
   Desktop: `unsupported` in this version.
 - `{"t":"tcp","id","c":n,"ip":"203.0.113.7","port":443}` -> `ok` once connected (`relay`): a connection of the
   Harness Browser going out through this device (a browser exit). `c` (1 to 2^32-1, chosen by the server) numbers it in
@@ -166,8 +167,11 @@ answered on the connection it came on, only once the device is accepted (`refuse
   then the whole process group is killed. Output: the first 64 KB and the last 448 KB of each stream. Turning
   `terminal` off kills the commands running (`off`).
 - `{"t":"file_info","id","path"}` -> `{exists, path, dir, size, mtime}`; `{"t":"file_read","id","path","offset","len"}`
-  -> `{data (base64, at most 4 MB), size, eof}`; `{"t":"file_write","id","path","offset","data","truncate"}` ->
-  `{size, path}` (folders created). Without `job`: `terminal`, any path (`~`, relative = home). With `"job":"<id>"`
+  -> `{data (base64, at most 4 MB), size, mtime (ns), eof}` (a size or mtime that changes between chunks: the
+  server drops the copy); `{"t":"file_write","id","path","offset","data","truncate"}` ->
+  `{size, path}` (folders created). With `"part":"<id>"` the chunks go to `.<name>.<id>.part` beside the
+  file, renamed over it by the chunk with `"done":true`: a copy cut in the middle leaves the file as it was (an
+  older app ignores `part` and writes the file itself). Without `job`: `terminal`, any path (`~`, relative = home). With `"job":"<id>"`
   (`compute` or `terminal`): a path inside that job's folder only (no `..`, absolute path, link out of it; writing a
   hidden file, `package.json`, `node_modules` or `remotion.config.*` there -> `bad_request`).
 - `{"t":"job","id","job","kind","args","version","timeout"}` (`compute`) -> `{code, out, err, ms}`. In the job's folder

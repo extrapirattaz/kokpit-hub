@@ -354,6 +354,14 @@ def test_spf_suggestion_covers_the_mailbox_smtp_server_and_says_when_the_sender_
     assert no_spf(["mx1.hostinger.com"]) == ("no_spf", "v=spf1 include:_spf.mail.hostinger.com ~all", None)
 
 
+
+def test_an_extra_domain_of_this_mail_server_is_told_its_spf():
+    facts = {"mx": [{"prio": 10, "host": "mail.ex.com"}], "spf": [], "dkim": ["mx1"], "dmarc": ["v=DMARC1; p=reject"]}
+    [p] = [p for p in mailinfo.problems("other.org", facts, True, False, "x@other.org", ["mail.ex.com"], "mail.ex.com")
+           if "spf" in p["code"]]
+    assert (p["code"], p["params"]["record"]) == ("no_spf", "v=spf1 mx a:mail.ex.com ~all")
+
+
 def test_api_and_cli(client, org, monkeypatch, capsys):  # noqa: F811
     from maxxing import cli
     servers, *_ = setup(monkeypatch)
@@ -416,3 +424,19 @@ def test_an_include_read_only_in_part_deep_down_is_counted_in_full_higher_up(mon
         return mailinfo._spf_count(None, top, {"budget": 10, "seen": {}}, ("d",))[0]
     assert lookups("v=spf1 include:x4 -all") == 10
     assert lookups("v=spf1 include:x1 include:x4 -all") == lookups("v=spf1 include:x4 include:x1 -all") == 23
+
+
+def test_two_views_at_the_same_time_keep_both_dns_answers(org, monkeypatch):  # noqa: F811
+    import threading
+    done = []
+
+    def facts(d, selectors=()):
+        if d == "a.example" and not done:               # meanwhile another view checks another domain
+            done.append(1)
+            t = threading.Thread(target=mailinfo.domains_health, args=({"b.example": {}},), kwargs={"refresh": True})
+            t.start()
+            t.join()
+        return {"checked": int(time.time()), "mx": [], "spf": [], "dmarc": [], "dkim": []}
+    monkeypatch.setattr(mailinfo, "dns_facts", facts)
+    mailinfo.domains_health({"a.example": {}}, refresh=True)
+    assert set(config.read_json(mailinfo._dns_path(), {})) == {"a.example", "b.example"}

@@ -2,6 +2,7 @@
 // git actions behind it. The viewer (features/files/Viewer.tsx) shows them through `mx-changes:` paths.
 import { useQuery } from '@tanstack/react-query'
 import { api } from '@/lib/api'
+import { undoBatches } from './undoStack'
 
 export type ChangeStatus = 'A' | 'M' | 'D' | 'R' | 'C' | 'T'
 export type ChangedFile = { path: string; old: string | null; status: ChangeStatus; add: number; del: number; binary: boolean }
@@ -45,7 +46,8 @@ type RepoStatus = {
   checks: { total: number; ok: number; failed: number; pending: number } | null
   github_error?: string
 }
-export type Undo = { root: string; undo: string }
+/** `paths`: only these files go back (a restore of some files), not every file changed since. */
+export type Undo = { root: string; undo: string; paths?: string[] }
 /** A run of the repository's verification command (server: maxxing/verify.py). `fresh`: nothing moved since. */
 export type VerifyRun = { state: 'running' | 'passed' | 'failed' | 'stopped'; command: string; sha: string | null; clean: boolean; started: number; ended?: number; exit?: number | null; fresh: boolean; tail?: string }
 export type Verify = { command: string; suggest: string[]; run: VerifyRun | null; /** The repository holds its merges (gate.py). */ gate: boolean; /** ...and merges by itself once verified and reviewed. */ automerge?: boolean }
@@ -125,9 +127,14 @@ export const codeApi = {
   verifyRun: (repo: string) => api.post<Verify>('/api/code/verify', { repo }),
   verifyStop: (repo: string) => api.post<Verify>('/api/code/verify/stop', { repo }),
   verifyFix: (repo: string, session: string) => api.post<{ session: string }>('/api/code/verify/fix', { repo, session }),
-  restore: (repo: string, source: string, paths?: string[]) => api.post<{ undo: string; restored: string[]; removed: string[] }>('/api/code/restore', { repo, source, paths }),
-  undo: (repos: Undo[]) => api.post<{ repos: unknown[] }>('/api/code/undo', { repos }),
-  revert: (sid: string, n: number) => api.post<{ n: number; repos: (Undo & { name: string; commits_kept: boolean })[] }>(`/api/sessions/${encodeURIComponent(sid)}/revert`, { n }),
+  restore: (repo: string, source: string, paths?: string[]) => api.post<{ undo: string; restored: string[]; removed: string[]; error?: string }>('/api/code/restore', { repo, source, paths }),
+  undo: async (repos: Undo[]) => {
+    const done: unknown[] = []
+    for (const part of undoBatches(repos)) done.push(...(await api.post<{ repos: unknown[] }>('/api/code/undo', { repos: part })).repos)
+    return { repos: done }
+  },
+  /** `missing` (repositories gone) and `failed` did not go back: the others did. */
+  revert: (sid: string, n: number) => api.post<{ n: number; repos: (Undo & { name: string; commits_kept: boolean; restored: string[]; removed: string[]; error?: string })[]; missing?: string[]; failed?: { root: string; error: string; message: string }[] }>(`/api/sessions/${encodeURIComponent(sid)}/revert`, { n }),
   commit: (repo: string, message: string, push: boolean) => api.post<RepoStatus & { sha: string; pushed?: boolean }>('/api/code/commit', { repo, message, push }),
   push: (repo: string) => api.post<RepoStatus>('/api/code/push', { repo }),
   branch: (repo: string, name: string) => api.post<RepoStatus>('/api/code/branch', { repo, name }),

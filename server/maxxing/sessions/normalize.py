@@ -96,6 +96,8 @@ def normalize(ev: dict) -> list[dict]:
             out["client_ids"] = [str(c) for c in ev["client_ids"]]
         if ev.get("injected"):                # added to a running turn (POST /inject): not the start of a turn
             out["injected"] = True
+        if ev.get("kind") in ("compact", "handoff", "seed"):   # a summary turn of Harness: its answer folds into it
+            out["kind"] = ev["kind"]
         if isinstance(ev.get("mentions"), list):   # the @ of the composer (runner._mentions_shown): drawn as chips
             out["mentions"] = [m for m in ev["mentions"] if isinstance(m, dict) and m.get("label")]
         if sender := _from(ev.get("from")):  # not typed by the owner (runner._sender): drawn as a card
@@ -116,7 +118,11 @@ def normalize(ev: dict) -> list[dict]:
                  for r in ev.get("repos") or [] if isinstance(r, dict) and r.get("root")]
         return [{"type": "changes", "n": ev.get("n"), "repos": repos, "at": at}] if repos else []
     if t == "mx_note":
-        return [{"type": "note", "text": ev.get("text") or "", "level": ev.get("level") or "info", "at": at}]
+        text, level = ev.get("text") or "", ev.get("level") or "info"
+        # The turn was cut (Stop, timeout, a restart): its result line, if one came, must not read as a clean end.
+        # Journals written before the flag: the fixed texts of runner.py / service.py.
+        stopped = ev.get("stopped") is True or (level == "warn" and (text == "Stopped." or text.startswith("Turn stopped after ")))
+        return [{"type": "note", "text": text, "level": level, **({"stopped": True} if stopped else {}), "at": at}]
     if t == "mx_done":
         if ev.get("code") not in (0, None) and not ev.get("stopped") and not ev.get("timed_out"):
             tail = (ev.get("stderr") or "").strip()

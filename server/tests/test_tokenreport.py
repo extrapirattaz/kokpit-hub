@@ -43,3 +43,31 @@ def test_report_buckets_rewrites_tools_and_simulation(tmp_path):
     assert sims[(400_000, True)] <= sims[(400_000, False)] <= 0
     text = tokenreport.render(r)
     assert "cache rewritten mid-session" in text and "between and inside turns" in text
+
+
+def test_odd_tool_result_lines_are_skipped_not_fatal(tmp_path):
+    p = tmp_path / "s.jsonl"
+    p.write_text("\n".join([
+        '[{"role":"user","type":"tool_result"}]',                                   # a list, not an object
+        '{"role":"user","type":"tool_result","message":"text"}',                     # message as text
+        json.dumps({"type": "user", "message": {"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": ["x"], "content": "abc"}]}}, separators=(",", ":")),
+        json.dumps(_assistant("msg_1", 0, 1000), separators=(",", ":")),
+    ]) + "\n")
+    calls, tools = tokenreport.read_calls(p)
+    assert len(calls) == 1 and tools == {"?": 3}
+
+
+def test_days_also_limits_the_tool_results(tmp_path):
+    """`--days` filtered the calls, but the tool results of the whole file were counted."""
+    old = dict(_user(result=("t1", "x" * 7000)), timestamp="2020-01-01T10:00:00Z")
+    new = dict(_user(result=("t2", "y" * 300)), timestamp="2999-01-01T10:00:00Z")
+    _write(tmp_path / "proj" / "s1.jsonl", [_assistant("msg_1", 0, 1000, at="2020-01-01T09:59:00Z", tool=("t1", "Bash")),
+                                            old, _assistant("msg_2", 0, 1000, at="2999-01-01T09:59:00Z",
+                                                            tool=("t2", "Bash")), new])
+    assert tokenreport.report(tmp_path, days=1)["tool_results"] == {"Bash": 300}
+
+
+def test_the_median_of_an_even_count_is_the_middle_of_its_two_middle_values():
+    assert tokenreport._median([100, 900]) == 500 and tokenreport._median([5, 1, 9]) == 5
+    assert tokenreport._median([]) == 0

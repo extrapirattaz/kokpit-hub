@@ -131,6 +131,11 @@ def test_rules_become_a_pretooluse_hook(client, topic, mx):
     out = subprocess.run([sys.executable, "-m", "maxxing.agent_guard", "hook", A], capture_output=True, text=True,
                          input=json.dumps({"tool_name": "Bash", "tool_input": {"command": "ls"}}))
     assert out.returncode == 0 and out.stdout == ""
+    # an input too deeply nested to read is refused, not let through by a crash of the hook
+    deep = '{"tool_name": "mcp__x__y", "tool_input": {"a": ' + "[" * 100000 + "]" * 100000 + "}}"
+    out = subprocess.run([sys.executable, "-m", "maxxing.agent_guard", "hook", A], capture_output=True, text=True,
+                         input=deep)
+    assert json.loads(out.stdout)["hookSpecificOutput"]["permissionDecision"] == "deny"
     # run from the agent folder, as Claude Code does: a `maxxing/` package the agent wrote there is never imported
     from maxxing import agents
     fake = agents.folder(A) / "maxxing"
@@ -388,6 +393,21 @@ def test_an_agent_never_changes_its_own_settings(client, topic, mx, monkeypatch)
     assert agents._put_back(A, snap) and (agents.folder(A) / "agent.json").read_text() == before
     assert agents.load(A)["limits"]["usd_per_day"] == 9
     assert agents._changed_since(A, {"files": {"agent.json": "x"}}) == ["agent.json"]   # an older snapshot: its files only
+
+
+def test_an_owner_save_after_the_run_ended_is_never_put_back(client, topic, mx):
+    """The owner saves agent.json between the end of a run (its snapshot taken out) and the put back: theirs stays."""
+    from maxxing import agents
+    _on(client)
+    _create(client)
+    before = (agents.folder(A) / "agent.json").read_text()
+    agents._snapshot(A, "sid-1")
+    (agents.folder(A) / "agent.json").write_text(before.replace('"enabled": true', '"enabled": true, "x": 1'))
+    snap = agents._pop_snapshot(A, "sid-1")
+    assert snap
+    client.patch("/api/agents/acme/blog/writer", json={"limits": {"usd_per_day": 13}})
+    assert not agents._put_back(A, snap) and agents._put_back_safety(A, snap) == []
+    assert agents.load(A)["limits"]["usd_per_day"] == 13
 
 
 def test_domain_wildcards_name_a_site_not_an_extension(client, topic, mx):
@@ -733,3 +753,139 @@ def test_an_agent_without_its_sandbox_runs_in_its_sandboxed_topics_one(client, t
     assert "--dangerously-skip-permissions" not in argv and "--permission-prompt-tool" in argv
     box = _settings(argv)["sandbox"]
     assert box["enabled"] and box["failIfUnavailable"]
+
+
+def test_maxxing_from_a_walled_topic_turn_runs_only_the_topic_list(mx, monkeypatch):
+    """An engine Harness walls itself runs `maxxing` through its relay, where nothing asks the owner: in a topic's
+    sandbox only what Claude Code passes there without asking (TOPIC_CLI) runs; nothing changes elsewhere."""
+    from maxxing import agent_guard
+    monkeypatch.delenv("MAXXING_AGENT", raising=False)
+    for argv in (["heavy", "sh", "-c", "id"], ["keys", "list"], ["setup-link", "--reset"], ["cron", "run", "c_1"],
+                 ["sessions", "new", "a/b", "hi"], ["cron", "--x", "list", "run"]):
+        assert agent_guard.check_cli(argv) is None, argv               # the owner's shell, Claude Code's asked call
+    monkeypatch.setenv(agent_guard.RELAY_ENV, "1")
+    for argv in (["heavy", "sh", "-c", "id"], ["keys", "list"], ["setup-link", "--reset"], ["cron", "run", "c_1"],
+                 ["sessions", "new", "a/b", "hi"], ["cron", "--x", "list", "run"], ["agents", "send", "x", "hi"]):
+        assert "not allowed in a sandboxed topic" in (agent_guard.check_cli(argv) or ""), argv
+    for argv in (["status"], ["cron", "list"], ["tasks", "add", "x"], ["mcp", "load", "x"], ["feed", "post", "x"],
+                 ["heavy", "-h"]):
+        assert agent_guard.check_cli(argv) is None, argv
+
+
+def test_a_rule_with_a_quote_or_a_backslash_matches(client, topic):
+    from maxxing import agent_guard, agents
+    rules = agents.clean({"rules": [{"tool": "shell", "match": 'rm -rf "/srv/my data"'},
+                                    {"tool": "write", "match": "C:\\Temp"}]})["rules"]
+    assert agent_guard.check_rules(rules, "Bash", {"command": 'rm -rf "/srv/my data"'})
+    assert agent_guard.check_rules(rules, "Write", {"file_path": "c:\\temp\\a.txt", "content": "a"})
+    assert agent_guard.check_rules(rules, "Bash", {"command": "rm -rf /srv/other"}) is None
+    assert agent_guard.check_rules(rules, "Write", {"file_path": "c:\\other\\a.txt", "content": "a"}) is None
+    # nested values (another engine's input) and plain rules keep matching as before
+    assert agent_guard.check_rules(rules, "run_shell", {"argv": ["rm", "-rf", '"/srv/my data"'],
+                                                         "line": 'rm -rf "/srv/my data"'}, kind="shell")
+    assert agent_guard.check_rules([{"tool": "shell", "match": "sendmail"}], "Bash", {"command": "sendmail a"})
+
+
+def test_an_agent_turn_cannot_change_messaging_backup_or_engines(mx, monkeypatch):
+    from maxxing import agent_guard
+    monkeypatch.setattr(agent_guard, "agent_turn", lambda: {"path": "projects/p/topics/t/agents/a", "tampered": False})
+    for argv in (["messaging", "link", "discord"], ["messaging", "on", "slack"], ["messaging", "off", "slack"],
+                 ["messaging", "restart", "matrix"], ["backup", "release"], ["backup", "restore", "--ref", "abc123"],
+                 ["engines", "use", "codex"], ["engines", "install", "codex"], ["engines", "provider", "openai", "K"],
+                 ["engines", "accounts", "use", "claude", "a1"]):
+        assert "not allowed" in agent_guard.check_cli(argv), argv
+    for argv in (["messaging", "status"], ["backup", "status"], ["engines", "list"], ["engines", "accounts"]):
+        assert agent_guard.check_cli(argv) is None, argv
+
+
+def test_check_cli_reads_the_turn_session_once(client, topic, mx, monkeypatch):
+    """agent_turn() and sandboxed_turn() both need the turn's session: check_cli walks the sessions once."""
+    from maxxing import agent_guard
+    from maxxing.sessions import store
+    _on(client)
+    _create(client)
+    run = _run("NOTOOL hi")
+    sid = run["session"]["id"]
+    wait_idle(client, sid)
+    monkeypatch.setattr(agent_guard, "_unit", lambda: agent_guard.UNIT_RE.search(
+        f"0::/system.slice/maxxing-{sid[:8]}.service"))
+    monkeypatch.setenv("MAXXING_AGENT", A)
+    monkeypatch.setenv("MAXXING_AGENT_DEPTH", str((store.read(sid).get("env") or {}).get("MAXXING_AGENT_DEPTH") or 0))
+    calls = []
+    real = store.list_ids
+    monkeypatch.setattr(store, "list_ids", lambda *a, **k: calls.append(1) or real(*a, **k))
+    assert agent_guard.check_cli(["cron", "add", "x"])
+    assert len(calls) == 1
+    assert agent_guard.check_cli(["status"]) is None
+    assert len(calls) == 2
+    assert agent_guard.turn_meta()["id"] == sid and len(calls) == 3   # outside check_cli: read again, never cached
+
+
+def test_check_cli_refuses_when_the_turn_session_is_unreadable(client, topic, mx, monkeypatch):
+    """An agent turn whose session metadata cannot be read (corrupted): the guard falls back to the environment
+    the run was started with, it never decides that there is no agent (fail open)."""
+    from maxxing import agent_guard
+    from maxxing.sessions import store
+    _on(client)
+    _create(client)
+    run = _run("NOTOOL hi")
+    sid = run["session"]["id"]
+    wait_idle(client, sid)
+    monkeypatch.setattr(agent_guard, "_unit", lambda: agent_guard.UNIT_RE.search(
+        f"0::/system.slice/maxxing-{sid[:8]}.service"))
+    monkeypatch.setenv("MAXXING_AGENT", A)
+    monkeypatch.setenv("MAXXING_AGENT_DEPTH", str((store.read(sid).get("env") or {}).get("MAXXING_AGENT_DEPTH") or 0))
+    assert agent_guard.check_cli(["engines", "use", "codex"])
+    store.meta_path(sid).write_text("{")
+    assert store.read(sid) is None
+    assert agent_guard.check_cli(["engines", "use", "codex"])
+
+
+@pytest.mark.parametrize("env", ["oops", ["x"], 3])
+def test_check_cli_survives_a_session_env_that_is_not_an_object(mx, monkeypatch, env):
+    """A session whose `env` is not an object (a hand-edited or damaged metadata file): the guard decides, no trace."""
+    from maxxing import agent_guard, agents
+    monkeypatch.setattr(agent_guard, "_turn_meta", lambda: {"id": "s1", "env": env})
+    agent_guard.check_cli(["engines", "list"])
+    assert agent_guard.agent_turn()["path"] == ""
+    assert agents.manager_turn({"env": env}) is False
+
+
+def test_an_install_in_a_home_folder_keeps_its_workspace_but_hides_the_other_homes(monkeypatch, tmp_path):
+    """Without root, the server user's home (and the workspace) is under /home: deny the other homes, never all /home."""
+    from maxxing import agent_guard, config
+    from maxxing.engines import claude_code
+    homes = tmp_path / "home"
+    me, other = homes / "me", homes / "other"
+    ws = me / "maxxing"
+    topic = ws / "projects/acme/topics/blog"
+    topic.mkdir(parents=True)
+    (other / ".ssh").mkdir(parents=True)
+    (homes / "loop").symlink_to(homes / "loop")
+    monkeypatch.setattr(agent_guard, "HOMES", homes)
+    assert "/home" not in agent_guard.SYSTEM_SECRETS                  # it would deny the workspace itself
+    monkeypatch.setattr(agent_guard, "SYSTEM_SECRETS", ())
+    monkeypatch.setenv("HOME", str(me))
+    monkeypatch.setattr(config, "workspace", lambda: ws)
+    secrets = agent_guard.secret_paths()
+    assert str(other) in secrets and str(homes / "loop") in secrets
+    assert str(homes) not in secrets and str(me) not in secrets and str(me / ".ssh") in secrets
+    s = claude_code.policy_settings(agent_guard.topic_policy("projects/acme/topics/blog"))
+    fs, deny = s["sandbox"]["filesystem"], s["permissions"]["deny"]
+    assert str(topic) in fs["allowWrite"]
+    assert not any(str(topic) == d or topic.is_relative_to(d) for d in fs["denyRead"] + fs["denyWrite"])
+    assert f"Edit(/{homes}/**)" not in deny and f"Read(/{homes}/**)" not in deny
+    assert f"Edit(/{other}/**)" in deny and f"Read(/{me}/.ssh/**)" in deny
+
+
+def test_a_root_install_still_hides_all_of_home(monkeypatch, tmp_path):
+    from maxxing import agent_guard, config
+    homes, root = tmp_path / "home", tmp_path / "root"
+    (homes / "someone").mkdir(parents=True)
+    (root / "maxxing").mkdir(parents=True)
+    monkeypatch.setattr(agent_guard, "HOMES", homes)
+    monkeypatch.setenv("HOME", str(root))
+    monkeypatch.setattr(config, "workspace", lambda: root / "maxxing")
+    assert agent_guard._other_homes() == [homes]
+    monkeypatch.setattr(agent_guard, "HOMES", tmp_path / "nohome")
+    assert agent_guard._other_homes() == []

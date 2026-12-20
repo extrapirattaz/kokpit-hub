@@ -66,6 +66,38 @@ def test_stop_never_signals_the_pid_of_a_dead_runner(mx):
         victim.wait()
 
 
+@pytest.mark.parametrize("how", ["inject", "steer"])
+def test_inject_and_steer_never_signal_a_pid_without_the_run_lock(mx, how):
+    """Within the spawn grace the runner may already be dead and its pid reused: only the run lock counts."""
+    victim = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+    try:
+        meta = store.new_meta("", "stale")
+        meta.update(state="running", pid=victim.pid, spawned_at=time.time(), turn_id="t1",
+                    runner_caps=["inject", "steer"], queue=[{"text": "more", "attachments": []}])
+        store.create(meta)
+        getattr(service, how)(meta["id"])
+        time.sleep(0.3)
+        assert victim.poll() is None, f"{how}() signalled a process that does not hold the run lock"
+    finally:
+        victim.kill()
+        victim.wait()
+
+
+def test_steer_on_a_dead_runner_does_not_lock_itself(mx):
+    """Running with no pid and its runner dead: steer has nothing to do and returns the repaired session, without
+    taking the meta lock a second time (flock is not reentrant across descriptors: that call hung forever)."""
+    import threading
+    meta = store.new_meta("", "dead")
+    meta.update(state="running", pid=None, spawned_at=None)
+    store.create(meta)
+    out = {}
+    t = threading.Thread(target=lambda: out.update(service.steer(meta["id"])), daemon=True)
+    t.start()
+    t.join(5)
+    assert not t.is_alive(), "steer() blocked on its own lock"
+    assert out["steered"] is False and out["session"]["state"] == "error"
+
+
 def test_a_new_runner_does_not_inherit_the_dead_runners_pid(mx, monkeypatch):
     """Queuing a message to a session whose runner died clears the stale pid while the new runner starts."""
     monkeypatch.setattr(service, "_spawn", lambda sid: None)       # observe the meta before the runner pops
@@ -105,3 +137,16 @@ def test_claude_killed_by_the_oom_killer_says_so(mx, monkeypatch, tmp_path):
     monkeypatch.setattr(claude_code, "claude_bin", lambda: str(plain))
     a = r.attempt(spec, "hi", None, False)
     assert r._record(a, {"text": "hi"}) == "Claude Code exited with code -9"
+
+
+@pytest.mark.parametrize("bad", ["x", "nan", 10 ** 400])
+def test_an_unreadable_turn_counter_does_not_crash_the_turn_end(mx, bad):
+    """turns / cost_usd that are not numbers (damaged or hand-edited file) count as 0 when the turn is recorded,
+    instead of raising in _record (the session fell into an error and the turn's cost was lost)."""
+    meta = store.new_meta("", "junk")
+    meta.update(turns=bad, cost_usd=bad)
+    store.create(meta)
+    r = runner_mod.Runner(meta["id"])
+    assert r._record(runner_mod.Attempt(rc=0, result={"ok": True}, turn_cost=0.1), {"text": "hi"}) is None
+    m = store.read(meta["id"])
+    assert m["turns"] == 1 and m["cost_usd"] == 0.1

@@ -38,7 +38,7 @@ As root on systemd it also writes the slices of the [CPU priorities](settings-an
 | `--timezone TZ` | IANA name (default: the system zone). Keep it equal to the system zone (`timedatectl`), which cron uses - unless the server clock is kept. An unknown zone is refused |
 | `--system-clock follow\|keep` | `follow`: changing the time zone in the UI also switches the system zone; `keep`: never touch it (shared server), jobs check their schedule in your zone |
 | `--claude-dir PATH` | Claude Code folder for Harness Maxxing (default `~/.claude`; `""` = back to it). Another folder keeps it apart from a Claude Code already used on the server (passed to sessions as `CLAUDE_CONFIG_DIR`) |
-| `--language en\|fr\|es\|de\|zh\|ja` | interface language (also the language of what the server writes) |
+| `--language en\|fr\|es\|de\|it\|pt\|zh\|ja` | interface language (also the language of what the server writes) |
 | `--count yes\|no` | the anonymous daily count of installations, as answered at the installation (the installer passes it; later: Settings -> Profile) |
 | `--secret-from-stdin NAME` | store a secret read from stdin: `claude_oauth_token`, `anthropic_api_key`, `github_update_token` |
 | `--no-crons` | do not create the default jobs |
@@ -84,28 +84,18 @@ keys with `gpg --import` or `gpg.ssh.allowedSignersFile`). In the mode `"stable"
 with a git older than 2.34 cannot check: it says so and updates. With `true`, such a server stops and `maxxing update` and `maxxing doctor` say what to install (or to turn the check off). `false` turns the check off;
 `maxxing doctor` and Settings -> Security tell whether the check is on.
 
-## maxxing license
-
-| Command | Effect |
-|---|---|
-| `maxxing license status [--json]` | the optional Enterprise key of this server (type, email, end date) and where updates come from |
-| `maxxing license activate [HM-…]` | record an Enterprise key, checked by the license server (asked hidden; `--key-from-stdin` reads it from stdin) |
-| `maxxing license remove` | forget the key and free its place on the license |
-| `maxxing license release` | free the key's place without forgetting it |
-
-See [License](license).
-
 ## maxxing video, maxxing pdf
 
 | Command | Effect |
 |---|---|
-| `maxxing video new DIR` | create a Remotion project in DIR (node_modules linked to the shared install) |
-| `maxxing video render [DIR] [--id Intro] [--out out/video.mp4] [--device auto\|NAME\|server]` | render a Remotion project: on one of your computers whose Compute function is on (Devices), else on this server with the background priority (through `maxxing heavy`) |
-| `maxxing video status` | Node.js, Remotion and the headless browser on this server (exit 1 if not ready) |
+| `maxxing video new DIR [--fm]` | create a Remotion project in DIR (node_modules linked to the shared install); `--fm`: a Frame Maxxing project (`fm new`) |
+| `maxxing video render [DIR] [--out FILE] [--id Intro] [--device auto\|NAME\|server]` | render a video project with the background priority (through `maxxing heavy`). Frame Maxxing: `fm render`, a new numbered file in `out/`, posted to the feed. Remotion (`--id`: the composition, default `out/video.mp4`): on one of your computers whose Compute function is on (Devices), else on this server |
+| `maxxing video status` | Node.js, Frame Maxxing (its commit, `fm doctor`), Remotion and the headless browser on this server (exit 1 if Frame Maxxing is not ready) |
+| `fm …` | Frame Maxxing in a session (`fm help`): Harness sets its Chromium and posts each finished render to the feed (`FM_ON_RENDER`, set it empty for no post) |
 | `maxxing pdf IN.html OUT.pdf` | print an HTML file or an `https://` URL to PDF (A4, backgrounds) |
 | `scrapling extract get\|fetch URL OUT.md` | fetch a page (HTTP / browser) to Markdown, text or HTML |
 | `scrapling-python SCRIPT.py` | run a scraping script with Scrapling and its browser |
-| `bash /opt/claude-maxxing/install.sh --tools` | (re)install Node.js, Chromium, Remotion and Scrapling (= `maxxing deps update`) |
+| `bash /opt/claude-maxxing/install.sh --tools` | (re)install Node.js, Chromium, Frame Maxxing, Remotion and Scrapling (= `maxxing deps update`) |
 
 ## maxxing heavy
 
@@ -335,7 +325,7 @@ one action). Harness creates them from a session; the definition is JSON (see th
 | `maxxing mail move UID... --to FOLDER` / `mkdir NAME [--parent F]` | move / create a folder |
 | `maxxing mail attachment UID INDEX OUT [--force]` | save an attachment: into a folder under its name (`name (2).pdf` when taken), or as the file OUT (replaced only with `--force`) |
 | `maxxing mail write [--to A,B] [--cc ..] [--bcc ..] [-s SUBJECT] [--reply UID\|--reply-all UID\|--forward UID] [--attach FILE]... [--send] < body.txt` | write a message: saved as a **draft** for you to check and send, or sent with `--send` |
-| `maxxing mail refresh [-a A]` | check the mailboxes now (new mail starts the agents watching them; from an agent's run: asks the server for a check) |
+| `maxxing mail refresh [-a A]` | check the mailboxes now (new mail starts the agents watching them; from an agent's run: asks the server for a check; exit code 1 when a check failed) |
 | `maxxing mail outbox [-a A]` | messages written by agents waiting for your OK (an agent sees its own) |
 | `maxxing mailserver status [--json]` | your own mail server: services, receiving, how mail is sent, domains and their DNS |
 | `maxxing mailserver install DOMAIN [--host mail.DOMAIN] [--replace]` | install it for a domain (Debian / Ubuntu, as root); `--replace` takes over mail programs already there |
@@ -377,7 +367,7 @@ See [Harness Browser](33-browser.md).
 |---|---|
 | `maxxing devices enable` / `disable` | switch the feature on or off (as Settings -> Features) |
 | `maxxing devices list [--json]` | the devices (online or not, mode, who may use them), the codes not used yet, the devices waiting for your OK |
-| `maxxing devices add [--os windows\|darwin\|linux\|android]` | a one-time code to connect a device (15 minutes), with the command to paste on it or the link for a phone |
+| `maxxing devices add [--os windows\|darwin\|linux\|android] [--url URL]` | a one-time code to connect a device (15 minutes), with the command to paste on it or the link for a phone; `--url`: the address the device reaches this server at, used by that code's script, app and link page (default: the public address) |
 | `maxxing devices confirm ID [--refuse]` | accept a device waiting for your OK, or refuse it (it is disconnected and forgets this server) |
 | `maxxing devices remove ID` | remove a device: Claude can no longer use it, Harness Link there forgets this server |
 | `maxxing devices functions ID` | what Claude may use on the device now: its mode (`maxxing devices mode ID view\|power\|control`) and what the device itself turned off (there: `harness-link allow F`) |
@@ -426,7 +416,7 @@ See [Local models](52-local-models.md).
 | `maxxing memory-review undo ID` / `list [--json]` / `apply ID\|all` / `reject ID` / `daily` | what [agents and topics learned](memory): `undo` takes back a bullet or a skill that was written (same as Undo of its notification); `list`, `apply`, `reject` are for the proposals that wait in `"memory_review": "ask"` mode; `daily` runs the daily look at the busy topics now |
 | `maxxing memory-review run SESSION [--prompt a\|b\|agent] [--model M] [--json]` / `learn projects/P/topics/T [--model M] [--write]` | by hand: review one session and store its proposals / print the skills and rules the recent sessions of a topic repeat (nothing kept; `--write` writes the skills into the topic) |
 | `maxxing sessions send SESSION MESSAGE... [--file PATH] [--report-to SESSION\|me] [--json]` | write to a session as if typed in it (SESSION: its id, its first 8 characters or its title - case and accents ignored, a unique beginning is enough; `--file` repeatable). `--report-to`: the session its next answers are reported to (`me` = the session of this turn). Run by Claude from a session, the message says which session sent it; 3 sends in a row between sessions or agents at most. Refused in a sandboxed agent |
-| `maxxing sessions new TOPIC [MESSAGE...] [--title T] [--model M] [--effort E] [--file PATH] [--report-to SESSION\|me] [--fresh REASON] [--json]` | start a session in a topic (TOPIC: `<project>/<topic>` or `projects/<project>/topics/<topic>`) with a first message; no `--title`: made from the message. Run by Claude from a session or an agent, the message says which session started it, with the same limit of 3 sends in a row. From Jarvis's conversation it is refused (exit 3, with their list, closest to the subject first) while the topic has sessions that can take the work: `sessions send` to one of them, or `--fresh "<reason>"` for another subject (the reason shows on its work board card). An agent is started with `maxxing agents run` instead. Refused in a sandboxed agent |
+| `maxxing sessions new TOPIC [MESSAGE...] [--title T] [--engine ENGINE] [--model M] [--effort E] [--file PATH] [--report-to SESSION\|me] [--fresh REASON] [--json]` | start a session in a topic (TOPIC: `<project>/<topic>` or `projects/<project>/topics/<topic>`) with a first message; no `--title`: made from the message. Run by Claude from a session or an agent, the message says which session started it, with the same limit of 3 sends in a row. From Jarvis's conversation it is refused (exit 3, with their list, closest to the subject first) while the topic has sessions that can take the work: `sessions send` to one of them, or `--fresh "<reason>"` for another subject (the reason shows on its work board card). An agent is started with `maxxing agents run` instead. Refused in a sandboxed agent |
 | `maxxing sessions list [--json]` | the sessions that are not archived: id, state, topic, title |
 | `maxxing sessions list --topic <project>/<topic> [--days N] [--json]` | a topic's sessions of the last 30 days (or N) with what Jarvis needs to continue one: start of the last answer, who started it, `reusable` or why not |
 | `maxxing topics list [--json]` | every project and topic with its description |
@@ -483,7 +473,7 @@ See [Jarvis](36-jarvis.md).
 curl --proto '=https' --tlsv1.2 -fsSL https://get.harness-maxxing.com | bash   # install / repair (from the public git repository, no key)
 bash /opt/claude-maxxing/install.sh --update                # = maxxing update
 bash /opt/claude-maxxing/install.sh --uninstall [--purge] [--purge-workspace]
-bash /opt/claude-maxxing/install.sh --tools                 # (re)install Node.js, Chromium, Remotion, Scrapling (= maxxing deps update)
+bash /opt/claude-maxxing/install.sh --tools                 # (re)install Node.js, Chromium, Frame Maxxing, Remotion, Scrapling (= maxxing deps update)
 SOURCE_DIR=/path/to/copy bash /path/to/copy/install.sh      # install a local copy of the code (no download)
 bash /opt/claude-maxxing/install.sh --secure                # security updates, fail2ban, firewall (FIREWALL=0: no firewall)
 curl --proto '=https' --tlsv1.2 -fsSL https://get.harness-maxxing.com | bash -s -- --check   # look at the server first, change nothing

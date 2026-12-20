@@ -38,6 +38,47 @@ def test_add_usage_and_stats(client, mx):
     assert stats.tokens()["at"] == r["at"]                     # cached
 
 
+def test_usage_split_between_subscriptions_and_api_keys(client, mx):
+    """Settings -> Usage: each turn says who paid (a subscription, or a key provider: its real cost); a session
+    counted before that goes to its model's key provider, else to its engine's subscription."""
+    from maxxing import providers
+    cfg = config.load_config()
+    assert providers.billing(cfg, "claude-code", "") == "claude"            # no key: the Claude sign-in
+    assert providers.billing(cfg, "codex", "") == "chatgpt"
+    a = _session("projects/acme/topics/blog", "A")
+    with store.edit(a) as m:
+        store.add_usage(m, {"input": 10, "output": 5}, 0.5, 1_700_000_000, via="claude")
+        store.add_usage(m, {"input": 2, "output": 1}, 0.25, 1_700_000_000, via="openrouter")
+        m["cost_usd"] = 0.75
+    b = _session("projects/acme/topics/shop", "B")                          # older: no `billing`, an OpenRouter model
+    with store.edit(b) as m:
+        store.add_usage(m, {"input": 4}, 0.1, 1_700_000_000)
+        m["cost_usd"], m["model"] = 0.1, "openrouter/qwen/qwen3-coder"
+    rows = {x["id"]: x for x in client.get("/api/stats/tokens?force=1").json()["billing"]}
+    assert rows["claude"]["kind"] == "subscription" and rows["claude"]["total"] == 15 and rows["claude"]["cost_usd"] == 0.5
+    assert rows["openrouter"]["kind"] == "key" and rows["openrouter"]["total"] == 7
+    assert abs(rows["openrouter"]["cost_usd"] - 0.35) < 1e-9 and rows["openrouter"]["sessions"] == 2
+
+
+def test_every_result_of_a_steered_turn_counts_and_older_sessions_are_counted_again(client, mx):
+    """A turn steered by a new message ends more than once: each result counts its part (only the last one did);
+    a session counted before that takes its counters again from its log, once."""
+    from maxxing.sessions import runner
+    a = runner.Attempt()
+    r = runner.Runner.__new__(runner.Runner)
+    for u in ({"input": 1, "output": 10, "cache_read": 100, "cache_write": 5}, {"input": 2, "output": 20, "cache_read": 200}):
+        r._observe({"type": "result", "usage": u}, a)
+    assert a.usage == {"input": 3, "output": 30, "cache_read": 300, "cache_write": 5}
+    old = _session("projects/acme/topics/blog", "Old",
+                   results=[{"input_tokens": 1, "output_tokens": 10}, {"input_tokens": 2, "output_tokens": 20}])
+    with store.edit(old) as m:                       # what the counters said: the last result only
+        m["tokens"], m["turns"] = {"input": 2, "output": 20, "cache_read": 0, "cache_write": 0}, 1
+        m.pop("tokens_v", None)
+    r = client.get("/api/stats/tokens?force=1").json()
+    assert r["totals"]["input"] == 3 and r["totals"]["output"] == 30
+    assert store.read(old)["tokens_v"] == store.TOKENS_V and store.read(old)["tokens"]["output"] == 30
+
+
 def test_a_surrogate_in_updated_does_not_break_the_usage_page(client, mx):
     a = _session("projects/acme/topics/blog", "A")
     f = store._path(a, ".json")  # noqa: SLF001 - a hand edit, escaped as \\ud800 in the file
@@ -145,6 +186,26 @@ def test_damaged_context_window_in_log_keeps_session_list(client, mx):
     assert store.context_window_of({"windows": {"m": float("inf")}}, "m") is None
     assert store.context_window_of({"context_window": True}) is None
     assert store.context_window_of({"context_window": 10**12}) is None
+
+
+def test_damaged_real_model_keeps_the_session(client, mx):
+    from maxxing.sessions import service
+    m = store.new_meta("", "Damaged model")
+    m.update(turns=1, real_model=["x"])
+    store.create(m)
+    with open(store.log_path(m["id"]), "a") as f:
+        f.write(json.dumps({"type": "result", "usage": {}, "modelUsage": {
+            "claude-x": {"costUSD": 0.1, "contextWindow": 1000000}}}) + "\n")
+    r = client.get(f"/api/sessions/{m['id']}")
+    assert r.status_code == 200 and r.json()["real_model"] is None
+    assert m["id"] in [x["id"] for x in client.get("/api/sessions").json()]
+    assert store.context_window_of({"windows": {"x": 200000}}, ["x"]) is None
+    with store.edit(m["id"]) as cur:
+        cur.update(context_window="abc", context_tokens="abc", error={"x": 1}, real_model=5, source=7)
+    p = service.public(store.read(m["id"]))
+    assert (p["context_window"], p["context_tokens"], p["error"], p["real_model"], p["source"]) == \
+        (1000000, None, None, None, "web")                  # a damaged window is read again from the log
+    assert store.read(m["id"])["context_window"] == 1000000
     assert store.context_window_of({"windows": {"m": float("nan")}, "context_window": 200000}, "m") == 200000
 
 def test_known_windows_per_model(client, mx):
@@ -347,3 +408,39 @@ def test_known_windows_ignores_an_infinite_huge_or_bool_window(client, mx):
     assert store.window_for({"model": "inf", "context_window": 1000}, {}) == 1000
     store.record_windows({"a": float("inf"), "b": True, "c": 400000})
     assert store.known_windows() == {"ok": 200000, "c": 400000}
+
+
+def test_an_older_session_counted_again_fixes_its_days_too(client, mx):
+    """_recount took the tokens again from the log but left `days` with the last result of each steered turn."""
+    when = 1_764_590_400                              # 2025-12-01 12:00 UTC
+    m = store.new_meta("projects/acme/topics/blog", "Old days")
+    store.create(m)
+    with open(store.log_path(m["id"]), "a") as f:
+        for u in ({"input_tokens": 0, "output_tokens": 50}, {"input_tokens": 0, "output_tokens": 100}):
+            f.write(json.dumps({"type": "result", "total_cost_usd": 0.01, "usage": u, "mx_at": when}) + "\n")
+    day = store.day_of(when)
+    with store.edit(m["id"]) as cur:                  # what the counters said: the last result only
+        cur["tokens"], cur["turns"] = {"input": 0, "output": 100, "cache_read": 0, "cache_write": 0}, 1
+        cur["days"] = {day: {"tokens": 100, "cost": 0.01}}
+        cur.pop("tokens_v", None)
+    client.get("/api/stats/tokens?force=1")
+    after = store.read(m["id"])
+    assert after["tokens"]["output"] == 150
+    assert after["days"][day]["tokens"] == 150
+
+
+def test_a_result_dated_out_of_range_in_an_older_log_does_not_break_the_usage_page(client, mx):
+    """_scan_log took the day of any finite `at`: 1e300 raised OverflowError on every call (tokens_v never saved)."""
+    m = store.new_meta("projects/acme/topics/blog", "Bad date")
+    store.create(m)
+    with open(store.log_path(m["id"]), "a") as f:
+        for at in (1e300, -1e300, 1_764_590_400):
+            f.write(json.dumps({"type": "result", "usage": {"input_tokens": 0, "output_tokens": 10}, "mx_at": at}) + "\n")
+    with store.edit(m["id"]) as cur:
+        cur["days"] = {store.day_of(1_764_590_400): {"tokens": 0, "cost": 0.0}}
+        cur.pop("tokens_v", None)
+    r = client.get("/api/stats/tokens?force=1")
+    assert r.status_code == 200
+    after = store.read(m["id"])
+    assert after["tokens"]["output"] == 30
+    assert after["days"][store.day_of(1_764_590_400)]["tokens"] == 10

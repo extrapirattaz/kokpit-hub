@@ -69,16 +69,21 @@ export function themeLook(t: InstalledTheme): ThemeLook | null {
   return { id: t.id, base: t.base, mode: t.modes.length === 1 ? t.modes[0] : null, css, extra, cssState: state, ownAccent: t.own_accent, ownSurfaces: t.own_surfaces, logo, ui: uiBuild() }
 }
 
-const MOVED = /(?<![\w-])position\s*:(?!\s*static\s*(?:!important\s*)?(?:;|$))/i
+// like themes.py _MOVED: positioned, transformed, stacked, placed in a grid cell or pulled by a negative margin
+// (vendor-prefixed aliases too), reflected, `all: inherit`, offset (inset, top...), given a text (`content`) or grown
+// (a width, height or padding of 100px or more, in %, em, a viewport unit or var(); a zoom over 1; a border, outline
+// or box-shadow of 100px or more or in another unit)
+const MOVED =
+  /(?<![\w-])(?:-[a-z]+-)?(?:position\s*:(?!\s*static\s*(?:!important\s*)?(?:;|$))|(?:transform|translate|rotate|scale|offset(?:-[a-z-]+)?|z-index|grid-(?:area|row|column)(?:-start|-end)?|box-reflect)\s*:(?!\s*(?:none|auto)\s*(?:!important\s*)?(?:;|$))|all\s*:(?!\s*(?:initial|unset|revert(?:-layer)?)\s*(?:!important\s*)?(?:;|$))|margin(?:-[a-z-]+)?\s*:(?!(?:\s*(?:\d*\.?\d+[a-z%]*|auto)(?=[\s;!]|$))+\s*(?:!important\s*)?(?:;|$))|(?:inset(?:-[a-z-]+)?|top|right|bottom|left)\s*:(?!\s*auto\s*(?:!important\s*)?(?:;|$))|content\s*:(?!\s*(?:none|normal|"")\s*(?:!important\s*)?(?:;|$))|(?:(?:min-)?(?:width|height|inline-size|block-size)|padding(?:-[a-z-]+)?)\s*:(?!(?:\s*(?:auto|0|\d{0,2}(?:\.\d+)?px)(?=[\s;!]|$))+\s*(?:!important\s*)?(?:;|$))|zoom\s*:(?!\s*(?:normal|reset|1|0?\.\d+)\s*(?:!important\s*)?(?:;|$))|(?:border(?![a-z-]*radius)(?:-[a-z-]+)?|outline(?:-[a-z-]+)?|box-shadow)\s*:[^;]*?(?:(?<![\w#.-])\d*\.?\d+(?![\d.]|px|%|deg|g?rad|turn)[a-z]|(?<![\w#.-])\d{3,}(?:\.\d+)?px|(?<![\w-])(?:var|calc|min|max|clamp|env|attr)\s*\()|border-image(?:-outset)?\s*:(?!\s*(?:none|0)\s*(?:!important\s*)?(?:;|$)))/i
 
 /** Second line of defense behind the server (themes.py _css): nothing that loads, nothing that leaves the scope. */
 function ADVANCED_OK(css: string): boolean {
-  if (/[<\\\x00-\x08\x0b-\x1f\x7f\u2028\u2029]|url\s*\(|image(-set)?\s*\(|@import|expression\s*\(|javascript:|position\s*:\s*(fixed|var\s*\()|(?<![\w.#-])(?:html|body|:root|&)(?:[.#[:(][^\s,{>+~]*?)?::?(?:before|after|backdrop)\b/i.test(css)) return false
+  if (/[<\\\x00-\x08\x0b-\x1f\x7f\u2028\u2029]|url\s*\(|image(-set)?\s*\(|@import|expression\s*\(|javascript:|position\s*:\s*(fixed|var\s*\()|(?<![\w-])list-style(?:-type)?\s*:[^;{}]*?(?:["']|var\s*\()|(?<![\w.#-])(?:html|body|:root|&)(?:[.#[:(][^\s,{>+~]*?)?::?(?:before|after|backdrop)\b/i.test(css)) return false
   let depth = 0
-  // like themes.py _moves_a_pseudo_element: a positioned ::before/::after/::backdrop could cover the app, whatever its selector
+  // like themes.py _moves_a_pseudo_element: a positioned or moved pseudo-element (::before, ::scroll-button()...) could cover the app, whatever its selector
   const pseudo = [false]
   let seg = ''
-  for (const c of css.replace(/"[^"\n]*"|'[^'\n]*'/g, '""')) {
+  for (const c of css.replace(/"[^"\n]*"|'[^'\n]*'/g, (m) => (m.length > 2 ? '"x"' : '""'))) {
     if (c !== '{' && c !== '}' && c !== ';') {
       seg += c
       continue
@@ -86,7 +91,7 @@ function ADVANCED_OK(css: string): boolean {
     if (pseudo[pseudo.length - 1] && MOVED.test(seg + ';')) return false
     if (c === '{') {
       depth++
-      pseudo.push(pseudo[pseudo.length - 1] || /::?(?:before|after|backdrop)\b/i.test(seg))
+      pseudo.push(pseudo[pseudo.length - 1] || /::[a-z-]|:(?:before|after|first-line|first-letter)\b/i.test(seg))
     } else if (c === '}') {
       if (--depth < 0) return false
       pseudo.pop()
@@ -111,6 +116,7 @@ export function applyThemeCss(look: ThemeLook | null, cssOff = false) {
   if (el.textContent !== css) el.textContent = css
 }
 
-export function useInstalledThemes(enabled = true) {
-  return useQuery({ queryKey: ['themes'], queryFn: () => api.get<ThemeList>('/api/themes'), enabled, staleTime: 60_000 })
+/** `poll`: read again every 20 s while the page is shown (a theme Claude edits on disk sends no event). */
+export function useInstalledThemes(enabled = true, poll = false) {
+  return useQuery({ queryKey: ['themes'], queryFn: () => api.get<ThemeList>('/api/themes'), enabled, staleTime: 60_000, refetchInterval: poll ? 20_000 : false })
 }

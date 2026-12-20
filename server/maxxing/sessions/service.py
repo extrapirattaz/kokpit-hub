@@ -10,6 +10,7 @@ import fcntl
 import inspect
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -32,7 +33,7 @@ TASK_START_SCAN_MAX = 32 * 1024 * 1024  # how far back read_back looks for the t
 STOP_WAIT_S = 10.0
 _MODEL_RE = re.compile(rb'"model"\s*:\s*"(claude-[a-z0-9.-]+)"')
 # a model id given by a client: passed to `claude --model`, so no option, no NUL, no control character
-_MODEL_ID = re.compile(r"[A-Za-z0-9._:@/\[\]][A-Za-z0-9._:@/\[\]-]{0,99}")
+_MODEL_ID = re.compile(r"(?!.*/-)[A-Za-z0-9._:@/\[\]][A-Za-z0-9._:@/\[\]-]{0,99}")   # nor a part after a "/"
 
 
 def _check_effort(effort: str | None) -> str:
@@ -46,6 +47,15 @@ def _thread_engine(m: dict) -> str:
     """The engine that answered this session last (its current thread's): shown, never chosen (one engine for all)."""
     from .. import engines
     return engines.thread_engine(m)
+
+
+def _check_engine(engine: str | None) -> str:
+    """A session's own engine ("" = the engine of the whole of Harness): one this version can run. Whether it is
+    installed and connected is the caller's check (api/engines.check_switch) and, at each turn, the runner's."""
+    engine = (engine or "").strip()
+    if engine and not engines.usable(engine):
+        raise SessionError(400, "bad_engine", "Unknown engine")
+    return engine
 
 
 def _check_model(model: str | None) -> str:
@@ -171,11 +181,22 @@ def _sent_preview(m: dict) -> list[dict]:
 
 
 def _num(v: object) -> float:
-    """A number from a session file that may have been edited by hand (string, null, junk -> 0)."""
+    """A number from a session file that may have been edited by hand (string, null, junk, nan, inf -> 0)."""
     try:
-        return float(v)  # type: ignore[arg-type]
-    except (TypeError, ValueError):
+        f = float(v)  # type: ignore[arg-type]
+    except (TypeError, ValueError, OverflowError):     # OverflowError: a JSON integer of more than 309 digits
         return 0.0
+    return f if math.isfinite(f) else 0.0
+
+
+def _list(v: object) -> list:
+    """A list from a session file that may have been edited by hand (anything else -> [])."""
+    return v if isinstance(v, list) else []
+
+
+def _text(v: object) -> str:
+    """A text from a session file that may have been edited by hand (anything else -> "")."""
+    return v if isinstance(v, str) else ""
 
 
 def public(meta: dict, exits_waiting: dict[str, dict] | None = None) -> dict:
@@ -183,30 +204,36 @@ def public(meta: dict, exits_waiting: dict[str, dict] | None = None) -> dict:
     metas (one read of the waiting turns for the whole list)."""
     m = _effective(meta)
     finished, seen = _num(m.get("finished_at")), _num(m.get("seen_at"))
-    return {"id": m["id"], "title": m.get("title") or "Untitled", "path": m.get("path") or "",
-            "state": m.get("state") or "idle", "queue": _waiting(m), "queue_items": _queue_preview(m), "sent_items": _sent_preview(m),
-            "created": m.get("created"), "updated": m.get("updated") or m.get("created"),
+    return {"id": m["id"], "title": _text(m.get("title")) or "Untitled", "path": _text(m.get("path")),
+            "state": _text(m.get("state")) or "idle", "queue": _waiting(m), "queue_items": _queue_preview(m), "sent_items": _sent_preview(m),
+            "created": _num(m.get("created")) or None,
+            "updated": _num(m.get("updated") or m.get("created")) or None,
             "turns": int(_num(m.get("turns"))), "cost_usd": round(_num(m.get("cost_usd")), 4),
-            "model": m.get("model") or "", "effort": m.get("effort") or "", "real_model": m.get("real_model") or None,
-            "context_tokens": m.get("context_tokens"), "context_window": _context_window(m),
+            "model": _text(m.get("model")), "effort": _text(m.get("effort")), "real_model": _text(m.get("real_model")) or None,
+            "context_tokens": ct if type(ct := m.get("context_tokens")) in (int, float) and math.isfinite(ct) else None,
+            "context_window": _context_window(m),
             "archived": bool(m.get("archived")), "favorite": bool(m.get("favorite")),
-            "notify": bool(m.get("notify")), "push": m.get("push") is not False, "source": m.get("source") or "web", "cron": bool(m.get("cron")),
+            "notify": bool(m.get("notify")), "push": m.get("push") is not False, "source": _text(m.get("source")) or "web", "cron": bool(m.get("cron")),
             "unread": (bool(finished) and finished > seen or bool(m.get("marked_unread"))) and m.get("state") != "running",
-            "last_text": m.get("last_text") or "", "error": m.get("error") or None,
+            "last_text": _text(m.get("last_text")), "error": _text(m.get("error")) or None,
             "plan_mode": bool(m.get("plan_mode")), "plan_ready": bool(m.get("plan_ready")),
-            "permission_mode": m.get("permission_mode") or "", "approvals": _approvals_waiting(m["id"]),
-            "code_repos": [r for r in (m.get("code_repos") or []) if isinstance(r, str)],
+            "permission_mode": _text(m.get("permission_mode")), "approvals": _approvals_waiting(m["id"]),
+            "code_repos": [r for r in _list(m.get("code_repos")) if isinstance(r, str)],
             "worktree": _worktree_public(m),
             "browser_asks": _browser_waiting(m["id"]),
             "browser_exit": _exit_waiting(m["id"]) if exits_waiting is None else exits_waiting.get(m["id"]),
             "device_asks": _devices_waiting(m["id"]), "compact_tokens": _own_compact(m),
-            "engine": _thread_engine(m), "temp_box": m.get("temp_box") or None,
+            "engine": _thread_engine(m), "engine_choice": _text(m.get("engine_choice")),
+            # the engines its turns ran on (its total mixes their ways of counting when there are several)
+            "engines_used": sorted(k for k in (m.get("engine_usage") or {}) if isinstance(k, str))
+            if isinstance(m.get("engine_usage"), dict) else [],
+            "temp_box": m.get("temp_box") or None,
             "full_access": bool(m.get("full_access")), "chat_tools": bool(m.get("chat_tools"))}
 
 
 def _own_compact(m: dict) -> int | None:
     """A session with its own compaction threshold (Jarvis's conversation: config.session_config), else None."""
-    if (m.get("path") or "").strip("/") != config.JARVIS_PATH:
+    if _text(m.get("path")).strip("/") != config.JARVIS_PATH:
         return None
     cfg = config.load_config()
     own = config.session_config(cfg, m.get("path"))
@@ -220,7 +247,7 @@ def _worktree_public(m: dict) -> dict | None:
         return None
     return {**{k: wt.get(k) for k in ("path", "repo", "branch", "base", "pr", "kept_branch", "port")},
             "removed": bool(wt.get("removed")),
-            "preparing": (wt.get("prepare") or {}).get("state") == "running"}
+            "preparing": isinstance(wt.get("prepare"), dict) and wt["prepare"].get("state") == "running"}
 
 
 def _browser_waiting(sid: str) -> int:
@@ -253,20 +280,21 @@ _no_window: set[str] = set()      # sessions whose log names no window (do not r
 def _context_window(m: dict) -> int | None:
     """Window of the session's model. Sessions older than this field are filled once from the last
     result of their log."""
-    cw = m.get("context_window")
+    cw = store._window(m.get("context_window"))        # noqa: SLF001 - a damaged value (text, inf) is no window
     if cw or not m.get("turns") or m["id"] in _no_window or m.get("state") == "running":
         return cw or None
     ev = journal.last(m["id"], "result", tail=256 * 1024)
     found = None
     if ev:
         store.record_windows(ev.get("windows"))
-        found = store.context_window_of(ev, m.get("real_model"))
+        found = store.context_window_of(ev, _text(m.get("real_model")))
     if not found:
         _no_window.add(m["id"])
         return None
     try:
         with store.edit(m["id"]) as cur:
-            cur.setdefault("context_window", found)
+            if not store._window(cur.get("context_window")):     # noqa: SLF001 - absent or damaged: repaired
+                cur["context_window"] = found
     except (KeyError, OSError):
         pass
     return found
@@ -292,8 +320,11 @@ def list_sessions(path: str | None = None, archived: bool | None = None) -> list
             continue
         if archived is not None and bool(m.get("archived")) != archived:
             continue
-        out.append(public(m, waiting))
-    return sorted(out, key=lambda s: s.get("updated") or 0, reverse=True)
+        try:                                            # one damaged file (a field of the wrong type): that session
+            out.append(public(m, waiting))              # is left out, never the whole list in a 500
+        except Exception:  # noqa: BLE001
+            log.exception("session %s left out of the list: unreadable metadata", sid)
+    return sorted(out, key=lambda s: s["updated"] or 0, reverse=True)   # public(): a number or None
 
 
 def session_exists(sid: str) -> bool:
@@ -303,7 +334,13 @@ def session_exists(sid: str) -> bool:
 
 def get_session(sid: str) -> dict | None:
     m = store.read_cached(sid) if store.is_valid_id(sid) else None
-    return public(m) if m else None
+    if not m:
+        return None
+    try:                                                # a damaged file (a field of the wrong type): not found, as
+        return public(m)                                # in the list, never a 500
+    except Exception:  # noqa: BLE001
+        log.exception("session %s unreadable: damaged metadata", sid)
+        return None
 
 
 # ---- turns ---------------------------------------------------------------------------------
@@ -356,9 +393,10 @@ def _enqueue(sid: str, item: dict, *, reset_cron: bool = False) -> bool:
     """Append to the queue and start a runner if none is alive. Returns True when queued behind
     a running turn (or behind a hand-off summary that is coming)."""
     with store.edit(sid) as m:
+        if not limitretry.cancel(m, item):    # the owner wrote before the usage limit reset: no automatic restart
+            return True                       # (the retry itself, cancelled while it was being sent: not queued)
         m.setdefault("queue", []).append(item)
         m["updated"] = time.time()
-        limitretry.cancel(m, item)        # the owner wrote before the usage limit reset: no automatic restart
         if reset_cron:                    # a cron session you talk to becomes a normal one
             m["cron"], m["archived"] = False, False
             m.pop("jarvis_archived", None)    # archived by Jarvis once its work was done: followed up
@@ -400,8 +438,9 @@ def create_session(path: str, message: str | None = None, title: str | None = No
                    sender: dict | None = None, shown: str | None = None, push: bool = True,
                    budget_usd: float | None = None, mcp_loaded: list[str] | None = None, harness: str = "",
                    temp_box: bool = False, full_access: bool = False, chat_tools: bool = False,
-                   chat_member: str = "") -> dict:
-    """Its turns run on the active engine of the moment (Settings -> Engine), unless `harness` names another one.
+                   chat_member: str = "", engine: str | None = None) -> dict:
+    """Its turns run on the active engine of the moment (Settings -> Engine), unless `harness` (or `engine`) names
+    another one.
     `mcp_loaded`: MCP servers loaded in every turn of it (an agent's pinned servers, agents.py; `maxxing mcp load`).
     `budget_usd`: a scheduled job's cap per run (runner.py); `push`: False = this session never rings the phones (Mobile notifications, api/push.py).
     `worktree` = {repo, base?, prepare?, copy_env?, pr?}: the session works on a separate copy (worktrees.py),
@@ -431,7 +470,8 @@ def create_session(path: str, message: str | None = None, title: str | None = No
     given = (title or "").strip()[:120]
     model = _check_model(model)
     effort = _check_effort(effort)
-    meta = store.new_meta(p, given or _default_title(p, message), model=model or "",
+    engine = _check_engine(engine)                      # its own engine ("" = the engine of the whole of Harness)
+    meta = store.new_meta(p, given or _default_title(p, message), model=model or "", engine=engine,
                           source=source, notify=notify, cron=cron, env=env, timeout_s=timeout_s, plan_mode=plan_mode,
                           permission_mode=permission_mode)
     if harness:
@@ -489,12 +529,12 @@ def create_session(path: str, message: str | None = None, title: str | None = No
 
 
 def _voice_paths(item: dict) -> list[str]:
-    return [str(v["path"]) for v in item.get("voice") or [] if isinstance(v, dict) and v.get("path")]
+    return [str(v["path"]) for v in _list(item.get("voice")) if isinstance(v, dict) and v.get("path")]
 
 
 def _drop_voice_jobs(sid: str, *items: dict) -> None:
     """Voice messages removed from the queue (Stop, Clear, Edit): their transcription is no longer needed."""
-    ids = {v.get("id") for x in items for v in x.get("voice") or [] if isinstance(v, dict)}
+    ids = {v.get("id") for x in items for v in _list(x.get("voice")) if isinstance(v, dict)}
     if not ids:
         return
     with store.edit(sid) as m:
@@ -567,7 +607,7 @@ def send_message(sid: str, text: str, attachments: list[str] | None = None, sour
     item = _item(text.strip(), files, source, **extra)
     if source in OWNER_SOURCES and not relay and "sender" not in extra:
         store.update(sid, owner_at=time.time())         # the owner wrote here (Jarvis: reuse and archiving rules)
-    reset = source != "cron"
+    reset = source not in ("cron", "agent")         # an agent's next message keeps its session an agent's
     queued = _enqueue_voice(sid, item, audio, reset_cron=reset) if audio else _enqueue(sid, item, reset_cron=reset)
     return {"queued": queued, "session": get_session(sid)}
 
@@ -705,9 +745,10 @@ def stop(sid: str) -> None:
     behind an idle-compaction summary (`held`) stays queued: only the summary is cancelled."""
     _require(sid)
     with store.edit(sid) as m:
-        dropped = [x for x in m.get("queue") or [] if not x.get("held")]
-        m["queue"] = [x for x in m.get("queue") or [] if x.get("held")]
-        turns0, running = int(m.get("turns") or 0), m.get("state") == "running"
+        q = [x for x in m.get("queue") or [] if isinstance(x, dict)] if isinstance(m.get("queue"), list) else []
+        dropped = [x for x in q if not x.get("held")]
+        m["queue"] = [x for x in q if x.get("held")]
+        turns0, running = int(_num(m.get("turns"))), m.get("state") == "running"
     _drop_voice_jobs(sid, *dropped)
     if not running:
         bus.invalidate("sessions")
@@ -717,9 +758,9 @@ def stop(sid: str) -> None:
     m = store.read(sid) or {}
     while time.time() < deadline:
         m = store.read(sid) or {}
-        if m.get("state") != "running" or int(m.get("turns") or 0) > turns0:
+        if m.get("state") != "running" or int(_num(m.get("turns"))) > turns0:
             break
-        pid = int(m.get("pid") or 0)
+        pid = int(_num(m.get("pid")))
         # Only a runner that holds the run lock: the pid of a dead one (OOM, kill -9) may belong to another process.
         if pid and pid not in signalled and store.runner_alive(sid, {}):
             _signal(pid, signal.SIGTERM)
@@ -729,13 +770,15 @@ def stop(sid: str) -> None:
         time.sleep(0.2)
     else:
         spawn.stop_unit(m.get("unit"))
-        if store.runner_alive(sid, {}):           # still holding the lock: the signalled runner is alive
-            for pid in signalled:
-                _signal(pid, signal.SIGKILL)
+        # Only the runner that holds the lock now, and only if it is one we signalled: an earlier pid may be reused.
+        pid = int(_num(m.get("pid")))
+        if pid in signalled and store.runner_alive(sid, {}):
+            _signal(pid, signal.SIGKILL)
     with store.edit(sid) as m:
         if m.get("state") == "running" and not store.runner_alive(sid, {}):
             m.update(state="idle", pid=None, spawned_at=None, updated=time.time())
-            store.append_log(sid, {"type": "mx_note", "text": "Stopped.", "level": "warn", "at": time.time()})
+            store.append_log(sid, {"type": "mx_note", "text": "Stopped.", "level": "warn", "stopped": True,
+                                        "at": time.time()})
     bus.invalidate("sessions", "workspace")
 
 
@@ -813,8 +856,8 @@ def inject(sid: str) -> dict:
     right after, in the same process. When the runner cannot write it (no stream-json input, the turn just ended),
     the message simply stays queued and runs after the turn, as before - never lost, never sent twice.
     `reason` when nothing was done: idle (no turn running / nothing queued), unsupported (a runner from before this
-    feature), summary (a compact / hand-off summary runs), voice / plan (voice messages and plan approvals run as
-    their own turn: steer or wait). -> {injected: bool, reason, session}"""
+    feature), summary (a compact / hand-off summary, or the seed turn of a continuation, runs), voice / plan (voice
+    messages and plan approvals run as their own turn: steer or wait). -> {injected: bool, reason, session}"""
     _require(sid)
     with store.edit(sid) as m:
         idx, q = _user_items(m)
@@ -824,7 +867,7 @@ def inject(sid: str) -> dict:
             reason = "idle"
         elif "inject" not in (m.get("runner_caps") or []) or not turn:
             reason = "unsupported"
-        elif m.get("turn_kind") in ("compact", "handoff"):
+        elif m.get("turn_kind") in ("compact", "handoff", "seed"):
             reason = "summary"
         elif any(x.get("voice") for x in mine):
             reason = "voice"
@@ -834,10 +877,11 @@ def inject(sid: str) -> dict:
             reason = ""
             m["queue"] = [_merged(mine, inject=turn)] + [x for i, x in enumerate(q) if i not in set(idx)]
             m["updated"] = time.time()
-        pid = int(m.get("pid") or 0)
+        pid = int(_num(m.get("pid")))
     if reason:
         return {"injected": False, "reason": reason, "session": get_session(sid)}
-    if pid and store.runner_alive(sid, store.read(sid) or {}):
+    # {}: the run lock only, not the spawn grace (the pid of a runner that died may belong to another process)
+    if pid and store.runner_alive(sid, {}):
         _signal(pid, signal.SIGUSR2)
     bus.invalidate("sessions")
     return {"injected": True, "reason": None, "session": get_session(sid)}
@@ -848,22 +892,24 @@ def steer(sid: str) -> dict:
     is cut short (SIGUSR1: the runner ends it and continues with the head of the queue in the same Claude
     thread, so nothing is lost); the prompt tells Claude it was interrupted and should go on with it.
     The turn targeted is recorded (steer_turn = turn_id) so a late signal never hits another turn; a
-    compact / handoff turn is not interrupted (the message just runs right after it).
+    compact / handoff / seed turn is not interrupted (the message just runs right after it).
     -> {steered: bool, interrupted: bool, session}"""
     _require(sid)
     with store.edit(sid) as m:
         idx, q = _user_items(m)
         # Only while a turn is really in progress (the runner popped its item and set its pid).
-        if m.get("state") != "running" or not m.get("pid") or not idx:
-            return {"steered": False, "interrupted": False, "session": get_session(sid)}
-        merged = _merged([q[i] for i in idx], steer=True)
-        m["queue"] = [merged] + [x for i, x in enumerate(q) if i not in set(idx)]
-        m["updated"] = time.time()
-        pid, caps, turn = int(m.get("pid") or 0), m.get("runner_caps") or [], m.get("turn_id")
-        interrupt = m.get("turn_kind") not in ("compact", "handoff")
-        if interrupt and turn:
-            m["steer_turn"] = turn
-    if interrupt and pid and store.runner_alive(sid, store.read(sid) or {}):
+        idle = m.get("state") != "running" or not m.get("pid") or not idx
+        if not idle:
+            merged = _merged([q[i] for i in idx], steer=True)
+            m["queue"] = [merged] + [x for i, x in enumerate(q) if i not in set(idx)]
+            m["updated"] = time.time()
+            pid, caps, turn = int(_num(m.get("pid"))), m.get("runner_caps") or [], m.get("turn_id")
+            interrupt = m.get("turn_kind") not in ("compact", "handoff", "seed")
+            if interrupt and turn:
+                m["steer_turn"] = turn
+    if idle:    # get_session outside the edit: it may repair a dead runner under the same (non reentrant) flock
+        return {"steered": False, "interrupted": False, "session": get_session(sid)}
+    if interrupt and pid and store.runner_alive(sid, {}):   # the lock only, as in inject
         # A runner from before this feature does not handle SIGUSR1 (its default action would kill it):
         # SIGTERM also ends only the current turn and the queue goes on.
         _signal(pid, signal.SIGUSR1 if "steer" in caps and turn else signal.SIGTERM)
@@ -893,8 +939,12 @@ def update_session(sid: str, title: str | None = None, model: str | None = None,
                    archived: bool | None = None, notify: bool | None = None,
                    plan_mode: bool | None = None, favorite: bool | None = None,
                    path: str | None = None, effort: str | None = None, push: bool | None = None,
-                   full_access: bool | None = None) -> dict:
+                   full_access: bool | None = None, engine: str | None = None) -> dict:
+    """`engine`: the session's own engine for its next turns ("" = back to the engine of the whole of Harness). A model
+    the new engine does not run is dropped with it (its default answers), unless `model` names another one."""
     cur = _require(sid)
+    if engine is not None:
+        engine = _check_engine(engine)
     if model is not None:
         model = _check_model(model)
     if effort is not None:
@@ -908,6 +958,17 @@ def update_session(sid: str, title: str | None = None, model: str | None = None,
             m["title"] = title.strip()[:120]
         if model is not None:
             m["model"] = model
+        if engine is not None and engine != _text(m.get("engine_choice")):
+            cfg = config.load_config()
+            was = engines.of_session(m, cfg)
+            if engine:
+                m["engine_choice"] = engine
+            else:
+                m.pop("engine_choice", None)
+            now, mdl = engines.of_session(m, cfg), _text(m.get("model"))
+            # a bare id is a model of the old engine's own provider (Codex's gpt-5 is no Claude model): dropped too
+            if model is None and (not engines.model_fits(now, mdl) or (now != was and mdl and not engines.provider_of(mdl))):
+                m["model"] = ""
         if effort is not None:
             m["effort"] = effort
         if archived is not None:
@@ -942,7 +1003,8 @@ def approve_plan(sid: str, text: str = "") -> dict:
     _require(sid)
     with store.edit(sid) as m:
         was_ready = bool(m.get("plan_ready"))
-        m["plan_mode"], m["plan_ready"] = False, False
+        if was_ready:                                # a stale click (old tab, a new plan under way) changes nothing
+            m["plan_mode"], m["plan_ready"] = False, False
     if not was_ready:                                # approved already (a double click, another tab): queued once
         return {"queued": False, "session": get_session(sid)}
     queued = _enqueue(sid, _item((text or "").strip() or "Plan approved.", [], "web", plan_approved=True))
@@ -992,8 +1054,9 @@ def sweep_boxes() -> int:
     return gone
 
 
-def delete_session(sid: str, forever: bool = False) -> None:
-    """Moves the session to the trash (Settings -> Trash restores it); `forever`: nothing kept (an ephemeral Chat)."""
+def delete_session(sid: str, forever: bool = False, only_if=None) -> None:
+    """Moves the session to the trash (Settings -> Trash restores it); `forever`: nothing kept (an ephemeral Chat).
+    `only_if`: see trash.trash_session."""
     m = _require(sid)
     if m.get("state") == "running":                  # the turn first: its folder goes once nothing runs in it
         stop(sid)
@@ -1002,8 +1065,8 @@ def delete_session(sid: str, forever: bool = False) -> None:
         from .. import worktrees
         worktrees.on_delete(m)
     from .. import trash
-    dest = trash.trash_session(sid)
-    if forever:
+    dest = trash.trash_session(sid, only_if)
+    if forever and dest:
         trash.delete(dest.name)
     _models_seen.pop(sid, None)
     opened.forget(sid)
@@ -1029,18 +1092,17 @@ def purge_archived(days: int | None = None, now: float | None = None) -> list[st
     if days <= 0:
         return []
     cutoff, gone = (now or time.time()) - days * 86400, []
-    for sid in store.list_ids():
-        m = store.read(sid) or {}
+
+    def due(m: dict) -> bool:
         if not m.get("archived") or m.get("favorite") or m.get("worktree") or m.get("state") == "running" or m.get("queue"):
+            return False
+        last = max(_num(m.get("archived_at")), _num(m.get("updated")), _num(m.get("created")))   # nan would slip past
+        return bool(last) and last < cutoff
+    for sid in store.list_ids():
+        if not due(store.read(sid) or {}):
             continue
         try:
-            last = max(float(m.get("archived_at") or 0), float(m.get("updated") or 0), float(m.get("created") or 0))
-        except (TypeError, ValueError):
-            continue
-        if not last or last >= cutoff:
-            continue
-        try:
-            delete_session(sid)
+            delete_session(sid, due)                        # decided again under the meta lock (unarchived meanwhile)
             gone.append(sid)
         except KeyError:
             pass
@@ -1084,7 +1146,12 @@ def handoff(sid: str) -> dict:
     n = sum(1 for s in list_sessions(old["path"]) if s["title"].startswith(base + " (cont."))
     new = store.new_meta(old["path"], f"{base} (cont.{' %d' % (n + 1) if n else ''})",
                          model=old["model"], source=old["source"], notify=old["notify"],
-                         env=meta.get("env"), timeout_s=meta.get("timeout_s"))
+                         env=meta.get("env"), timeout_s=meta.get("timeout_s"),
+                         # what limited this session limits its continuation (a pull request read in plan mode...)
+                         plan_mode=bool(meta.get("plan_mode")), permission_mode=meta.get("permission_mode") or "",
+                         engine=_text(meta.get("engine_choice")))
+    if meta.get("budget_usd"):
+        new["budget_usd"] = meta["budget_usd"]
     if meta.get("favorite"):                 # the continuation stays in the user's favorites
         new["favorite"] = True
     if meta.get("push") is False:            # and muted on the phones
@@ -1330,7 +1397,8 @@ def _log_shrinks(path: Path, size: int) -> bool:
             line = raw[:-1] if raw.endswith(b"\n") else raw
             if clip.drop_line(line):
                 return True
-            if clip.worth_clipping(line) and len(clip.clip_line(line.decode("utf-8", "replace"))) < len(line):
+            # bytes against bytes: a long non-ASCII line (é: 1 character, 2 bytes) is not "shorter" once decoded
+            if clip.worth_clipping(line) and len(clip.clip_line(line.decode("utf-8", "replace")).encode("utf-8")) < len(line):
                 return True
             if consumed >= size:
                 break
@@ -1378,8 +1446,9 @@ def compact_log(sid: str, dry_run: bool = False) -> dict:
                     if not clip.drop_line(line):
                         if clip.worth_clipping(line):
                             new = clip.clip_line(line.decode("utf-8", "replace"))
-                            if len(new) < len(line):
-                                line = new.encode("utf-8")
+                            new_b = new.encode("utf-8")
+                            if len(new_b) < len(line):        # bytes with bytes (a str is shorter in characters)
+                                line = new_b
                         after += len(line) + len(end)
                         if out is not None:
                             out.write(line + end)
@@ -1652,6 +1721,9 @@ def move_session(sid: str, path: str, meta: dict | None = None) -> None:
     old = m.get("path") or ""
     if new == old:
         return
+    from .. import agents
+    if agents.is_agent_path(new):                     # an agent's folder is its own: its runs start there
+        raise SessionError(400, "bad_path", "A session moves to a topic, not into an agent's folder")
     if m.get("state") == "running" or _waiting(m):
         raise SessionError(409, "busy", "Wait for the current turn to finish before moving the session")
     from .. import worktrees
@@ -1667,6 +1739,8 @@ def move_session(sid: str, path: str, meta: dict | None = None) -> None:
         # its own mode (set by a cron or an agent) came from the old topic: the new topic's mode applies, so a
         # session moved into a sandboxed topic never keeps a bypass of its own
         mm.pop("permission_mode", None)
+        if agents.is_agent_path(old) and isinstance(mm.get("env"), dict):   # out of an agent: no longer its turns
+            mm["env"] = {k: v for k, v in mm["env"].items() if not k.startswith("MAXXING_AGENT")}
         threads = _threads_of(mm, sid)
     _move_transcript(threads, root / old if old else root, root / new if new else root)
     bus.invalidate("sessions", "workspace")
@@ -1695,12 +1769,17 @@ def trash_sessions(ids: list[str], dest: Path) -> None:
         return
     dest.mkdir(parents=True, exist_ok=True)
     for sid in ids:
+        moved = True
         for ext in (".json", ".log"):
             try:
                 shutil.move(str(store._path(sid, ext)), str(dest / f"{sid}{ext}"))
-            except (OSError, KeyError):
+            except (FileNotFoundError, KeyError):
                 pass
-        store.remove(sid)
+            except OSError:
+                moved = False                           # disk full...: its history stays where it is
+                log.exception("moving session %s%s to the trash failed: kept", sid, ext)
+        if moved:
+            store.remove(sid)
     bus.invalidate("sessions")
 
 
@@ -1734,6 +1813,7 @@ _checked: dict[str, float] = {}
 _damaged: dict[str, tuple] = {}        # session -> (inode, mtime_ns, size) of a meta file public() could not read
 
 
+_recorded: dict[str, int] = {}         # session -> turns of a turn end reported while its runner was still running
 _held: dict[str, float] = {}           # continuation with queued messages -> when its hand-off hold expires
 
 
@@ -1808,10 +1888,7 @@ def _scan(primed: bool, only: set[str] | None = None) -> tuple[list[tuple[dict, 
             log.warning("session %s: unreadable meta", sid, exc_info=True)
             _damaged[sid] = mt                         # logged once: read again only when the file changes
             continue
-        try:
-            mt = _ident(d / f"{sid}.json")
-        except OSError:
-            pass
+        # `mt` stays the identity taken BEFORE the read: a write made since (the turn end) is read again next pass
         cur = (mt, s["turns"], s["state"], s["unread"])
         if prev is None:
             if not primed:                    # first pass: baseline - except turns that ended while the server was down
@@ -1831,8 +1908,14 @@ def _scan(primed: bool, only: set[str] | None = None) -> tuple[list[tuple[dict, 
                 _agent_turns.add(m["path"])
         # a turn ended, or failed to start (error without a new turn - also when it failed before this watcher
         # ever saw it running: systemd-run refusing within one pass)
-        if cur[1] > prev[1] or (prev[2] != "error" and cur[2] == "error" and cur[1] == prev[1]):
+        # a failed turn is recorded (turns + 1, still running) and then set to error: one end, not a second "died"
+        popped = prev[2] == "running" and _recorded.get(sid) == cur[1]
+        if not (cur[2] == "running" and _recorded.get(sid) == cur[1]):
+            _recorded.pop(sid, None)
+        if cur[1] > prev[1] or (prev[2] != "error" and cur[2] == "error" and cur[1] == prev[1] and not popped):
             ends.append((_ended(s, m, died=cur[1] == prev[1]), last_result(sid)))
+            if cur[2] == "running" and cur[1] > prev[1]:
+                _recorded[sid] = cur[1]
     for sid in [k for k, until in _held.items() if k not in alive or until <= time.time()]:
         _held.pop(sid, None)
         if sid in alive:
@@ -1841,6 +1924,7 @@ def _scan(primed: bool, only: set[str] | None = None) -> tuple[list[tuple[dict, 
     for sid in set(_known) - alive:
         _known.pop(sid, None)
         _checked.pop(sid, None)
+        _recorded.pop(sid, None)
         changed = ws_changed = True
     return ends, changed, ws_changed
 

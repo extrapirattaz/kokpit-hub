@@ -25,6 +25,7 @@ half (start command, message loop, process, interrupt, budget, the driver) is en
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import shutil
@@ -84,7 +85,9 @@ TOOLS: dict[str, tuple[str, dict[str, str]]] = {
 # what its model providers need, reachable from a sandbox limited to a few sites (engines/sandbox.py)
 API_DOMAINS = ["openrouter.ai", "api.anthropic.com", "api.openai.com", "api.mistral.ai", "api.x.ai",
                "dashscope-intl.aliyuncs.com", "api.moonshot.ai", "api.deepseek.com",
-               "api.kimi.ai", "coding-intl.dashscope.aliyuncs.com", "models.dev", "opencode.ai"]
+               "api.kimi.ai", "coding-intl.dashscope.aliyuncs.com", "api.groq.com", "api.cerebras.ai", "api.together.xyz",
+               "api.fireworks.ai", "api.deepinfra.com", "integrate.api.nvidia.com", "api.z.ai", "api.minimax.io",
+               "models.dev", "opencode.ai"]
 
 def home() -> Path:
     from maxxing import config
@@ -130,6 +133,8 @@ def env_for(base: dict[str, str]) -> dict[str, str]:
         d = h / sub
         d.mkdir(parents=True, exist_ok=True, mode=0o700)
         env[var] = str(d)
+    # its config folder made here: a walled turn keeps it read only (sandbox.OWN_RO) and OpenCode would fail to make it
+    (h / "config" / "opencode").mkdir(exist_ok=True, mode=0o700)
     env["OPENCODE_DISABLE_AUTOUPDATE"] = "1"          # the version is pinned: `maxxing engines install` moves it
     env.pop("OPENCODE_CONFIG_CONTENT", None)
     return env
@@ -224,8 +229,10 @@ def model_of(spec) -> str:
 def tool_events(part: dict, servers: set[str]) -> list[dict]:
     """An OpenCode tool part (completed or failed) -> Harness's tool_use and tool_result events."""
     name = str(part.get("tool") or "tool")
-    state = part.get("state") or {}
-    raw = state.get("input") or {}
+    state = part.get("state")
+    state = state if isinstance(state, dict) else {}      # a damaged event: the tool shown, never the turn stopped
+    raw = state.get("input")
+    raw = raw if isinstance(raw, dict) else {}
     srv = ""
     if name in TOOLS:
         kind, fields = TOOLS[name]
@@ -270,28 +277,35 @@ class Turn(helper.Turn):
 
     def on(self, ev: dict) -> None:
         self.thread = self.thread or ev.get("sessionID")
-        t, part = ev.get("type"), ev.get("part") or {}
-        if t == "text" and (part.get("text") or "").strip():
+        t, part = ev.get("type"), ev.get("part")
+        part = part if isinstance(part, dict) else {}          # (a damaged event never ends the turn)
+        if t == "text" and isinstance(part.get("text"), str) and part["text"].strip():
             self.step.append(contract.ev("assistant", text=part["text"]))
             self.text = part["text"]
-        elif t == "reasoning" and (part.get("text") or "").strip():
+        elif t == "reasoning" and isinstance(part.get("text"), str) and part["text"].strip():
             self.step.append(contract.ev("thinking", text=part["text"]))
         elif t == "tool_use":
             self.step += tool_events(part, self.servers)
         elif t == "step_finish":
             self.finished = True
-            tok = part.get("tokens") or {}
-            cache = tok.get("cache") or {}
+            tok = part.get("tokens") if isinstance(part.get("tokens"), dict) else {}
+            cache = tok.get("cache") if isinstance(tok.get("cache"), dict) else {}
             # OpenCode 2.x reports the reasoning apart from `output` (and prices both): added
-            u = contract.usage(tok.get("input"), int(tok.get("output") or 0) + int(tok.get("reasoning") or 0),
+            u = contract.usage(tok.get("input"), contract._int(tok.get("output")) + contract._int(tok.get("reasoning")),
                                cache.get("read"), cache.get("write"))
             for k, v in u.items():
                 self.usage[k] += v
             self.flush(contract.ev("usage", model=self.model, **u))
-            self.spend(self.cost + float(part.get("cost") or 0))
+            try:
+                cost = float(part.get("cost") or 0)
+            except (TypeError, ValueError):
+                cost = 0.0
+            self.spend(self.cost + (cost if math.isfinite(cost) else 0.0))
         elif t == "error":
-            e = ev.get("error") or {}
-            msg = str(e.get("message") or (e.get("data") or {}).get("message") or e.get("name") or "OpenCode error")
+            e = ev.get("error")
+            e = e if isinstance(e, dict) else {"message": str(e or "")}     # ("error": "rate limited")
+            data = e.get("data") if isinstance(e.get("data"), dict) else {}
+            msg = str(e.get("message") or data.get("message") or e.get("name") or "OpenCode error")
             kind = str(e.get("type") or e.get("name") or "")
             self.errors.append(f"{kind}: {msg}" if kind else msg)
             self.step.append(contract.ev("assistant", text=f"API Error ({kind or 'opencode'}): {msg[:1500]}",
@@ -340,7 +354,11 @@ PROVIDER_KEYS = {"openrouter": ["OPENROUTER_API_KEY"], "anthropic": ["ANTHROPIC_
                  "mistral": ["MISTRAL_API_KEY"], "deepseek": ["DEEPSEEK_API_KEY"], "groq": ["GROQ_API_KEY"],
                  "xai": ["XAI_API_KEY"], "alibaba": ["DASHSCOPE_API_KEY"], "moonshotai": ["MOONSHOT_API_KEY"],
                  "kimi-code-plan-global": ["KIMI_API_KEY"], "alibaba-coding-plan": ["ALIBABA_CODING_PLAN_API_KEY"],
-                 "togetherai": ["TOGETHER_AI_API_KEY"], "fireworks-ai": ["FIREWORKS_API_KEY"]}
+                 "togetherai": ["TOGETHER_API_KEY"], "fireworks-ai": ["FIREWORKS_API_KEY"],
+                 "cerebras": ["CEREBRAS_API_KEY"], "deepinfra": ["DEEPINFRA_API_KEY"], "nvidia": ["NVIDIA_API_KEY"],
+                 "zai": ["ZHIPU_API_KEY"], "zai-coding-plan": ["ZHIPU_API_KEY"], "minimax": ["MINIMAX_API_KEY"],
+                 "minimax-coding-plan": ["MINIMAX_API_KEY"], "opencode": ["OPENCODE_API_KEY"],
+                 "opencode-go": ["OPENCODE_API_KEY"]}
 _models: dict = {"at": 0.0, "list": []}
 
 

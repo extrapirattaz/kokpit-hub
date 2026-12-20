@@ -12,9 +12,12 @@ import fcntl
 import hashlib
 import logging
 import os
+import re
 import secrets
 import shutil
+import threading
 import time
+import unicodedata
 from pathlib import Path
 from urllib.parse import quote
 
@@ -66,32 +69,58 @@ def agent_lock(agent: str):
         os.close(fd)
 
 
+# bidi marks, embeddings, overrides, isolates and zero-width characters (imap._BIDI plus the invisible ones)
+# Invisible on the card: every format (Cf: bidi, zero-width, tags U+E0000-E007F, soft hyphen...) and private-use (Co)
+# character, plus the invisible marks and fillers of other categories (variation selectors, grapheme joiner, Hangul
+# and Khmer fillers).
+_INVISIBLE_EXTRA = re.compile(r"[\u034f\u115f\u1160\u17b4\u17b5\u3164\ufe00-\ufe0f\uffa0\U000e0100-\U000e01ef]")
+
+
+def _is_hidden(c: str) -> bool:
+    return unicodedata.category(c) in ("Cf", "Co", "Cs") or bool(_INVISIBLE_EXTRA.match(c))
+
+
+def _has_hidden(s: str) -> bool:
+    return any(_is_hidden(c) for c in s)
+
+
+def _strip_hidden(s: str) -> str:
+    return "".join(c for c in s if not _is_hidden(c))
+
+
 def queue(acc: dict, agent: str, draft: dict, files: list[tuple[str, str, bytes]], why: str) -> dict:
     """File the agent's message in Drafts and ask the owner. -> {id, folder, uid, waiting: True}."""
     from . import send
     from .. import feed
-    saved = send.save_draft(acc, draft, files)
+    fwd = draft.get("forward") or {}
+    # the forwarded attachments are copied now, like the uploaded ones: the original may be filed or deleted before
+    # the owner allows it (a download at that time would fail every time)
+    draft, forwarded = send.take_forwarded(acc, draft)
+    saved = send.save_draft(acc, draft, files + forwarded)
     oid = "o_" + secrets.token_hex(6)
     d = _dir(oid)
     d.mkdir(parents=True, exist_ok=True)
     names = []
-    for i, (name, ctype, data) in enumerate(files):
+    for i, (name, ctype, data) in enumerate(files + forwarded):
         (d / f"{i}.bin").write_bytes(data)
-        names.append({"name": name, "type": ctype, "size": len(data)})
+        names.append({"name": name, "type": ctype, "size": len(data), **({"forwarded": True} if i >= len(files) else {})})
     data = {"draft": {k: v for k, v in draft.items() if k != "draft"}, "files": names, "saved": saved, "why": why}
     row = {"id": oid, "account": acc["id"], "agent": agent, "at": time.time(), "status": "waiting", "data": data}
     store.outbox_put(row)
     to = ", ".join((draft.get("to") or []) + (draft.get("cc") or []) + (draft.get("bcc") or []))
     subject = str(draft.get("subject") or "")
     text = str(draft.get("text") or "").strip()
-    fwd = draft.get("forward") or {}
     fnames = list(fwd.get("names") or [])
-    fnames += [f"part {i}" for i in (fwd.get("indexes") or [])[len(fnames):]]
-    shown = [n["name"] for n in names] + [f"{x} (forwarded)" for x in fnames]
+    fnames += [n["name"] for n in names[len(files):]][len(fnames):]
+    shown = [n["name"] for n in names[:len(files)]] + [f"{x} (forwarded)" for x in fnames]
     listed = ", ".join(shown)
     # the subject and the recipients of a reply come from the incoming mail: a long one must not push the agent's
     # text out of the card while Send stays one tap away
     cut = len(text) > TEXT_SHOWN or len(to) > RCPTS_SHOWN or len(subject) > SUBJECT_SHOWN or len(listed) > FILES_SHOWN
+    # bidi controls and invisible characters make the card read otherwise than what goes out ("facture\u202efdp.exe"
+    # shows "facture exe.pdf", a reversed IBAN): they are taken out of the card and Send is never one tap away
+    hidden = any(_has_hidden(s) for s in (to, subject, text, listed))
+    to, subject, text, listed = (_strip_hidden(s) for s in (to, subject, text, listed))
 
     def short(s: str, n: int) -> str:
         return s if len(s) <= n else s[:n] + " [...]"
@@ -99,6 +128,10 @@ def queue(acc: dict, agent: str, draft: dict, files: list[tuple[str, str, bytes]
         text = text[:TEXT_SHOWN] + " [...]"
     if cut:
         text += "\n\n(Longer than shown: open it to read it all before sending it.)"
+    if hidden:
+        text += "\n\n(Hidden or reversing characters were taken out of what is shown: open it to check it before " \
+                "sending it.)"
+    cut = cut or hidden
     body = f"From: {acc['address']}\nTo: {short(to, RCPTS_SHOWN)}\nSubject: {short(subject, SUBJECT_SHOWN)}\n"
     if shown:                                       # every file that goes out, the forwarded ones too
         body += f"Attachments ({len(shown)}): {short(listed, FILES_SHOWN)}\n"
@@ -189,7 +222,6 @@ def _finish(row: dict, status: str, by: str, done: bool = True) -> None:
 
 def approve(oid: str, by: str = "web") -> dict:
     """Send the waiting message (once). The draft it came from is dropped by the send."""
-    from . import get_account, send
     row = store.outbox_get(oid)
     if not row:
         raise MailError("not_found", "no such message waiting")
@@ -200,6 +232,17 @@ def approve(oid: str, by: str = "web") -> dict:
                         "and send it from there")
     if not store.outbox_claim(oid, "sending"):
         return store.outbox_get(oid) or row
+    with _sending_lock:
+        _sending.add(oid)
+    try:
+        return _approve(oid, row, by)
+    finally:
+        with _sending_lock:
+            _sending.discard(oid)
+
+
+def _approve(oid: str, row: dict, by: str) -> dict:
+    from . import get_account, send
     row = store.outbox_get(oid) or row                  # as claimed: the owner may have just changed the draft
     data = row["data"]
     done = _marked(oid)
@@ -285,11 +328,13 @@ def imap_gone(acc: dict, saved: dict) -> bool:
 
 def draft_saved(acc_id: str, old: dict, new: dict) -> None:
     """The owner saved a new version of a waiting draft on the E-mail page: the request follows the new copy (so
-    sending or deleting it there still ends it), and Allow no longer sends the agent's version."""
+    sending or deleting it there still ends it), and Allow no longer sends the agent's version. A new copy filed but
+    not found again (uid 0): the old one stays in Drafts and the request keeps pointing at it."""
     for row in store.outbox_list("waiting", acc_id):
         saved = row["data"].get("saved") or {}
         if saved.get("folder") == old.get("folder") and int(saved.get("uid") or 0) == int(old.get("uid") or 0):
-            data = {**row["data"], "saved": {"folder": new.get("folder"), "uid": new.get("uid")}, "changed": True}
+            follow = {"folder": new.get("folder"), "uid": new.get("uid")} if new.get("uid") else saved
+            data = {**row["data"], "saved": follow, "changed": True}
             if store.outbox_data(row["id"], data) and row.get("event_id"):
                 from .. import feed
                 with contextlib.suppress(Exception):
@@ -297,15 +342,48 @@ def draft_saved(acc_id: str, old: dict, new: dict) -> None:
                                 resolution="Changed on the E-mail page: send it from there")
 
 
-def draft_done(acc_id: str, folder: str, uid: int, how: str) -> None:
-    """The owner sent (or deleted) a waiting draft from the E-mail page: its request ends there."""
+def draft_hold(acc_id: str, folder: str, uid: int) -> list[dict]:
+    """The owner sends a waiting draft from the E-mail page: its requests are held ("sending") during the send, so
+    Allow in the notification never sends it a second time. Then draft_done(..., held) or draft_release(held)."""
+    held = []
+    for row in store.outbox_list("waiting", acc_id):
+        saved = row["data"].get("saved") or {}
+        if saved.get("folder") == folder and int(saved.get("uid") or 0) == int(uid) \
+                and store.outbox_claim(row["id"], "sending", "sending from the E-mail page"):
+            held.append(row)
+    with _sending_lock:
+        _sending.update(r["id"] for r in held)
+    return held
+
+
+def draft_release(held: list[dict]) -> None:
+    """The send from the E-mail page failed: the held requests wait again."""
+    for row in held:
+        store.outbox_set(row["id"], "waiting", row.get("note") or "")
+    with _sending_lock:
+        _sending.difference_update(r["id"] for r in held)
+
+
+def draft_done(acc_id: str, folder: str, uid: int, how: str, held: list[dict] | None = None) -> None:
+    """The owner sent (or deleted) a waiting draft from the E-mail page: its request ends there. how: "sent",
+    "sent_unknown" (the connection broke after the message: probably sent, never offered again) or "deleted".
+    held: the requests draft_hold took for this send."""
+    def end(row: dict) -> None:
+        _end(row, {"sent": "Sent from the E-mail page",
+                   "sent_unknown": "Probably sent from the E-mail page (connection cut): check the Sent folder"}
+             .get(how, "Draft deleted"))
+        if how == "sent":
+            _note_sent(acc_id, row["agent"], row["data"]["draft"], "sent", "changed by the owner")
+    for row in held or []:
+        store.outbox_set(row["id"], how, "from the E-mail page")
+        end(row)
+    with _sending_lock:
+        _sending.difference_update(r["id"] for r in held or [])
     for row in store.outbox_list("waiting", acc_id):
         saved = row["data"].get("saved") or {}
         if saved.get("folder") == folder and int(saved.get("uid") or 0) == int(uid):
             if store.outbox_claim(row["id"], how, "from the E-mail page"):
-                _end(row, "Sent from the E-mail page" if how == "sent" else "Draft deleted")
-                if how == "sent":
-                    _note_sent(acc_id, row["agent"], row["data"]["draft"], "sent", "changed by the owner")
+                end(row)
 
 
 def _note_sent(acc_id: str, agent: str, draft: dict, what: str, detail: str) -> None:
@@ -331,6 +409,10 @@ def pending(acc_id: str | None = None) -> list[dict]:
 
 
 STUCK_S = 600
+# sends running in this process: a slow one (25 MB on a slow uplink, a server scanning it) can pass STUCK_S, and
+# `unstick` must not offer it again while it is still going (a second Allow would send it twice)
+_sending: set[str] = set()
+_sending_lock = threading.Lock()
 
 
 def unstick() -> int:
@@ -340,6 +422,8 @@ def unstick() -> int:
     with store.conn() as c:
         stuck = [r[0] for r in c.execute("SELECT id FROM outbox WHERE status='sending' AND done_at<?",
                                          (time.time() - STUCK_S,))]
+    with _sending_lock:
+        stuck = [oid for oid in stuck if oid not in _sending]
     n = 0
     for oid in stuck:
         done = _marked(oid)

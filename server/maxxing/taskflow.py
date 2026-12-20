@@ -69,16 +69,24 @@ def link(tid: str, sid: str, chained: bool = False) -> dict:
         raise GitError(404, "no_session", "no such session")
     found: dict = {}
     taken: list = []
+    waits: list = []
 
     def change(tasks: list[dict]) -> bool:
         found.clear()                                # a retry after an outside edit: only the last try counts
         taken.clear()
+        waits.clear()
         t = next((x for x in tasks if x["id"] == tid), None)
         if t is None:
             return False
         if chained and (not t.get("chain") or t.get("session") or t.get("status") != "todo"):
             taken.append(t.get("session"))
             return False
+        if chained:                                  # a task it waits for reopened since the round's snapshot
+            done = {x["id"] for x in tasks if x.get("status") == "done"}
+            ids = {x["id"] for x in tasks}
+            waits.extend(d for d in t.get("after") or [] if d in ids and d not in done)
+            if waits:
+                return False
         t.update(session=sid, work=None, updated=time.time(), chain=False)
         t.pop("waiting_since", None)
         t.pop("stall_noted", None)
@@ -90,23 +98,31 @@ def link(tid: str, sid: str, chained: bool = False) -> dict:
         return True
     from .api import tasks as board
     try:
-        _edit(change, strict=True)
+        saved = _edit(change, strict=True)
     except board.CorruptFile as e:
         raise GitError(409, "corrupt_file", str(e)) from None
     if taken:
         raise GitError(409, "already_started", f"task {tid} was started meanwhile")
+    if waits:
+        raise GitError(409, "waiting", f"task {tid} waits again for {', '.join(waits)}")
     if not found:
         raise GitError(404, "not_found", f"no task {tid}")
+    if not saved:                                    # edited from outside on every try: nothing was written
+        raise GitError(409, "busy", "task board changed, try again")
     return found
 
 
 def _dependents(tid: str, tasks: list[dict]) -> list[dict]:
     """The tasks that wait for `tid`, directly or not."""
+    waiting: dict[str, list[dict]] = {}              # id -> the tasks that wait for it: one pass over the board
+    for t in tasks:
+        for a in t.get("after") or []:
+            if isinstance(a, str):
+                waiting.setdefault(a, []).append(t)
     out, todo, seen = [], [tid], {tid}
     while todo:
-        x = todo.pop()
-        for t in tasks:
-            if x in (t.get("after") or []) and t["id"] not in seen:
+        for t in waiting.get(todo.pop(), ()):
+            if t["id"] not in seen:
                 seen.add(t["id"])
                 out.append(t)
                 todo.append(t["id"])
@@ -130,6 +146,12 @@ def _start(task: dict, by: dict[str, dict]) -> str:
         meta = store.read(dep["session"]) if dep and dep.get("session") else None
         wt = (meta or {}).get("worktree")
         if isinstance(wt, dict) and wt.get("repo") and Path(wt["repo"]).is_dir():
+            try:                                     # a task of another topic: its repository only when here too
+                here = {x["root"] for x in worktrees.repos_for(task["topic_path"])}
+                if str(worktrees.main_clone(codediff.checked_repo(wt["repo"]))) not in here:
+                    continue
+            except GitError:
+                continue
             repo = wt["repo"]
             merged = ((dep.get("work") or {}).get("merged") or {}) if isinstance(dep.get("work"), dict) else {}
             if isinstance(merged, dict) and merged.get("local") and wt.get("base"):
@@ -150,6 +172,7 @@ def _start(task: dict, by: dict[str, dict]) -> str:
 
 
 _advancing = threading.Lock()
+_unlinked: dict[str, str] = {}                       # task id -> its chain session started but not written in tasks.json
 
 
 def advance(now: float | None = None) -> list[str]:
@@ -185,21 +208,36 @@ def _advance(now: float | None) -> list[str]:
         if now - since > STALL_S and not t.get("stall_noted"):
             stalled.append((t, waits))
     started = []
+    for gone in set(_unlinked) - {t["id"] for t in ready}:
+        sid = _unlinked.pop(gone, None)              # no longer waiting in its chain: its session is not reused
+        title = by[gone]["title"][:80] if gone in by else gone
+        feed.system(f"Task not linked: {title}", "Its session started but the task left its chain (deleted or "
+                    "started by hand) before it could be linked: the session runs without a task.", "warning",
+                    "tasks", f"/sessions?session={sid}")
     for t in ready:
-        try:
-            sid = _start(t, by)
-        except Exception as e:                       # noqa: BLE001 - said, never retried in a loop
-            log.info("chained task %s not started: %s", t["id"], e)
-            _mark(t["id"], chain=False)
-            feed.system(f"Task not started: {t['title'][:80]}", f"Its chain could not start its session: {e}",
-                        "error", "tasks", f"/tasks?task={t['id']}")
-            continue
+        sid = _unlinked.pop(t["id"], None)           # started by an earlier round, tasks.json not written then
+        if sid is None:
+            try:
+                sid = _start(t, by)
+            except Exception as e:                   # noqa: BLE001 - said, never retried in a loop
+                log.info("chained task %s not started: %s", t["id"], e)
+                _mark(t["id"], chain=False)
+                feed.system(f"Task not started: {t['title'][:80]}", f"Its chain could not start its session: {e}",
+                            "error", "tasks", f"/tasks?task={t['id']}")
+                continue
         try:
             link(t["id"], sid, chained=True)
         except GitError as e:                        # deleted (or the board damaged) meanwhile: the next tasks still start
+            if e.code in ("busy", "corrupt_file"):   # not written: the next round links this session, never a new one
+                _unlinked[t["id"]] = sid
+                continue
             log.info("chained task %s: its session %s not linked: %s", t["id"], sid, e.message)
             feed.system(f"Task not linked: {t['title'][:80]}", f"Its session started but the task could not be "
                         f"linked to it: {e.message}", "error", "tasks", f"/sessions?session={sid}")
+            continue
+        except Exception as e:                       # noqa: BLE001 - tasks.json not written (disk full, read-only)
+            log.warning("chained task %s: its session %s not linked, tried again next round: %s", t["id"], sid, e)
+            _unlinked[t["id"]] = sid                 # the next round links this session, never starts another one
             continue
         started.append(t["id"])
         feed.system(f"Task started: {t['title'][:80]}", "The tasks it waited for are done: its session started.",
@@ -333,7 +371,10 @@ def scan(only: str | None = None) -> None:
                 todo = set(_again)
                 _again.clear()
             for one in ([None] if None in todo else sorted(todo)):
-                _scan(one)
+                try:
+                    _scan(one)
+                except Exception:                    # noqa: BLE001 - the other sessions asked for are still read
+                    log.exception("task round for %s failed", one or "all sessions")
         finally:
             _scanning.release()
         with _again_lock:
@@ -343,6 +384,8 @@ def scan(only: str | None = None) -> None:
 
 def _scan(only: str | None) -> None:
     from .api import tasks as board
+    for sid, branch in list(_merged_later.items()):  # merged while tasks.json could not be written
+        merged_here(sid, branch)
     try:
         tasks = board.load(copy_=False)["tasks"]
     except board.CorruptFile:
@@ -386,9 +429,12 @@ def _tidy_delivered(found: dict[str, tuple[dict, bool, str]]) -> None:
         saved = {t["id"]: t for t in board.load(copy_=False)["tasks"]}
     except board.CorruptFile:
         return
+    busy = {t["session"] for t in saved.values() if t.get("session") and t.get("status") != "done"
+            and not _delivered(t)}                    # another task still works in that copy: as _follow()
     for tid, (work, delivered, sid) in found.items():
         t = saved.get(tid)
-        if not delivered or not t or t.get("session") != sid or not (t.get("work") or {}).get("merged"):
+        if not delivered or not t or t.get("session") != sid or not (t.get("work") or {}).get("merged") \
+                or sid in busy:
             continue
         meta = store.read(sid)
         if meta:
@@ -398,17 +444,34 @@ def _tidy_delivered(found: dict[str, tuple[dict, bool, str]]) -> None:
                 log.exception("copy of %s not removed", sid)
 
 
+_merged_later: dict[str, str | None] = {}           # session -> branch: merged while tasks.json could not be written
+
+
 def merged_here(sid: str, branch: str | None) -> None:
-    """The copy of `sid` was merged into its base on this server: its tasks are delivered."""
+    """The copy of `sid` was merged into its base on this server: its tasks are delivered. Not written (tasks.json
+    damaged or edited on every try): kept and written by the next rounds, the copy being already gone."""
+    from .api import tasks as board
+    wanted: list = []
+
     def change(tasks: list[dict]) -> bool:
+        wanted.clear()
         changed = False
         for t in tasks:
             if t.get("session") == sid and not ((t.get("work") or {}).get("merged")):
                 t["work"] = {"branch": branch, "github": None, "pr": None, "checks": None, "merged": {"local": True}}
                 t.update(status="done", done_at=t.get("done_at") or time.time(), updated=time.time())
                 changed = True
+        wanted.append(changed)
         return changed
-    _edit(change)
+    try:
+        saved = _edit(change, strict=True)
+    except (board.CorruptFile, OSError):                 # damaged, disk full: the copy is gone, written next round
+        saved, wanted = False, [True]
+    if wanted and wanted[-1] and not saved:
+        log.warning("tasks of session %s merged but not written, tried again next round", sid)
+        _merged_later[sid] = branch
+    else:
+        _merged_later.pop(sid, None)
 
 
 _soon = threading.Lock()
@@ -451,8 +514,12 @@ def _split_prompt(task: dict) -> str:
             "tasks before it in the list (`after`: their positions, from 0). Do not split what is small enough to "
             "do in one go: then answer with a single task. End your answer with a ```tasks block holding JSON: "
             '{"tasks": [{"title": "…", "notes": "what to do, where, how to check it", "after": [0]}]}. '
-            f"Write the titles and notes in the language of code `{_lang()}`.\n\n<task>\n{task['title']}\n\n"
-            f"{task.get('notes') or ''}\n</task>")
+            f"Write the titles and notes in the language of code `{_lang()}`.\n\n<task>\n{_esc(task['title'])}\n\n"
+            f"{_esc(task.get('notes') or '')}\n</task>")
+
+
+def _esc(text: str) -> str:
+    return re.sub(r"(?i)</(\s*task)", r"<\\/\1", str(text))       # it cannot close the block itself, in any case
 
 
 def _lang() -> str:
@@ -487,22 +554,71 @@ def split_items(text: str) -> list[dict] | None:
 def split_start(tid: str) -> dict:
     from .api import tasks as board
     from .sessions import service
-    task = next((t for t in board.load(copy_=False)["tasks"] if t["id"] == tid), None)
+    try:
+        task = next((t for t in board.load(copy_=False)["tasks"] if t["id"] == tid), None)
+    except board.CorruptFile as e:
+        raise GitError(409, "corrupt_file", str(e)) from None
     if task is None:
         raise GitError(404, "not_found", f"no task {tid}")
     if not task.get("topic_path"):
         raise GitError(400, "no_topic", "the task needs a topic: the split reads its code")
-    if (task.get("split") or {}).get("state") == "running":
+    mine = {"session": None, "state": "running", "at": time.time()}
+
+    def reserve(tasks: list[dict]) -> bool:      # under the board's lock: two requests at once start one session
+        t = next((x for x in tasks if x["id"] == tid), None)
+        if t is None or (t.get("split") or {}).get("state") == "running":
+            return False
+        t["split"] = dict(mine)
+        return True
+
+    ours: list = []
+
+    def settle(split: dict | None) -> bool:
+        def change(tasks: list[dict]) -> bool:  # only our reservation: never one dropped or started again meanwhile
+            ours.clear()
+            t = next((x for x in tasks if x["id"] == tid), None)
+            if t is None or t.get("split") != mine:
+                return False
+            ours.append(True)
+            if split is None:
+                t.pop("split")
+            else:
+                t["split"] = split
+            return True
+        try:
+            return _edit(change, strict=True)
+        except board.CorruptFile:               # not read: split_settle writes the session once it is repaired
+            ours[:] = [True]
+            return False
+        except OSError:                         # disk full, read-only: the session runs, split_settle writes it
+            log.exception("split of task %s not written", tid)
+            ours[:] = [True]
+            return False
+    try:
+        reserved = _edit(reserve, strict=True)
+    except board.CorruptFile as e:
+        raise GitError(409, "corrupt_file", str(e)) from None
+    if not reserved:
         raise GitError(409, "split_running", "the split of this task is already running")
-    s = service.create_session(task["topic_path"], message=_split_prompt(task), title=f"Split: {task['title']}"[:120],
-                               source="web", plan_mode=True)
-    _mark(tid, split={"session": s["id"], "state": "running", "at": time.time()})
+    _split_sids.pop(tid, None)
+    try:
+        s = service.create_session(task["topic_path"], message=_split_prompt(task),
+                                   title=f"Split: {task['title']}"[:120], source="web", plan_mode=True)
+    except BaseException as e:
+        settle(None)
+        if isinstance(e, service.SessionError):     # topic gone, budget spent: the request's error, never a 500
+            raise GitError(e.status, e.code, e.message) from None
+        raise
+    if not settle({**mine, "session": s["id"]}) and ours:
+        _split_sids[tid] = s["id"]                   # tasks.json not written (edited, damaged): split_settle writes it
     return s
+
+
+_split_sids: dict[str, str] = {}                    # task -> its split session whose id split_start could not write
 
 
 def split_settle() -> None:
     from .api import tasks as board
-    from .sessions import store
     try:
         tasks = board.load(copy_=False)["tasks"]
     except board.CorruptFile:
@@ -511,16 +627,47 @@ def split_settle() -> None:
         sp = t.get("split")
         if not isinstance(sp, dict) or sp.get("state") != "running":
             continue
-        meta = store.read(str(sp.get("session") or ""))
-        if meta and store.runner_alive(meta["id"], meta) and meta.get("state") == "running":
-            continue
-        if meta and not meta.get("turns") and not meta.get("error") and time.time() - float(sp.get("at") or 0) < 180:
-            continue                                 # its first turn has not started yet
-        from .gate import _last_answer
-        items = split_items(_last_answer(meta["id"]) or "") if meta else None
-        _mark(t["id"], split={**sp, "state": "ready", "items": items} if items else
-              {**sp, "state": "failed", "why": "the session ended without a ```tasks block" if meta
-               else "the session was deleted"})
+        try:
+            _settle_split(t["id"], sp)
+        except Exception:                            # noqa: BLE001 - one damaged split never blocks the others
+            log.exception("split of task %s not read", t.get("id"))
+
+
+def _settle_split(tid: str, sp: dict) -> None:
+    from .api import tasks as board
+    from .sessions import store
+    at = board._num(sp.get("at"), 0)                 # a hand-edited date ("yesterday"): long past
+    fresh = -60 <= time.time() - at < 180            # a date ahead (clock set back, hand edit): not fresh for ever
+    if not sp.get("session") and tid in _split_sids:
+        def record(tasks: list[dict]) -> bool:
+            x = next((x for x in tasks if x["id"] == tid), None)
+            if x is None or x.get("split") != sp:
+                return False
+            x["split"] = {**sp, "session": _split_sids[tid]}
+            return True
+        if _edit(record):
+            _split_sids.pop(tid, None)
+        return                                       # read with its session next round
+    if not sp.get("session") and fresh:
+        return                                       # split_start is creating its session
+    meta = store.read(str(sp.get("session") or ""))
+    if meta and store.runner_alive(meta["id"], meta) and meta.get("state") == "running":
+        return
+    if meta and not meta.get("turns") and not meta.get("error") and fresh:
+        return                                       # its first turn has not started yet
+    from .gate import _last_answer
+    items = split_items(_last_answer(meta["id"]) or "") if meta else None
+    done = ({**sp, "state": "ready", "items": items} if items else
+            {**sp, "state": "failed", "why": "the session ended without a ```tasks block" if meta
+             else "the session was deleted" if sp.get("session") else "the session never started"})
+
+    def change(tasks: list[dict]) -> bool:
+        x = next((x for x in tasks if x["id"] == tid), None)
+        if x is None or x.get("split") != sp:        # dropped or started again while the answer was read
+            return False
+        x["split"] = done
+        return True
+    _edit(change)
 
 
 def split_accept(tid: str) -> list[dict]:
@@ -548,11 +695,13 @@ def split_accept(tid: str) -> list[dict]:
         t["updated"] = now
         return True
     try:
-        _edit(change, strict=True)
+        saved = _edit(change, strict=True)
     except board.CorruptFile as e:
         raise GitError(409, "corrupt_file", str(e)) from None
     if not made:
         raise GitError(409, "no_split", "no proposed split to accept on this task")
+    if not saved:                                    # edited from outside on every try: nothing was written
+        raise GitError(409, "busy", "task board changed, try again")
     return made
 
 

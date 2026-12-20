@@ -82,6 +82,11 @@ KEY_PROVIDERS: list[dict] = [
     {"id": "minimax-coding-plan", "label": "MiniMax Token Plan", "kind": "key", "plan": True,
      "env": "MINIMAX_API_KEY", "quota": "", "anthropic": "https://api.minimax.io/anthropic", "catalog": "models.dev",
      "url": "https://platform.minimax.io"},
+    # Zen (paid as you go) and Go (by the month): one key of the same account for both
+    {"id": "opencode", "label": "OpenCode Zen", "kind": "key", "env": "OPENCODE_API_KEY", "quota": "",
+     "openai": "https://opencode.ai/inference/openai/v1", "catalog": "models.dev", "url": "https://opencode.ai/auth"},
+    {"id": "opencode-go", "label": "OpenCode Go", "kind": "key", "plan": True, "env": "OPENCODE_API_KEY", "quota": "",
+     "openai": "https://opencode.ai/inference/go/openai/v1", "catalog": "models.dev", "url": "https://opencode.ai/auth"},
     {"id": "github-copilot", "label": "GitHub Copilot plan", "kind": "key", "plan": True,
      "env": "COPILOT_GITHUB_TOKEN", "quota": "", "catalog": "models.dev",
      "url": "https://github.com/settings/personal-access-tokens/new"},
@@ -130,7 +135,9 @@ def get(pid: str) -> dict | None:
 
 def chosen_key(cfg: dict, pid: str) -> str:
     """The name of the vault entry selected for a key provider ("" = none)."""
-    return str(((cfg.get("providers") or {}).get(pid) or {}).get("key") or "")
+    e = cfg.get("providers")
+    e = e.get(pid) if isinstance(e, dict) else None     # config.json edited by hand: a string is no selection
+    return str(e.get("key") or "") if isinstance(e, dict) else ""
 
 
 def key_value(cfg: dict, pid: str) -> str:
@@ -140,7 +147,7 @@ def key_value(cfg: dict, pid: str) -> str:
     if not name:
         return ""
     from maxxing import vault
-    return vault.get(name) or ""
+    return vault.get_in_scope(name, "") or ""             # an entry limited to some topics is never everyone's key
 
 
 def connected(cfg: dict, pid: str) -> bool:
@@ -202,7 +209,9 @@ def engine_env(cfg: dict, engine: str, model: str = "", agent: bool = False) -> 
     out = {k: "" for k in (credentials() if drops is None else drops)}
     for p in for_engine(engine):
         if p["kind"] == "key" and p["id"] in need:
-            out[p["env"]] = key_value(cfg, p["id"])
+            v = key_value(cfg, p["id"])      # providers sharing a variable (an API and its plan): the one chosen wins
+            if v or not out.get(p["env"]):
+                out[p["env"]] = v
     via = engines.provider_of(model) if engines.caps(engine)["models"] != "provider" else ""
     p = get(via) if via else None
     through = getattr(mod, "through_provider", None)
@@ -212,6 +221,40 @@ def engine_env(cfg: dict, engine: str, model: str = "", agent: bool = False) -> 
             out.pop(p["env"], None)      # keeps what the session had
             out.update(got)
     return out
+
+
+def billing(cfg: dict, engine: str, model: str = "", agent: bool = False) -> str:
+    """Who pays a turn of `engine` on `model` (Settings -> Usage, subscription / API cost): the id of the key provider
+    it goes through, else the engine's subscription id (Claude, ChatGPT: its own sign-in), else "" (unknown).
+    The same choice as engine_env: a `provider/...` model goes through that provider's key; a vendor key the engine
+    reads counts only when the engine is not signed in to its plan (Codex prefers ChatGPT; Claude Code signed in
+    with an Anthropic API key instead of a subscription token: the Anthropic API)."""
+    from maxxing import config, engines
+    mod = engines.module(engine)
+    sub = getattr(mod, "SUBSCRIPTION", None)
+    sub_id = str(sub.get("id") or "") if isinstance(sub, dict) else ""
+    via = engines.provider_of(model)
+    if via and (get(via) or {}).get("kind") == "key" and key_value(cfg, via):
+        return via
+    env = engine_env(cfg, engine, model, agent)
+    # a variable shared by an API and its plan (ZHIPU_API_KEY: zai, zai-coding-plan) is paid by the one whose key it holds
+    used = [p["id"] for p in for_engine(engine)
+            if p["kind"] == "key" and env.get(p["env"]) and env.get(p["env"]) == key_value(cfg, p["id"])]
+    if not sub_id:
+        return used[0] if used else ""
+    if sub_id == "claude":
+        s = config.load_secrets()
+        if s.get("anthropic_api_key") and not s.get("claude_oauth_token"):
+            return "anthropic"
+        return sub_id
+    signed = getattr(mod, "signed_in", None)
+    if used and callable(signed):
+        try:
+            if not signed():
+                return used[0]
+        except Exception:  # noqa: BLE001 - its sign-in unreadable: its plan, as before
+            pass
+    return sub_id
 
 
 def cli_model(engine: str, model: str) -> str:
@@ -226,11 +269,15 @@ def cli_model(engine: str, model: str) -> str:
 
 def missing_for(cfg: dict, engine: str, model: str) -> str:
     """Why a turn of `engine` on `model` cannot reach its provider ("" = it can): a model of a key provider without a
-    selected key."""
-    from maxxing import engines
+    selected key, or whose selected key is no longer in the vault or was limited to some topics since."""
+    from maxxing import engines, vault
     p = engines.provider_of(model)
     prov = get(p) if p else None
     if prov and prov["kind"] == "key" and engine in prov["engines"] and not key_value(cfg, p):
+        if name := chosen_key(cfg, p):
+            if vault.get(name) is not None:
+                return f"the key {name} selected for {prov['label']} is limited to some topics in Settings -> Keys"
+            return f"the key {name} selected for {prov['label']} is no longer in Settings -> Keys"
         return f"no key selected for {prov['label']} (Settings -> Providers)"
     return ""
 
@@ -257,6 +304,9 @@ def openrouter_usage(key: str, max_age_s: float = 120) -> dict | None:
     return out
 
 
+CATALOG_RETRY_S = 300                        # a failed catalog download is tried again after this long
+
+
 def catalog(pid: str, max_age_s: float = 3600) -> list[dict]:
     """The public model list of a provider ([{id, name, free}]), cached an hour; [] when it has none or is offline."""
     p = get(pid)
@@ -270,19 +320,30 @@ def catalog(pid: str, max_age_s: float = 3600) -> list[dict]:
         return [{"id": f"{pid}/{mid}", "name": m.get("name") or mid, "free": False}
                 for mid, m in sorted((pricelist.direct().get(pid) or {}).items())]
     hit = _cache.get("catalog:" + pid)
-    if hit and time.time() - hit[0] < max_age_s and hit[1]:
-        return list(hit[1]["list"])
+    old = list(hit[1]["list"]) if hit and hit[1] else []
+    if hit and time.time() - hit[0] < max_age_s and old:
+        return old
+    failed = _cache.get("catalog-failed:" + pid)
+    if failed and time.time() - failed[0] < CATALOG_RETRY_S:    # offline: not waited for again on every opening
+        return old
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "harness"}), timeout=15) as r:
             data = (json.loads(r.read()) or {}).get("data") or []
     except Exception:  # noqa: BLE001
-        return list(hit[1]["list"]) if hit and hit[1] else []
+        _cache["catalog-failed:" + pid] = (time.time(), None)
+        return old
+    _cache.pop("catalog-failed:" + pid, None)
+    if not isinstance(data, list):           # an external answer: `data` that is not a list carries no model
+        data = []
     got = []
     for m in data:
         if isinstance(m, dict) and isinstance(m.get("id"), str):
-            pr = m.get("pricing") or {}
+            pr = m.get("pricing")
+            pr = pr if isinstance(pr, dict) else {}      # an external answer: a price that is not an object is none
             free = m["id"].endswith(":free") or (str(pr.get("prompt")) == "0" and str(pr.get("completion")) == "0")
             got.append({"id": f"{pid}/{m['id']}", "name": str(m.get("name") or m["id"])[:120], "free": free})
+    if not got and old:                      # an empty answer never replaces a good list (asked again next time)
+        return old
     _cache["catalog:" + pid] = (time.time(), {"list": got})
     return got
 

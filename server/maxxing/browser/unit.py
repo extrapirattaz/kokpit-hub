@@ -41,6 +41,14 @@ POLICY_DIRS = ("/etc/opt/chrome_for_testing/policies/managed", "/etc/chromium/po
 MEMORY_MAX = "1536M"
 MEMORY_MAX_BYTES = 1536 * 1024 * 1024
 READY_TIMEOUT = 30.0
+# The screen of the browser (browser.display() is "vnc" once it is installed): Chromium with a real window on a virtual
+# screen of the unit (Xvfb), x11vnc on the run folder's vnc.sock, noVNC (the page) served by this server (vnc.py).
+NOVNC_VERSION = "1.6.0"
+NOVNC_URL = f"https://github.com/novnc/noVNC/archive/refs/tags/v{NOVNC_VERSION}.tar.gz"
+NOVNC_SHA256 = "5066103959ef4e9b10f37e5a148627360dd8414e4cf8a7db92bdbd022e728aaa"
+NOVNC_KEEP = ("app/", "core/", "vendor/", "vnc.html", "vnc_lite.html", "LICENSE.txt", "package.json")
+VNC_SCREEN = (1440, 900)              # one tile of the virtual screen, and the size of every Chromium window on it
+VNC_TILES = 3                         # tiles side by side on that screen: navigators of a profile watched at once
 UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/{v}.0.0.0 Safari/537.36"
 
 
@@ -135,7 +143,79 @@ def available(fresh: bool = False) -> dict:
     return out
 
 
-def setup(log_line=print) -> list[str]:
+# (package, binary) of the screen: xauth makes the cookie that keeps the other accounts of the server off it (host.sh)
+VNC_TOOLS = (("xvfb", "Xvfb"), ("x11vnc", "x11vnc"), ("xauth", "xauth"))
+
+
+def novnc_dir() -> Path:
+    return config.STATE / "tools" / f"novnc-{NOVNC_VERSION}"
+
+
+_vnc_avail: tuple[float, dict] | None = None
+
+
+def vnc_available(fresh: bool = False) -> dict:
+    """{ok, missing: [...]}: what the noVNC display needs on top of `available()` (cached 60 s). missing items: xvfb,
+    x11vnc, xauth, novnc. Without them the browser runs headless with the live view."""
+    global _vnc_avail
+    if _vnc_avail and not fresh and time.time() - _vnc_avail[0] < 60:
+        return _vnc_avail[1]
+    if os.environ.get("MAXXING_BROWSER_CHECK") == "0":
+        return {"ok": True, "missing": []}
+    missing = [name for name, binary in VNC_TOOLS if not shutil.which(binary)]
+    if not (novnc_dir() / "vnc.html").is_file():
+        missing.append("novnc")
+    out = {"ok": not missing, "missing": missing}
+    _vnc_avail = (time.time(), out)
+    return out
+
+
+def _install_novnc() -> None:
+    """Download the pinned noVNC release (checked against NOVNC_SHA256) and keep only the page and its scripts."""
+    import hashlib
+    import tarfile
+    import tempfile
+    import urllib.request
+    dest = novnc_dir()
+    with tempfile.TemporaryDirectory(dir=str(config.STATE / "tools")) as tmp:
+        tgz = Path(tmp) / "novnc.tgz"
+        with urllib.request.urlopen(NOVNC_URL, timeout=120) as r, open(tgz, "wb") as out:   # noqa: S310 (https, pinned)
+            shutil.copyfileobj(r, out)
+        if hashlib.sha256(tgz.read_bytes()).hexdigest() != NOVNC_SHA256:
+            raise RuntimeError("noVNC: the download does not match its pinned hash")
+        root = f"noVNC-{NOVNC_VERSION}/"
+        with tarfile.open(tgz) as tar:
+            keep = [m for m in tar.getmembers() if m.name.startswith(root) and (m.isfile() or m.isdir())
+                    and any(m.name[len(root):] == k or m.name[len(root):].startswith(k) for k in NOVNC_KEEP)]
+            tar.extractall(tmp, members=keep, filter="data")
+        shutil.rmtree(dest, ignore_errors=True)
+        shutil.move(str(Path(tmp) / root.rstrip("/")), str(dest))
+    for p in [dest, *dest.rglob("*")]:               # read by the server only; world-readable is fine (public code)
+        os.chmod(p, 0o755 if p.is_dir() else 0o644)
+
+
+def setup_vnc(log_line=print) -> list[str]:
+    """Install what the screen of the browser lacks (root): Xvfb, x11vnc, xauth, noVNC. Done by setup()."""
+    done: list[str] = []
+    if os.geteuid() != 0:
+        raise RuntimeError("run it as root (sudo maxxing browser setup)")
+    from .. import pkg
+    for package, binary in VNC_TOOLS:
+        if not shutil.which(binary):
+            log_line(f"Installing {package}...")
+            if pkg.install(package)[0] != 0:
+                raise RuntimeError(f"install {package} with the package manager of this system")
+            done.append(f"installed {package}")
+    if not (novnc_dir() / "vnc.html").is_file():
+        log_line(f"Installing noVNC {NOVNC_VERSION}...")
+        (config.STATE / "tools").mkdir(parents=True, exist_ok=True)
+        _install_novnc()
+        done.append(f"noVNC {NOVNC_VERSION}")
+    vnc_available(fresh=True)
+    return done
+
+
+def setup(log_line=print, screen_error=None) -> list[str]:
     """Install what is missing (root): socat, the user, the AppArmor profile, Chromium, chrome-devtools-mcp."""
     done: list[str] = []
     if os.geteuid() != 0:
@@ -177,6 +257,14 @@ def setup(log_line=print) -> list[str]:
                         f"chrome-devtools-mcp@{CDM_VERSION}"], cwd=str(d), check=True, env=env, timeout=600)
         done.append(f"chrome-devtools-mcp {CDM_VERSION}")
     available(fresh=True)
+    # the screen of the browser (a real window, watched with noVNC): part of the browser, installed with it. Without
+    # it the browser still works, headless with the live view, and Settings -> Browser offers to install it again
+    try:
+        done += setup_vnc(log_line)
+    except Exception as e:  # noqa: BLE001
+        log_line(f"The screen of the browser was not installed ({e}): it runs without a window until it is.")
+        if screen_error is not None:                    # Settings shows why, next to its Install button
+            screen_error(str(e))
     return done
 
 
@@ -203,7 +291,7 @@ def chrome_major(chrome: Path) -> str:
 _major: dict[str, str] = {}
 
 
-LOCALES = {"en": "en-US", "fr": "fr-FR", "es": "es-ES", "de": "de-DE", "it": "it-IT", "pt": "pt-PT", "nl": "nl-NL",
+LOCALES = {"en": "en-US", "fr": "fr-FR", "es": "es-ES", "de": "de-DE", "it": "it-IT", "pt": "pt-BR", "nl": "nl-NL",
            "ja": "ja-JP", "zh": "zh-CN", "ko": "ko-KR", "ru": "ru-RU", "pl": "pl-PL"}
 
 
@@ -227,11 +315,19 @@ def timezone() -> str:
         return "UTC"
 
 
-def chrome_args(chrome: Path, width: int = 1280, height: int = 800) -> list[str]:
+def chrome_args(chrome: Path, width: int = 1280, height: int = 800, display: str = "stream") -> list[str]:
     major = _major.get(str(chrome))
     if major is None:
         major = _major[str(chrome)] = chrome_major(chrome)
-    return ["--headless=new", "--user-data-dir=/mxprofile" if not _direct() else "--user-data-dir={profile}",
+    if display == "vnc":
+        # a real window on the unit's virtual screen: every window takes the whole screen (no window manager), a
+        # window behind another keeps working (Claude's tabs while the person watches another session's)
+        width, height = VNC_SCREEN
+        head = ["--window-position=0,0", "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
+                "--hide-crash-restore-bubble", "--disable-session-crashed-bubble", "--disable-infobars"]
+    else:
+        head = ["--headless=new"]
+    return [*head, "--user-data-dir=/mxprofile" if not _direct() else "--user-data-dir={profile}",
             "--disable-gpu", "--disable-extensions", "--disable-background-networking", "--disable-component-update",
             "--disable-sync", "--disable-default-apps", "--no-first-run", "--no-default-browser-check",
             "--disable-features=AutofillServerCommunication,MediaRouter,OptimizationHints,Translate",
@@ -246,6 +342,14 @@ def _free_port() -> int:
     with socket.socket() as s:
         s.bind(("127.0.0.1", 0))
         return s.getsockname()[1]
+
+
+def _free_display() -> int:
+    """Direct mode only (no unit, so no private /tmp): an X display number nobody uses."""
+    n = 90
+    while Path(f"/tmp/.X11-unix/X{n}").exists() or Path(f"/tmp/.X{n}-lock").exists():
+        n += 1
+    return n
 
 
 def _direct() -> bool:
@@ -263,7 +367,7 @@ def prepare_dirs(profile: Path, run: Path, downloads: Path | None) -> None:
         downloads.mkdir(parents=True, exist_ok=True)
         if ids and not _direct():
             os.chown(downloads, ids[0], ids[1])
-    for f in ("cdp.sock", "proxy.sock"):
+    for f in ("cdp.sock", "proxy.sock", "vnc.sock", *(f"vnc{i}.sock" for i in range(1, 9))):
         (run / f).unlink(missing_ok=True)
     shutil.rmtree(run / "uploads", ignore_errors=True)   # files given to pages last time
 
@@ -275,17 +379,25 @@ def download_behavior(downloads: Path | None) -> dict:
     return {"behavior": "allow", "downloadPath": str(downloads)}
 
 
-async def start(slug: str, profile: Path, run: Path, policy: dict, downloads: Path | None) -> asyncio.subprocess.Process | None:
-    """Start the unit (or, direct mode, the host script). The caller then waits for `ready()`."""
+async def start(slug: str, profile: Path, run: Path, policy: dict, downloads: Path | None,
+                display: str = "stream") -> asyncio.subprocess.Process | None:
+    """Start the unit (or, direct mode, the host script). The caller then waits for `ready()`.
+    display "vnc": host.sh also starts the virtual screen and x11vnc (vnc.sock), inside the same unit - so within
+    the same memory cap, CPU weight and sandbox as Chromium."""
+    # the screen is VNC_TILES tiles wide: one x11vnc per tile (host.sh), so several navigators are watched at once
+    vnc_env = {"MX_VNC": "1", "MX_SCREEN": f"{VNC_SCREEN[0] * VNC_TILES}x{VNC_SCREEN[1]}", "MX_TILES": str(VNC_TILES),
+               "MX_TILE": f"{VNC_SCREEN[0]}x{VNC_SCREEN[1]}"} if display == "vnc" else {}
     chrome = chrome_bin()
     if not chrome:
         raise RuntimeError("Chromium is not installed (maxxing browser setup)")
     config.write_json(run / "policy.json", policy, mode=0o644)
-    args = chrome_args(chrome)
+    args = chrome_args(chrome, display=display)
     if _direct():
         env = {**{k: v for k, v in os.environ.items() if k in ("PATH", "LANG")}, "TZ": timezone(), "HOME": str(run),
                "MX_RUN": str(run), "MX_CHROME": str(chrome), "MX_PROXY_PORT": str(_free_port()),
-               "MX_CDP_PORT": str(_free_port())}
+               "MX_CDP_PORT": str(_free_port()), **vnc_env}
+        if vnc_env:
+            env["MX_DISPLAY"] = str(_free_display())
         args = [a.replace("{profile}", str(profile)) for a in args]
         return await asyncio.create_subprocess_exec("/bin/sh", str(HOST_SH), *args, env=env,
                                                     stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
@@ -294,10 +406,14 @@ async def start(slug: str, profile: Path, run: Path, policy: dict, downloads: Pa
              "PrivateTmp=yes", "PrivateIPC=yes", "NoNewPrivileges=yes", f"MemoryMax={MEMORY_MAX}", "TasksMax=512",
              "CPUWeight=30", "IOWeight=30", "ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectControlGroups=yes",
              "RestrictSUIDSGID=yes", "LockPersonality=yes", "UMask=0077",
+             # Harness asks Chromium to quit first (unit.close); a stop that still finds it signals Chromium alone
+             # (the main process: host.sh execs it), the rest of the unit (Xvfb, x11vnc, socat) once it is gone
+             "KillMode=mixed", "TimeoutStopSec=15",
              f"BindReadOnlyPaths={chrome.parent}:/opt/mxchrome", f"BindPaths={profile}:/mxprofile",
              f"BindPaths={run}:/mxrun", f"BindReadOnlyPaths={HOST_SH.resolve()}:/mxhost.sh",
              "Environment=HOME=/tmp", f"Environment=LANG={locale()[0].replace('-', '_')}.UTF-8",
              f"Environment=LANGUAGE={locale()[0].replace('-', '_')}", f"Environment=TZ={timezone()}"]
+    props += [f"Environment={k}={v}" for k, v in vnc_env.items()]
     props += [f"BindReadOnlyPaths={run / 'policy.json'}:{d}/harness.json" for d in POLICY_DIRS]
     if downloads is not None:
         props.append(f"BindPaths={downloads}:/mxdownloads")
@@ -311,7 +427,30 @@ async def start(slug: str, profile: Path, run: Path, policy: dict, downloads: Pa
     _, err = await asyncio.wait_for(proc.communicate(), 30)
     if proc.returncode != 0:
         raise RuntimeError("the browser did not start: " + (err or b"").decode(errors="replace")[-300:].strip())
+    await _online(slug)
     return None
+
+
+ONLINE_SH = "ip link add mx0 type dummy && ip addr add 10.254.254.2/24 dev mx0 && ip link set mx0 up"
+
+
+async def _online(slug: str) -> None:
+    """Chromium says "offline" (navigator.onLine false) in a network with the loopback alone, as PrivateNetwork gives:
+    sites then refuse to work ("You are offline", sign-in buttons that do nothing) although the proxy carries
+    everything. An interface of no use, with an address, makes it say "online"; nothing is routed through it. Done
+    from here, as root, in the network of the unit (which has no right to do it). Best effort."""
+    try:
+        show = await asyncio.create_subprocess_exec("systemctl", "show", "-p", "MainPID", "--value", unit_name(slug),
+                                                    stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
+        out, _ = await asyncio.wait_for(show.communicate(), 10)
+        pid = out.decode().strip()
+        if not pid.isdigit() or pid == "0":
+            return
+        proc = await asyncio.create_subprocess_exec("nsenter", "-t", pid, "-n", "sh", "-c", ONLINE_SH,
+                                                    stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        await asyncio.wait_for(proc.wait(), 10)
+    except Exception:  # noqa: BLE001  (no ip, no dummy module, not root: the browser works as before)
+        pass
 
 
 def set_level(slug: str, level: str, proc: asyncio.subprocess.Process | None = None) -> None:
@@ -393,21 +532,75 @@ async def unit_active(slug: str) -> bool:
     return await proc.wait() == 0
 
 
-async def stop(slug: str, proc: asyncio.subprocess.Process | None) -> None:
-    if proc is not None:
-        if proc.returncode is None:
-            with contextlib.suppress(ProcessLookupError, PermissionError):
-                os.killpg(proc.pid, 15)
-            try:
-                await asyncio.wait_for(proc.wait(), 5)
-            except asyncio.TimeoutError:
+CLOSE_WAIT = 5.0
+
+
+async def close(run: Path, slug: str, proc: asyncio.subprocess.Process | None, wait: float = CLOSE_WAIT) -> bool:
+    """Ask Chromium to quit by itself (DevTools Browser.close) and wait until it is gone: its network process writes
+    the cookies it keeps in memory (sign-ins of the last minutes) only on such a quit. A signal is not enough: when
+    the main process ends, the unit kills the rest at once, that process with it. True = it quit."""
+    from .relay import Cdp
+    sock = run / "cdp.sock"
+    if not sock.exists():
+        return False
+    try:
+        v = await http_get(sock, "/json/version", 3)
+        url = str(v.get("webSocketDebuggerUrl") or "")
+        if "/devtools/" not in url:
+            return False
+        cdp = await asyncio.wait_for(Cdp.open(sock, "/devtools/" + url.split("/devtools/", 1)[1]), 5)
+    except (OSError, ValueError, asyncio.TimeoutError, asyncio.IncompleteReadError, asyncio.LimitOverrunError):
+        return False
+    try:
+        with contextlib.suppress(Exception):           # the connection goes with the browser: no answer is fine
+            await asyncio.wait_for(cdp.call("Browser.close", own=True), 3)   # a fixed command of the server
+    finally:
+        with contextlib.suppress(Exception):
+            await cdp.close()
+    deadline = time.monotonic() + wait
+    while time.monotonic() < deadline:
+        if proc is not None and proc.returncode is not None:
+            return True
+        if proc is None and not await unit_active(slug):
+            return True
+        await asyncio.sleep(0.2)
+    return False
+
+
+async def stop(slug: str, proc: asyncio.subprocess.Process | None, run: Path | None = None) -> None:
+    """Stop a profile's browser: a quit asked to Chromium first (run given: its sign-ins are written), then the unit.
+    Cut short (the server stops and its deadline passed): killed at once, never left running."""
+    try:
+        if run is not None:
+            with contextlib.suppress(Exception):
+                await close(run, slug, proc)
+        if proc is not None:
+            if proc.returncode is None:
                 with contextlib.suppress(ProcessLookupError, PermissionError):
-                    os.killpg(proc.pid, 9)
+                    os.kill(proc.pid, 15)            # Chromium first (host.sh execs it), as KillMode=mixed in a unit
+                with contextlib.suppress(asyncio.TimeoutError):
+                    await asyncio.wait_for(proc.wait(), 5)
+            with contextlib.suppress(ProcessLookupError, PermissionError):
+                os.killpg(proc.pid, 9)               # then its screen and bridges
+            return
+        p = await asyncio.create_subprocess_exec("systemctl", "stop", unit_name(slug),
+                                                 stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(p.wait(), 20)
+    except asyncio.CancelledError:
+        kill_now(slug, proc)
+        raise
+
+
+def kill_now(slug: str, proc: asyncio.subprocess.Process | None) -> None:
+    """The last resort, without waiting: the whole group of a browser started here (the event loop reaps it), or
+    the stop of its unit."""
+    if proc is not None:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, 9)
         return
-    p = await asyncio.create_subprocess_exec("systemctl", "stop", unit_name(slug),
-                                             stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-    with contextlib.suppress(asyncio.TimeoutError):
-        await asyncio.wait_for(p.wait(), 20)
+    with contextlib.suppress(OSError, subprocess.SubprocessError):
+        subprocess.run(["systemctl", "stop", "--no-block", unit_name(slug)], timeout=5, capture_output=True, check=False)
 
 
 def stop_all_units() -> None:
@@ -419,6 +612,11 @@ def stop_all_units() -> None:
         out = subprocess.run(["systemctl", "list-units", "--plain", "--no-legend", f"{prefix}*"],
                              capture_output=True, text=True, timeout=20).stdout
         names = [ln.split()[0] for ln in out.splitlines() if ln.strip().startswith(prefix)]
+        from . import run_dir
+        for name in names:                             # each quits by itself first: its sign-ins are written
+            slug = name[len(prefix):].removesuffix(".service")
+            with contextlib.suppress(Exception):
+                asyncio.run(close(run_dir() / slug, slug, None))
         if names:
             subprocess.run(["systemctl", "stop", *names], timeout=60, capture_output=True)
     except (OSError, subprocess.SubprocessError):

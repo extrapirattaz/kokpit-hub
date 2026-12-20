@@ -105,6 +105,9 @@ def test_not_for_a_session_of_the_owner_nor_when_off_nor_another_level(client, t
     model.answers = [{"proposals": [{"level": "nowhere", "action": "add", "text": "x"},
                                     {"level": "agent", "action": "run", "text": "x"}, "junk"]}]
     assert mr.after_run(_session(A, "agent")) == [] and not _events()
+    for lvl in ("global", "project", "topic"):                              # an agent's run: its own memory only
+        model.answers = [_bullet(level=lvl)]
+        assert mr.after_run(_session(A, "agent")) == []
 
 
 SKILL = {"skills": [{"name": "New Product Sheet!", "description": 'Creates a "fiche".', "sessions": 3,
@@ -329,6 +332,17 @@ def test_the_last_bullet_of_a_memory_without_a_final_newline(mx, action):
     assert mem.read_text() == "# Memory\n\n- Keep me.\n- Old fact.\n"
 
 
+@pytest.mark.parametrize("action", ["replace", "remove"])
+@pytest.mark.parametrize("old", ["- Deploy with make", "Deploy with make"])
+def test_the_exact_bullet_is_taken_before_a_longer_one_above_it(mx, action, old):
+    mem = config.workspace() / "memory.md"
+    mem.write_text("# Memory\n\n- Deploy with make and ssh\n- Deploy with make\n")
+    assert mr.apply(_stored(action=action, old=old)) == action + "d"
+    assert mem.read_text() == "# Memory\n\n- Deploy with make and ssh\n" + (NEW if action == "replace" else "")
+    assert mr.undo("p0") == "taken back"
+    assert mem.read_text() == "# Memory\n\n- Deploy with make and ssh\n- Deploy with make\n"
+
+
 def test_a_proposal_stored_while_another_is_written_is_kept(mx, monkeypatch):
     import threading
     pid, levels, other = _stored(), mr.levels, []
@@ -423,6 +437,43 @@ def test_a_skill_is_never_written_outside_the_workspace(mx):
     assert f == config.workspace() / "projects/acme/topics/blog/.claude/skills/evil/SKILL.md" and f.is_file()
 
 
+def test_a_memory_turned_into_a_link_is_never_read_nor_written(mx, tmp_path):
+    """The review runs outside any sandbox: a memory.md made a symbolic link (to a file outside, or another memory)
+    is left out of the levels, never sent to the model, never written, and no folder is created for a missing one."""
+    ws = config.workspace()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("SECRET=1\n")
+    topic = ws / T
+    topic.mkdir(parents=True, exist_ok=True)
+    (topic / "memory.md").symlink_to(outside)
+    assert "topic" not in mr.levels(T) and "global" in mr.levels(T)
+    assert mr._read(topic / "memory.md") == "" and mr._whole(topic / "memory.md") == ""
+    assert mr.apply(_stored(path=T, level="topic")) == "no memory file at this level"
+    assert outside.read_text() == "SECRET=1\n"
+    (topic / "memory.md").unlink()
+    (topic / "agents").mkdir(exist_ok=True)
+    (topic / "agents" / "writer").symlink_to(tmp_path, target_is_directory=True)     # a linked folder on the way
+    assert "agent" not in mr.levels(A)
+    assert not any(k in mr.levels("projects/../../x/topics/y") for k in ("project", "topic"))
+    assert mr.apply(_stored(path="projects/ghost/topics/none", level="topic")) == "no memory file at this level"
+    assert not (ws / "projects" / "ghost").exists()
+    assert not (tmp_path / "memory.md").exists()
+
+
+def test_no_secret_is_written_and_a_missing_bullet_is_not_applied(client, topic, model):
+    _agent(client)
+    key = "sk-" + "a1B2" * 8
+    model.answers = [_bullet(f"Use the key {key} for the report.")]
+    new = mr.after_run(_session(A, "agent"))
+    assert new and key not in new[0]["text"] and "<redacted>" in new[0]["text"]
+    mem = config.workspace() / "memory.md"
+    mem.write_text("# Memory\n\n- Keep me.\n")
+    pid = _stored(action="remove", old="Not there.")
+    assert mr.apply(pid) == "old bullet not found"
+    assert mem.read_text() == "# Memory\n\n- Keep me.\n"
+    assert next(x for x in mr.load() if x["id"] == pid)["state"] == "rejected"
+
+
 def _store_on_next_load(monkeypatch, armed: list, threads: list) -> None:
     """Once `armed` gets a False: right after the next load(), another run stores its proposal (as review() does)."""
     import threading
@@ -472,6 +523,44 @@ def test_history_survives_a_damaged_state_file(mx, state):
     assert mr.history() == [] and mr.load() == []
 
 
+def test_a_state_file_nested_too_deep_reads_as_empty(client):
+    (config.state_dir() / "memory_proposals.json").write_text("[" * 100000 + "]" * 100000)
+    r = client.get("/api/memory/review")
+    assert r.status_code == 200 and r.json()["items"] == []
+
+
+@pytest.mark.parametrize("skill", ["oops", ["a"], 3])
+def test_a_proposal_whose_skill_is_not_an_object_is_left_out(client, skill):
+    (config.state_dir() / "memory_proposals.json").write_text(json.dumps({"proposals": [
+        {"id": "a", "state": "applied", "level": "skill", "action": "add", "path": "", "text": "skill x", "at": 1,
+         "skill": skill}]}))
+    r = client.get("/api/memory/review")
+    assert r.status_code == 200 and r.json()["items"] == [] and mr.history() == []
+    assert client.post("/api/memory/review/a/undo").json() == {"result": "unknown or not written"}
+
+
+def test_two_processes_writing_proposals_lose_none(mx):
+    """The server and `maxxing memory` write the state file at the same time: every proposal stays, none crashes."""
+    import os
+    mr._save([])
+    base = {"sid": "s", "path": "", "level": "global", "action": "add", "old": "", "at": 0, "state": "new"}
+    pids = []
+    for w in range(2):
+        pid = os.fork()
+        if pid == 0:
+            try:
+                for i in range(40):
+                    with mr._lock:
+                        mr._save(mr.load() + [{**base, "id": f"p{w}-{i}", "text": f"Fact {w}-{i}."}])
+            except BaseException:  # noqa: BLE001
+                os._exit(1)
+            os._exit(0)
+        pids.append(pid)
+    assert [os.waitpid(p, 0)[1] for p in pids] == [0, 0]
+    assert len(mr.load()) == 80
+    assert not list(config.state_dir().glob("*.tmp"))
+
+
 def test_known_survives_an_entry_without_text(mx):
     (config.state_dir() / "memory_proposals.json").write_text(json.dumps({"proposals": [
         {"id": "a", "state": "new", "level": "global", "action": "add", "path": ""}]}))
@@ -500,3 +589,63 @@ def test_write_skill_stays_in_the_workspace_through_a_symlinked_claude_dir(mx, t
     with pytest.raises(ValueError):
         mr.write_skill(T, {"name": "x", "steps": ["a"]})
     assert not any(outside.rglob("SKILL.md"))
+
+
+def test_undo_of_a_skill_never_follows_its_folder_swapped_for_a_link(mx):
+    ws = config.workspace()
+    pid = _stored(level="skill", path=T, text="skill x", skill={"name": "x", "steps": ["a"]})
+    assert mr.apply(pid) == "skill written"
+    d = ws / T / ".claude" / "skills" / "x"
+    (d / "SKILL.md").unlink()
+    d.rmdir()
+    victim = ws / "victim"
+    victim.mkdir()
+    (victim / "SKILL.md").write_text("mine\n")
+    d.symlink_to(victim, target_is_directory=True)
+    assert mr.undo(pid).startswith("not removed")
+    assert (victim / "SKILL.md").read_text() == "mine\n"
+    with pytest.raises(ValueError):
+        mr.write_skill(T, {"name": "x", "steps": ["b"]})
+    assert (victim / "SKILL.md").read_text() == "mine\n"
+
+
+def test_sessions_with_damaged_dates_do_not_stop_the_daily_reads(client, topic, model):
+    good, bad = _worked(T, 4), {}
+    for field in ("updated", "created", "turns"):
+        bad[field] = _worked(T, 4)
+        bad[field][field] = "yesterday"
+        config.write_json(store.meta_path(bad[field]["id"]), bad[field])
+    assert sorted(x[0] for x in mr._reviewable()) == sorted([good["id"], bad["created"]["id"]])
+    for _ in range(3):
+        _session(T)
+    assert [p for p, _ in mr._learnable()] == [T]
+    model.answers = [{"skills": [], "rules": []}]
+    assert "skills" in mr.learn(T)
+
+
+def test_learn_write_never_replaces_a_skill_of_the_folder(mx, monkeypatch, capsys):
+    from maxxing import cli
+    own = config.workspace() / T / ".claude" / "skills" / "deploy-prod" / "SKILL.md"
+    own.parent.mkdir(parents=True)
+    own.write_text("---\nname: deploy-prod\n---\nmine\n")
+    skill = {"name": "Deploy Prod", "description": "d", "steps": ["x"]}
+    other = {"name": "Ship It", "description": "d", "steps": ["y"]}
+    monkeypatch.setattr(mr, "learn", lambda path, model="haiku": {"skills": [skill, other, dict(other, steps=["z"])],
+                                                                  "rules": []})
+    assert cli.main(["memory-review", "learn", T, "--write"]) == 0
+    assert own.read_text() == "---\nname: deploy-prod\n---\nmine\n"
+    res = json.loads(capsys.readouterr().out)
+    assert [p.rsplit("/", 2)[-2] for p in res["written"]] == ["ship-it"] and len(res["skipped"]) == 2
+    assert "1. y" in (own.parent.parent / "ship-it" / "SKILL.md").read_text()
+
+
+
+def test_cli_failures_exit_with_an_error(client, topic, monkeypatch, capsys):
+    from maxxing import cli
+    s = _session(T)
+    monkeypatch.setattr(mr, "review", lambda sid, model, prompt="a": {"error": "empty session"})
+    assert cli.main(["memory-review", "run", s["id"], "--json"]) == 1
+    for verb in ("reject", "undo", "apply"):
+        assert cli.main(["memory-review", verb, "nope"]) == 1, verb
+    pid = _stored()
+    assert cli.main(["memory-review", "reject", pid]) == 0

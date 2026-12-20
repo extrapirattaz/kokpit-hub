@@ -28,6 +28,9 @@ def test_chains_are_cleaned_and_unknown_engines_refused():
     with pytest.raises(fallback.FallbackError):
         fallback.check_known(["nosuchengine"])
     fallback.check_known(["codex"])
+    with pytest.raises(fallback.FallbackError):
+        fallback.check_known(["kimi:sonnet"])                             # a model Kimi does not run
+    fallback.check_known(["claude-code:sonnet", "opencode:openai/gpt-6-luna"])
 
 
 def test_off_by_default_everywhere(client, topic):
@@ -134,7 +137,7 @@ def test_a_chain_never_loops_between_engines(monkeypatch):
     """Every engine at its limit: each entry is tried once, then the chain is spent (it used to go codex, opencode,
     codex, opencode... for ever, the tried list holding `engine:model` and the entry only `engine`)."""
     from maxxing.sessions import store
-    monkeypatch.setattr(fallback, "ready", lambda eid: True)
+    monkeypatch.setattr(fallback, "ready", lambda eid, model="": True)
     monkeypatch.setattr(fallback, "failure_kind", lambda *a: "limit")
     monkeypatch.setattr(store, "unattended", lambda meta: True)
     models = {"claude-code": "opus", "codex": "gpt-5", "opencode": "local/qwen3:8b"}
@@ -151,3 +154,32 @@ def test_a_chain_never_loops_between_engines(monkeypatch):
         assert seen == want, chain
     # an entry with its own model is still another choice for an engine that ran with a different one
     assert fallback.next_entry(["claude-code:sonnet"], ["claude-code:opus"], "codex", "gpt-5") == ("claude-code", "sonnet")
+
+
+def test_a_refused_first_turn_hands_the_task_itself_to_the_next_engine(monkeypatch):
+    """An engine that refuses the turn never started it: the next one is given the prompt and its files, not
+    "carry on with the task above" about a task it has never seen (and so on along the chain)."""
+    from maxxing.sessions import store
+    monkeypatch.setattr(fallback, "ready", lambda eid, model="": True)
+    monkeypatch.setattr(store, "unattended", lambda meta: True)
+    item = {"kind": "user", "text": "Summarise REPORTXYZ", "attachments": ["/w/a.pdf"]}
+    nxt = fallback.plan({"fallback": ["claude-code", "opencode"]}, {}, None, item, "codex", "", "", "", refused=True)
+    assert nxt["text"] == "Summarise REPORTXYZ" and nxt["attachments"] == ["/w/a.pdf"]
+    again = fallback.plan({"fallback": ["claude-code", "opencode"]}, {}, None, nxt, "claude-code", "", "", "",
+                          refused=True)
+    assert again["text"] == "Summarise REPORTXYZ" and again["attachments"] == ["/w/a.pdf"]
+    monkeypatch.setattr(fallback, "failure_kind", lambda *a: "limit")    # a turn that ran: it carries on
+    late = fallback.plan({"fallback": ["claude-code"]}, {}, None, item, "codex", "", "", "")
+    assert late["text"].startswith("Codex stopped") and late["attachments"] == []
+
+
+
+def test_an_entry_is_ready_with_the_key_of_its_own_model(mx, monkeypatch):
+    from maxxing import engines, providers
+    from maxxing.api import engines as api_engines
+    monkeypatch.setattr(engines, "usable", lambda eid: True)
+    monkeypatch.setattr(api_engines, "_engine", lambda eid, cfg, keys: {"needs": ["key"]})   # its default's provider
+    monkeypatch.setattr(providers, "missing_for", lambda cfg, eng, model: "" if model.startswith("moonshotai/") else "no key")
+    assert fallback.next_entry(["kimi:moonshotai/kimi-k2.7-code"], [], "codex", "") == ("kimi", "moonshotai/kimi-k2.7-code")
+    assert fallback.next_entry(["kimi:openrouter/moonshotai/kimi-k2"], [], "codex", "") is None
+    assert fallback.next_entry(["kimi"], [], "codex", "") is None

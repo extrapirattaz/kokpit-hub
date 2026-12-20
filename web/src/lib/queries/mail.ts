@@ -1,4 +1,4 @@
-import { keepPreviousData, useQuery } from '@tanstack/react-query'
+import { keepPreviousData, useQuery, useQueryClient, type QueryKey } from '@tanstack/react-query'
 import { api, request } from '../api'
 import type {
   MailAccount, MailAction, MailAll, MailCompose, MailComposeMode, MailDetect, MailDraft, MailFolder, MailList, MailMessage, MailOutboxItem, MailPollMin, MailRefreshResult, MailSent, MailTest,
@@ -81,20 +81,35 @@ export function useMailAddAccount() {
     errorToast: false,
   })
 }
+// Everything of the page but the messages: loading a message again marks it read on the server (it would undo a
+// "Mark as unread" made since).
+const ACCOUNT_VIEWS = [mailKeys.accounts, mailKeys.lists, mailKeys.foldersAll, mailKeys.outboxAll, mailKeys.everything]
 export function useMailUpdateAccount() {
+  const qc = useQueryClient()
   return useMut(({ id, ...b }: Partial<MailAccountIn> & { id: string }) => api.patch<{ account: MailAccount; test: MailTest | null }>(`/api/mail/accounts/${id}`, b), {
-    invalidate: [mailKeys.all],
+    // another IMAP server or login is another mailbox: its messages kept here (same uids) are not the new ones
+    onSuccess: (r, { id }) => {
+      const old = qc.getQueryData<MailAccount[]>(mailKeys.accounts)?.find((a) => a.id === id)
+      if (!old || old.imap_host !== r.account.imap_host || old.username !== r.account.username) qc.removeQueries({ queryKey: ['mail', 'message', id] })
+    },
+    invalidate: ACCOUNT_VIEWS,
     errorToast: false,
   })
 }
 export function useMailDeleteAccount() {
-  return useMut((id: string) => api.del(`/api/mail/accounts/${id}`), { invalidate: [mailKeys.all] })
+  return useMut((id: string) => api.del(`/api/mail/accounts/${id}`), { invalidate: ACCOUNT_VIEWS })
 }
 export function useMailAction(acc: string) {
+  const qc = useQueryClient()
   return useMut((b: { folder: string; uids: number[]; action: MailAction; target?: string }) =>
     api.post<{ ok: boolean; moved_to: string | null }>(`/api/mail/${acc}/actions`, b), {
-    // deleting a draft an agent wrote ends its request
-    invalidate: [mailKeys.list(acc), mailKeys.folders(acc), mailKeys.outboxAll],
+    // only what the action changes: a flag changes no folder count; deleting a draft an agent wrote ends its request
+    onSuccess: (_r, b) => {
+      const keys: QueryKey[] = [mailKeys.list(acc)]
+      if (b.action !== 'flag' && b.action !== 'unflag') keys.push(mailKeys.folders(acc))
+      if (b.action === 'delete' || b.action === 'trash') keys.push(mailKeys.outboxAll)
+      return Promise.all(keys.map((k) => qc.invalidateQueries({ queryKey: k })))
+    },
   })
 }
 export function useMailCreateFolder(acc: string) {

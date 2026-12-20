@@ -18,7 +18,7 @@ import {
   SquareTerminal,
   Wrench,
 } from 'lucide-react'
-import type { Agent, ClaudeModel, Session, ToolKind, Topic, WorkspaceTree } from '@/lib/types'
+import type { Agent, Session, ToolKind, Topic, WorkspaceTree } from '@/lib/types'
 import { legacyKind } from '@/engines'
 import { AGENT_PATH_RE, agentRunRoute } from '@/lib/queries/agents'
 
@@ -46,7 +46,7 @@ export function windowOf(
 }
 
 /** "claude-sonnet-5-5" → "Sonnet 5.5" (falls back to the known label, then the raw id). */
-export function modelLabel(id: string | null | undefined, models?: ClaudeModel[]): string {
+export function modelLabel(id: string | null | undefined, models?: { id: string; label?: string }[]): string {
   if (!id) return ''
   const known = models?.find((m) => m.id === id)
   if (known?.label) return known.label
@@ -260,8 +260,38 @@ export function linkifyMarkdown(md: string, root: PathRoots): string {
 export function mediaPaths(text: string, root: PathRoots, max = 6): string[] {
   return pathsOf(text, root, (p) => isImage(p) || isVideo(p), max)
 }
+/** HTML pages a text names (Claude's "artifacts"): shown live in the thread, see ArtifactEmbed. */
+const HTML = /\.html?$/i
+export const isHtml = (p: string) => HTML.test(p)
+export function artifactPaths(text: string, root: PathRoots, max = 2): string[] {
+  return pathsOf(text, root, isHtml, max)
+}
 export function audioPaths(text: string, root: PathRoots, max = 4): string[] {
   return pathsOf(text, root, isAudio, max)
+}
+/** A Claude artifact (Claude Code's `Artifact` tool, published on claude.ai): the page it publishes from the disk,
+ *  made absolute from the topic folder with its `.` / `..` parts resolved, or null for any other call (read, list,
+ *  comments...) and for a page outside the files root `root` (`~/…` is the shell's: refused). */
+export function claudeArtifactFile(name: string, input: Record<string, unknown>, topicDir: string | null, root: string | null): string | null {
+  if (name !== 'Artifact' || (input.action !== undefined && input.action !== 'publish')) return null
+  const f = typeof input.file_path === 'string' ? input.file_path.trim() : ''
+  if (!f || !isHtml(f) || f.startsWith('~') || !root) return null
+  if (!f.startsWith('/') && !topicDir) return null
+  const parts: string[] = []
+  for (const x of (f.startsWith('/') ? f : `${topicDir}/${f}`).split('/')) {
+    if (x === '..') {
+      if (!parts.length) return null
+      parts.pop()
+    } else if (x && x !== '.') parts.push(x)
+  }
+  const p = '/' + parts.join('/')
+  const r = root.replace(/\/+$/, '')
+  return !r || p.startsWith(r + '/') ? p : null
+}
+/** The claude.ai link of a published artifact, in the tool's answer. */
+export function claudeArtifactLink(text: string | undefined | null): string | null {
+  const m = /https:\/\/(?:preview\.)?claude\.ai\/(?:code\/)?artifacts?\/[A-Za-z0-9_-]+/.exec(text ?? '')
+  return m ? m[0] : null
 }
 function pathsOf(text: string, root: PathRoots, keep: (p: string) => boolean, max: number): string[] {
   const seen = new Set<string>()
@@ -298,8 +328,9 @@ export function quotesMarkdown(quotes: string[], notes: QuoteNotes = {}): string
 }
 
 /** The user's own text after quotes, as sent: one that starts with the note mark would be read back as the note of the
- *  last quote (splitQuotes), so it starts with an invisible zero-width space instead. */
-export const ownText = (body: string): string => (body.startsWith(NOTE_MARK.trim()) ? `\u200b${body}` : body)
+ *  last quote (splitQuotes), and one that starts with '>' as one more quote, so it starts with an invisible zero-width
+ *  space instead. */
+export const ownText = (body: string): string => (body.startsWith(NOTE_MARK.trim()) || body.startsWith('>') ? `\u200b${body}` : body)
 
 /** Leading blockquotes of a user message (as sent by the composer) → quote texts, the note under each one (a paragraph
  *  starting with NOTE_MARK right after it) + the rest of the message. */

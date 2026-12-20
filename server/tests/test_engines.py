@@ -1,6 +1,6 @@
-"""Engines (maxxing/engines): ONE active engine for the whole of Harness - Claude Code by default, OpenCode and Codex
-through their helpers (engines/helper.py). No per-session engine, no hidden fallback; the engine that takes a session
-over reads what it missed. What every engine must do is in test_engine_conformance.py."""
+"""Engines (maxxing/engines): the engine of Harness - Claude Code by default, OpenCode and Codex through their helpers
+(engines/helper.py) - is the default of every session; a session may have its own (`engine_choice`). No hidden
+fallback; the engine that takes a session over reads what it missed. What every engine must do is in test_engine_conformance.py."""
 from __future__ import annotations
 
 import json
@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 
 import shutil
+import time
 
 import pytest
 
@@ -77,12 +78,70 @@ def _turns(client, sid: str, n: int) -> dict:
                     and x["state"] in ("idle", "error") and x)
 
 
-def test_claude_code_by_default_and_no_engine_per_session(client, topic, oc, mx):
+def test_a_session_runs_on_its_own_engine_and_the_others_stay_on_harness_s(client, topic, oc, mx):
+    _key()
     assert engines.active(config.load_config()) == "claude-code"
     s = client.post("/api/sessions", json={"path": topic, "message": "hello", "engine": "opencode"}).json()
-    assert s["engine"] == "claude-code"                        # the field is gone: one engine for all
+    assert s["engine_choice"] == "opencode"
     wait_idle(client, s["id"])
-    assert _calls(oc) == [] and _claude(mx)
+    assert _calls(oc) and _claude(mx) == []                    # its turn ran on OpenCode
+    assert client.get(f"/api/sessions/{s['id']}").json()["engine"] == "opencode"
+    other = client.post("/api/sessions", json={"path": topic, "message": "hello"}).json()
+    assert other["engine_choice"] == ""
+    wait_idle(client, other["id"])
+    assert len(_calls(oc)) == 1 and _claude(mx)                # Harness's engine did not change
+    assert engines.active(config.load_config()) == "claude-code"
+
+
+def test_a_session_changes_engine_like_it_changes_model_and_comes_back(client, topic, oc, mx):
+    _key()
+    s = client.post("/api/sessions", json={"path": topic, "message": "the code word is MANGO",
+                                           "model": "sonnet"}).json()
+    wait_idle(client, s["id"])
+    claude_first = _claude(mx)[-1]["argv"]
+    r = client.patch(f"/api/sessions/{s['id']}", json={"engine": "opencode"})
+    assert r.status_code == 200 and r.json()["engine_choice"] == "opencode"
+    assert r.json()["model"] == ""                             # a Claude model is not OpenCode's: its default answers
+    client.post(f"/api/sessions/{s['id']}/messages", json={"text": "on opencode"})
+    _turns(client, s["id"], 2)
+    p = _calls(oc)[-1]["prompt"]
+    assert "OpenCode takes this conversation over" in p and "MANGO" in p and "on opencode" in p
+    assert client.post(f"/api/sessions/{s['id']}/ask", json={"question": "what?"}).json()["error"] == "engine_unsupported"
+    r = client.patch(f"/api/sessions/{s['id']}", json={"engine": ""})      # back to the engine of Harness
+    assert r.status_code == 200 and r.json()["engine_choice"] == ""
+    client.post(f"/api/sessions/{s['id']}/messages", json={"text": "back on claude"})
+    _turns(client, s["id"], 3)
+    back = _claude(mx)[-1]
+    assert back["argv"][back["argv"].index("--resume") + 1] == claude_first[claude_first.index("--session-id") + 1]
+    assert "[USER] on opencode" in back["prompt"] and "[USER] the code word is MANGO" not in back["prompt"]
+    assert engines.active(config.load_config()) == "claude-code"
+    # each answer keeps the engine that gave it (its cost explained as that engine's), the session lists both
+    assert [e.get("engine") for e in _journal(s["id"]) if e.get("type") == "result"] == ["claude-code", "opencode",
+                                                                                         "claude-code"]
+    assert client.get(f"/api/sessions/{s['id']}").json()["engines_used"] == ["claude-code", "opencode"]
+
+
+def test_a_switch_counts_only_the_plan_sessions_that_follow_it(client, topic, oc, mx):
+    from maxxing.sessions import store
+    a = client.post("/api/sessions", json={"path": topic}).json()["id"]
+    b = client.post("/api/sessions", json={"path": topic}).json()["id"]
+    store.update(a, plan_mode=True)
+    store.update(b, plan_mode=True, engine_choice="claude-code")      # its own engine: the switch does not move it
+    assert client.get("/api/engines/opencode/impact").json()["plan_sessions"] == 1
+
+
+def test_a_session_only_takes_an_engine_that_is_ready(client, topic, oc, mx):
+    s = client.post("/api/sessions", json={"path": topic}).json()
+    r = client.patch(f"/api/sessions/{s['id']}", json={"engine": "opencode"})   # no key chosen for its provider
+    assert r.status_code == 409 and r.json()["error"] == "not_ready"
+    assert client.patch(f"/api/sessions/{s['id']}", json={"engine": "nope"}).status_code == 400
+    assert client.post("/api/sessions", json={"path": topic, "engine": "opencode"}).status_code == 409
+    assert client.get(f"/api/sessions/{s['id']}").json()["engine_choice"] == ""
+    _key()
+    r = client.patch(f"/api/sessions/{s['id']}", json={"engine": "opencode", "model": "openrouter/x/y:free"})
+    assert r.status_code == 200 and r.json()["model"] == "openrouter/x/y:free"   # a model given with it is kept
+    r = client.patch(f"/api/sessions/{s['id']}", json={"title": "renamed"})       # another change keeps the choice
+    assert r.json()["engine_choice"] == "opencode"
 
 
 def test_an_opencode_session_runs_through_its_helper_and_resumes_its_thread(client, topic, oc, mx):
@@ -201,6 +260,9 @@ def test_a_model_belongs_to_its_engine():
     assert engines.model_fits("claude-code", "arn:aws:bedrock:us-east-1:1:inference-profile/x")   # a Bedrock ARN
     assert engines.model_fits("codex", "gpt-5.5-codex") and not engines.model_fits("codex", "sonnet")
     assert engines.model_fits("opencode", "")
+    assert engines.model_fits("antigravity", "gemini/gemini-3.8-flash-medium")          # its own providers only
+    assert not engines.model_fits("antigravity", "openrouter/google/gemini-3.8-flash")
+    assert engines.model_fits("grok", "xai/grok-4.3") and not engines.model_fits("grok", "mistral/devstral-2512")
     cfg = {"engines": {"opencode": {"model": "openrouter/big", "small_model": "openrouter/small"}}}
     assert engines.resolve_model("opencode", "haiku", cfg) == "openrouter/small"      # a template's small model
     assert engines.resolve_model("opencode", "sonnet", cfg) == "openrouter/big"
@@ -260,7 +322,9 @@ def test_engines_api_and_cli(client, oc, capsys, tmp_path, monkeypatch):
     assert o["installed"] == "2.4.2" and o["needs"] == ["key"] and not o["ready"]
     assert {p["id"] for p in o["providers"]} == {"openrouter", "anthropic", "openai", "mistral", "xai", "alibaba",
                                                "moonshotai", "deepseek", "kimi-code-plan-global",
-                                               "alibaba-coding-plan"}
+                                               "alibaba-coding-plan", "groq", "cerebras", "togetherai", "fireworks-ai",
+                                               "deepinfra", "nvidia", "zai", "zai-coding-plan", "minimax",
+                                               "minimax-coding-plan", "opencode", "opencode-go"}
     r = client.put("/api/engines", json={"engine": "opencode"})
     assert r.status_code == 409 and r.json()["error"] == "not_ready"           # never to an engine that cannot answer
     assert client.put("/api/engines", json={"engine": "codex"}).status_code == 409   # not installed
@@ -302,6 +366,15 @@ def test_engines_api_and_cli(client, oc, capsys, tmp_path, monkeypatch):
     assert cli.main(["engines", "use", "claude-code"]) == 0
     assert engines.active(config.load_config()) == "claude-code"
     assert cli.main(["engines", "provider", "openrouter", "NOPE"]) == 2
+
+
+def test_claude_code_without_its_executable_is_not_ready(client, oc, mx, monkeypatch):
+    from maxxing.api import engines as api_engines
+    monkeypatch.setenv("MAXXING_CLAUDE_BIN", str(mx["tmp"] / "no-claude"))   # the installer went on without it
+    cc = next(e for e in client.get("/api/engines").json()["engines"] if e["id"] == "claude-code")
+    assert cc["installed"] is False and "install" in cc["needs"] and not cc["ready"]
+    with pytest.raises(ValueError, match="maxxing deps update claude"):
+        api_engines.check_switch("claude-code")
 
 
 def test_providers_api_lists_the_vault_and_selects_a_key(client):
@@ -490,6 +563,40 @@ def _signals(d: Path) -> list[dict]:
         return []
 
 
+def test_a_kept_process_never_answers_for_another_engine(client, topic, oc, cx, mx, monkeypatch):
+    """A process kept between two messages (warm) is never handed a turn of the engine the session switched to,
+    even when both engines run the same model with the same settings, nor on the way back."""
+    from maxxing.sessions import store
+    monkeypatch.setenv("MAXXING_WARM_IDLE_S", "20")
+    _key()
+    _openai(engine="claude-code")
+    model = "openrouter/z-ai/glm-4.6"                               # a model of both engines
+    s = client.post("/api/sessions", json={"path": topic, "message": "first NOTOOL", "engine": "opencode",
+                                           "model": model}).json()
+    wait_for(lambda: (store.read(s["id"]) or {}).get("warm_until"), 15)
+    assert client.patch(f"/api/sessions/{s['id']}", json={"engine": "codex"}).status_code == 200
+    client.post(f"/api/sessions/{s['id']}/messages", json={"text": "on codex NOTOOL"})
+    _turns(client, s["id"], 2)
+    assert client.get(f"/api/sessions/{s['id']}").json()["model"] == model
+    assert len(_calls(oc)) == 1 and len(_calls(cx)) == 1             # the turn ran on Codex, not the kept OpenCode
+    assert client.patch(f"/api/sessions/{s['id']}", json={"engine": "opencode"}).status_code == 200
+    client.post(f"/api/sessions/{s['id']}/messages", json={"text": "back NOTOOL"})
+    _turns(client, s["id"], 3)
+    assert len(_calls(oc)) == 2 and len(_calls(cx)) == 1
+
+
+def test_a_codex_model_does_not_follow_the_session_back_to_claude_code(client, topic, cx, mx):
+    _openai(engine="claude-code")
+    s = client.post("/api/sessions", json={"path": topic, "engine": "codex", "model": "gpt-5"}).json()
+    assert s["model"] == "gpt-5"
+    r = client.patch(f"/api/sessions/{s['id']}", json={"engine": ""}).json()
+    assert r["engine_choice"] == "" and r["model"] == ""             # Claude Code's default answers, never gpt-5
+    _key()
+    r = client.patch(f"/api/sessions/{s['id']}", json={"engine": "codex", "model": "openrouter/z-ai/glm-4.6"}).json()
+    r = client.patch(f"/api/sessions/{s['id']}", json={"engine": ""}).json()
+    assert r["model"] == "openrouter/z-ai/glm-4.6"                  # a model of a provider both reach stays
+
+
 def test_codex_runs_through_its_helper_with_the_openai_key(client, topic, cx, mx):
     r = client.get("/api/engines").json()
     c = next(e for e in r["engines"] if e["id"] == "codex")
@@ -533,6 +640,291 @@ def test_codex_runs_through_its_helper_with_the_openai_key(client, topic, cx, mx
     chat = client.get("/api/engines/models").json()
     assert chat["engine"] == "codex" and [m["id"] for m in chat["models"] if not m["id"].startswith("ollama/")] == ["gpt-6-luna", "gpt-6.2-sol"]
     assert _claude(mx) == []
+
+
+@pytest.mark.parametrize("bad", ['{"payload": "token_count"}', '["token_count"]',
+                                 '{"type": "event_msg", "payload": {"type": "token_count", "info": '
+                                 '{"model_context_window": "big", "last_token_usage": {"input_tokens": "x"}}}}'])
+def test_a_damaged_codex_rollout_line_never_breaks_the_next_turn(client, topic, cx, mx, bad):
+    _openai()
+    s = client.post("/api/sessions", json={"path": topic, "message": "hi", "model": "gpt-6-luna"}).json()
+    assert wait_idle(client, s["id"])["state"] == "idle"
+    home = Path(_calls(cx)[0]["env"]["CODEX_HOME"])
+    (path,) = home.glob("sessions/*/*/*/rollout-*.jsonl")
+    with open(path, "a") as f:
+        f.write(bad + "\n")
+    client.post(f"/api/sessions/{s['id']}/messages", json={"text": "again"})
+    done = _turns(client, s["id"], 2)
+    assert done["state"] == "idle", done
+    assert len([e for e in _only_harness_events(s["id"]) if e["type"] == "result"]) == 2
+
+
+CX_THREAD = "0199aaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+CX_DEEP = '{"type":"event_msg","payload":{"type":"token_count","x":' + "[" * 200_000 + "]" * 200_000 + "}}\n"
+
+
+def _cx_tokens(total_in: int, last_in: int = 100) -> str:
+    tot = {"input_tokens": total_in, "cached_input_tokens": 0, "output_tokens": 0}
+    return json.dumps({"type": "event_msg", "payload": {"type": "token_count", "info": {
+        "total_token_usage": tot, "last_token_usage": dict(tot, input_tokens=last_in),
+        "model_context_window": 258_400}}}) + "\n"
+
+
+@pytest.fixture
+def cx_rollout(tmp_path, monkeypatch):
+    """A Codex rollout file of the thread CX_THREAD, read without starting Codex."""
+    from maxxing.engines import codex
+    monkeypatch.setattr(codex, "codex_home", lambda: tmp_path)
+    monkeypatch.setattr(codex, "record_rate_limits", lambda rl, at=None: None)
+    monkeypatch.setattr(codex, "_rollouts", {})
+    d = tmp_path / "sessions/2026/12/15"
+    d.mkdir(parents=True)
+    return d / f"rollout-2026-12-15T00-00-00-{CX_THREAD}.jsonl"
+
+
+def test_a_deeply_nested_codex_rollout_record_does_not_escape_poll(cx_rollout):
+    from maxxing.engines import codex
+    cx_rollout.write_text(_cx_tokens(1_000_000) + CX_DEEP + _cx_tokens(1_000_100))
+    r = codex.Rollout(CX_THREAD)
+    r.poll()                                          # a RecursionError is not a ValueError
+    assert r.total["input_tokens"] == 1_000_100 and r.window == 258_400
+
+
+def test_an_unreadable_codex_record_then_resume_does_not_bill_the_whole_thread(cx_rollout, monkeypatch):
+    import threading
+    import types
+    from maxxing.engines import codex
+    cx_rollout.write_text(_cx_tokens(1_000_000) + CX_DEEP)  # earlier turns: 1M input tokens in the thread
+    t = object.__new__(codex.Turn)
+    t.thread, t.record, t.before, t.said_calls = CX_THREAD, None, codex._zero(), 0
+    t.spec = types.SimpleNamespace(ephemeral=False)
+    t.acct, t.reported, t.ncalls = threading.Lock(), None, 0
+    t.real_model, t.window, t.ctx, t.spent = "gpt-6-luna", 0, {}, []
+    t.spend = t.spent.append
+    fails, read = [OSError("busy")], codex.rollout
+
+    def rollout(thread):                              # the record cannot be read before Codex starts...
+        if fails:
+            raise fails.pop()
+        return read(thread)
+    monkeypatch.setattr(codex, "rollout", rollout)
+    try:                                              # what run_cli does
+        t._watch(CX_THREAD)
+    except Exception:
+        t.record = None
+    assert t.record is None
+    t.on({"type": "thread.started", "thread_id": CX_THREAD})    # ...then `codex exec resume` says it again
+    with open(cx_rollout, "a") as f:
+        f.write(CX_DEEP + _cx_tokens(1_000_100))      # this turn: 100 input tokens
+    t.account()                                       # never raises
+    assert t.usage["input"] + t.usage["cache_read"] == 100, t.usage
+
+
+def test_a_resumed_codex_turn_reported_before_its_record_moved_is_not_free(cx_rollout):
+    """`turn.completed` came before Codex wrote the turn in its rollout: the delta of the record was 0 and what
+    Codex reported was ignored."""
+    import threading
+    import types
+    from maxxing.engines import codex
+    cx_rollout.write_text(_cx_tokens(1_000_000))      # earlier turns
+    t = object.__new__(codex.Turn)
+    t.thread, t.record, t.before, t.said_calls, t.start_calls = CX_THREAD, None, codex._zero(), 0, 0
+    t.spec = types.SimpleNamespace(ephemeral=False)
+    t.acct, t.reported, t.ncalls, t.finished = threading.Lock(), None, 0, False
+    t.real_model, t.window, t.ctx, t.spent = "gpt-6-luna", 0, {}, []
+    t.spend = t.spent.append
+    t._watch(CX_THREAD)
+    t.on({"type": "turn.completed", "usage": {"input_tokens": 300, "cached_input_tokens": 0, "output_tokens": 20}})
+    assert t.usage["input"] == 300 and t.usage["output"] == 20, t.usage
+    with open(cx_rollout, "a") as f:
+        f.write(_cx_tokens(1_000_400))                # then the record: it is the reference again
+    t.account()
+    assert t.usage["input"] == 400, t.usage
+
+
+def test_the_first_poll_of_a_big_codex_rollout_reads_only_its_end(cx_rollout, monkeypatch):
+    from maxxing.engines import codex
+    seen = []
+    monkeypatch.setattr(codex, "record_rate_limits", lambda rl, at=None: seen.append(rl))
+
+    def tokens(total_in, rl):
+        ev = json.loads(_cx_tokens(total_in))
+        ev["payload"]["rate_limits"] = rl
+        return json.dumps(ev) + "\n"
+    filler = json.dumps({"type": "response_item", "payload": {"type": "message", "content": "x" * 4000}}) + "\n"
+    ctx = json.dumps({"type": "turn_context", "payload": {"model": "gpt-6-luna"}}) + "\n"
+    with open(cx_rollout, "w") as f:                  # ~3 MB of earlier turns, then this one (over two blocks)
+        f.write(json.dumps({"type": "turn_context", "payload": {"model": "gpt-6.2-sol"}}) + "\n")
+        for i in range(700):
+            f.write(filler + (tokens(i * 100, {"old": i}) if i % 7 == 0 else ""))
+        f.write(ctx + filler * 80 + tokens(5_000_000, {"new": 1}) + filler + '{"type": "event_msg", "pay')
+    r = codex.Rollout(CX_THREAD)
+    r.poll()
+    assert seen == [{"new": 1}]                       # the earlier records are never parsed
+    assert r.pos == cx_rollout.stat().st_size - len('{"type": "event_msg", "pay')
+    monkeypatch.setattr(codex, "TAIL_FROM", 1 << 40)  # a full read gives the same figures
+    full = codex.Rollout(CX_THREAD)
+    full.poll()
+    assert (r.model, r.total, r.last, r.window) == (full.model, full.total, full.last, full.window)
+    assert r.model == "gpt-6-luna" and r.total["input_tokens"] == 5_000_000 and r.window == 258_400
+    with open(cx_rollout, "a") as f:                  # then it goes on from there
+        f.write('load": {}}\n' + tokens(5_000_100, {"new": 2}))
+    r.poll()
+    assert r.total["input_tokens"] == 5_000_100 and seen[-1] == {"new": 2}
+
+
+def test_the_first_read_of_a_codex_rollout_never_gathers_a_huge_line_in_memory(cx_rollout, monkeypatch):
+    """A line far bigger than a read (a huge tool output) is not concatenated block after block while the first
+    poll looks back for the last records: no quadratic time, memory bounded by READ_MAX."""
+    import tracemalloc
+    from maxxing.engines import codex
+    monkeypatch.setattr(codex, "READ_MAX", 256 << 10)
+    monkeypatch.setattr(codex, "TAIL_BLOCK", 16 << 10)
+    monkeypatch.setattr(codex, "TAIL_FROM", 64 << 10)
+    ctx = json.dumps({"type": "turn_context", "payload": {"model": "gpt-6-luna"}}) + "\n"
+    with open(cx_rollout, "w") as f:
+        f.write("{}\n" + ctx + _cx_tokens(900))
+        f.write('{"type":"response_item","payload":{"x":"' + "a" * (8 << 20) + '"}}\n')
+    tracemalloc.start()
+    try:
+        with open(cx_rollout, "rb") as f:
+            start = codex.Rollout(CX_THREAD)._start(f)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert start == 3                                  # the records before the huge line are still found
+    assert peak < 2 << 20, f"peak {peak} bytes"
+
+
+def test_a_resumed_codex_rollout_never_shows_its_old_quotas_as_current(tmp_path, monkeypatch):
+    """Each turn reads its resumed rollout again: the quotas of earlier turns were written as seen now, over a
+    reading taken since."""
+    from maxxing.engines import codex
+    monkeypatch.setattr(codex, "codex_home", lambda: tmp_path)
+    monkeypatch.setattr(codex, "home", lambda: tmp_path)
+    monkeypatch.setattr(codex, "_rollouts", {})
+    d = tmp_path / "sessions/2026/12/15"
+    d.mkdir(parents=True)
+    ev = json.loads(_cx_tokens(1000))
+    ev["timestamp"] = "2026-01-01T08:00:00.000Z"
+    ev["payload"]["rate_limits"] = {"primary": {"used_percent": 90.0, "window_minutes": 300}}
+    (d / f"rollout-2026-12-15T00-00-00-{CX_THREAD}.jsonl").write_text(json.dumps(ev) + "\n")
+    codex.record_rate_limits({"primary": {"used_percent": 10.0, "window_minutes": 300}})     # seen by another turn now
+    codex.Rollout(CX_THREAD).poll()
+    assert [w["pct"] for w in codex.limits()["windows"]] == [10.0]
+    codex.limits_file().unlink()
+    codex.Rollout(CX_THREAD).poll()                    # nothing newer: the old reading, with its own time
+    lim = codex.limits()
+    assert [w["pct"] for w in lim["windows"]] == [90.0] and lim["seen_at"] < 1_800_000_000
+
+
+@pytest.mark.parametrize("ts", ["9999-12-31T00:00:00Z", 1e300, "inf", "nan"])
+def test_a_codex_record_dated_in_the_future_never_freezes_the_quotas(tmp_path, monkeypatch, ts):
+    """sessions/ is writable by a walled turn (and clocks drift): a reading from the future, or an Infinity / NaN
+    time, must not hide every later reading."""
+    from maxxing.engines import codex
+    monkeypatch.setattr(codex, "codex_home", lambda: tmp_path)
+    monkeypatch.setattr(codex, "home", lambda: tmp_path)
+    monkeypatch.setattr(codex, "_rollouts", {})
+    d = tmp_path / "sessions/2026/12/15"
+    d.mkdir(parents=True)
+    ev = json.loads(_cx_tokens(1000))
+    ev["payload"]["rate_limits"] = {"primary": {"used_percent": 99.0, "window_minutes": 300}}
+    line = json.dumps(ev)[:-1] + ', "timestamp": ' + (json.dumps(ts) if isinstance(ts, str) and ts[0] == "9"
+                                                     else {"inf": "Infinity", "nan": "NaN"}.get(ts, repr(ts))) + "}"
+    (d / f"rollout-2026-12-15T00-00-00-{CX_THREAD}.jsonl").write_text(line + "\n")
+    codex.Rollout(CX_THREAD).poll()
+    assert [w["pct"] for w in codex.limits()["windows"]] == [99.0]
+    codex.record_rate_limits({"primary": {"used_percent": 5.0, "window_minutes": 300}}, time.time())  # seen now
+    lim = codex.limits()
+    assert [w["pct"] for w in lim["windows"]] == [5.0] and lim["seen_at"] <= time.time()
+
+def _cx_run(tmp_path, monkeypatch, servers=None, instr=""):
+    """A Codex helper run whose profile is written in tmp_path, without Settings or the topic's files."""
+    from maxxing.engines import codex, contract as C, helper
+    monkeypatch.setattr(codex, "codex_home", lambda: tmp_path)
+    monkeypatch.setattr(codex, "env_for", lambda e: {})
+    monkeypatch.setattr(helper, "servers_of", lambda r: servers or {})
+    monkeypatch.setattr(codex, "instructions", lambda r: instr)
+    spec = C.TurnSpec(session="s", cwd=str(tmp_path), thread="t", instructions=instr)
+    return helper.Run(eng=codex, spec=spec, cwd=str(tmp_path), tid="t", model="")
+
+
+def test_a_folder_or_a_link_planted_at_the_codex_profile_never_blocks_the_thread(tmp_path, monkeypatch):
+    from maxxing.engines import codex
+    run = _cx_run(tmp_path, monkeypatch, instr="be brief")
+    f = tmp_path / "mx-t.config.toml"
+    victim = tmp_path / "victim"
+    victim.write_text("keep")
+    f.mkdir()                                         # planted by a walled turn (CODEX_HOME is writable)
+    os.symlink(victim, f / "inside")
+    codex.setup(run)
+    assert f.is_file() and "be brief" in f.read_text() and victim.read_text() == "keep"
+    f.unlink()
+    os.symlink(victim, f)
+    codex.setup(run)
+    assert not f.is_symlink() and "be brief" in f.read_text() and victim.read_text() == "keep"
+
+
+def test_a_lone_surrogate_in_the_instructions_still_writes_a_valid_codex_profile(tmp_path, monkeypatch):
+    import tomllib
+    from maxxing.engines import codex
+    run = _cx_run(tmp_path, monkeypatch, instr="hi \ud800 there",     # a lone surrogate from a JSON request
+                  servers={"a\udfff": {"type": "remote", "url": "https://x/\ud800"}})
+    codex.setup(run)
+    d = tomllib.loads((tmp_path / "mx-t.config.toml").read_text())
+    assert d["developer_instructions"] == "hi \ufffd there"
+
+
+def test_remote_mcp_headers_that_are_not_a_mapping_are_ignored_by_codex(tmp_path, monkeypatch):
+    import tomllib
+    from maxxing.engines import codex
+    run = _cx_run(tmp_path, monkeypatch, servers={
+        "x": {"type": "remote", "url": "https://a/mcp", "headers": ["Authorization: Bearer k"]}})
+    text, secrets = codex.profile(run, "")
+    assert tomllib.loads(text)["mcp_servers"]["x"] == {"url": "https://a/mcp"} and secrets == {}
+
+
+def test_a_fifo_or_a_link_planted_in_codex_sessions_is_never_read(cx_rollout, monkeypatch):
+    import threading
+    from maxxing.engines import codex
+    cx_rollout.write_text(_cx_tokens(1_000))
+    later = cx_rollout.parent.parent.parent.parent / "9999/12/31"   # sessions/ is writable by a walled turn
+    later.mkdir(parents=True)
+    fifo = later / f"rollout-9999-12-31T00-00-00-{CX_THREAD}.jsonl"
+    os.mkfifo(fifo)
+    r = codex.Rollout(CX_THREAD)
+    t = threading.Thread(target=r.poll, daemon=True)
+    t.start()
+    t.join(5)
+    hung = t.is_alive()
+    if hung:                                          # unblock it: a writer opens then closes
+        os.close(os.open(fifo, os.O_WRONLY | os.O_NONBLOCK))
+        t.join(5)
+    assert not hung, "poll blocked on a FIFO"
+    assert r.path == cx_rollout and r.total["input_tokens"] == 1_000
+    fifo.unlink()
+    os.symlink("/dev/zero", fifo)                     # a link to an endless file: not followed
+    monkeypatch.setattr(codex, "READ_MAX", 1 << 16)
+    z = codex.Rollout(CX_THREAD)
+    z.poll()
+    assert z.path == cx_rollout and z.total["input_tokens"] == 1_000
+    z.path = fifo                                     # swapped after it was chosen: still not read
+    z.poll()
+    assert z.pos <= cx_rollout.stat().st_size
+
+
+def test_a_codex_rollout_is_read_in_bounded_steps(cx_rollout, monkeypatch):
+    from maxxing.engines import codex
+    monkeypatch.setattr(codex, "READ_MAX", 4096)
+    monkeypatch.setattr(codex, "TAIL_FROM", 1 << 40)
+    filler = json.dumps({"type": "response_item", "payload": {"content": "x" * 1000}}) + "\n"
+    cx_rollout.write_text(filler * 10 + _cx_tokens(500) + "y" * 10_000 + "\n" + _cx_tokens(700))
+    r = codex.Rollout(CX_THREAD)
+    for _ in range(20):
+        r.poll()
+        assert r.pos <= cx_rollout.stat().st_size
+    assert r.pos == cx_rollout.stat().st_size and r.total["input_tokens"] == 700
 
 
 def test_codex_without_a_model_is_priced_at_its_default(client, topic, cx, mx):
@@ -780,6 +1172,96 @@ def test_codex_sign_in_by_code(cx, mx, monkeypatch):
     assert not codex.signed_in()
 
 
+def _fake_bin(d: Path, body: str) -> tuple[str, Path]:
+    """A shell script that logs its arguments then runs `body`: (its path, its log)."""
+    log, b = d / "calls.log", d / "fakebin"
+    b.write_text(f'#!/bin/sh\necho "$*" >> {log}\n' + body)
+    b.chmod(0o755)
+    return str(b), log
+
+
+def _spawns(log: Path, word: str) -> int:
+    return sum(word in ln for ln in log.read_text().splitlines()) if log.exists() else 0
+
+
+@pytest.mark.parametrize("cache", ["[]", '{"pin": "P", "at": 1e18, "models": [1]}', '{"pin": "P", "at": [1]}'])
+def test_a_damaged_codex_models_cache_asks_codex_again(mx, monkeypatch, tmp_path, cache):
+    from maxxing.engines import codex
+    b, _ = _fake_bin(tmp_path, """echo '{"models": [{"slug": "gpt-x", "visibility": "list"}]}'\n""")
+    monkeypatch.setenv("MAXXING_CODEX_BIN", b)
+    monkeypatch.setattr(codex, "_models", {"at": 0.0, "list": []})
+    codex.home().mkdir(parents=True, exist_ok=True)
+    (codex.home() / "models.json").write_text(cache.replace('"P"', json.dumps(codex.PIN)))
+    assert codex.models() == ["gpt-x"] and codex.default_model() == "gpt-x"
+    assert codex.context_window("gpt-x") == codex.WINDOW
+
+
+@pytest.mark.parametrize("auth,err", [('{"tokens": {"refresh_token": "r"}}', "[]"),
+                                      ('{"tokens": {"refresh_token": "r"}}', '{"auth_mtime": [1]}'), ("[]", None)])
+def test_a_damaged_codex_sign_in_file_never_breaks_the_engines_page(mx, monkeypatch, tmp_path, auth, err):
+    from maxxing.engines import codex
+    b, _ = _fake_bin(tmp_path, "exit 0\n")
+    monkeypatch.setenv("MAXXING_CODEX_BIN", b)
+    monkeypatch.setattr(codex, "_status", {"key": None, "ok": False})
+    codex.codex_home().mkdir(parents=True, exist_ok=True)
+    (codex.codex_home() / "auth.json").write_text(auth)
+    if err is not None:
+        (codex.home() / "auth-error.json").write_text(err)
+    assert codex.signed_in() is (err is not None)          # a readable sign-in is kept, a damaged one is not
+    assert isinstance(codex.info({}), dict)                 # GET /api/engines
+
+
+@pytest.mark.parametrize("out", ["not-json", '{"models": []}', "[]"])
+def test_a_codex_model_list_that_gave_nothing_is_not_asked_again_at_every_call(mx, monkeypatch, tmp_path, out):
+    from maxxing.engines import codex
+    b, log = _fake_bin(tmp_path, f"echo '{out}'\n")
+    monkeypatch.setenv("MAXXING_CODEX_BIN", b)
+    monkeypatch.setattr(codex, "_models", {"at": 0.0, "list": []})
+    (codex.home() / "models.json").unlink(missing_ok=True)
+    for _ in range(5):
+        assert codex.models() == [] and codex.default_model() == "" and codex.context_window("x") == codex.WINDOW
+    assert _spawns(log, "debug models") == 1
+    monkeypatch.setattr(codex, "MODELS_RETRY_S", 0)                 # the delay is over: asked again
+    codex.models()
+    assert _spawns(log, "debug models") == 2
+
+
+def test_the_engines_page_asks_each_engine_for_its_version_once_until_it_changes(mx, monkeypatch, tmp_path):
+    from maxxing.engines import codex, opencode
+    (tmp_path / "c").mkdir(), (tmp_path / "o").mkdir()
+    cb, clog = _fake_bin(tmp_path / "c", 'echo "codex-cli 0.172.0"\n')
+    ob, olog = _fake_bin(tmp_path / "o", 'echo "opencode v2.4.2"\n')
+    monkeypatch.setenv("MAXXING_CODEX_BIN", cb)
+    monkeypatch.setenv("MAXXING_OPENCODE_BIN", ob)
+    for _ in range(5):
+        assert codex.info({})["installed"] == "0.172.0" and opencode.info({}, set())["installed"] == "2.4.2"
+    assert (_spawns(clog, "--version"), _spawns(olog, "--version")) == (1, 1)
+    Path(cb).write_text(Path(cb).read_text().replace("0.172.0", "0.173.10"))      # updated: asked again
+    assert codex.info({})["installed"] == "0.173.10" and _spawns(clog, "--version") == 2
+
+
+def test_an_odd_opencode_event_keeps_the_turn_and_says_what_opencode_said():
+    from maxxing.engines import opencode
+    t = object.__new__(opencode.Turn)
+    t.thread, t.step, t.errors, t.model, t.cost, t.budget, t.over_budget = "s", [], [], "m", 0.0, None, False
+    t.usage = {"input": 0, "output": 0, "cache_read": 0, "cache_write": 0}
+    t.flush = lambda *a, **k: None
+    t.on({"type": "error", "error": "rate limited"})                       # a string, not an object
+    assert t.errors == ["rate limited"] and "rate limited" in t.step[-1]["text"]
+    t.on({"type": "error", "error": {"name": "APIError", "data": "overloaded"}})
+    assert t.errors[-1] == "APIError: APIError"
+    for part in ("oops", ["x"], {"text": 3}, {"tokens": "x"}, {"tokens": {"output": "x", "cache": 1}, "cost": "n/a"}):
+        t.on({"type": "text", "part": part})
+        t.on({"type": "step_finish", "part": part})
+    t.on({"type": "step_finish", "part": {"tokens": {"input": 5, "output": 2, "reasoning": 1}, "cost": 0.25}})
+    assert t.usage["input"] == 5 and t.usage["output"] == 3 and t.cost == 0.25
+    t.servers = set()
+    for part in ({"tool": "bash", "state": "error"}, {"tool": "bash", "state": {"input": ["ls"]}},
+                 {"tool": "github_x", "state": {"input": [["a", "b", "c"]]}}, {"tool": "todowrite", "state": [1]}):
+        t.on({"type": "tool_use", "part": part})        # a damaged tool part: shown as an empty call
+    assert [e["type"] for e in t.step[-8:]] == ["tool_use", "tool_result"] * 4
+
+
 @needs_bwrap
 def test_codex_forbidden_tools_become_walls_inside_the_sandbox_or_are_refused(client, topic, cx, mx):
     from maxxing import agents
@@ -868,7 +1350,7 @@ def test_settings_mcp_servers_reach_codex_with_claudes_sign_in_or_are_marked(cli
 @needs_bwrap
 def test_codex_hides_the_secrets_in_sandbox_mode_only_and_says_so_once(client, topic, cx, mx):
     """Codex has no rules to refuse a file with: "Protect the secrets" is applied by the walls of Sandbox mode (a `cat`
-    gets nothing while its `maxxing` runs outside and still sees the keys) and by nothing else - a plain session runs
+    gets nothing; its `maxxing` runs outside, the topic's short list only) and by nothing else - a plain session runs
     with the engine as it is, and the first turn says so (once)."""
     _openai()
     cat = f"SHELL: cat {mx['state']}/secrets.json; echo; maxxing keys list"
@@ -887,7 +1369,8 @@ def test_codex_hides_the_secrets_in_sandbox_mode_only_and_says_so_once(client, t
     done = wait_idle(client, s["id"])
     assert done["state"] == "idle", _notes(client, s["id"])
     said = "".join(_texts(client, s["id"]))
-    assert "sk-openai-test" not in said and "MY_OPENAI" in said, said              # hidden from it, seen by its CLI
+    assert "sk-openai-test" not in said and "MY_OPENAI" not in said, said          # hidden from it
+    assert "`maxxing keys list` is not allowed in a sandboxed topic" in said        # its CLI: TOPIC_CLI only
     assert note not in _notes(client, s["id"])
 
 
@@ -1028,3 +1511,87 @@ def test_a_conversation_picks_its_harness_and_a_local_default_stays_local(client
     assert first["argv"][first["argv"].index("-m") + 1] == "qwen3-coder:30b"
     assert first["profile"]["model_provider"] == "kokpit-ollama"
     assert first["profile"]["model_providers"]["kokpit-ollama"]["base_url"].endswith("/v1")
+def test_an_npm_install_that_hangs_or_cannot_run_is_a_message(mx, monkeypatch, tmp_path):
+    """npm stuck on the network (15 min) or impossible to run: (False, why), never an exception (a 500, a trace)."""
+    import subprocess
+    import types
+    from maxxing.engines import helper
+    bin_ = tmp_path / "bin"
+    bin_.mkdir()
+    for name in ("node", "npm"):
+        (bin_ / name).write_text("#!/bin/sh\nexit 0\n")
+        (bin_ / name).chmod(0o755)
+    monkeypatch.setattr(helper, "node", lambda install=True: str(bin_ / "node"))
+    eng = types.SimpleNamespace(LABEL="Acme", home=lambda: tmp_path / "home", binary=lambda: None)
+    for err in (subprocess.TimeoutExpired(["npm"], 900), PermissionError(13, "Permission denied")):
+        def run(*a, err=err, **k):
+            raise err
+        monkeypatch.setattr(subprocess, "run", run)
+        ok, why = helper.npm_install(eng, "acme@1.0.0", "1.0.0")
+        assert ok is False and why
+
+
+def test_an_engine_that_failed_before_starting_still_gets_the_catch_up(mx):
+    """The switch to another engine records its thread; that engine fails before its first answer: the next turn on it
+    is still given what was said before (it got nothing the first time)."""
+    from maxxing.sessions import runner, store
+    meta = store.new_meta("", "switch")
+    meta.update(csid_engine="claude-code", fresh=False, thread_log_at=0)
+    store.create(meta)
+    store.append_log(meta["id"], {"type": "mx_user", "text": "the code word is MANGO", "at": time.time()})
+    r = runner.Runner(meta["id"])
+    first = r._switch_thread(store.read(meta["id"]), "opencode", store.log_size(meta["id"]))
+    assert "MANGO" in first
+    again = r._switch_thread(store.read(meta["id"]), "opencode", store.log_size(meta["id"]))   # it never started
+    assert "MANGO" in again
+    with store.edit(meta["id"]) as m:                  # once it answered (saw_init), nothing is owed any more
+        m.pop("catch_up_at", None)
+    assert r._switch_thread(store.read(meta["id"]), "opencode", store.log_size(meta["id"])) == ""
+
+
+def test_the_engines_cli_never_writes_back_an_old_state_of_the_other_engines(mx, monkeypatch):
+    from maxxing import cli, cmd_engines  # noqa: F401
+    config.update_config(engines={"opencode": {"model": "openrouter/acme/old"}})
+    real = engines.settings_changes
+
+    def meanwhile(cfg, eng, patch):                 # another process changes OpenCode after the CLI read the config
+        config.update_config(engines={"opencode": {"model": "openrouter/acme/new"}})
+        return real(cfg, eng, patch)
+    monkeypatch.setattr(engines, "settings_changes", meanwhile)
+    assert cli.main(["engines", "model", "codex", "gpt-5"]) == 0
+    cfg = config.load_config()
+    assert cfg["engines"]["opencode"]["model"] == "openrouter/acme/new" and cfg["engines"]["codex"]["model"] == "gpt-5"
+
+
+def test_a_favorite_over_the_limit_is_refused_not_dropped(mx):
+    from maxxing import cli, cmd_engines  # noqa: F401
+    full = [f"gpt-5.{k}" for k in range(engines.FAVORITES_MAX)]
+    config.update_config(engines={"codex": {"favorites": full}})
+    assert cli.main(["engines", "favorite", "codex", "gpt-6"]) == 2
+    assert engines.settings_of(config.load_config(), "codex")["favorites"] == full
+
+
+def test_a_key_limited_to_some_topics_is_not_suggested(client):
+    vault.put("OPENROUTER_API_KEY", "sk-or-1", topics=["projects/acme"])
+    o = next(p for p in client.get("/api/providers").json()["providers"] if p["id"] == "openrouter")
+    assert o["suggested"] == ""
+
+
+def test_two_installs_of_one_engine_never_run_at_once(mx, monkeypatch):
+    import threading
+    started, go = threading.Event(), threading.Event()
+
+    def slow():
+        started.set()
+        go.wait(5)
+        return True, "1.0"
+    monkeypatch.setattr(engines, "module", lambda eid: type("M", (), {"install": staticmethod(slow)}))
+    first: list = []
+    t = threading.Thread(target=lambda: first.append(engines.install("antigravity")))
+    t.start()
+    assert started.wait(5)
+    ok, msg = engines.install("antigravity")
+    go.set()
+    t.join(5)
+    assert not ok and "already being installed" in msg and first == [(True, "1.0")]
+    assert engines.install("antigravity") == (True, "1.0")                     # free again

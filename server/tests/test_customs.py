@@ -199,7 +199,33 @@ def test_check_set_by_a_sha_prefix_is_kept_under_the_customization_id(code):
     customs.set_check(it["commit"][:8], "true")
     assert customs.check_overrides() == {it["id"]: "true"} and customs.list_customs()[0]["check"] == "true"
     customs.set_check(it["commit"][:8], "")
-    assert customs.check_overrides() == {}
+    assert customs.check_overrides() == {it["id"]: ""} and customs.list_customs()[0]["check"] == ""
+
+
+def test_a_cleared_check_does_not_fall_back_to_the_commit_trailer(code):
+    """`custom check ID ""` removes the check: the Check trailer written when it was saved no longer runs."""
+    (code["clone"] / "server" / "maxxing" / "rules.py").write_text("LIMIT = 50\nNAME = 'product'\n")
+    customs.save("Raise the limit", check="grep -q 50 server/maxxing/rules.py")
+    it = customs.list_customs()[0]
+    assert it["check"].startswith("grep")
+    customs.set_check(it["id"], "")
+    assert customs.list_customs()[0]["check"] == ""
+
+
+def test_a_git_failure_never_erases_the_exported_patches(code, monkeypatch):
+    """git log failing (a lock, a timeout) read as "no customization": export erased the patches and the registry,
+    and a backup made then had none."""
+    ws = code["ws"]
+    (code["clone"] / "server" / "maxxing" / "rules.py").write_text("LIMIT = 50\nNAME = 'product'\n")
+    customs.save("Raise the limit")
+    before = sorted(p.name for p in (ws / "customizations").glob("*.patch"))
+    assert before and (ws / "CUSTOMIZATIONS.md").exists()
+    real = customs.git
+    monkeypatch.setattr(customs, "git", lambda *a, **k: (128, "fatal: index.lock") if a[0] in ("log", "format-patch")
+                        else real(*a, **k))
+    assert customs.export()["error"]
+    assert sorted(p.name for p in (ws / "customizations").glob("*.patch")) == before
+    assert (ws / "CUSTOMIZATIONS.md").exists()
 
 
 def test_deeply_nested_checks_or_pending_files_read_as_absent(code):
@@ -240,7 +266,7 @@ def test_version_card_cached_until_the_clone_changes(code, monkeypatch):
     system_api._ver.update(at=_time.time(), busy=False)            # no remote check here
     calls = []
     real = customs.list_customs
-    monkeypatch.setattr(customs, "list_customs", lambda branch=None: calls.append(1) or real(branch))
+    monkeypatch.setattr(customs, "list_customs", lambda branch=None, **kw: calls.append(1) or real(branch, **kw))
     v = system_api.version_info()
     assert v["custom"]["count"] == 0 and v["commit"] and len(calls) == 1
     assert system_api.version_info()["commit"] == v["commit"] and len(calls) == 1     # cached
@@ -282,6 +308,24 @@ def test_update_follows_a_rewritten_history(code, capsys):
     assert "rewritten upstream" in out and "release 1.2.0" in out
     assert _head(clone) == _head(work) != old and (clone / "feature.txt").exists()
     assert customs.list_customs() == []
+
+
+def test_following_a_rewritten_history_keeps_a_file_edited_after_the_dirty_check(code, capsys, monkeypatch):
+    """A tracked file edited between the uncommitted-changes check and the reset: the edit stays."""
+    clone, work = code["clone"], code["work"]
+    _upstream_release(work, "1.1.0")
+    assert run_cli("update") == 0
+    _rewrite_upstream(work)
+    _upstream_release(work, "1.2.0", extra="feature.txt")
+    real = cmd_core._git
+
+    def late_edit(*a, **k):                            # the check saw a clean tree, the edit lands before the merge
+        if a[:1] == ("merge",):
+            (clone / "server" / "maxxing" / "rules.py").write_text("LIMIT = 77\nNAME = 'edit'\n")
+        return real(*a, **k)
+    monkeypatch.setattr(cmd_core, "_git", late_edit)
+    run_cli("update")
+    assert "LIMIT = 77" in (clone / "server/maxxing/rules.py").read_text()
 
 
 def test_customizations_survive_a_rewritten_history(code, capsys):

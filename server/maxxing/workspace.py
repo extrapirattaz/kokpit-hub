@@ -204,8 +204,12 @@ def _write_claude_md(folder: Path, kind: str, name: str, description: str | None
         lines = []
     desc = read_description(folder) if description is None else description
     _forget(f)
-    if not lines or not any(ln.startswith("# ") for ln in lines):
+    if not lines:
         _put_text(f, _render_claude_md(kind, name, desc))
+        return
+    if not any(ln.startswith("# ") for ln in lines):     # no heading (edited by hand): one on top, the rest kept
+        head = [_heading(kind, name), ""] + ([desc.strip(), ""] if desc.strip() else [])
+        _put_text(f, "\n".join(head + lines) + "\n")
         return
     start = next(i for i, ln in enumerate(lines) if ln.startswith("# "))
     end = next((i for i in range(start + 1, len(lines))
@@ -442,11 +446,30 @@ def topic_permission_mode(path: str) -> str:
     return "default"
 
 
+def _a_hole(f: Path) -> bool:
+    """`f` is kept missing by a walled turn (engines/sandbox.Holes: its ledger names it): an empty mount point, not a
+    file cut by a crash."""
+    d = config.STATE / "engines" / "holes"
+    try:
+        ledgers = list(d.glob("*.json"))
+    except OSError:
+        return False
+    for led in ledgers:
+        try:
+            if str(f) in (json.loads(led.read_text()).get("paths") or []):
+                return True
+        except (OSError, ValueError, AttributeError):
+            continue
+    return False
+
+
 def _meta_unreadable(f: Path) -> bool:
     """A .maxxing.json that exists but is not a JSON object (empty file included)."""
     try:
         if not f.is_file():
             return False
+        if f.stat().st_size == 0 and _a_hole(f):
+            return False                        # the empty mount point a walled turn keeps there: no settings
         data = json.loads(_read_small(f))
     except (ValueError, RecursionError, OSError):
         return True
@@ -764,6 +787,10 @@ def _check_rename(old: str, new: str) -> list[dict] | None:
     if new == old:
         return None
     sessions = _ensure_idle(old)
+    from . import worktrees
+    if any(worktrees.live(s) for s in sessions):     # its path is not remapped: the session would run in the topic
+        raise WorkspaceError(409, "has_copy", "A session works on a separate copy here: finish or discard the copy "
+                                              "before renaming")
     if os.path.lexists(root() / new):
         raise WorkspaceError(409, "exists", f"{new} already exists")
     return sessions

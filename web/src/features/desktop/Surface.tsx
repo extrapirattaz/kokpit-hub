@@ -5,14 +5,15 @@
 import * as React from 'react'
 import { useNavigate } from 'react-router'
 import { Folder, FolderOpen, MessageSquare, Plus, Target, X } from 'lucide-react'
-import { Button, DropdownMenuItem, Sensitive, Tooltip, useContextMenu } from '@/components/ui'
+import { Button, DropdownMenuItem, Sensitive, Tooltip, useContextMenu, useMask } from '@/components/ui'
 import { ErrorBoundary } from '@/components/ui/error-boundary'
 import { useT } from '@/i18n'
 import { useDashboard, useDesk, useFillPendingWidgets, useSaveDesk, useWorkspace } from '@/lib/queries'
 import type { DeskWidget, Widget } from '@/lib/types'
 import { pcVars } from '@/features/pcolor'
 import { WidgetCard } from '@/pages/dashboard/WidgetCard'
-import { setFocusProject, useFocusProject } from './focus'
+import { useFocusProject } from './focus'
+import { chooseFocusProject } from './unsaved'
 
 type Area = { w: number; h: number }
 /** Room kept for the dock under what sits on the desktop. */
@@ -28,6 +29,7 @@ function FolderIcon({ f }: { f: FolderItem }) {
   const navigate = useNavigate()
   const { data: ws } = useWorkspace()
   const ctx = useContextMenu()
+  const mask = useMask()
   const open = () => navigate(f.files)
   const items = (
     <>
@@ -44,7 +46,7 @@ function FolderIcon({ f }: { f: FolderItem }) {
           </DropdownMenuItem>
         </>
       ) : (
-        <DropdownMenuItem onSelect={() => setFocusProject(f.project, ws)}>
+        <DropdownMenuItem onSelect={() => void chooseFocusProject(f.project, ws, t)}>
           <Target /> {t('desktop.focus')}
         </DropdownMenuItem>
       )}
@@ -52,7 +54,7 @@ function FolderIcon({ f }: { f: FolderItem }) {
   )
   return (
     <li {...ctx.props}>
-      <button type="button" className="mx-desk-folder" data-folder={f.key} style={pcVars(f.color)} data-pc-chip={f.color ? '' : undefined} onDoubleClick={open} onKeyDown={(e) => e.key === 'Enter' && open()} title={f.label}>
+      <button type="button" className="mx-desk-folder" data-folder={f.key} style={pcVars(f.color)} data-pc-chip={f.color ? '' : undefined} onDoubleClick={open} onKeyDown={(e) => e.key === 'Enter' && open()} title={mask(f.label, 8)}>
         <span className="mx-desk-folder-ico">
           <Folder strokeWidth={1.4} />
           {f.emoji && <span aria-hidden>{f.emoji}</span>}
@@ -104,6 +106,8 @@ function DeskCard({ it, w, index, area, onChange, onRemove }: { it: DeskWidget; 
     if (!node) return
     if (mode === 'size') e.preventDefault()
     const handle = e.currentTarget
+    // taken at once: a pointer that leaves the small handle before the 5 px of a drag still sends its moves and its release here
+    handle.setPointerCapture(e.pointerId)
     const sx = e.clientX
     const sy = e.clientY
     let cur = { x, y, ...box }
@@ -119,7 +123,6 @@ function DeskCard({ it, w, index, area, onChange, onRemove }: { it: DeskWidget; 
       if (!moved) {
         if (Math.abs(dx) + Math.abs(dy) < 5) return
         moved = true
-        handle.setPointerCapture(ev.pointerId)
         node.dataset.drag = ''
       }
       cur =

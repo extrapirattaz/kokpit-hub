@@ -102,7 +102,9 @@ def check_switch(eid: str, force: bool = False, cfg: dict | None = None) -> None
         raise ValueError("bad_engine", f"Unknown engine: {eid}")
     st = _engine(eid, cfg if cfg is not None else config.load_config(), _keys())
     if not st["ready"] and not (force and "install" not in st["needs"] and st["status"] != "planned"):
-        raise ValueError("not_ready", f"{st['label']} is not ready: " + ", ".join(NEEDS.get(n, n) for n in st["needs"]))
+        fix = " (`maxxing deps update claude` installs it)" if eid == engines.DEFAULT and "install" in st["needs"] else ""
+        raise ValueError("not_ready", f"{st['label']} is not ready: "
+                         + ", ".join(NEEDS.get(n, n) for n in st["needs"]) + fix)
 
 
 def switch(eid: str, force: bool = False) -> dict:
@@ -193,7 +195,7 @@ def impact(eid: str) -> dict:
     if engines.unsupported(eid, plan=True):
         for sid in store.list_ids():
             m = store.read_cached(sid) or {}
-            if m.get("plan_mode") and not m.get("archived"):
+            if m.get("plan_mode") and not m.get("archived") and not m.get("engine_choice"):   # (its own engine: stays)
                 out["plan_sessions"] += 1
     try:
         listed = agents.list_agents(counts=False) if agents.feature_on() else []
@@ -303,7 +305,7 @@ async def install(eid: str):
             raise HTTPException(409, detail={"error": "busy", "message": "Already installing"})
         _installing.add(eid)
     try:
-        ok, msg = await asyncio.to_thread(mod.install)
+        ok, msg = await asyncio.to_thread(engines.install, eid)
     finally:
         _installing.discard(eid)
     if not ok:

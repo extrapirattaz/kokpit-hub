@@ -88,6 +88,23 @@ def test_install_restore_holds_then_releases(mx_state, monkeypatch):
     assert backup.release_held().get("nothing")      # only once
 
 
+def test_a_release_that_failed_stays_held_and_says_so(mx_state, monkeypatch):
+    """A local MCP server could not be added back: the release reports it and can be run again."""
+    from maxxing import mcp
+    monkeypatch.setattr(mcp, "restore", lambda items: len(items))
+    files = {f"{backup.META_DIR}/mcp.json": json.dumps([{"name": "local", "where": None,
+                                                          "config": {"command": "node"}}]).encode()}
+    config.workspace().mkdir(parents=True, exist_ok=True)
+    assert backup._apply(files, hold=True)["held"]["mcp"] == ["local"]
+    monkeypatch.setattr(mcp, "restore", lambda items: (_ for _ in ()).throw(OSError("disk full")))
+    out = backup.release_held()
+    assert out["ok"] is False and "disk full" in out["error"]
+    added = []
+    monkeypatch.setattr(mcp, "restore", lambda items: added.extend(items) or len(items))
+    assert backup.release_held()["mcp"] == 1 and [i["name"] for i in added] == ["local"]
+    assert backup.release_held().get("nothing")
+
+
 def test_backup_cli_held_and_release(mx_state, capsys):
     assert cli.main(["backup", "held"]) == 0 and "Nothing held" in capsys.readouterr().out
     assert cli.main(["backup", "release"]) == 0 and "Nothing held" in capsys.readouterr().out
@@ -105,7 +122,7 @@ def test_installer_never_pipes_a_download_into_a_shell_nor_uses_fixed_tmp_paths(
                      if not ln.lstrip().startswith("#") and "get.harness-maxxing.com" not in ln)
     assert not re.search(r"curl[^\n|]*\|\s*(sudo\s+)?(ba)?sh\b", code.replace("tailscale.com/install.sh | sh", ""))
     assert not re.search(r"/tmp/(maxxing|claude|node|harness)[-\w.]*", code.replace("/tmp/harness-install.XXXXXXXX", ""))
-    assert "umask 077" in text and "export -n LICENSE GH_TOKEN" in text
+    assert "umask 077" in text and "export -n GH_TOKEN RESTORE_TOKEN" in text
 
 
 def test_installer_library_mode_runs_nothing():
@@ -256,3 +273,39 @@ def test_a_proxy_in_docker_is_named_for_what_it_is():
 def test_security_updates_left_off_say_how_to_turn_them_on():
     src = INSTALL.read_text()
     assert "to turn them on: dpkg-reconfigure -plow unattended-upgrades" in src
+
+
+STOCK_CADDYFILE = """# The Caddyfile is an easy way to configure your Caddy web server.
+:80 {
+\t# Set this path to your site's directory.
+\troot * /usr/share/caddy
+
+\t# Enable the static file server.
+\tfile_server
+
+\t# Another common task is to set up a reverse proxy:
+\t# reverse_proxy localhost:8080
+}
+
+# Refer to the Caddy docs for more information:
+# https://caddyserver.com/docs/caddyfile
+"""
+
+
+def test_a_caddyfile_with_sites_added_is_never_taken_for_the_stock_one(tmp_path):
+    """Any mention of /usr/share/caddy made the installer rewrite the whole Caddyfile: the owner's sites were lost."""
+    f = tmp_path / "Caddyfile"
+    f.write_text(STOCK_CADDYFILE)
+    assert "stock" in sh(f'caddy_stock "{f}" && echo stock').stdout
+    f.write_text(STOCK_CADDYFILE + "\nshop.example.com {\n\treverse_proxy 127.0.0.1:3000\n}\n")
+    assert "stock" not in sh(f'caddy_stock "{f}" && echo stock').stdout
+
+
+def test_a_re_run_keeps_the_installed_port_and_workspace(tmp_path):
+    """PORT and WORKSPACE fell back to 8787 and /root/maxxing: `maxxing init` then moved the server away from them."""
+    (tmp_path / "config.json").write_text(json.dumps({"port": 9100, "workspace": "/srv/hm-work"}))
+    base = {"INSTALL_DIR": str(tmp_path / "none"), "STATE_DIR": str(tmp_path)}
+    r = sh('keep_installed_settings; echo "$PORT $WORKSPACE"', **base)
+    assert r.stdout.strip() == "9100 /srv/hm-work", r.stdout + r.stderr
+    r = sh('keep_installed_settings; echo "$PORT $WORKSPACE"', PORT="8800", WORKSPACE="/srv/other", **base)
+    assert r.stdout.strip() == "8800 /srv/other"

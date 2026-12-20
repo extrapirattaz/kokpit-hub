@@ -52,17 +52,25 @@ function parseCsv(text: string, delim: string): string[][] {
   return rows
 }
 
-/** `,` `;` or tab: the one found most often in the first record (outside quotes is close enough). */
+/** `,` `;` or tab: the one found most often in the first record, outside quotes. */
 function guessDelimiter(text: string, name: string): string {
   if (extOf(name) === 'tsv') return '\t'
-  let nl = 0 // the first record ends at the first line break outside quotes (Excel's Alt+Enter in a header cell)
+  // the first record ends at the first line break outside quotes (Excel's Alt+Enter in a header cell); the
+  // delimiters are counted in the same pass, outside quotes only (a regex on "..." took 5" for an opening quote)
+  const counts: Record<string, number> = { ',': 0, ';': 0, '\t': 0, '|': 0 }
+  let nl = 0
   for (let quoted = false; nl < text.length; nl++) {
-    if (text[nl] === '"') quoted = !quoted
-    else if (text[nl] === '\n' && !quoted) break
+    const c = text[nl]
+    if (c !== '"') {
+      if (quoted) continue
+      if (c === '\n') break
+      if (c in counts) counts[c]++
+    } else if (quoted) {
+      if (text[nl + 1] === '"') nl++ // a doubled quote is text
+      else quoted = false
+    } else quoted = nl === 0 || '\n\r,;\t|'.includes(text[nl - 1]) // a quote opens only at the start of a cell, as in parseCsv: 5" is text
   }
-  const first = text.slice(0, nl < text.length ? nl : 2000).replace(/"[^"]*"/g, '') // a delimiter inside quotes is text
-  const count = (d: string) => first.split(d).length - 1
-  return [',', ';', '\t', '|'].reduce((best, d) => (count(d) > count(best) ? d : best), ',')
+  return [',', ';', '\t', '|'].reduce((best, d) => (counts[d] > counts[best] ? d : best), ',')
 }
 
 const ROWS_STEP = 500
@@ -155,7 +163,8 @@ export function CsvView({ content, name, className }: { content: string; name: s
 const SANDBOX = 'allow-scripts allow-popups allow-forms allow-modals allow-downloads'
 
 /** The page with its relative assets, through a short-lived URL; it runs in an opaque origin (no session). */
-export function HtmlView({ path, version, className }: { path: string; version?: number | null; className?: string }) {
+/** `quote`: the page tells the session what text is selected in it, for the Quote pill (pages shown in the thread). */
+export function HtmlView({ path, version, className, quote }: { path: string; version?: number | null; className?: string; quote?: boolean }) {
   const t = useT()
   const [reload, setReload] = React.useState(0)
   const q = useQuery({
@@ -168,7 +177,7 @@ export function HtmlView({ path, version, className }: { path: string; version?:
       <div className="relative min-h-0 flex-1 bg-white">
         <Sensitive placeholder={<div className="absolute inset-0 bg-muted" aria-label={t('presentation.hidden')} />}>
           {q.data ? (
-            <iframe key={`${q.data.url}|${reload}`} src={q.data.url} sandbox={SANDBOX} title={path} className="absolute inset-0 size-full border-0" referrerPolicy="no-referrer" />
+            <iframe key={`${q.data.url}|${reload}`} src={quote ? `${q.data.url}${q.data.url.includes('?') ? '&' : '?'}quote=1` : q.data.url} data-mx-quote-frame={quote ? path : undefined} sandbox={SANDBOX} title={path} className="absolute inset-0 size-full border-0" referrerPolicy="no-referrer" />
           ) : q.isError ? (
             <FileInfoCard path={path} reason={t('viewer.htmlError')} />
           ) : (

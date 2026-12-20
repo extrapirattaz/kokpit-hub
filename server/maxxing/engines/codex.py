@@ -31,12 +31,13 @@ import os
 import re
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
 import time
 from pathlib import Path
-from maxxing.engines import contract, helper, mcp_bridge, sandbox, skills
+from maxxing.engines import contract, helper, mcp_bridge, skills
 
 ID, LABEL = "codex", "Codex"
 SUBSCRIPTION = {"id": "chatgpt", "label": "ChatGPT subscription", "quota": "chatgpt", "url": "https://chatgpt.com"}
@@ -80,9 +81,11 @@ def limits_file() -> Path:
     return home() / "limits.json"
 
 
-def record_rate_limits(rl: object) -> None:
+def record_rate_limits(rl: object, at: float | None = None) -> None:
     """The plan's windows printed by Codex in a `token_count` record (`rate_limits.primary` / `.secondary`:
-    used_percent 0-100, window_minutes, resets_at Unix seconds) -> limits.json. Nothing written without one."""
+    used_percent 0-100, window_minutes, resets_at Unix seconds) -> limits.json. Nothing written without one.
+    `at`: when the record was written (an earlier turn's, read again from a resumed rollout): kept as its time, and
+    never over a reading seen later."""
     if not isinstance(rl, dict):
         return
     wins = []
@@ -98,10 +101,17 @@ def record_rate_limits(rl: object) -> None:
     if not wins:
         return
     path = limits_file()
+    if at is not None:
+        at = min(at, time.time())                          # a record dated in the future would hide every later one
+        try:
+            if float(json.loads(path.read_text()).get("at") or 0) >= at:
+                return
+        except (OSError, ValueError, TypeError, AttributeError):
+            pass
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"at": time.time(), "windows": wins, "plan": str(rl.get("plan_type") or "")[:40]}))
+        tmp.write_text(json.dumps({"at": time.time() if at is None else at, "windows": wins, "plan": str(rl.get("plan_type") or "")[:40]}))
         os.replace(tmp, path)
     except OSError:
         pass
@@ -186,17 +196,13 @@ def instructions(run: "helper.Run") -> str:
     spec, cwd = run.spec, run.cwd
     parts: list[str] = []
     if not spec.ephemeral:
-        own = Path(cwd) / "CLAUDE.md"
-        if not sandbox.unreadable(str(own), spec.policy):      # (a link to a file the turn may not read)
-            try:
-                parts.append(own.read_text(errors="replace"))
-            except OSError:
-                pass
+        own = helper.own_text(str(Path(cwd) / "CLAUDE.md"), cwd, spec.policy)   # (not a file the turn may not read)
+        if own is not None:
+            parts.append(own)
         for f in helper.imported_files(cwd, spec.policy):
-            try:
-                parts.append(f"<!-- {f} -->\n" + Path(f).read_text(errors="replace"))
-            except OSError:
-                pass
+            text = helper.read_import(f)                        # never through a link put there since the check
+            if text is not None:
+                parts.append(f"<!-- {f} -->\n" + text)
     parts += [x for x in (spec.instructions, spec.system) if x]
     if not spec.ephemeral:
         parts.append(skills.catalogue(cwd))                    # Harness's skills, read when a task matches
@@ -206,8 +212,12 @@ def instructions(run: "helper.Run") -> str:
 
 
 def _toml(v) -> str:
-    """A TOML value: a JSON string / list of strings is valid TOML once DEL is escaped too."""
-    return json.dumps(v, ensure_ascii=False).replace("\x7f", "\\u007f")
+    """A TOML value: a JSON string / list of strings is valid TOML once DEL is escaped too (and a lone surrogate,
+    which no UTF-8 file can hold, replaced)."""
+    return _SURROGATE.sub("\ufffd", json.dumps(v, ensure_ascii=False)).replace("\x7f", "\\u007f")
+
+
+_SURROGATE = re.compile("[\ud800-\udfff]")
 
 
 def _key(*parts: str) -> str:
@@ -254,7 +264,8 @@ def profile(run: "helper.Run", model: str) -> tuple[str, dict[str, str]]:
         if s.get("type") == "remote":
             lines.append(f"{_key('mcp_servers', k, 'url')} = {_toml(s['url'])}")
             names = {}
-            for i, (h, v) in enumerate((s.get("headers") or {}).items()):
+            headers = s.get("headers")
+            for i, (h, v) in enumerate((headers if isinstance(headers, dict) else {}).items()):  # a list: ignored
                 var = f"MX_MCP_{n}_H{i}"
                 secrets[var], names[h] = str(v), var
             if names:
@@ -291,7 +302,11 @@ def setup(run: "helper.Run") -> dict[str, str]:
         except OSError:
             pass
     f = h / f"{profile_name(run.tid)}.config.toml"
-    fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    if f.is_dir() and not f.is_symlink():                  # a folder left there by a walled turn: its links are removed, never followed
+        shutil.rmtree(f)
+    else:
+        f.unlink(missing_ok=True)   # a link left there by a walled turn (CODEX_HOME is writable in it) is not followed
+    fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, "w") as fh:
         fh.write(text)
     return {**env, **secrets}
@@ -320,7 +335,13 @@ def _zero() -> dict:
 
 def _tokens(u) -> dict:
     u = u if isinstance(u, dict) else {}
-    return {k: int(u.get(k) or 0) for k in _zero()}
+    out = {}
+    for k in _zero():
+        try:
+            out[k] = int(u.get(k) or 0)
+        except (TypeError, ValueError, OverflowError):    # a damaged figure in the rollout: counted as 0
+            out[k] = 0
+    return out
 
 
 def token_usage(u: dict) -> dict:
@@ -328,6 +349,32 @@ def token_usage(u: dict) -> dict:
     its `output_tokens` the reasoning ones (`reasoning_output_tokens` is a part of it)."""
     cached = min(u["cached_input_tokens"], u["input_tokens"])
     return contract.usage(u["input_tokens"] - cached, u["output_tokens"], cached, 0)
+
+
+TAIL_FROM = 1 << 20                                         # a rollout bigger than this is first read from its end
+TAIL_BLOCK = 256 << 10
+READ_MAX = 16 << 20                                         # bytes read by one poll
+
+
+def _regular(p: Path) -> bool:
+    try:
+        return stat.S_ISREG(p.lstat().st_mode)
+    except OSError:
+        return False
+
+
+def _when(ev: dict) -> float | None:
+    """The time of a rollout record (`timestamp`: ISO 8601 or epoch seconds), None when it has none."""
+    ts = ev.get("timestamp")
+    try:
+        if isinstance(ts, (int, float)) and not isinstance(ts, bool):
+            return float(ts) if math.isfinite(ts) else None   # Infinity / NaN: no time
+        if isinstance(ts, str) and ts:
+            import datetime
+            return datetime.datetime.fromisoformat(ts.replace("Z", "+00:00")).timestamp()
+    except (ValueError, OverflowError):
+        pass
+    return None
 
 
 class Rollout:
@@ -345,15 +392,24 @@ class Rollout:
     def poll(self) -> None:
         with self.lock:
             if self.path is None:
-                hits = sorted(codex_home().glob(f"sessions/*/*/*/rollout-*-{self.thread}.jsonl"))
+                hits = [p for p in sorted(codex_home().glob(f"sessions/*/*/*/rollout-*-{self.thread}.jsonl"))
+                        if _regular(p)]                    # sessions/ is writable by a walled turn: no FIFO, no link
                 if not hits:
                     return
                 self.path = hits[-1]
             try:
-                with open(self.path, "rb") as f:
+                fd = os.open(self.path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+                with open(fd, "rb") as f:
+                    if not stat.S_ISREG(os.fstat(fd).st_mode):  # swapped since: never a device or a pipe
+                        return
+                    if self.pos == 0:                      # each turn is a new process: not the whole thread again
+                        self.pos = self._start(f)
                     f.seek(self.pos)
-                    data = f.read()
+                    data = f.read(READ_MAX)                # the rest at the next poll
             except OSError:
+                return
+            if len(data) == READ_MAX and b"\n" not in data:  # one line bigger than a read: skipped, not stuck on
+                self.pos += len(data)
                 return
             end = data.rfind(b"\n") + 1                    # only whole lines
             self.pos += end
@@ -361,24 +417,78 @@ class Rollout:
                 if b'"token_count"' not in line and b'"turn_context"' not in line:
                     continue
                 try:
-                    ev = json.loads(line)
-                except ValueError:
+                    self._read(line)
+                except Exception:  # noqa: BLE001 - a damaged record (too deeply nested...): skipped, never the turn
                     continue
-                p = ev.get("payload") or {}
-                if p.get("type") == "token_count" and p.get("rate_limits"):
-                    record_rate_limits(p["rate_limits"])      # the plan's windows (Settings -> Usage, dashboard)
-                if ev.get("type") == "turn_context" and p.get("model"):
-                    self.model = str(p["model"])
-                elif p.get("type") == "token_count" and isinstance(p.get("info"), dict):
-                    info = p["info"]
-                    tot = info.get("total_token_usage") or info.get("thread_token_usage")
-                    if isinstance(tot, dict):
-                        self.total = _tokens(tot)
-                    if isinstance(info.get("last_token_usage"), dict):
-                        self.last = _tokens(info["last_token_usage"])
-                        self.calls += 1
-                    if info.get("model_context_window"):
-                        self.window = int(info["model_context_window"])
+
+    def _start(self, f) -> int:
+        """Where a first read starts. Codex's totals are cumulative: a big record is read from its last whole
+        `token_count` and `turn_context` lines (the same figures as a full read; `calls` counts from there)."""
+        size = f.seek(0, os.SEEK_END)
+        if size <= TAIL_FROM:
+            return 0
+        pos, pending, tail, seen = size, b"", True, {}
+        while pos > 0:
+            step = min(TAIL_BLOCK, pos)
+            pos -= step
+            f.seek(pos)
+            pending = f.read(step) + pending
+            if tail:                                       # the last bytes, after the last newline: not a line yet
+                nl = pending.rfind(b"\n")
+                if nl < 0:
+                    pending = b""
+                    continue
+                pending, tail = pending[:nl + 1], False
+            head, sep, body = pending.partition(b"\n") if pos > 0 else (b"", b"", pending)
+            end = pos + len(head) + len(sep) + len(body)
+            for line in reversed(body.splitlines(keepends=True)):
+                end -= len(line)
+                if b'"token_count"' in line or b'"turn_context"' in line:
+                    for kind in self._kind(line) - seen.keys():
+                        seen[kind] = end                   # the last line of each kind
+            if len(seen) == 2:
+                return min(seen.values())
+            pending = head + sep                           # a line that starts before `pos`
+            if len(pending) > READ_MAX:                    # bigger than a read: never a record poll() parses,
+                pending = b""                              # not gathered in memory again at each block
+        return 0
+
+    @staticmethod
+    def _kind(line: bytes) -> set[str]:
+        try:
+            ev = json.loads(line)
+            p = ev.get("payload") or {}
+            if ev.get("type") == "turn_context" and p.get("model"):
+                return {"turn_context"}
+            info = p.get("info")
+            if p.get("type") == "token_count" and isinstance(info, dict) and isinstance(
+                    info.get("total_token_usage") or info.get("thread_token_usage"), dict):
+                return {"token_count"}
+        except Exception:  # noqa: BLE001 - a damaged record: not a starting point
+            pass
+        return set()
+
+    def _read(self, line: bytes) -> None:
+        ev = json.loads(line)
+        if not isinstance(ev, dict) or not isinstance(p := ev.get("payload") or {}, dict):
+            return                                         # a damaged or unknown record: skipped
+        if p.get("type") == "token_count" and p.get("rate_limits"):
+            record_rate_limits(p["rate_limits"], _when(ev))   # the plan's windows (Settings -> Usage, dashboard)
+        if ev.get("type") == "turn_context" and p.get("model"):
+            self.model = str(p["model"])
+        elif p.get("type") == "token_count" and isinstance(p.get("info"), dict):
+            info = p["info"]
+            tot = info.get("total_token_usage") or info.get("thread_token_usage")
+            if isinstance(tot, dict):
+                self.total = _tokens(tot)
+            if isinstance(info.get("last_token_usage"), dict):
+                self.last = _tokens(info["last_token_usage"])
+                self.calls += 1
+            if info.get("model_context_window"):
+                try:
+                    self.window = int(info["model_context_window"])
+                except (TypeError, ValueError, OverflowError):
+                    pass
 
 
 _rollouts: dict[str, Rollout] = {}
@@ -481,6 +591,7 @@ class Turn(helper.Turn):
         self.ctx: dict = contract.usage()                  # the last model call's tokens: the context
         self.ncalls = 0                                    # model calls known / whose `usage` event was said
         self.said_calls = 0
+        self.start_calls = 0                               # the record's model calls when this turn started
         self.record: Rollout | None = None
         self.before = _zero()
         self.acct = threading.Lock()
@@ -498,7 +609,10 @@ class Turn(helper.Turn):
 
     def run_cli(self, binary: str, env: dict[str, str]) -> None:
         if self.thread:
-            self._watch(self.thread)
+            try:
+                self._watch(self.thread)
+            except Exception:                               # its record unreadable: the figures lost, never the turn
+                self.record = None
         stop = threading.Event()
 
         def tick() -> None:                                 # the budget is checked while Codex works
@@ -513,17 +627,21 @@ class Turn(helper.Turn):
     def _watch(self, thread: str) -> None:
         self.record = rollout(thread)
         self.before = dict(self.record.total or _zero())
-        self.said_calls = self.record.calls
+        self.said_calls = self.start_calls = self.record.calls
 
     def account(self) -> None:
         """This turn's tokens, cost, model and context so far, from Codex's record (else what it reported)."""
         with self.acct:
             r = self.record
             if r is not None:
-                r.poll()
+                try:
+                    r.poll()
+                except Exception:  # noqa: BLE001 - the record unreadable: the figures so far, never the turn
+                    pass
                 self.real_model = r.model or self.real_model
                 self.window = r.window or self.window
-            if r is not None and r.total is not None:
+            # (a record that has not gone past this turn's start yet when Codex reports: its report counts)
+            if r is not None and r.total is not None and not (self.reported is not None and r.calls == self.start_calls):
                 tot, b = r.total, self.before
                 turn = ({k: tot[k] - b[k] for k in tot} if all(tot[k] >= b[k] for k in tot) else dict(tot))
                 if r.last:
@@ -541,11 +659,13 @@ class Turn(helper.Turn):
     def on(self, ev: dict) -> None:
         t = ev.get("type")
         if t == "thread.started":
+            new = not self.thread
             self.thread = self.thread or ev.get("thread_id")
             if self.thread and self.record is None and not self.spec.ephemeral:
-                self._watch(self.thread)                    # a new thread: nothing before this turn
-                self.before = _zero()
-                self.said_calls = 0
+                self._watch(self.thread)                    # a resumed thread (said again): its totals so far
+                if new:                                     # a new thread: nothing before this turn
+                    self.before = _zero()
+                    self.said_calls = 0
         elif t in ("item.started", "item.updated"):
             item = ev.get("item") or {}
             if item.get("type") in LIVE and item.get("id") and str(item["id"]) not in self.opened:
@@ -656,9 +776,11 @@ def _prices() -> dict[str, dict]:
     f = home() / "prices.json"
     try:
         hit = json.loads(f.read_text())
+        if not isinstance(hit, dict) or not isinstance(hit.get("models") or {}, dict):
+            raise ValueError("damaged prices cache")
         if time.time() - float(hit.get("at") or 0) < PRICES_MAX_AGE:
             return hit.get("models") or {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, TypeError):       # missing, truncated, rewritten as a list...: fetched again
         hit = {}
     if time.time() - _prices_failed["at"] < PRICES_RETRY_S:    # the catalogue did not answer: never once per event
         return hit.get("models") or {}
@@ -667,17 +789,27 @@ def _prices() -> dict[str, dict]:
         with urllib.request.urlopen(urllib.request.Request(PRICES_URL, headers={"User-Agent": "harness"}),
                                     timeout=10) as r:
             data = (json.loads(r.read()) or {}).get("data") or []
+        if not isinstance(data, list):
+            raise ValueError("catalogue data is not a list")
     except Exception:  # noqa: BLE001 - offline: the last list, else no estimate; asked again in PRICES_RETRY_S
         _prices_failed["at"] = time.time()
         return hit.get("models") or {}
     got: dict[str, dict] = {}
     for m in data:
-        p = (m or {}).get("pricing") or {}
+        p = m.get("pricing") if isinstance(m, dict) else None
+        if not isinstance(p, dict):       # missing, null or odd ("free"): no list price
+            continue
         try:
-            got[str(m["id"])] = {"prompt": float(p.get("prompt") or 0), "completion": float(p.get("completion") or 0),
-                                 "cache_read": float(p.get("input_cache_read") or p.get("prompt") or 0)}
+            row = {"prompt": float(p.get("prompt") or 0), "completion": float(p.get("completion") or 0),
+                   "cache_read": float(p.get("input_cache_read") or p.get("prompt") or 0)}
+            if min(row.values()) < 0:      # "-1" = no fixed price (a router: openrouter/auto)
+                continue
+            got[str(m["id"])] = row
         except (KeyError, TypeError, ValueError):
             continue
+    if not got:                            # an empty answer: the last list stays, asked again in PRICES_RETRY_S
+        _prices_failed["at"] = time.time()
+        return hit.get("models") or {}
     try:
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_text(json.dumps({"at": time.time(), "models": got}))
@@ -726,7 +858,8 @@ def version() -> str | None:
     return helper.version_of(binary())
 
 
-_models: dict = {"at": 0.0, "list": []}
+_models: dict = {"at": 0.0, "list": [], "failed": None, "failed_at": 0.0}
+MODELS_RETRY_S = 300                    # after `codex debug models` gave nothing (it takes up to 60 s)
 
 
 def catalogue(max_age_s: float = 86400) -> list[dict]:
@@ -737,23 +870,29 @@ def catalogue(max_age_s: float = 86400) -> list[dict]:
     f = home() / "models.json"
     try:
         hit = json.loads(f.read_text())
-        if hit.get("pin") == PIN and time.time() - float(hit.get("at") or 0) < max_age_s and hit.get("models"):
-            _models.update(at=time.time(), list=hit["models"])
-            return list(hit["models"])
-    except (OSError, ValueError):
+        kept = hit.get("models") if isinstance(hit, dict) else None
+        if (isinstance(kept, list) and kept and all(isinstance(m, dict) and m.get("slug") for m in kept)
+                and hit.get("pin") == PIN and time.time() - float(hit.get("at") or 0) < max_age_s):
+            _models.update(at=time.time(), list=kept)
+            return list(kept)
+    except (OSError, ValueError, TypeError):     # a damaged file: Codex is asked again
         pass
     b = binary()
     if not b:
         return []
+    if _models.get("failed") == (b, PIN) and time.time() - _models.get("failed_at", 0.0) < MODELS_RETRY_S:
+        return []                                   # it gave nothing a moment ago: not asked at every call
     try:
         out = subprocess.run([b, "debug", "models"], capture_output=True, text=True, timeout=60,
                              env=env_for(dict(os.environ))).stdout
         data = json.loads(out or "{}")
     except (OSError, subprocess.SubprocessError, ValueError):
-        return []
+        data = {}
+    listed = data.get("models") if isinstance(data, dict) else None
     got = [{"slug": str(m["slug"]), "visibility": m.get("visibility"), "priority": m.get("priority"),
             "context_window": m.get("context_window")}
-           for m in data.get("models") or [] if isinstance(m, dict) and m.get("slug")]
+           for m in (listed if isinstance(listed, list) else []) if isinstance(m, dict) and m.get("slug")]
+    _models.update(failed=None if got else (b, PIN), failed_at=time.time())
     if got:
         _models.update(at=time.time(), list=got)
         try:
@@ -814,11 +953,13 @@ def signed_in() -> bool:
         data = json.loads(f.read_text())
     except (OSError, ValueError):
         return False
+    if not isinstance(data, dict):                  # a damaged auth.json: no sign-in in it
+        return False
     try:
         bad = json.loads((home() / "auth-error.json").read_text())
-        if float(bad.get("auth_mtime") or 0) == st.st_mtime:
+        if isinstance(bad, dict) and float(bad.get("auth_mtime") or 0) == st.st_mtime:
             return False
-    except (OSError, ValueError):
+    except (OSError, ValueError, TypeError):        # a damaged note of a refused sign-in: ignored
         pass
     tokens = data.get("tokens") if isinstance(data.get("tokens"), dict) else {}
     if not (data.get("OPENAI_API_KEY") or tokens.get("refresh_token") or tokens.get("access_token")):
@@ -974,7 +1115,7 @@ class Driver(helper.HelperEngine):
             return False
         if not name.startswith("openrouter/") and subscription_signed_in():
             return False
-        return cost_of(name, {"input": 1, "output": 1}) > 0
+        return cost_of(name, {"input": 1_000_000, "output": 1_000_000}) > 0     # a cheap model never rounds to 0
 
 
 def main(argv: list[str]) -> int:

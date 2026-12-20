@@ -91,6 +91,7 @@ SPECIAL = {ROOT: "General", CRONS: "Crons", ALERTS: "Alerts", FEED: "Notificatio
 NOTIFY_ONLY = (CRONS, ALERTS, FEED)    # threads the bot writes in; not topics, never migrated
 LINK_TTL = 15 * 60
 LINK_GRACE = 24 * 3600         # a /start with a wrong or expired code this long after a link is explained, not refused
+LINK_HELP_MAX = (3, 600.0)     # that explanation: 3 times per chat in 10 min at most (a flood of /start is not answered)
 HEARTBEAT_EVERY = 30.0         # last_poll_ok is written at most this often
 TYPING_EVERY = 4.0             # Telegram shows "typing…" for ~5 s
 PROGRESS_EVERY = 3.0           # the live status message is edited at most this often
@@ -731,13 +732,15 @@ def _topic_dir(path: str) -> Path:
     return p
 
 
-def _models() -> list[tuple[str, str]]:
-    """(id, label) of selectable models: the active engine's list, as the chat's model picker (its own models and
-    the favourites of Settings -> Engine)."""
+def _models(sid: str = "") -> list[tuple[str, str]]:
+    """(id, label) of selectable models: the list of the session's engine (its own, else Harness's), as the chat's
+    model picker (its own models and the favourites of Settings -> Engine)."""
     try:
         from .. import config, engines
         from ..api.engines import chat_models
-        got = chat_models(engines.active(config.load_config()))
+        from ..sessions import store as session_store
+        meta = (session_store.read(sid) or {}) if sid else {}
+        got = chat_models(engines.of_session(meta, config.load_config()))
         out = [("", "Default")] + [(m["id"], m.get("label") or m["id"].split("/")[-1]) for m in got["models"]
                                    if m.get("id") and not m.get("missing")]
         fallback = [("", "Default")] + [tuple(m) for m in
@@ -965,6 +968,7 @@ class Gateway:
         self._new: dict[int, dict] = {}                   # thread id (0 = main chat) -> session to create (_new_path)
         self._new_taken = False
         self._lanes: dict[str, asyncio.Task] = {}         # session/topic -> its slow messages (files, voice), in order
+        self._stopped: dict[str, float] = {}             # session -> its last /stop (a voice note heard before it: dropped)
         self._inflight: dict[str, dict] = {}               # messages of the lanes still running (see _inflight_path)
         self._inflight_taken = False
         self._inflight_lock = threading.Lock()              # also dropped from the worker thread of send_message
@@ -1297,6 +1301,8 @@ class Gateway:
                                      reply_to=reply_to if i == 0 else None, bind=bind)
             if r:
                 out.append(r)
+                if thread is not None and isinstance(r, dict):   # its thread made again (deleted): the next parts too
+                    thread = r.get("message_thread_id")
         return out
 
     async def send_key(self, key: str, parts: list[str], silent: bool = False, markup: dict | None = None) -> None:
@@ -1383,6 +1389,9 @@ class Gateway:
         if sid:
             session = await self._open_session(sid)
         if session is None and not uses_threads() and cmd in ("stop", "close", "model", "status"):
+            if sid:                                      # a reply to a session deleted since: never another one
+                await self._reply(msg, _w("cb_session_gone"), silent=True)
+                return
             session = await self._last_session()        # no reply: the last session written to from Telegram
             if session is None:
                 await self._reply(msg, _w("no_target"), silent=True)
@@ -1803,6 +1812,8 @@ class Gateway:
         if last:
             title = " ".join((last.get("title") or _w("untitled")).split())[:40]
             rows.insert(0, [(_w("where_last", title=title), f"w:{key}:s")])
+            if key in self._new:
+                self._new[key]["last"] = last["id"]     # the session the button names (the last one may change)
         if not more and len(order) > len(shown):
             rows.append([(_w("more"), f"w:{key}:+")])
         return rows
@@ -1826,7 +1837,7 @@ class Gateway:
             t.cancel()
         first = next((m.get("text") or m.get("caption") for m in p["msgs"] if m.get("text") or m.get("caption")), "")
         title = p["title"] or p["name"] or " ".join((first or "").split())[:60] or "Telegram"
-        auto = not (p["title"] or p["name"]) and bool((first or "").strip())   # made from the message: shortened later
+        auto_title = not (p["title"] or p["name"]) and bool((first or "").strip())   # made from the message: shortened later
         flat = not uses_threads()
         try:
             if sid:                                         # "↩ Continue": the messages go to that session
@@ -1836,7 +1847,7 @@ class Gateway:
                 tid, name, path = p["thread"], "", s.get("path") or ROOT
             else:
                 s, tid, name = await self.new_session(path, title, p["chat"], p["thread"], flat=flat,
-                                                      quote=first if p["thread"] is None else "", auto_title=auto)
+                                                      quote=first if p["thread"] is None else "", auto_title=auto_title)
         except Exception as e:                              # keep the messages: the buttons can be tapped again
             log.exception("telegram new session failed")
             p["starting"], p["task"] = False, None
@@ -1930,6 +1941,16 @@ class Gateway:
         chat = msg["chat"]
         if chat.get("type") != "private":
             return
+        said = self.__dict__.setdefault("_link_said", {})
+        n, window = LINK_HELP_MAX
+        now = time.monotonic()
+        if len(said) > 1000:                             # many chats: forget the quiet ones
+            for k in [k for k, ts in said.items() if not ts or now - ts[-1] >= window]:
+                said.pop(k)
+        recent = [t for t in said.get(chat.get("id"), []) if now - t < window]
+        if len(recent) >= n:
+            return
+        said[chat.get("id")] = recent + [now]
         text = LINK_WORDS.get(_sender_lang(msg), LINK_WORDS["en"])
         await self.send_html(chat["id"], None, fmt.escape(text))
 
@@ -2038,7 +2059,12 @@ class Gateway:
         if not item or not item.get("file_id"):
             return []
         sub = "voice" if self._is_voice(msg) else "telegram"
-        folder = _topic_dir(path) / "attachments" / sub / time.strftime("%Y-%m")
+        top = _topic_dir(path) / "attachments"
+        folder = top / sub / time.strftime("%Y-%m")
+        for x in (top, top / sub, folder):           # never through a link a session of the topic made there
+            if x.is_symlink():
+                raise ValueError(f"{x.name} is a symbolic link")
+            x.mkdir(exist_ok=True)
         dest = _unique(folder / name)
         try:
             await self.client.download(item["file_id"], dest)
@@ -2085,8 +2111,9 @@ class Gateway:
 
     async def _voice(self, msg: dict, path: str, caption: str, sid: str | None = None) -> None:
         """Download -> transcribe on the server -> echo "🎤 transcript" -> send it to the session."""
+        t0 = time.monotonic()
         heard = await self._hear(msg, path, caption, sid)
-        if heard is not None:
+        if heard is not None and not (sid and self._stopped.get(sid, 0.0) >= t0):   # /stop meanwhile: no new turn
             await self._converse([msg], path, heard[1], saved=heard[0], sid=sid)
 
     async def _converse(self, msgs: list[dict], path: str, text: str, saved: list[str] | None = None,
@@ -2175,6 +2202,7 @@ class Gateway:
         p.update(chat=chat, thread=thread, reply_to=reply_to)
         p["refs"].append(ref)
         p["heard"] = heard
+        p.setdefault("meta", {})[ref] = {"reply_to": reply_to, "heard": heard}   # its own: a next message changes p's
         p["sending"].add(ref)
         self._replies_save()
         if p.get("task") is None or p["task"].done():
@@ -2192,8 +2220,10 @@ class Gateway:
             return None
         if ref is None:
             p["refs"].clear()
+            p.get("meta", {}).clear()
         elif ref in p["refs"]:
             p["refs"].remove(ref)
+            p.get("meta", {}).pop(ref, None)
         p["sending"].discard(ref)
         if not p["refs"]:
             self._pending.pop(sid, None)
@@ -2348,8 +2378,11 @@ class Gateway:
                         log.exception("telegram status update failed")
                 p["refs"] = [r for r in p["refs"] if r not in done]
                 self._replies_save()
-                await self._answer(sid, session, result, p["chat"], p["thread"], reply_to=p.get("reply_to"),
-                                   heard=bool(p.get("heard")))
+                meta = [p.get("meta", {}).pop(r, None) for r in done]
+                own = next((m for m in meta if m), None)
+                await self._answer(sid, session, result, p["chat"], p["thread"],
+                                   reply_to=own["reply_to"] if own else p.get("reply_to"),
+                                   heard=any(m["heard"] for m in meta if m) if own else bool(p.get("heard")))
             elif session.get("state") == "error":       # the turn never started (or its runner died)
                 self._untrack(sid)
                 err = session.get("error") or "the turn failed"
@@ -2445,9 +2478,12 @@ class Gateway:
         text = ""
         if svc is not None:
             try:
-                text = await _svc(svc.last_assistant_text, sid) or ""
+                at = (session.get("last_turn") or {}).get("at")       # the turn that ended: its own text, never
+                text = await _svc(svc.ended_turn_text, sid,               # the answer of the turn before or after
+                                  float(at) if isinstance(at, (int, float)) else None,
+                                  bool(session.get("turn_died"))) or ""
             except Exception:
-                log.exception("last_assistant_text failed")
+                log.exception("ended_turn_text failed")
         err = session.get("error") if session.get("state") == "error" else None
         if not err and isinstance(result, dict) and result.get("ok") is False:
             err = result.get("error") or "the turn failed"
@@ -2506,8 +2542,18 @@ class Gateway:
                 if not s or s.get("state") != "running":
                     await self._reply(msg, _w("nothing_running"), silent=True, bind={"sid": sid})
                 else:
+                    self._stopped[sid] = time.monotonic()
                     await _svc(svc.stop, sid)
-                    self._untrack(sid)                  # the queue is gone too: no more 'typing'
+                    live: set = set()                   # a message held behind a summary stays queued: still answered
+                    if hasattr(svc, "live_refs"):
+                        with contextlib.suppress(Exception):
+                            live = await _svc(svc.live_refs, sid)
+                    p = self._pending.get(sid)
+                    if p is not None and live:
+                        for r in [r for r in p["refs"] if r not in live]:
+                            self._untrack(sid, r)
+                    else:
+                        self._untrack(sid)              # the queue is gone too: no more 'typing'
                     await self._reply(msg, _w("stopped") + self._about(s), html=True, bind={"sid": sid})
             elif cmd == "close":
                 await self._cmd_close(msg, path, sid)
@@ -2580,7 +2626,7 @@ class Gateway:
 
     async def _cmd_model(self, msg: dict, path: str, arg: str, sid: str) -> None:
         svc = _service()
-        models = _models()
+        models = await asyncio.to_thread(_models, sid)
         b = {"sid": sid}
         if arg:
             model = resolve_model(arg, models)
@@ -2721,8 +2767,9 @@ class Gateway:
         if h == "+":
             await self._edit_markup(msg, keyboard(await self._where_rows(key, more=True)))
             return ""
-        if h == "s":                                       # "↩ Continue" the last session
-            last = await self._recent_session()
+        if h == "s":                                       # "↩ Continue" the session the button named
+            named = self._new[key].get("last")
+            last = await self._open_session(named) if named else await self._recent_session()
             if last is None:
                 return _w("cb_session_gone")
             self.spawn(self._start_new(key, last.get("path") or ROOT, sid=last["id"]), "new-session")
@@ -2919,7 +2966,7 @@ async def _purge_direct() -> int:
 def set_mode(new: str, wait: bool = False) -> dict:
     """Choose the mode. To "simple": the session threads and Crons / Alerts / Notifications are deleted in the
     background (wait=True: before returning - the CLI); to a threads mode: the threads are made at the next sync.
-    Returns {mode, deleting: number of threads being deleted}."""
+    Returns {mode, deleting: number of threads being deleted} (wait=True: and deleted, how many Telegram did delete)."""
     if new not in MODES:
         raise ValueError("mode must be simple, threads or mirror")
     mutate_tg(lambda tg: tg.__setitem__("mode", new))
@@ -2928,16 +2975,17 @@ def set_mode(new: str, wait: bool = False) -> dict:
     n = len(session_threads()) + sum(1 for k in (tg.get("threads") or {}) if k in NOTIFY_ONLY) if new == "simple" else 0
     gw = _gw
     running = gw is not None and gw.running and gw.loop is not None and not gw.loop.is_closed()
+    out: dict = {"mode": new, "deleting": n}
     if new == "simple" and n and token() and tg.get("chat_id"):
         if running and not wait:
             gw.submit(gw.purge_threads())
         elif wait:
-            asyncio.run(_purge_direct())
+            out["deleted"] = asyncio.run(_purge_direct())
         else:
             threading.Thread(target=lambda: asyncio.run(_purge_direct()), daemon=True).start()
     elif new != "simple" and running:
         gw.schedule_sync(0.5)
-    return {"mode": new, "deleting": n}
+    return out
 
 
 def open_sessions() -> list[dict]:
@@ -3303,10 +3351,18 @@ async def set_token(tok: str) -> dict:
     old = load_state().get("bot") or {}
     await stop()
     if old.get("id") != bot["id"]:
+        from .. import twofactor
+        other = bool(twofactor.apps())                 # as forget(): another messaging app keeps the second step
+
         def fn(tg: dict) -> None:
             tg.update(chat_id=None, chat_title="", user_ids=[], threads={}, session_threads={}, agent_threads={})
-            tg.pop("two_factor", None)
+            if not other:
+                tg.pop("two_factor", None)
         mutate_tg(fn)
+        if old.get("id"):                              # a bot was linked before (not the first token saved)
+            if not other:
+                twofactor.forget_devices()
+            _forget_chat_files()                       # the old chat's message map, replies and notes
         config.write_json(_offset_path(), {"offset": 0})
         update_state(link=None, topics_enabled=None, topics_notice=None, refused=[], last=None)
     config.set_secret("telegram_token", tok)
@@ -3353,12 +3409,17 @@ async def forget() -> None:
     mutate_tg(fn)
     if not other:
         twofactor.forget_devices()  # as `2fa off`: a browser trusted before is asked again if two-step comes back
-    for p in (_state_path(), _offset_path(), _inflight_path(), _replies_path(), _msgs_path(),
+    _forget_chat_files(_state_path(), _offset_path())
+    bus.invalidate("telegram", "workspace")
+
+
+def _forget_chat_files(*more: Path) -> None:
+    """Remove what belongs to the linked chat (message map, replies, notes, turns in flight), and `more`."""
+    for p in (*more, _inflight_path(), _replies_path(), _msgs_path(),
               Path(f"{_msgs_path()}-wal"), Path(f"{_msgs_path()}-shm"), _msgs_path().with_name("messages.json"),
               _new_path(), config.state_dir("telegram") / "notes.json"):
         with contextlib.suppress(OSError):
             p.unlink()
-    bus.invalidate("telegram", "workspace")
 
 
 async def sync() -> dict:

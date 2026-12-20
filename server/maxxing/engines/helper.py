@@ -153,6 +153,26 @@ IMPORT = re.compile(r"^@(\S+)\s*$", re.M)
 IMPORT_MAX = 400_000                  # bytes of one imported file
 
 
+def _roots(cwd: str) -> list[str]:
+    roots = [os.path.realpath(cwd)]
+    try:
+        from maxxing import config
+        roots.append(os.path.realpath(config.workspace()))
+    except Exception:  # noqa: BLE001 - no config: the turn's folder only
+        pass
+    return roots
+
+
+def own_text(path: str, cwd: str, policy: "contract.Policy | None" = None) -> str | None:
+    """The text of the folder's CLAUDE.md, read OUTSIDE the walls: only when the turn itself could read it (as an
+    import: inside the workspace or the turn's folder, links resolved, not hidden nor forbidden) and it is a regular
+    file (never a FIFO or a device a turn put there), its first IMPORT_MAX bytes. None: not read."""
+    real = os.path.realpath(path)
+    if not sandbox._under(real, _roots(cwd)) or sandbox.unreadable(path, policy):
+        return None
+    return read_import(real)    # the file opened must still be `real`: a folder above swapped for a link leads nowhere
+
+
 def imported_files(cwd: str, policy: "contract.Policy | None" = None) -> list[str]:
     """The files the folder's CLAUDE.md imports (`@memory.md` lines): Claude Code reads them, other engines do not.
     A helper reads them OUTSIDE the engine's walls and gives their text to the model, so an import is followed only
@@ -161,18 +181,15 @@ def imported_files(cwd: str, policy: "contract.Policy | None" = None) -> list[st
     left out and named on stderr."""
     out: list[str] = []
     md = Path(cwd) / "CLAUDE.md"
-    try:
-        text = md.read_text(errors="replace")
-    except OSError:
+    text = own_text(str(md), cwd, policy)
+    if text is None:
         return out
-    roots = [os.path.realpath(cwd)]
-    try:
-        from maxxing import config
-        roots.append(os.path.realpath(config.workspace()))
-    except Exception:  # noqa: BLE001 - no config: the turn's folder only
-        pass
+    roots = _roots(cwd)
     for rel in IMPORT.findall(text):
-        p = str((md.parent / os.path.expanduser(rel)).resolve())
+        try:
+            p = str((md.parent / os.path.expanduser(rel)).resolve())
+        except (OSError, RuntimeError, ValueError):     # a link loop, a name the system refuses (changed meanwhile)
+            continue
         try:
             ok = (os.path.isfile(p) and os.path.getsize(p) <= IMPORT_MAX and sandbox._under(p, roots)
                   and not sandbox.unreadable(p, policy))
@@ -185,6 +202,33 @@ def imported_files(cwd: str, policy: "contract.Policy | None" = None) -> list[st
         if p not in out:
             out.append(p)
     return out
+
+
+def read_import(p: str) -> str | None:
+    """The text of a file imported_files() kept, or None. `p` was checked with its links resolved, but it may have
+    changed since: never through a link (O_NOFOLLOW, and the file opened must still be `p` itself, so a folder above
+    swapped for a link leads nowhere), only a regular file (O_NONBLOCK: a pipe never blocks), at most IMPORT_MAX."""
+    import stat
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        if os.path.isdir("/proc/self/fd") and os.readlink(f"/proc/self/fd/{fd}") != p:
+            return None
+        data = b""
+        while len(data) < IMPORT_MAX:
+            chunk = os.read(fd, IMPORT_MAX - len(data))
+            if not chunk:
+                break
+            data += chunk
+        return data.decode(errors="replace")
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
 
 
 def translate(raw: dict) -> dict:
@@ -232,17 +276,13 @@ def instructions(run: Run) -> str:
     spec, cwd = run.spec, run.cwd
     parts: list[str] = []
     if not spec.ephemeral:
-        own = Path(cwd) / "CLAUDE.md"
-        if not sandbox.unreadable(str(own), spec.policy):      # (a link to a file the turn may not read)
-            try:
-                parts.append(own.read_text(errors="replace"))
-            except OSError:
-                pass
+        own = own_text(str(Path(cwd) / "CLAUDE.md"), cwd, spec.policy)     # (not a file the turn may not read)
+        if own is not None:
+            parts.append(own)
         for f in imported_files(cwd, spec.policy):
-            try:
-                parts.append(f"<!-- {f} -->\n" + Path(f).read_text(errors="replace"))
-            except OSError:
-                pass
+            text = read_import(f)                                # never through a link put there since the check
+            if text is not None:
+                parts.append(f"<!-- {f} -->\n" + text)
     parts += [x for x in (spec.instructions, spec.system) if x]
     if not spec.ephemeral:
         parts.append(skills.catalogue(cwd))
@@ -465,10 +505,19 @@ class Turn:
             return
         self.binary = binary
         # bytes in, decoded here: a CLI that prints a broken character must not end the turn (errors="replace")
-        self.proc = sandbox.popen(self.argv(binary), self.run.box, [str(self.eng.home())], self.eng.API_DOMAINS,
-                                  cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                  stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
-                                  preexec_fn=_child)
+        # its home is read only in the walls but its running data; its thread's home (thread_home) is its own
+        own = [str(self.eng.home())]
+        mine = self.eng.home() / "homes" / safe_name(self.run.tid)
+        if mine.is_dir() and not mine.is_symlink():
+            own.append(str(mine))
+        try:
+            self.proc = sandbox.popen(self.argv(binary), self.run.box, own, self.eng.API_DOMAINS,
+                                      cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
+                                      preexec_fn=_child)
+        except OSError as e:                  # binary removed or not executable: the turn ends WITH a result
+            self.errors.append(f"{self.eng.LABEL} could not start: {e}"[:300])
+            return
         if self.interrupted:                  # the interrupt came while it was starting
             self.interrupt()
         try:
@@ -707,9 +756,11 @@ def main(argv: list[str], eng) -> int:
             turn.run_cli(b, env)
             with cond:
                 current.clear()               # it ended by itself first: a later interrupt has nothing to stop
+                messages[:0] = getattr(turn, "unsent", [])      # messages written during it that it refused
             for path in created.sweep():      # where the policy forbids writing: a file that was not there
                 emit(contract.ev("note", level="warn", text=f"{eng.LABEL} created {path}, which this turn may not "
-                                                             "write: Harness removed it."))
+                                                             f"write: Harness moved it to {created.moved.get(path)} "
+                                                             "(if you made it meanwhile, move it back)."))
             if turn.lost:                     # the engine lost the thread: said by the marker, no init printed
                 threads.drop(tid)
                 sys.stderr.write(MARKER_LOST + f": {tid}\n")
@@ -770,23 +821,45 @@ def npm_install(eng, pkg: str, version: str) -> tuple[bool, str]:
     d = eng.home() / "npm"
     d.mkdir(parents=True, exist_ok=True)
     env = {**os.environ, "PATH": f"{Path(n).parent}:{os.environ.get('PATH', '/usr/bin:/bin')}"}    # npm runs `node`
-    p = subprocess.run([npm, "install", "--prefix", str(d), "--no-save", "--ignore-scripts", "--no-audit",
-                        "--no-fund", pkg], capture_output=True, text=True, timeout=900, env=env)
+    try:
+        p = subprocess.run([npm, "install", "--prefix", str(d), "--no-save", "--ignore-scripts", "--no-audit",
+                            "--no-fund", pkg], capture_output=True, text=True, timeout=900, env=env)
+    except subprocess.TimeoutExpired:
+        return False, "npm install did not finish in 15 min"
+    except OSError as e:
+        return False, f"npm install could not run: {e}"[:800]
     if p.returncode or not eng.binary():
         return False, (p.stderr or p.stdout or "npm install failed").strip()[-800:]
     return True, version
 
 
-def version_of(binary: str | None) -> str | None:
-    """`<binary> --version` -> its x.y.z."""
+_versions: dict[tuple, str] = {}
+
+
+def version_of(binary: str | None, env: dict[str, str] | None = None) -> str | None:
+    """`<binary> --version` -> its x.y.z, kept until the file changes (the engines page asks at each visit).
+    `env`: the environment of that one call (never the server's own, shared by its threads)."""
     if not binary:
         return None
     try:
-        out = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=30).stdout.strip()
+        st = os.stat(binary)
+        key = (binary, st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)   # ctime: npm keeps mtime
+    except OSError:
+        key = None
+    if key and key in _versions:
+        return _versions[key]
+    try:
+        out = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=30,
+                             env=env).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
     m = re.search(r"(\d+\.\d+\.\d+\S*)", out)
-    return m.group(1).rstrip(".,;:") if m else (out or None)     # ("... CLI 1.2.3." ends a sentence)
+    got = m.group(1).rstrip(".,;:")[:200] if m else (out[:200] or None)   # ("... CLI 1.2.3." ends a sentence)
+    if key and got:                                               # a failure is asked again next time
+        if len(_versions) > 64:
+            _versions.clear()
+        _versions[key] = got
+    return got
 
 
 def thread_home(run: Run) -> Path:

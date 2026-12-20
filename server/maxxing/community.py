@@ -43,6 +43,7 @@ MAX_FILES = 2000
 MAX_TOTAL = 50 * 1024 * 1024
 SCAN_MAX = 1024 * 1024                 # a text file over it is listed as not read
 LINE_MAX = 2000
+LINE_OVERLAP = 200                     # a long line is scanned in LINE_MAX pieces that overlap by this much
 PER_RULE_FILE = 6                      # findings of one rule in one file; the rest is counted
 MAX_FINDINGS = 400
 JUNK = {"__MACOSX", ".git", "node_modules", ".venv", "venv", "__pycache__", ".DS_Store", "Thumbs.db"}
@@ -91,6 +92,11 @@ def _copy_zip(path: Path, dest: Path) -> list[dict]:
     try:
         with importer._open(path) as zf:
             entries, skipped = importer._entries(zf)
+            # never part of a package (the product writes them): left out like in a folder, so that nothing is
+            # installed that the report and the sha256 did not cover
+            skipped += [{"file": rel.as_posix(), "reason": "file name used by Harness"}
+                        for _, rel in entries if rel.name in OWN_FILES]
+            entries = [(i, rel) for i, rel in entries if rel.name not in OWN_FILES]
             if len(entries) > MAX_FILES:
                 raise PackageError(f"more than {MAX_FILES} files")
             if sum(i.file_size for i, _ in entries) > MAX_TOTAL:
@@ -136,7 +142,8 @@ def _copy_folder(src: Path, dest: Path) -> list[dict]:
                 skipped.append({"file": str(rel), "reason": "symbolic link" if f.is_symlink() else "unreadable"})
                 continue
             with os.fdopen(fd, "rb") as fh:
-                if not stat.S_ISREG(os.fstat(fh.fileno()).st_mode):
+                mode = os.fstat(fh.fileno()).st_mode
+                if not stat.S_ISREG(mode):
                     skipped.append({"file": str(rel), "reason": "not a regular file"})
                     continue
                 count += 1
@@ -150,6 +157,8 @@ def _copy_folder(src: Path, dest: Path) -> list[dict]:
                         if total > MAX_TOTAL:
                             raise PackageError(f"more than {MAX_TOTAL // 1024 // 1024} MB")
                         dst.write(chunk)
+                if mode & 0o111:                       # a script keeps its execute bits (./run.sh), nothing else
+                    os.chmod(out, (out.stat().st_mode | (mode & 0o111)) & 0o777)
     return skipped
 
 
@@ -214,7 +223,25 @@ _ENV_ALL = re.compile(r"os\.environ\b(?!\s*(?:\.get|\.pop)?\s*[\[(]\s*[\"'])|\bp
                       r"|(?:^|[\s;|&(`])printenv\b|(?:^|[;|&(`]\s*)env\s*(?:$|[|>])")
 
 # (code, level, what, pattern): every one is tried on every line of every text file
-_LINE_RULES: list[tuple[str, str, str, re.Pattern[str]]] = [
+class _Ordered:
+    """`A.*B` on one line without the regex engine's backtracking, which is quadratic on a line full of A and no B
+    (a 1 MB file of `atob(` took 12 s): for each pair, the earliest end of an A, then one search for a B after it."""
+
+    def __init__(self, *pairs: tuple[list[str], str], also: str = "", flags: int = 0) -> None:
+        self.pairs = [([re.compile(a, flags) for a in firsts], re.compile(then, flags)) for firsts, then in pairs]
+        self.also = re.compile(also, flags) if also else None      # a plain pattern tried as well
+
+    def search(self, line: str) -> bool:
+        if self.also and self.also.search(line):
+            return True
+        for firsts, then in self.pairs:
+            ends = [m.end() for rx in firsts if (m := rx.search(line))]
+            if ends and then.search(line, min(ends)):
+                return True
+        return False
+
+
+_LINE_RULES: list[tuple[str, str, str, re.Pattern[str] | _Ordered]] = [
     ("network", INFO, "network call", re.compile(
         r"\burllib\.request\b|\burllib3\b|\burlopen\s*\(|\brequests\.(?:get|post|put|patch|delete|head|request|Session)\b"
         r"|\bhttpx\b|\baiohttp\b|\bhttp\.client\b|\bsocket\.(?:socket|create_connection)\b|\bimport\s+socket\b"
@@ -227,17 +254,18 @@ _LINE_RULES: list[tuple[str, str, str, re.Pattern[str]]] = [
         r"|authorized_keys|\.netrc\b|\.aws/credentials|\.git-credentials|/etc/shadow|\.config/gh\b|vault\.json"
         r"|/var/lib/claude-maxxing|\.gnupg\b|\.kube/config|\.docker/config\.json")),
     ("secret-file", WARN, "refers to a .env file", re.compile(r"(?<![\w.])\.env\b(?![\w(])")),
-    ("download-run", DANGER, "downloads a script and runs it", re.compile(
-        r"(?:curl|wget)\b[^\n|]*\|\s*(?:sudo\s+)?(?:(?:ba|z|da|k)?sh|python[0-9.]*|node|perl|ruby)\b"
-        r"|(?:(?:ba|z)?sh|python[0-9.]*|source|\.)\s+<\(\s*(?:curl|wget)"
-        r"|(?:(?:ba|z)?sh|python[0-9.]*)\s+-c\s+[\"']?\$\(\s*(?:curl|wget)"
-        r"|\b(?:iex|Invoke-Expression)\b.*(?:DownloadString|Invoke-WebRequest|iwr)", re.I)),
-    ("encoded-run", DANGER, "decodes text and runs it", re.compile(
-        r"(?:b(?:64|32|85)decode|fromhex|atob\s*\(|base64\s+(?:-d|--decode|-D)\b|codecs\.decode|zlib\.decompress"
-        r"|Buffer\.from\([^)\n]*base64).*(?:(?<![.\w])(?:exec|eval)\s*\(|\|\s*(?:ba|z)?sh\b|Function\s*\(|subprocess"
-        r"|os\.system|child_process)"
-        r"|(?:(?<![.\w])(?:exec|eval)\s*\(|Function\s*\(|os\.system|subprocess).*(?:b(?:64|32|85)decode|fromhex"
-        r"|atob\s*\(|codecs\.decode|zlib\.decompress|marshal\.loads)")),
+    ("download-run", DANGER, "downloads a script and runs it", _Ordered(
+        ([r"(?:curl|wget)\b"], r"\|\s*(?:sudo\s+)?(?:(?:ba|z|da|k)?sh|python[0-9.]*|node|perl|ruby)\b"),
+        ([r"\b(?:iex|Invoke-Expression)\b"], r"DownloadString|Invoke-WebRequest|iwr"),
+        also=r"(?:(?:ba|z)?sh|python[0-9.]*|source|\.)\s+<\(\s*(?:curl|wget)"
+        r"|(?:(?:ba|z)?sh|python[0-9.]*)\s+-c\s+[\"']?\$\(\s*(?:curl|wget)", flags=re.I)),
+    ("encoded-run", DANGER, "decodes text and runs it", _Ordered(
+        ([r"b(?:64|32|85)decode", r"fromhex", r"atob\s*\(", r"base64\s+(?:-d|--decode|-D)\b", r"codecs\.decode",
+          r"zlib\.decompress", r"Buffer\.from\((?:[^)\nB]|B(?!uffer\.from\())*?base64"],      # lazy: the earliest end;
+         # stops at the next Buffer.from( (a later start would match there too): linear on a line full of them
+         r"(?<![.\w])(?:exec|eval)\s*\(|\|\s*(?:ba|z)?sh\b|Function\s*\(|subprocess|os\.system|child_process"),
+        ([r"(?<![.\w])(?:exec|eval)\s*\(", r"Function\s*\(", r"os\.system", r"subprocess"],
+         r"b(?:64|32|85)decode|fromhex|atob\s*\(|codecs\.decode|zlib\.decompress|marshal\.loads"))),
     ("process", WARN, "starts a process", re.compile(
         r"\bsubprocess\b|\bos\.(?:system|popen|exec[lv]p?e?|spawn[lv]p?e?|fork)\s*\(|\bpty\.spawn\b|child_process"
         r"|\bexecSync\b|\bspawnSync\b|\bshell\s*=\s*True\b|\bPopen\s*\(|\bStart-Process\b")),
@@ -274,6 +302,9 @@ class _Findings:
         self.items: list[dict] = []
         self.seen: dict[tuple, int] = {}
         self.more: dict[tuple, int] = {}
+        self.said: set[tuple] = set()       # (code, file, line, level, what): a long line is read in overlapping pieces
+        self.kept = {DANGER: 0, WARN: 0, INFO: 0}
+        self.counts = {DANGER: 0, WARN: 0, INFO: 0}
 
     def add(self, level: str, code: str, what: str, file: str, line: int = 0, excerpt: str = "",
             key: Any = None) -> None:
@@ -284,22 +315,33 @@ class _Findings:
                 return
             self.seen[k] = 1
         else:
+            if line:
+                said = (code, file, line, level, what)
+                if said in self.said:                    # seen in the overlap of two pieces of the same line
+                    return
+                self.said.add(said)
             k = (code, file, level, what)
             n = self.seen[k] = self.seen.get(k, 0) + 1
             if n > PER_RULE_FILE:
                 self.more[k] = self.more.get(k, 0) + 1
                 return
-        if len(self.items) < MAX_FINDINGS:
+        self.counts[level] += 1
+        # every level keeps its own room: a flood of notes never pushes a warning or a danger out
+        if self.kept[level] < MAX_FINDINGS:
+            self.kept[level] += 1
             self.items.append({"level": level, "code": code, "what": what, "file": file, "line": line,
                                "excerpt": _excerpt(excerpt)})
 
     def done(self) -> list[dict]:
         for (code, file, level, what), n in self.more.items():
-            if len(self.items) < MAX_FINDINGS:
+            self.counts[level] += 1
+            if self.kept[level] < MAX_FINDINGS:
+                self.kept[level] += 1
                 self.items.append({"level": level, "code": code, "what": f"{what}: {n} more line(s) in this file",
                                    "file": file, "line": 0, "excerpt": ""})
+        self.more = {}
         order = {DANGER: 0, WARN: 1, INFO: 2}
-        return sorted(self.items, key=lambda f: (order[f["level"]], f["file"], f["line"]))
+        return sorted(self.items, key=lambda f: (order[f["level"]], f["file"], f["line"]))[:MAX_FINDINGS]
 
 
 def _role(kind: str, rel: str, text: str | None) -> str:
@@ -325,63 +367,75 @@ def _scan_text(fs: _Findings, kind: str, rel: str, text: str, role: str) -> None
     for n, raw in enumerate(text.split("\n"), 1):
         if not raw.strip():
             continue
-        if len(raw) > LINE_MAX:
-            if code:
-                fs.add(WARN, "unreadable", "very long line (minified or packed code): not readable by eye", rel, n,
-                       raw[:120])
-            line = raw[:LINE_MAX]
-        else:
-            line = raw
-        for m in _HOST.finditer(line):
-            host = m.group(1).lower()
-            if host in _QUIET_HOSTS:
-                continue
-            if host in _LOCAL:
-                fs.add(INFO, "host", f"address on this server: {host}", rel, n, line, key=host)
-            elif _IP.fullmatch(host):
-                fs.add(WARN, "host", f"network destination by raw IP address: {host}", rel, n, line, key=host)
-            elif role == "browser" and kind == "extension":
-                fs.add(WARN, "host", f"code in your browser (signed in to Harness) names the host {host}", rel, n,
-                       line, key=host)
-            else:
-                fs.add(INFO, "host", f"network destination: {host}", rel, n, line, key=host)
-        named = False
-        for rx in _SECRET_NAME:
-            for m in rx.finditer(line):
-                named = True
-                fs.add(INFO, "vault-key", f"reads the key {m.group(1)} from the vault", rel, n, line, key=m.group(1))
-        if not named and _SECRET_ANY.search(line) and code:
-            fs.add(WARN, "vault-key", "reads a key from the vault whose name is not written plainly", rel, n, line)
-        for rx in _ENV_NAME:
-            for m in rx.finditer(line):
-                name = m.group(1)
-                fs.add(INFO if name in _ENV_PLAIN else WARN, "env", f"reads the environment variable {name}", rel, n,
-                       line, key=name)
-        if _ENV_ALL.search(line) and (code or "os.environ" in line or "process.env" in line):
-            fs.add(WARN, "env", "reads the whole environment (the keys exposed to sessions are in it)", rel, n, line)
+        if len(raw) > LINE_MAX and code:
+            fs.add(WARN, "unreadable", "very long line (minified or packed code): not readable by eye", rel, n,
+                   raw[:120])
+        # a long line is read in overlapping pieces (the rules stay cheap, nothing past a column is missed)
+        for start in range(0, max(1, len(raw) - LINE_OVERLAP), LINE_MAX - LINE_OVERLAP):
+            _scan_line(fs, kind, rel, n, raw[start:start + LINE_MAX], role, code)
+        # "A then B" rules are linear: they read a long line whole, its two parts may be far apart
         for rcode, level, what, rx in _LINE_RULES:
-            if rx.search(line):
-                fs.add(level, rcode, what, rel, n, line)
-        if code and _BLOB.search(line):
-            fs.add(WARN, "unreadable", "long encoded text: not readable by eye", rel, n, line[:120])
+            if isinstance(rx, _Ordered) and rx.search(raw):
+                fs.add(level, rcode, what, rel, n, raw[:LINE_MAX])
 
 
-def _front_matter(fs: _Findings, rel: str, text: str) -> None:
+def _scan_line(fs: _Findings, kind: str, rel: str, n: int, line: str, role: str, code: bool) -> None:
+    for m in _HOST.finditer(line):
+        host = m.group(1).lower()
+        if host in _QUIET_HOSTS:
+            continue
+        if host in _LOCAL:
+            fs.add(INFO, "host", f"address on this server: {host}", rel, n, line, key=host)
+        elif _IP.fullmatch(host):
+            fs.add(WARN, "host", f"network destination by raw IP address: {host}", rel, n, line, key=host)
+        elif role == "browser" and kind == "extension":
+            fs.add(WARN, "host", f"code in your browser (signed in to Harness) names the host {host}", rel, n,
+                   line, key=host)
+        else:
+            fs.add(INFO, "host", f"network destination: {host}", rel, n, line, key=host)
+    named = False
+    for rx in _SECRET_NAME:
+        for m in rx.finditer(line):
+            named = True
+            fs.add(INFO, "vault-key", f"reads the key {m.group(1)} from the vault", rel, n, line, key=m.group(1))
+    if not named and _SECRET_ANY.search(line) and code:
+        fs.add(WARN, "vault-key", "reads a key from the vault whose name is not written plainly", rel, n, line)
+    for rx in _ENV_NAME:
+        for m in rx.finditer(line):
+            name = m.group(1)
+            fs.add(INFO if name in _ENV_PLAIN else WARN, "env", f"reads the environment variable {name}", rel, n,
+                   line, key=name)
+    if _ENV_ALL.search(line) and (code or "os.environ" in line or "process.env" in line):
+        fs.add(WARN, "env", "reads the whole environment (the keys exposed to sessions are in it)", rel, n, line)
+    for rcode, level, what, rx in _LINE_RULES:
+        # "A then B" rules read the line whole (see _scan_text), the others the piece
+        if not isinstance(rx, _Ordered) and rx.search(line):
+            fs.add(level, rcode, what, rel, n, line)
+    if code and _BLOB.search(line):
+        fs.add(WARN, "unreadable", "long encoded text: not readable by eye", rel, n, line[:120])
+
+
+def _front_matter(fs: _Findings, rel: str, text: str) -> bool:
+    """Reports the front matter of a SKILL.md. True when it holds (or may hide) hooks."""
     from . import importer
     lines = text.removeprefix("\ufeff").split("\n")
     if not lines or lines[0].strip() != "---":
-        return
+        return False
     end = next((i for i in range(1, len(lines)) if lines[i].strip() == "---"), len(lines))
     hook = next((i for i in range(1, end) if _HOOK_LINE.match(lines[i])), None)
+    hooks = True
     if hook is not None:
         fs.add(DANGER, "skill-hooks", "hooks in the front matter: commands that run by themselves in a session", rel,
                hook + 1, lines[hook])
     elif importer._strip_skill_hooks(text) != text.removeprefix("\ufeff"):
         fs.add(DANGER, "skill-hooks", "front matter written in a way that can hide a hooks field", rel, 1, lines[0])
+    else:
+        hooks = False
     for i in range(1, end):
         m = _TOOLS_LINE.match(lines[i])
         if m:
             fs.add(WARN, "skill-tools", "allows tools without asking (allowed-tools)", rel, i + 1, lines[i])
+    return hooks
 
 
 def _theme_checks(fs: _Findings, root: Path) -> None:
@@ -397,7 +451,7 @@ def _theme_checks(fs: _Findings, root: Path) -> None:
                    "theme.json", n, line)
     try:
         data = json.loads(raw)
-    except ValueError:
+    except (ValueError, RecursionError):                 # RecursionError: JSON nested too deep
         fs.add(WARN, "theme-invalid", "theme.json is not valid JSON", "theme.json", 1, "")
         return
     if not isinstance(data, dict):
@@ -432,7 +486,7 @@ def _json(path: Path) -> dict:
         if path.stat().st_size > SCAN_MAX:
             return {}
         d = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):        # RecursionError: JSON nested too deep
         return {}
     return d if isinstance(d, dict) else {}
 
@@ -489,13 +543,13 @@ def _scan(kind: str, root: Path, skipped: list[dict]) -> dict:
             if ext not in QUIET_EXT:
                 fs.add(WARN, "unreadable", f"not read: over {SCAN_MAX // 1024} KB", rel)
             continue
-        is_text = b"\0" not in data[:8192]
-        if not is_text:
-            if ext not in QUIET_EXT:
-                fs.add(WARN, "unreadable", "binary file: not readable", rel)
-            elif ext in TEXT_EXT:
-                fs.add(WARN, "unreadable", "binary content under a text name", rel)
-            continue
+        if b"\0" in data[:8192]:
+            if ext not in TEXT_EXT and not data.startswith(b"#!"):
+                if ext not in QUIET_EXT:
+                    fs.add(WARN, "unreadable", "binary file: not readable", rel)
+                continue
+            # a script or a text with a NUL byte still runs or is read: scanned like any text
+            fs.add(WARN, "unreadable", "binary content under a text name", rel)
         text = data.decode("utf-8", errors="replace")
         role = _role(kind, rel, text)
         if ext not in TEXT_EXT and role == "text" and ext not in QUIET_EXT and PurePosixPath(rel).name not in ("LICENSE", "Makefile", "Dockerfile"):
@@ -513,10 +567,8 @@ def _scan(kind: str, root: Path, skipped: list[dict]) -> dict:
         for leak in backup.scan_bytes(data):
             fs.add(WARN, "secret-inside", f"holds something shaped like a secret ({leak})", rel)
         _scan_text(fs, kind, rel, text, role)
-        if PurePosixPath(rel).name == "SKILL.md":
-            before = len(fs.items)
-            _front_matter(fs, rel, text)
-            runs = runs or any(x["code"] == "skill-hooks" for x in fs.items[before:])
+        if PurePosixPath(rel).name.lower() == "skill.md":
+            runs = _front_matter(fs, rel, text) or runs
     if kind == "theme":
         _theme_checks(fs, root)
     if kind == "extension" and any(PurePosixPath(r).name == "SKILL.md" for r in files):
@@ -524,9 +576,12 @@ def _scan(kind: str, root: Path, skipped: list[dict]) -> dict:
                next(r for r in files if PurePosixPath(r).name == "SKILL.md"), 1, "")
     pid, name, version = _identity(kind, root)
     findings = fs.done()
-    counts = {lv: sum(1 for x in findings if x["level"] == lv) for lv in (DANGER, WARN, INFO)}
+    counts = dict(fs.counts)                # every finding, also those past the list shown
     out: dict[str, Any] = {"kind": kind, "id": pid, "name": name, "files": len(files), "bytes": total,
                            "sha256": h.hexdigest(), "runs_on_server": runs, "findings": findings, "counts": counts}
+    total = sum(counts.values())
+    if len(findings) < total:               # say it: a report that lists only part of what was found
+        out["partial"] = {"listed": len(findings), "found": total}
     if version:
         out["version"] = version
     out["summary"] = _summary(out)
@@ -540,6 +595,10 @@ def _summary(r: dict) -> str:
              "theme": "A theme is data: only theme.json and its images are installed."}[r["kind"]]
     found = (f"{c[DANGER]} to read first, {c[WARN]} to check, {c[INFO]} for information."
              if r["findings"] else "Nothing on the list was found.")
+    if r.get("partial"):
+        p = r["partial"]
+        found += (f" Partial list: {p['listed']} of {p['found']} findings are shown, the most serious first;"
+                  " the counts include them all.")
     return (f"{r['kind'].capitalize()} {r['name']}" + (f" {r['version']}" if r.get("version") else "")
             + f": {r['files']} file(s), {max(1, r['bytes'] // 1024)} KB. {where} {found} "
             "A reading aid, not a verdict: it only finds what is written plainly. Read the code before installing.")
@@ -563,7 +622,8 @@ def report(path: Path | str, kind: str | None = None) -> dict:
     """What the package at `path` (a folder or a zip) would do, read without running anything.
 
     {kind, id, name, version?, files, bytes, sha256, runs_on_server, findings: [{level: info|warn|danger, code,
-    what, file, line, excerpt}], counts, summary, installed?: {sha256, version, source, installed_at}, changed?}.
+    what, file, line, excerpt}], counts, partial?: {listed, found}, summary, installed?: {sha256, version, source, installed_at}, changed?}.
+    `partial` is there when the list stops before every finding (the most serious come first, `counts` has all).
     `installed` / `changed` are there when a package of that kind and id was installed by `install`.
     A reading aid, not a verdict: nothing here says a package is harmless.
     """
@@ -643,7 +703,9 @@ def _swap(src: Path, dest: Path, force: bool) -> None:
         if dest.is_symlink():
             raise PackageError(f"{dest} is a link: remove it first")
         if dest.exists():
-            if not force and not _same_content(dest, new):
+            if _same_content(dest, new):
+                return                          # same files: .git, node_modules, .venv kept there stay in place
+            if not force:
                 raise PackageError(f"{dest.name} is already installed (--force replaces it)")
             dest.rename(stage / "old")
         try:

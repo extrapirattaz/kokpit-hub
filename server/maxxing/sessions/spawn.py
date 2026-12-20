@@ -45,6 +45,10 @@ def base_env() -> dict[str, str]:
         path.insert(0, str(legacy))
     if managed.is_dir() and str(managed) not in path and not shutil.which("node", path=":".join(path)):
         path.insert(0, str(managed))
+    # commands of the tools Harness Maxxing installs for sessions (`fm`: deps.fm_wrapper), after the server's own
+    commands = config.STATE / "tools" / "commands"
+    if commands.is_dir() and str(commands) not in path:
+        path.append(str(commands))
     env["PATH"] = ":".join(path)
     return env
 
@@ -306,10 +310,10 @@ def hardening_properties() -> list[str]:
 _OOM_MARKS = ("result 'oom-kill'", "OOM killer killed", "killed by the OOM killer")
 
 
-def unit_end_reason(unit: str | None) -> str | None:
+def unit_end_reason(unit: object) -> str | None:
     """Why a turn unit ended, from the journal (the unit itself is collected): "oom" when the kernel OOM killer
     stopped it, else None. Only asked when a session is found dead while 'running' (rare)."""
-    if not unit or unit.startswith("pid:") or not shutil.which("journalctl"):
+    if not isinstance(unit, str) or not unit or unit.startswith("pid:") or not shutil.which("journalctl"):
         return None
     try:
         r = subprocess.run(["journalctl", "-u", unit, "-n", "30", "-o", "cat", "--no-pager"],

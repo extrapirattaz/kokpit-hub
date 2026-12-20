@@ -64,6 +64,51 @@ def test_the_chat_list_of_a_vendor_engine_adds_its_own_api(fresh, monkeypatch):
                                                                "mistral/devstral-2512"]
 
 
+def test_a_catalogue_entry_with_odd_pricing_does_not_break_the_list(fresh, monkeypatch):
+    import io
+    body = json.dumps({"data": [{"id": "a/b", "pricing": "free"}, {"id": "c/d", "pricing": None},
+                                {"id": "e/f", "pricing": {"prompt": "0", "completion": "0"}}]}).encode()
+    monkeypatch.setattr(providers.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(body))
+    monkeypatch.delitem(providers._cache, "catalog:openrouter", raising=False)   # noqa: SLF001
+    got = providers.catalog("openrouter")
+    assert [(m["id"], m["free"]) for m in got] == [("openrouter/a/b", False), ("openrouter/c/d", False),
+                                                   ("openrouter/e/f", True)]
+
+
+@pytest.mark.parametrize("data", [5, True, "x", {"a": 1}])
+def test_a_catalogue_whose_data_is_not_a_list_is_empty_not_an_error(fresh, monkeypatch, data):
+    import io
+    body = json.dumps({"data": data}).encode()
+    monkeypatch.setattr(providers.urllib.request, "urlopen", lambda *a, **k: io.BytesIO(body))
+    monkeypatch.delitem(providers._cache, "catalog:openrouter", raising=False)   # noqa: SLF001
+    assert providers.catalog("openrouter") == []
+
+
+def test_an_empty_catalogue_answer_keeps_the_last_good_list(fresh, monkeypatch):
+    import io
+    bodies = [{"data": [{"id": "a/b:free"}]}, {"data": {}}, {"data": []}]
+    monkeypatch.setattr(providers.urllib.request, "urlopen",
+                        lambda *a, **k: io.BytesIO(json.dumps(bodies.pop(0)).encode()))
+    monkeypatch.delitem(providers._cache, "catalog:openrouter", raising=False)   # noqa: SLF001
+    good = [{"id": "openrouter/a/b:free", "name": "a/b:free", "free": True}]
+    assert providers.catalog("openrouter") == good
+    assert providers.catalog("openrouter", max_age_s=0) == good
+    assert providers.catalog("openrouter", max_age_s=0) == good and not bodies      # asked again, still kept
+
+
+def test_an_offline_catalogue_is_not_asked_again_on_every_opening(fresh, monkeypatch):
+    calls = []
+
+    def down(*a, **k):
+        calls.append(1)
+        raise OSError("offline")
+    monkeypatch.setattr(providers.urllib.request, "urlopen", down)
+    monkeypatch.setattr(providers, "_cache", {})
+    assert providers.catalog("openrouter") == [] and providers.catalog("openrouter") == []
+    assert len(calls) == 1                                                  # the failure is remembered a while
+    monkeypatch.setitem(providers._cache, "catalog-failed:openrouter", (0.0, None))   # noqa: SLF001 - later
+    assert providers.catalog("openrouter") == [] and len(calls) == 2
+
 def test_a_turn_on_an_own_api_gets_that_key_and_no_other(fresh, client):
     from maxxing import config, vault
     vault.put("MY_MISTRAL", "sk-mistral")
@@ -75,6 +120,26 @@ def test_a_turn_on_an_own_api_gets_that_key_and_no_other(fresh, client):
     env = providers.engine_env(cfg, "vibe", "openrouter/mistralai/devstral-2512")
     assert env["OPENROUTER_API_KEY"] == "sk-or" and env["MISTRAL_API_KEY"] == ""
     assert providers.missing_for(cfg, "grok", "xai/grok-4.3").startswith("no key selected for xAI API")
+
+
+def test_a_selected_key_deleted_from_the_vault_is_named_in_the_reason(fresh):
+    from maxxing import vault
+    vault.put("MY_XAI", "sk-xai")
+    cfg = {"providers": {"xai": {"key": "MY_XAI"}}}
+    assert providers.missing_for(cfg, "grok", "xai/grok-4.3") == ""
+    vault.delete("MY_XAI")
+    why = providers.missing_for(cfg, "grok", "xai/grok-4.3")
+    assert "MY_XAI" in why and "no longer in Settings -> Keys" in why and not why.startswith("no key selected")
+
+
+def test_a_selected_key_limited_to_some_topics_afterwards_is_not_called_deleted(fresh):
+    # the entry is still in the vault but no longer everyone's (never given to the turn): the reason says where to look
+    from maxxing import vault
+    vault.put("MY_XAI", "sk-xai")
+    cfg = {"providers": {"xai": {"key": "MY_XAI"}}}
+    vault.put("MY_XAI", topics=["projects/acme"])
+    why = providers.missing_for(cfg, "grok", "xai/grok-4.3")
+    assert why == "the key MY_XAI selected for xAI API is limited to some topics in Settings -> Keys"
 
 
 def test_qwen_on_alibabas_own_api_is_sent_there_and_priced_at_its_prices(fresh):
@@ -132,3 +197,68 @@ def test_copilot_on_its_plan_gets_the_token_and_nothing_else_of_github(fresh):
     assert env["COPILOT_GITHUB_TOKEN"] == "t-plan" and env["COPILOT_MODEL"] == "gpt-6-sol"
     assert "COPILOT_OFFLINE" not in env and "COPILOT_PROVIDER_BASE_URL" not in env
     assert "GH_TOKEN" not in env and "GITHUB_TOKEN" not in env
+
+
+def test_a_failed_price_fetch_is_remembered_by_the_next_process(fresh, monkeypatch, tmp_path):
+    import urllib.request
+    calls = []
+
+    def offline(*a, **k):
+        calls.append(1)
+        raise OSError("offline")
+    monkeypatch.setattr(urllib.request, "urlopen", offline)
+    for mem, key, fn in ((pricelist._mem, "models", pricelist.table), (pricelist._dmem, "providers", pricelist.direct)):
+        for _ in range(2):                         # each time a "new process": nothing kept in memory
+            monkeypatch.setitem(mem, key, None)
+            monkeypatch.setitem(mem, "failed", 0.0)
+            fn()
+    assert len(calls) == 2                         # one fetch per list, the second process read the failure
+
+
+def test_an_odd_cost_in_the_direct_catalogue_keeps_the_other_models(fresh, monkeypatch):
+    """A model whose `cost` is not an object used to empty the whole list of the vendors' own APIs."""
+    import io
+    body = json.dumps({"mistral": {"models": {
+        "odd": {"name": "Odd", "tool_call": True, "cost": "free"},
+        "mistral-large": {"name": "Mistral Large", "tool_call": True, "cost": {"input": 2, "output": 6}}}}}).encode()
+    monkeypatch.setattr(pricelist, "_file", lambda: fresh["tmp"] / "prices" / "openrouter.json")
+    import urllib.request
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: io.BytesIO(body))
+    got = pricelist.direct()["mistral"]
+    assert got["mistral-large"]["prompt"] == 2e-6 and got["odd"]["prompt"] == 0.0
+
+
+def _serve(fresh, monkeypatch, catalogue: dict) -> None:
+    import io
+    import urllib.request
+    monkeypatch.setattr(pricelist, "_file", lambda: fresh["tmp"] / "prices" / "openrouter.json")
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: io.BytesIO(json.dumps(catalogue).encode()))
+
+
+def test_a_free_cache_read_is_not_billed_at_the_input_price(fresh, monkeypatch):
+    """models.dev writes a free cache read as the number 0: it was taken for "no cache price" (the input price)."""
+    _serve(fresh, monkeypatch, {"mistral": {"models": {
+        "m": {"name": "M", "tool_call": True, "cost": {"input": 2, "output": 6, "cache_read": 0}}}}})
+    assert pricelist.direct()["mistral"]["m"]["cache_read"] == 0.0
+    assert pricelist.cost_of("mistral/m", {"cache_read": 1_000_000}) == 0.0
+
+
+def test_cache_writes_are_billed(fresh, monkeypatch):
+    """DeepSeek, Copilot and Antigravity say the tokens written to the cache: they were left out of the estimate."""
+    _serve(fresh, monkeypatch, {"deepseek": {"models": {
+        "d": {"name": "D", "tool_call": True, "cost": {"input": 1, "output": 2, "cache_read": 0.1, "cache_write": 1.25}},
+        "e": {"name": "E", "tool_call": True, "cost": {"input": 1, "output": 2}}}}})
+    assert pricelist.cost_of("deepseek/d", {"cache_write": 1_000_000}) == 1.25
+    assert pricelist.cost_of("deepseek/e", {"cache_write": 1_000_000}) == 1.0           # no price of its own: input's
+
+
+def test_a_vendor_missing_from_the_direct_catalogue_keeps_its_last_prices(fresh, monkeypatch):
+    """One vendor in the answer replaced the whole kept list: the others had no price for a day."""
+    f = fresh["tmp"] / "prices" / "direct.json"
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(json.dumps({"at": 1.0, "providers": {"xai": {"g": {"name": "G", "prompt": 3e-6, "completion": 1.5e-5,
+                                                                    "cache_read": 7.5e-7}}}}))
+    _serve(fresh, monkeypatch, {"mistral": {"models": {"m": {"name": "M", "tool_call": True,
+                                                              "cost": {"input": 2, "output": 6}}}}})
+    got = pricelist.direct()
+    assert got["xai"]["g"]["prompt"] == 3e-6 and got["mistral"]["m"]["prompt"] == 2e-6

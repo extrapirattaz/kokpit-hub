@@ -46,6 +46,25 @@ def test_a_folder_with_a_running_session_is_neither_moved_nor_deleted(client, to
     assert client.post("/api/files/delete", json={"path": str(folder / "draft.txt")}).status_code == 200
 
 
+def test_the_shared_folder_of_the_accounts_is_neither_moved_nor_deleted(client, mx):
+    """In an account the shared folder is a mount point: trashing it copied it, then emptied it for every account
+    before failing on the mount point itself."""
+    from maxxing import managed
+    config.update_config(files_root=str(mx["tmp"]))
+    shared = mx["ws"] / "shared"
+    (shared / "plans").mkdir(parents=True)
+    (shared / "plans" / "q1.md").write_text("x")
+    managed.apply({"account": "alice", "org": "Acme", "enter_key": "ab" * 32, "share": str(shared)})
+    for path in (shared,):
+        r = client.post("/api/files/delete", json={"path": str(path)})
+        assert r.status_code == 403, r.text
+        r = client.post("/api/files/move", json={"from": str(path), "to": str(mx["ws"] / "elsewhere")})
+        assert r.status_code == 403, r.text
+    assert (shared / "plans" / "q1.md").is_file()
+    assert client.post("/api/files/delete", json={"path": str(shared / "plans" / "q1.md")}).status_code == 200  # its files can
+    managed.release()
+
+
 def test_odd_paths_are_client_errors(client, mx):
     """A NUL byte in a path, a dangling link or a file in the way answered 500."""
     for url in ("/api/files/list?path=", "/api/files/read?path=", "/api/files/raw?path="):
@@ -59,6 +78,26 @@ def test_odd_paths_are_client_errors(client, mx):
     assert r.status_code == 409, r.text
 
 
+def test_a_broken_symlink_is_listed_as_a_file(client, mx):
+    """A link to a removed target (or a link loop) was left out of the listing: it could not be deleted from the page."""
+    (mx["files"] / "real.txt").write_text("x")
+    os.symlink(str(mx["files"] / "nowhere"), str(mx["files"] / "dangling"))
+    os.symlink(str(mx["files"] / "loop"), str(mx["files"] / "loop"))
+    entries = {e["name"]: e for e in client.get("/api/files/list", params={"path": str(mx["files"])}).json()["entries"]}
+    assert set(entries) == {"real.txt", "dangling", "loop"}
+    assert entries["dangling"]["type"] == entries["loop"]["type"] == "file"
+
+
+def test_a_listed_broken_symlink_opens_as_not_found_and_can_be_deleted(client, mx):
+    os.symlink(str(mx["files"] / "nowhere"), str(mx["files"] / "dangling"))
+    link = str(mx["files"] / "dangling")
+    for url in ("/api/files/read", "/api/files/raw"):
+        assert client.get(url, params={"path": link}).status_code == 404
+    assert client.post("/api/files/delete", json={"path": link}).status_code == 200
+    assert not os.path.lexists(link)
+    assert client.get("/api/files/list", params={"path": str(mx["files"])}).json()["entries"] == []
+
+
 def test_a_nul_byte_in_the_new_last_name_is_a_client_error(client, mx):
     """resolve(new=True) never resolves the last part: a NUL in it reached mkdir / shutil.move as a 500."""
     (mx["files"] / "src.txt").write_text("x")
@@ -69,3 +108,20 @@ def test_a_nul_byte_in_the_new_last_name_is_a_client_error(client, mx):
     assert r.status_code == 400 and r.json()["error"] == "bad_path", r.text
     r = client.post("/api/files/delete", json={"path": bad})
     assert r.status_code == 400 and r.json()["error"] == "bad_path", r.text
+
+
+def test_a_topic_moved_or_deleted_from_files_takes_its_sessions_along(client, topic, mx):
+    """Renaming a topic folder in Files remaps its sessions (the next turn finds its folder); deleting it sends its
+    sessions to the trash with it, as the sidebar does. A topic cannot be moved to another folder."""
+    from maxxing.sessions import service, store
+    config.update_config(files_root=str(mx["tmp"]))
+    sid = service.create_session(topic, title="kept")["id"]
+    folder = mx["ws"] / topic
+    r = client.post("/api/files/move", json={"from": str(folder), "to": str(mx["tmp"] / "elsewhere")})
+    assert r.status_code == 400, r.text
+    r = client.post("/api/files/move", json={"from": str(folder), "to": str(folder.parent / "news")})
+    assert r.status_code == 200, r.text
+    assert store.read(sid)["path"] == "projects/acme/topics/news"
+    r = client.post("/api/files/delete", json={"path": str(folder.parent / "news")})
+    assert r.status_code == 200, r.text
+    assert store.read(sid) is None

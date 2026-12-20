@@ -29,6 +29,7 @@ export type Status = {
   receiving: { public: boolean | null; ports: Record<string, boolean> | null; last: { at: string; from: string } | null; checked: number | null }
   queue: number
   domains: Domain[]
+  needs_refresh?: boolean
 }
 export type Box = { address: string; domain: string; name: string; used_mb: number; created: number }
 export type Shown = { address: string; password: string }
@@ -90,7 +91,10 @@ export function DomainRecords({ d }: { d: Domain }) {
     onSuccess: (r) => {
       if (r.conflicts.length) toast.error(t('mail.srv.dns.conflicts', { list: r.conflicts.map((c) => `${c.record}: ${c.why}`).join(' · ') }))
       else if (!r.done.length && !r.updated.length && !r.same.length) toast.error(r.message)
+      // stopped on the way (Cloudflare unreachable, a timeout): fewer answers than required records, its message said
+      else if (r.done.length + r.updated.length + r.same.length < d.records.filter((x) => x.required).length) toast.error(r.message)
       else toast.success(t('mail.srv.dns.published'))
+      if (r.done.length || r.updated.length || r.same.length) check.mutate()   // the records' dots and the domain's state follow
     },
     onError: (e) => toast.error(errorMessage(e)),
   })
@@ -125,9 +129,9 @@ export function DomainRecords({ d }: { d: Domain }) {
       {optional.length > 0 && (
         <div className="grid gap-2">
           <button type="button" className="flex w-fit items-center gap-1 text-xs text-muted-foreground hover:text-foreground" onClick={() => setShowOptional((v) => !v)} aria-expanded={showOptional}>
-            <ChevronDown className={cn('size-3.5 transition-transform', showOptional && 'rotate-180')} /> {t('mail.srv.dns.optional', { count: optional.length })}
+            <ChevronDown className={cn('size-3.5 transition-transform duration-200', showOptional && 'rotate-180')} /> {t('mail.srv.dns.optional', { count: optional.length })}
           </button>
-          {showOptional && <RecordTable domain={d.name} rows={optional} />}
+          {showOptional && <div className="mx-unfold"><RecordTable domain={d.name} rows={optional} /></div>}
         </div>
       )}
     </div>

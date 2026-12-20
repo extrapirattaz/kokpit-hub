@@ -160,6 +160,20 @@ def test_an_allowed_message_cut_after_sending_is_not_offered_again(acc, smtp, mo
     assert outbox.approve(q["id"])["status"] == "sent_unknown" and len(smtp.messages) == 1    # never twice
 
 
+def test_an_agent_draft_sent_from_the_page_and_cut_ends_its_request(client, acc, smtp, monkeypatch):
+    import json
+    from maxxing import feed
+    monkeypatch.setattr(outbox, "_agent_name", lambda path: "Writer")
+    q = outbox.queue(acc, "acme/blog/writer", {"to": ["a@x.org"], "subject": "Hello", "text": "t"}, [], "new recipient")
+    smtp.messages = _Cut()
+    r = client.post(f"/api/mail/{acc['id']}/send", data={"data": json.dumps({
+        "to": ["a@x.org"], "subject": "Hello", "text": "t", "draft": {"folder": q["folder"], "uid": q["uid"]}})})
+    assert r.status_code == 409 and r.json()["error"] == "sent_unknown"
+    assert store.outbox_get(q["id"])["status"] == "sent_unknown" and not outbox.pending()
+    assert feed.find(f"mailsend:{q['id']}") is None                         # no Send button left
+    assert outbox.approve(q["id"])["status"] == "sent_unknown" and len(smtp.messages) == 1    # never twice
+
+
 # ---------------------------------------------------------------- Bcc, names
 
 def test_bcc_is_kept_in_the_draft_and_sent_copy_never_transmitted(acc, srv, smtp):
@@ -351,6 +365,38 @@ def test_a_long_message_is_never_sent_in_one_tap_from_its_card(acc, smtp, monkey
     assert not smtp.messages
 
 
+def test_bidi_and_invisible_characters_never_reach_the_card_with_its_send_button(acc, smtp, monkeypatch):
+    from maxxing import feed
+    monkeypatch.setattr(outbox, "_agent_name", lambda path: "Writer")
+    q = outbox.queue(acc, "acme/blog/writer", {"to": ["a@x.org"], "subject": "Invoice\u202efdp.exe",
+                                               "text": "IBAN FR76\u202e1234 5678\u202c \u200bOK"},
+                     [("invoice\u202efdp.exe", "application/octet-stream", b"MZ")], "new")
+    ev = feed.find(f"mailsend:{q['id']}")
+    assert not any(c in ev["body"] for c in "\u202e\u202c\u200b")
+    assert "Invoicefdp.exe" in ev["body"] and "open it to check it" in ev["body"]
+    assert [a["id"] for a in ev["actions"]] == ["deny", "open"]
+    with pytest.raises(feed.FeedError):
+        feed.act(ev["id"], "allow")
+    assert not smtp.messages
+
+
+@pytest.mark.parametrize("hidden", [
+    "".join(chr(0xE0000 + ord(c)) for c in "IBAN FR76"),     # tag characters: invisible ASCII
+    "\ufe0f", "\U000e0100", "\u00ad", "\u034f", "\u180e", "\u2061", "\u206a", "\u3164", "\u115f", "\uffa0",
+    "\u17b4", "\ue000",
+])
+def test_every_invisible_character_takes_the_one_tap_send_away(acc, smtp, monkeypatch, hidden):
+    from maxxing import feed
+    monkeypatch.setattr(outbox, "_agent_name", lambda path: "Writer")
+    q = outbox.queue(acc, "acme/blog/writer", {"to": ["a@x.org"], "subject": "Hi", "text": "Merci !" + hidden}, [], "new")
+    ev = feed.find(f"mailsend:{q['id']}")
+    assert hidden not in ev["body"] and "open it to check it" in ev["body"]
+    assert [a["id"] for a in ev["actions"]] == ["deny", "open"]
+    with pytest.raises(feed.FeedError):
+        feed.act(ev["id"], "allow")
+    assert not smtp.messages
+
+
 def test_the_stored_password_never_goes_to_a_new_server(acc, monkeypatch):
     from maxxing import mail
     tried = []
@@ -447,7 +493,32 @@ def test_an_agent_mail_queued_keeps_a_decision_made_while_its_notification_was_p
     assert row["status"] == "sending" and row["event_id"]
 
 
+def test_a_text_over_a_megabyte_is_sent_and_one_over_the_limit_is_too_large(client, acc, smtp):
+    import json
+    for path in ("send", "draft"):
+        r = client.post(f"/api/mail/{acc['id']}/{path}", data={"data": json.dumps(
+            {"to": ["x@example.org"], "subject": "Log", "text": "é" * 1_500_000})},     # 3 MB of JSON
+            files=[("files", ("a.txt", b"a", "text/plain"))])                       # multipart, as the page sends it
+        assert r.status_code == 200, r.text
+        r = client.post(f"/api/mail/{acc['id']}/{path}", data={"data": json.dumps(
+            {"to": ["x@example.org"], "subject": "Log", "text": "x" * (send.MAX_TEXT + 1)})},
+            files=[("files", ("a.txt", b"a", "text/plain"))])
+        assert r.status_code == 413 and r.json()["error"] == "too_large"
+
+
 def test_a_deeply_nested_draft_is_a_400_not_a_500(client, acc):
     deep = "[" * 100000 + "]" * 100000
     for path in ("send", "draft"):
         assert client.post(f"/api/mail/{acc['id']}/{path}", data={"data": deep}).status_code == 400
+
+
+def test_account_routes_read_the_vault_and_the_mx_off_the_event_loop(client, acc, monkeypatch):
+    import threading
+    from maxxing import vault
+    seen: list[str] = []
+    real_public, real_get = mail.public, vault.get
+    monkeypatch.setattr(mail, "public", lambda a: seen.append(threading.current_thread().name) or real_public(a))
+    assert client.patch(f"/api/mail/accounts/{acc['id']}", json={"label": "Work"}).status_code == 200
+    monkeypatch.setattr(vault, "get", lambda *a, **k: seen.append(threading.current_thread().name) or real_get(*a, **k))
+    assert client.post(f"/api/mail/accounts/{acc['id']}/test").status_code == 200
+    assert seen and all(n.startswith("mail") for n in seen), seen

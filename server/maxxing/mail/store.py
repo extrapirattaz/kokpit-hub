@@ -59,12 +59,23 @@ def _open(p: Path) -> sqlite3.Connection:
         os.close(os.open(p, os.O_CREAT | os.O_WRONLY, 0o600))
     c = sqlite3.connect(p, timeout=10)
     c.row_factory = sqlite3.Row
-    if str(p) not in _ready:
-        with _lock:
-            c.execute("PRAGMA journal_mode=WAL")
-            c.executescript(SCHEMA)
-            _migrate(c)
-            _ready.add(str(p))
+    try:
+        if str(p) in _ready:
+            # the file may have been replaced or deleted since: an unreadable one goes to conn(), a new empty one
+            # gets its tables again
+            try:
+                c.execute("SELECT 1 FROM outbox LIMIT 0")
+            except sqlite3.DatabaseError:
+                _ready.discard(str(p))
+        if str(p) not in _ready:
+            with _lock:
+                c.execute("PRAGMA journal_mode=WAL")
+                c.executescript(SCHEMA)
+                _migrate(c)
+                _ready.add(str(p))
+    except BaseException:
+        c.close()
+        raise
     return c
 
 
@@ -147,6 +158,7 @@ def forget_folder(account: str, folder: str) -> None:
                                           (account, len(pre), pre))
                if r["mkey"][len(pre):].isdigit()]
         c.executemany("DELETE FROM seen_by WHERE id=?", [(i,) for i in old])
+    _drop_samples(account)
 
 
 def last_check(account: str) -> dict | None:
@@ -161,9 +173,15 @@ def forget_account(account: str) -> None:
     with conn() as c:
         for t in ("poll", "messages", "contacts", "seen_by", "outbox"):
             c.execute(f"DELETE FROM {t} WHERE account=?", (account,))
+    _drop_samples(account)
 
 
 # ---------------------------------------------------------------- messages cache and contacts
+
+# when a mail arrived: the server's INTERNALDATE, else its Date: header never later than when the check noted it. The
+# Date: header alone is the sender's: a spam dated 2099 would stay on top and push real mail out of the cache
+ARRIVED = "COALESCE(received, MIN(COALESCE(date, at), at))"
+
 
 def remember(account: str, folder: str, rows: list[dict], snippets: dict[int, str] | None = None) -> None:
     now = time.time()
@@ -183,19 +201,49 @@ def remember(account: str, folder: str, rows: list[dict], snippets: dict[int, st
                        r.get("date"), (snippets or {}).get(int(r["uid"]), ""), 1 if r.get("seen") else 0,
                        1 if r.get("attachments") else 0, now, str(r.get("auth_server") or "")[:200], r.get("received")))
         c.execute("DELETE FROM messages WHERE account=? AND rowid NOT IN (SELECT rowid FROM messages WHERE account=? "
-                  "ORDER BY COALESCE(date, at) DESC LIMIT ?)", (account, account, KEEP_MESSAGES))
+                  f"ORDER BY {ARRIVED} DESC LIMIT ?)", (account, account, KEEP_MESSAGES))
+    _drop_samples(account)
 
 
 AUTH_SAMPLES = 50
 
 
+SAMPLES_TTL_S = 30
+# (mail.db, account) -> (read at, samples): every page of a mailbox and every message opened asks (imap.trust); only
+# the checks change them (remember, forget_*), which drop the entry
+_samples: dict[tuple[str, str], tuple[float, list[tuple[str, str, float | None]]]] = {}
+_samples_lock = threading.Lock()
+# (mail.db, account) -> how many times its samples were dropped: a read that started before a drop never stores its
+# (old) answer after it
+_samples_gen: dict[tuple[str, str], int] = {}
+
+
+def _drop_samples(account: str) -> None:
+    key = (str(path()), account)
+    with _samples_lock:
+        _samples.pop(key, None)
+        _samples_gen[key] = _samples_gen.get(key, 0) + 1
+
+
 def auth_samples(account: str) -> list[tuple[str, str, float | None]]:
     """(authserv-id of the topmost Authentication-Results, sender, received at) of the newest INBOX mails the checks
-    noted (access.detect), newest first by UID - the order the server received them, not their Date: header."""
+    noted (access.detect), newest first by UID - the order the server received them, not their Date: header.
+    Kept SAMPLES_TTL_S seconds."""
+    key = (str(path()), account)
+    with _samples_lock:
+        hit = _samples.get(key)
+        gen = _samples_gen.get(key, 0)
+    if hit and time.monotonic() - hit[0] < SAMPLES_TTL_S:
+        return list(hit[1])
+    at = time.monotonic()
     with conn() as c:
         rows = c.execute("SELECT auth_server, from_email, received FROM messages WHERE account=? AND folder='INBOX' "
                          "AND auth_server IS NOT NULL ORDER BY uid DESC LIMIT ?", (account, AUTH_SAMPLES)).fetchall()
-    return [(r["auth_server"] or "", r["from_email"] or "", r["received"]) for r in rows]
+    out = [(r["auth_server"] or "", r["from_email"] or "", r["received"]) for r in rows]
+    with _samples_lock:
+        if _samples_gen.get(key, 0) == gen:
+            _samples[key] = (at, out)
+    return list(out)
 
 
 def add_contacts(account: str, addresses: list[str]) -> None:
@@ -214,19 +262,26 @@ def unknown(account: str, addresses: list[str]) -> list[str]:
                 if not c.execute("SELECT 1 FROM contacts WHERE account=? AND address=?", (account, a.lower())).fetchone()]
 
 
-def recent(accounts: list[str], limit: int = 100, before: float | None = None) -> list[dict]:
-    """The newest cached mails of these mailboxes ("All mailboxes")."""
+def recent(accounts: list[str], limit: int = 100, before: float | None = None,
+           after: tuple | list | None = None) -> list[dict]:
+    """The newest cached mails of these mailboxes ("All mailboxes"), by arrival (ARRIVED, in `arrived`; `before`:
+    the same). `after`: (arrived, account, folder, uid) of the last mail of the page before: the next page, without
+    skipping the mails that arrived at the same second."""
     if not accounts:
         return []
     q = ",".join("?" * len(accounts))
     args: list[Any] = list(accounts)
     extra = ""
-    if before:
-        extra = " AND COALESCE(date, at) < ?"
+    if after:
+        extra = f" AND ({ARRIVED}, account, folder, uid) < (?,?,?,?)"
+        args += list(after)
+    elif before:
+        extra = f" AND {ARRIVED} < ?"
         args.append(before)
     with conn() as c:
-        rows = c.execute(f"SELECT * FROM messages WHERE account IN ({q}){extra} ORDER BY COALESCE(date, at) DESC "
-                         "LIMIT ?", (*args, max(1, min(500, limit)))).fetchall()
+        rows = c.execute(f"SELECT *, {ARRIVED} AS arrived FROM messages WHERE account IN ({q}){extra} "
+                         f"ORDER BY {ARRIVED} DESC, account DESC, folder DESC, uid DESC LIMIT ?",
+                         (*args, max(1, min(500, limit)))).fetchall()
     return [dict(r) for r in rows]
 
 

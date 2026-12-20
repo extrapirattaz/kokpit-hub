@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -20,6 +21,8 @@ const (
 	configName    = "config.json"
 	logName       = "harness-link.log"
 	lockName      = "harness-link.lock"
+	runningName   = "harness-link.server" // the server of the running app (functions.go: allow / deny act on it)
+	serversName   = "servers.json" // every Harness Maxxing this computer is paired with; config.json = the one in use
 )
 
 // Trailer is the pairing data the server appends to the generic binary.
@@ -175,6 +178,158 @@ func saveConfig(dir string, c *Config) error {
 
 func deleteConfig(dir string) error {
 	return removeFile(filepath.Join(dir, configName))
+}
+
+// ---- several Harness Maxxing servers ----
+// servers.json keeps every pairing (one per server); config.json stays the pairing in use, so older versions,
+// `update` and the functions still read one file. A computer paired before this list existed has only config.json.
+
+func loadPairings(dir string) []*Config {
+	var out []*Config
+	seen := map[string]bool{}
+	add := func(c *Config) {
+		if c == nil || c.Token == "" || seen[c.Server] {
+			return
+		}
+		seen[c.Server] = true
+		out = append(out, c)
+	}
+	active, _ := loadConfig(dir)
+	add(active) // the one in use first: the default choice
+	if b, err := os.ReadFile(filepath.Join(dir, serversName)); err == nil {
+		var list []*Config
+		if json.Unmarshal(b, &list) == nil {
+			for _, c := range list {
+				if c == nil {
+					continue
+				}
+				if srv, err := validateServer(c.Server); err == nil {
+					c.Server = srv
+					add(c)
+				}
+			}
+		}
+	}
+	return out
+}
+
+func savePairings(dir string, list []*Config) error {
+	if err := ensureDir(dir); err != nil {
+		return err
+	}
+	if list == nil {
+		list = []*Config{}
+	}
+	b, err := json.MarshalIndent(list, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Join(dir, serversName), b, 0o600)
+}
+
+// pairingsUnreadable says why servers.json cannot be read (nil: missing or fine). It is then never rewritten: the
+// list written would lose every pairing it holds.
+func pairingsUnreadable(dir string) error {
+	b, err := os.ReadFile(filepath.Join(dir, serversName))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err == nil {
+		var list []*Config
+		err = json.Unmarshal(b, &list)
+	}
+	if err != nil {
+		return fmt.Errorf("%s cannot be read, left as it is: %w", serversName, err)
+	}
+	return nil
+}
+
+// usePairing saves c in the list (replacing the pairing of the same server) and makes it the one in use.
+func usePairing(dir string, c *Config) error {
+	if err := pairingsUnreadable(dir); err != nil {
+		return err
+	}
+	list := []*Config{c}
+	for _, p := range loadPairings(dir) {
+		if p.Server != c.Server {
+			list = append(list, p)
+		}
+	}
+	if err := savePairings(dir, list); err != nil {
+		return err
+	}
+	return saveConfig(dir, c)
+}
+
+// forgetPairing removes the pairing of server; when it was the one in use, the next saved one takes its place.
+// It returns the pairings left.
+func forgetPairing(dir, server string) ([]*Config, error) {
+	if err := pairingsUnreadable(dir); err != nil {
+		return nil, err
+	}
+	var left []*Config
+	for _, p := range loadPairings(dir) {
+		if p.Server != server {
+			left = append(left, p)
+		}
+	}
+	if err := savePairings(dir, left); err != nil {
+		return left, err
+	}
+	if cur, _ := loadConfig(dir); cur == nil || cur.Server == server {
+		if len(left) == 0 {
+			return left, deleteConfig(dir)
+		}
+		return left, saveConfig(dir, left[0])
+	}
+	return left, nil
+}
+
+func deletePairings(dir string) error {
+	err := deleteConfig(dir)
+	if e := removeFile(filepath.Join(dir, serversName)); err == nil {
+		err = e
+	}
+	return err
+}
+
+// findPairing matches what the person typed (a number of the list, a host or a full address). The path of an
+// address keeps its case (two Harness on one host may differ only by it); a host that names several servers is none.
+func findPairing(list []*Config, s string) *Config {
+	s = strings.TrimRight(strings.TrimSpace(s), "/")
+	if s == "" {
+		return nil
+	}
+	if n, err := strconv.Atoi(s); err == nil {
+		if n >= 1 && n <= len(list) {
+			return list[n-1]
+		}
+		return nil
+	}
+	for _, c := range list {
+		if strings.TrimRight(c.Server, "/") == s {
+			return c
+		}
+	}
+	var hit *Config
+	n := 0
+	for _, c := range list {
+		if sameServer(c.Server, s) || strings.EqualFold(hostOf(c.Server), s) {
+			hit, n = c, n+1
+		}
+	}
+	if n == 1 {
+		return hit
+	}
+	return nil
+}
+
+// sameServer compares two addresses, the scheme and the host in any case, the path exactly.
+func sameServer(a, b string) bool {
+	ua, err1 := url.Parse(strings.TrimRight(a, "/"))
+	ub, err2 := url.Parse(strings.TrimRight(b, "/"))
+	return err1 == nil && err2 == nil && ua.Host != "" && strings.EqualFold(ua.Scheme, ub.Scheme) &&
+		strings.EqualFold(ua.Host, ub.Host) && ua.Path == ub.Path
 }
 
 func writeFileAtomic(path string, data []byte, mode os.FileMode) error {

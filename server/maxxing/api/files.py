@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import bz2
+import contextlib
 import gzip
 import hashlib
 import hmac
@@ -95,7 +96,7 @@ def resolve(path: str | None, *, follow: bool = True, new: bool = False) -> Path
         p = raw.resolve() if follow else raw.parent.resolve() / raw.name
         if raw.name in ("", ".", ".."):
             p = raw.resolve()
-    except (ValueError, RuntimeError):               # NUL byte, symlink loop
+    except (ValueError, RuntimeError, OSError):      # NUL byte, symlink loop (OSError from Python 3.13)
         raise _err(400, "bad_path", "Invalid path") from None
     if not _inside(p, root):
         raise _err(403, "forbidden", "Outside the files root")
@@ -118,17 +119,20 @@ def confined(path: str, within: list[str]) -> Path:
 
 
 def _unshow(raw: Path) -> Path:
-    """Undo _shown() for a path the UI sends back: a part with U+FFFD that does not exist is the one name of its
-    folder shown that way (else unchanged, so a 404)."""
-    if "\ufffd" not in str(raw) or os.path.lexists(raw):
+    """Undo _shown() for a path the UI sends back: a part with U+FFFD is the one name of its folder shown that way
+    (else unchanged, so a 404). Two names shown the same (a Latin-1 `caf\xe9` next to a literal `caf\ufffd`): 409,
+    never a guess."""
+    if "\ufffd" not in str(raw):
         return raw
     cur = Path(raw.anchor)
     for part in raw.parts[1:]:
-        if "\ufffd" in part and not os.path.lexists(cur / part):
+        if "\ufffd" in part:
             try:
                 hits = [n for n in os.listdir(cur) if not n.isascii() and _shown(n) == part]
             except (OSError, ValueError):
                 return raw
+            if len(hits) > 1:
+                raise _err(409, "ambiguous", "Two names in this folder look the same: rename one in a terminal")
             if len(hits) != 1:
                 return raw
             part = hits[0]
@@ -152,11 +156,15 @@ def _shown(s: str) -> str:
 
 
 def _scan_entry(d: os.DirEntry) -> dict | None:
-    """One listing entry from a scandir entry (one stat per entry; symlinks followed)."""
+    """One listing entry from a scandir entry (one stat per entry; symlinks followed, a broken one shown as itself
+    so it can still be renamed or deleted)."""
     try:
         st = d.stat()
     except OSError:
-        return None
+        try:
+            st = d.stat(follow_symlinks=False)
+        except OSError:
+            return None
     is_dir = stat.S_ISDIR(st.st_mode)
     return {"name": _shown(d.name), "path": _shown(d.path), "type": "dir" if is_dir else "file",
             "size": 0 if is_dir else st.st_size, "mtime": st.st_mtime,
@@ -174,7 +182,18 @@ def _list(p: Path) -> dict:
     entries.sort(key=lambda e: (e["type"] != "dir", e["name"].lower()))
     root = _root()
     return {"path": _shown(str(p)), "parent": _shown(str(p.parent)) if p != root else None, "root": str(root),
-            "entries": entries}
+            "entries": entries, "shared": _shared(root)}
+
+
+def _shared(root: Path) -> str | None:
+    """The folder shared between the accounts of an organization and its administrator (managed.share_path), when it
+    is on and inside files_root: the Files page shows a shortcut to it."""
+    from .. import managed
+    try:
+        s = managed.share_path()
+        return str(s) if s and s.is_dir() and _inside(s.resolve(), root) else None
+    except OSError:
+        return None
 
 
 @router.get("/list")
@@ -226,8 +245,15 @@ def _file_headers(mime: str, cache: str) -> dict[str, str]:
     return headers
 
 
+# A script served from our own origin would count as 'self' for the UI's script-src: shown as text, never as code
+_SCRIPT_TYPES = frozenset({"text/javascript", "application/javascript", "application/x-javascript", "text/ecmascript",
+                           "application/ecmascript", "application/wasm", "text/jscript"})
+
+
 def _serve(p: Path, v: str, download: bool = False) -> FileResponse:
     mime = _mime(p)
+    if mime.split(";")[0].strip().lower() in _SCRIPT_TYPES:
+        mime = "text/plain; charset=utf-8" if not mime.endswith("wasm") else "application/octet-stream"
     headers = _file_headers(mime, _cache(v))
     if download:
         headers["Content-Disposition"] = downloads.content_disposition(p.name)
@@ -492,7 +518,7 @@ def _pdf_thumb(src: Path, dest: Path, w: int, page: int = 1, wide: bool = False)
             scale = (["-scale-to-x", str(w), "-scale-to-y", "-1", "-H", str(PDF_PAGE_MAX_H)] if wide
                      else ["-scale-to", str(w)])
             # an uncompressed TIFF: written at once, when the PNG of a page costs 0.3 s of compression for nothing
-            r = subprocess.run([*_nice(), pdftoppm, "-f", str(page), "-l", str(page), "-singlefile", "-tiff", *scale,
+            r = subprocess.run([*_nice(), *_capped(), pdftoppm, "-f", str(page), "-l", str(page), "-singlefile", "-tiff", *scale,
                                 str(src), str(out)], capture_output=True, timeout=THUMB_TIMEOUT_S)
         except (subprocess.TimeoutExpired, OSError):
             return None
@@ -795,7 +821,7 @@ def _pdf_info(p: Path) -> dict:
     if not all(tools):
         raise _err(415, "unsupported", "PDF pages unavailable (poppler-utils or ffmpeg missing)")
     try:
-        r = subprocess.run([tools[0], str(p)], capture_output=True, timeout=THUMB_TIMEOUT_S)
+        r = subprocess.run([*_capped(), tools[0], str(p)], capture_output=True, timeout=THUMB_TIMEOUT_S)
     except (subprocess.TimeoutExpired, OSError):
         raise _err(415, "unsupported", "This PDF could not be read") from None
     info = dict(line.split(":", 1) for line in r.stdout.decode("utf-8", "replace").splitlines() if ":" in line)
@@ -846,16 +872,27 @@ def _pdf_text(p: Path) -> dict:
     pdftotext = shutil.which("pdftotext")
     if not pdftotext:
         raise _err(415, "unsupported", "PDF text unavailable (poppler-utils missing)")
-    with tempfile.TemporaryDirectory(prefix="mx-pdf-") as tmp:
-        out = Path(tmp) / "text.txt"
-        try:
-            r = subprocess.run([*_nice(), pdftotext, "-enc", "UTF-8", str(p), str(out)], capture_output=True, timeout=THUMB_TIMEOUT_S)
-        except (subprocess.TimeoutExpired, OSError):
-            raise _err(415, "unsupported", "This PDF could not be read") from None
-        if r.returncode != 0 or not out.is_file():
-            raise _err(415, "unsupported", "This PDF could not be read")
-        with out.open("rb") as f:
-            raw = f.read(PDF_TEXT_MAX + 1)
+    # read from its output and stopped past PDF_TEXT_MAX: the whole text of a crafted PDF is never written to /tmp
+    try:
+        proc = subprocess.Popen([*_nice(), *_capped(), pdftotext, "-enc", "UTF-8", str(p), "-"],
+                                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL)
+    except OSError:
+        raise _err(415, "unsupported", "This PDF could not be read") from None
+    timer = threading.Timer(THUMB_TIMEOUT_S, proc.kill)
+    timer.daemon = True
+    timer.start()
+    try:
+        raw = proc.stdout.read(PDF_TEXT_MAX + 1)
+        cut = len(raw) > PDF_TEXT_MAX
+        if cut:
+            proc.kill()
+        code = proc.wait()
+        late = not timer.is_alive()
+    finally:
+        timer.cancel()
+        proc.stdout.close()
+    if late or (code != 0 and not cut):
+        raise _err(415, "unsupported", "This PDF could not be read")
     # pdftotext ends every page with a form feed
     text = raw[:PDF_TEXT_MAX].decode("utf-8", "ignore").replace("\f", "\n").strip()
     return {"text": text, "truncated": len(raw) > PDF_TEXT_MAX}
@@ -983,6 +1020,7 @@ class WriteIn(BaseModel):
     path: str
     content: str
     expected_mtime: float | None = None
+    create_only: bool = False                           # a new file only: an existing one is never replaced (409)
 
 
 class PathIn(BaseModel):
@@ -994,13 +1032,21 @@ class MoveIn(BaseModel):
     to: str
 
 
-def _write(p: Path, content: str, expected: float | None) -> dict:
+_write_lock = threading.Lock()         # the mtime check and the replace together: two tabs saving at once, one 409
+
+
+def _write(p: Path, content: str, expected: float | None, create_only: bool = False) -> dict:
+    with _write_lock:
+        return _write_locked(p, content, expected, create_only)
+
+
+def _write_locked(p: Path, content: str, expected: float | None, create_only: bool = False) -> dict:
     if p.is_dir():
         raise _err(400, "is_dir", "Path is a folder")
     if not p.parent.is_dir():
         raise _err(404, "not_found", "Parent folder not found")
-    if p.exists() and expected is not None and abs(p.stat().st_mtime - expected) > 1e-3:
-        raise _err(409, "conflict", "The file changed on disk since it was opened")
+    if expected is not None and (not p.exists() or abs(p.stat().st_mtime - expected) > 1e-3):
+        raise _err(409, "conflict", "The file changed on disk since it was opened")   # or was deleted meanwhile
     mode = p.stat().st_mode & 0o7777 if p.exists() else None
     # a fresh temp file next to it (never an existing name: a link planted there would send the text elsewhere)
     # short and fixed prefix: a long file name plus the suffix would pass the 255-byte limit
@@ -1013,7 +1059,13 @@ def _write(p: Path, content: str, expected: float | None) -> dict:
             except UnicodeEncodeError:                  # a lone surrogate (\ud800) passes JSON, not UTF-8
                 raise _err(400, "bad_content", "The text holds a character that cannot be saved") from None
         os.chmod(tmp, mode if mode is not None else 0o666 & ~config._UMASK)   # noqa: SLF001 (umask read once)
-        os.replace(tmp, p)
+        if create_only:
+            try:                                        # atomic: a file made there meanwhile is never replaced
+                os.link(tmp, p)
+            except FileExistsError:
+                raise _err(409, "exists", "A file with this name already exists") from None
+        else:
+            os.replace(tmp, p)
     finally:
         tmp.unlink(missing_ok=True)
     return {"ok": True, "mtime": p.stat().st_mtime}
@@ -1021,7 +1073,7 @@ def _write(p: Path, content: str, expected: float | None) -> dict:
 
 @router.put("/write")
 async def write(body: WriteIn):
-    return await _t(_write, resolve(body.path, follow=True), body.content, body.expected_mtime)
+    return await _t(_write, resolve(body.path, follow=True), body.content, body.expected_mtime, body.create_only)
 
 
 def _mkdir(p: Path) -> dict:
@@ -1045,6 +1097,17 @@ def _guard_workspace(p: Path) -> None:
     ws = workspace.root().resolve()
     if p == ws or p in ws.parents:
         raise _err(403, "forbidden", "Cannot move or delete the workspace")
+    from .. import managed
+    share = managed.share_path()
+    if share is not None:
+        with contextlib.suppress(OSError):
+            share = share.resolve()
+        if p == share or p in share.parents:
+            # every account sees it (a mount point in an account): emptying it here would empty it for everyone
+            raise _err(403, "forbidden", "The shared folder of the organization cannot be moved or deleted here "
+                                         "(its files can; the administrator switches it off in Accounts)")
+    if p.is_dir() and not p.is_symlink() and os.path.ismount(p):
+        raise _err(403, "forbidden", "A mounted folder cannot be moved or deleted here (its files can)")
     if ws in p.parents:
         try:
             workspace._ensure_idle(str(p.relative_to(ws)))      # noqa: SLF001
@@ -1052,7 +1115,15 @@ def _guard_workspace(p: Path) -> None:
             raise _err(e.status, e.code, e.message) from None
 
 
+_move_lock = threading.Lock()          # the "destination is free" check and the move, one move at a time
+
+
 def _move(src: Path, dst: Path) -> dict:
+    with _move_lock:                    # two moves to the same name at once: the second gets the 409
+        return _move_locked(src, dst)
+
+
+def _move_locked(src: Path, dst: Path) -> dict:
     if not src.exists() and not src.is_symlink():
         raise _err(404, "not_found", "Source not found")
     if src == _root():
@@ -1064,6 +1135,20 @@ def _move(src: Path, dst: Path) -> dict:
         raise _err(400, "bad_path", "Cannot move a folder into itself")
     if not dst.parent.is_dir():
         raise _err(404, "not_found", "Destination folder not found")
+    kind = _level_kind(src) if workspace.SLUG_RE.match(src.name) else None
+    if kind:                                      # a project or a topic: renamed by the workspace (sessions, agents...)
+        ws = workspace.root().resolve()
+        a, b = src.relative_to(ws).parts, dst.parent.resolve().relative_to(ws).parts if _inside(dst, ws) else ()
+        if b != a[:-1]:
+            raise _err(400, "bad_path", f"A {kind} can only be renamed here, not moved to another folder")
+        try:
+            if kind == "project":
+                workspace.update_project(a[1], name=dst.name)
+            else:
+                workspace.update_topic(a[1], a[3], name=dst.name)
+        except workspace.WorkspaceError as e:
+            raise _err(e.status, e.code, e.message) from None
+        return {"ok": True}
     shutil.move(str(src), str(dst))
     return {"ok": True}
 
@@ -1095,7 +1180,18 @@ def _delete(p: Path) -> dict:
     if not p.exists() and not p.is_symlink():
         raise _err(404, "not_found", "Not found")
     _guard_workspace(p)
-    workspace.move_to_trash(p, kind=_level_kind(p))
+    kind = _level_kind(p)
+    if kind and workspace.SLUG_RE.match(p.name):  # its sessions, agents, hooks and jobs go with it, as from the sidebar
+        parts = p.relative_to(workspace.root().resolve()).parts
+        try:
+            if kind == "project":
+                workspace.delete_project(parts[1])
+            else:
+                workspace.delete_topic(parts[1], parts[3])
+        except workspace.WorkspaceError as e:
+            raise _err(e.status, e.code, e.message) from None
+        return {"ok": True}
+    workspace.move_to_trash(p, kind=kind)
     return {"ok": True}
 
 

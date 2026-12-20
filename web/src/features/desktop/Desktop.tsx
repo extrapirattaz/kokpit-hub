@@ -21,7 +21,7 @@ import { AppWindow, Bell, BookOpen, Grip, Maximize2, Minimize2, Minus, PanelLeft
 import { CountDot, NamedIcon, Spinner, Tooltip } from '@/components/ui'
 import { ErrorBoundary } from '@/components/ui/error-boundary'
 import { HotkeyScope } from '@/commands/shortcuts'
-import { useT, type TKey } from '@/i18n'
+import { useT, type TFn, type TKey } from '@/i18n'
 import { pageRoutes } from '@/routes'
 import { useUI } from '@/stores/ui'
 import { cn } from '@/lib/utils'
@@ -32,11 +32,12 @@ import { pcVars } from '@/features/pcolor'
 import { navTourId, useNavEntries, useSessionBadge, type NavItem } from '@/components/shell/nav'
 import { AgentsNavExtra, HomeNavExtra, TeamNavExtra } from '@/components/shell/Sidebar'
 import { ListScope, SecondBar, useClosedList } from '@/components/shell/PageList'
-import { projectOfAddress, setFocusProject, useFocusProject } from './focus'
+import { projectOfAddress, useFocusProject } from './focus'
 import { appOf } from './paths'
 import { InFront } from './on'
 import { filesAt, Surface } from './Surface'
 import { TopBar } from './TopBar'
+import { chooseFocusProject, closeWindow } from './unsaved'
 import { useAppsPanel } from '@/components/shell/dialog-stores'
 import { subGroups } from '@/components/shell/appsLayout'
 import { focused, MIN_H, MIN_W, useDesktop, type Rect, type Win } from './store'
@@ -214,6 +215,13 @@ function WindowView({ win, app, area, front, z, root, ghost, enter }: { win: Win
       const back = fills ? win.back : { x: win.x, y: win.y, w: win.w, h: win.h }
       if (mode === 'move' && snap) d.getState().place(win.id, 'max' in snap ? { max: true, snap: null, back } : { max: false, snap: snap.snap, back })
       else d.getState().place(win.id, { ...cur, max: false, snap: null, back: null })
+      // the store may keep the same place (a filled window pulled out then dropped back): React then leaves the
+      // style as the drag painted it, so the final place is painted here
+      const now = d.getState().wins.find((w) => w.id === win.id)
+      if (now) {
+        const f = shown(now, area)
+        Object.assign(node.style, { left: `${f.x}px`, top: `${f.y}px`, width: `${f.w}px`, height: `${f.h}px` })
+      }
     }
     handle.addEventListener('pointermove', onMove)
     handle.addEventListener('pointerup', onUp)
@@ -251,7 +259,7 @@ function WindowView({ win, app, area, front, z, root, ghost, enter }: { win: Win
           <button type="button" className={btn} aria-label={t(fills ? 'desktop.restore' : 'desktop.maximize')} data-testid="win-max" onClick={() => d.getState().toggleMax(win.id)}>
             {fills ? <Minimize2 /> : <Maximize2 />}
           </button>
-          <button type="button" className={cn(btn, 'hover:bg-destructive hover:text-white')} aria-label={t('common.close')} data-testid="win-close" onClick={() => d.getState().close(win.id)}>
+          <button type="button" className={cn(btn, 'hover:bg-destructive hover:text-white')} aria-label={t('common.close')} data-testid="win-close" onClick={() => void closeWindow(win.id, t)}>
             <X />
           </button>
         </span>
@@ -355,7 +363,21 @@ function Dock({ apps, byId, area }: { apps: App[]; byId: (id: string) => App; ar
   )
 }
 
+/** The space of a project, asked by an address (`at`, a session of that project): when a file not saved in the Files
+ *  window would be lost, the question comes first; on yes the space comes on screen and the window of `at` takes it
+ *  again (the new space sent it back to its list), on no `at` stays open in the current space. */
+function spaceForAddress(there: string, tree: WorkspaceTree, at: string, t: TFn, area: () => { w: number; h: number }) {
+  const r = chooseFocusProject(there, tree, t)
+  if (typeof r === 'boolean') return
+  void r.then((ok) => {
+    if (ok && focused(useDesktop.getState())?.id === appOf(at)) useDesktop.getState().open(at, area())
+  })
+}
+
 export function Desktop() {
+  const t = useT()
+  const tRef = React.useRef(t)
+  tRef.current = t
   const loc = useLocation()
   const navigate = useNavigate()
   const room = React.useRef<HTMLDivElement>(null)
@@ -372,6 +394,7 @@ export function Desktop() {
   const space = useDesktop((s) => s.space)
   const focus = useFocusProject()
   const { data: ws } = useWorkspace()
+  const pendingSpace = React.useRef<{ full: string; there: string } | null>(null)
   const tint = focus ? pcVars(ws?.projects.find((p) => p.name === focus)?.color) : undefined
 
   // The address changed (a link in a window, the palette, a notification, the address the app was opened with): the
@@ -383,11 +406,19 @@ export function Desktop() {
     const here = useDesktop.getState().space
     const there = here ? projectOfAddress(full) : null
     const tree = there && there !== here ? qc.getQueryData<WorkspaceTree>(workspaceQuery().queryKey) : null
-    if (there && tree?.projects.some((p) => p.name === there)) setFocusProject(there, tree)
+    if (there && tree?.projects.some((p) => p.name === there)) spaceForAddress(there, tree, full, tRef.current, () => areaRef.current)
+    // the workspace not read yet (the app opened at this address): the space comes on screen once it is there
+    pendingSpace.current = there && there !== here && !tree ? { full, there } : null
     const cur = focused(useDesktop.getState())
     if (cur?.path === full) return
     useDesktop.getState().open(full, areaRef.current)
   }, [full, qc])
+  React.useEffect(() => {
+    const p = pendingSpace.current
+    if (!p || p.full !== full || !ws) return
+    pendingSpace.current = null
+    if (useDesktop.getState().space && ws.projects.some((x) => x.name === p.there)) spaceForAddress(p.there, ws, p.full, tRef.current, () => areaRef.current)
+  }, [ws, full])
   // The address follows the front window (read after the effect above, which may just have opened one).
   const frontPath = front?.path
   React.useLayoutEffect(() => {

@@ -107,11 +107,12 @@ UI; the server CLI is `maxxing`:
 | `maxxing team send NAME "message" [--file PATH]` / `team list` | write to a Team contact or group (Settings -> Features -> Team) by their name, as the user: only when the user asks for it |
 | `maxxing sessions send SESSION "message"` / `sessions new PROJECT/TOPIC "message"` / `sessions list` | write to another session (id or title), as a message typed in it, or start a new one in a topic: when the user asks for it (an `@` mention tells you which) |
 | `maxxing agents list\|run\|send\|on\|off` | agents (Settings -> Features -> Agents): start one, hand work from one agent to another (`send`), switch on / off |
-| `maxxing video new DIR` / `video render DIR` / `video status` | Remotion video project linked to the shared install / render it (background priority) / tools check |
+| `maxxing video new DIR` / `video render DIR` / `video status` | Remotion video project (Frame Maxxing with `--fm`) / render it (background priority, the finished video posted to the feed) / tools check |
 | `maxxing heavy COMMAND…` | run a long CPU-hungry command (ffmpeg, a build, a compression) after the UI and the sessions when the processor is full; same output and exit code |
 | `maxxing browser status\|enable\|show PATH\|set PATH on\|off` | the Harness Browser (Settings -> Features, skill `maxxing-browser`): a Chromium on this server for pages without an API (sign-ins, forms, clicks); on for every project's sessions unless turned off, an agent only once its owner turns it on; its tools come at the next message. The user finds it in Settings -> Browser (profiles, connections), Ctrl+K "my browser" (their own browser) and **Watch** above the message box (this session's) |
 | `maxxing devices list\|add\|confirm\|mode\|screen\|access\|rename\|remove\|enable\|disable` | Devices (Settings -> Features, skill `maxxing-devices`): the user's own computers and Android phones running Harness Link, that Claude sees and drives with its `mcp__harness-devices__*` tools (several screens: `devices` lists them, the `screen` tool switches); the user adds, accepts and watches them in Settings -> Devices |
 | `maxxing local-models status\|url\|key\|server\|enable\|disable` | Local models (page of Settings -> Features, skill `maxxing-local-models`): the AI models of this server (text, vision, search: Ollama & co.; images: LocalAI; dictation and voice: Harness's Whisper and Piper) behind one address and API keys; scripts read the default key as `$LOCAL_MODELS_API_KEY` |
+| `maxxing hub check\|setup\|org\|status\|create\|set\|rule\|enter\|update\|delete` | Accounts (page of Settings -> Features, skill `maxxing-accounts`): several people on this server, each with a Harness of their own in a container, managed from this one (limits, features, keys, brand) |
 | `maxxing pdf IN.html OUT.pdf` | print an HTML page (or URL) to PDF |
 | `maxxing setup-link` / `maxxing password` | first sign-in link / change the UI password |
 
@@ -141,7 +142,8 @@ role or a bot -> an agent (skill `maxxing-agents`); something at set times -> a 
 the Notifications feed (`maxxing-feed`); something that must happen when a service calls or when something happens in
 Harness, without AI -> Webhooks / Events (`maxxing-webhooks`); e-mail -> the E-mail page (`maxxing-mail`); sites, databases,
 servers -> Infra (`maxxing-infra`); a site with no API, a sign-in or a form to fill in -> the Harness Browser
-(`maxxing-browser`); an app on the user's own computer or phone -> Devices (`maxxing-devices`); repositories -> Git; a chat with other people -> Team; talking out loud
+(`maxxing-browser`); an app on the user's own computer or phone -> Devices (`maxxing-devices`); a video -> Remotion (skill
+`video-motion-design`), music or sound effects -> `fm` (skill `frame-maxxing`); repositories -> Git; a chat with other people -> Team; talking out loud
 with a session or an agent -> the voice mode (sound-waves button; Settings -> Voice -> Voice mode); a card on the
 dashboard or a page of its own -> an extension. Some pages are optional: `maxxing status` (line `Pages`)
 says which are on. When the right one is off, say it exists and that Settings -> Features turns it on in
@@ -193,10 +195,12 @@ under the answer: diff, Undo a file, commit, push, pull request); a branch and a
 | `maxxing-avatar` | a special character for the agents (a robot, an animal, a mascot... instead of the head), asked from the + of Name and look -> Special |
 | `maxxing-devices` | Claude does something on the user's computer or phone (Harness Link), adds a device, a device is offline, view only or on the wrong screen |
 | `maxxing-local-models` | a local, free or private model (Ollama, LocalAI images), an API key for the models of this server, a script or job that uses one |
+| `maxxing-accounts` | several users on this server, an account for a colleague or a family member, a white-label Harness for a company (the Accounts page), or this Harness says it is managed by an organization |
 | `maxxing-browser` | Claude opens a site, signs in or fills in a form (Harness Browser), its tools are missing, a page is refused or a connection is down |
 | `maxxing-agents` | create or configure an agent (a lasting role in a topic, started by a schedule, a webhook, the feed, Telegram or another agent, with a budget) |
 | `maxxing-customize` | change the product itself and keep it through updates; adapt customizations when an update conflicts |
 | `video-motion-design` | a video, an animation, a short / reel, a trailer (Remotion: `maxxing video new DIR`) |
+| `frame-maxxing` | only when the user asks for Frame Maxxing / fm (`maxxing video new DIR --fm`); music, sound effects, captions, editing footage (`fm`) |
 | `pdf-document` | a PDF: quote, invoice, report, guide (HTML -> `maxxing pdf IN.html OUT.pdf`) |
 | `image-edit` | resize, convert, compress, batch-process images (ImageMagick, ffmpeg) |
 | `seo-audit` | an SEO audit of a website, with a prioritized report |

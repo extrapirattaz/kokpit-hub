@@ -3,7 +3,7 @@
 import * as React from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowLeft, ChevronRight, FileQuestion, Eye, EyeOff, FilePlus, Folder, FolderPlus, FolderX, Home, LayoutGrid, MousePointerClick, Plus, Upload } from 'lucide-react'
+import { ArrowLeft, ChevronRight, FileQuestion, Eye, EyeOff, FilePlus, Folder, FolderPlus, FolderX, Home, LayoutGrid, MousePointerClick, Plus, Upload, Users } from 'lucide-react'
 import type { FileEntry, FileList } from '@/lib/types'
 import { api, errorMessage, isApiError } from '@/lib/api'
 import { seedFileKind, useFileKind, useFileList } from '@/lib/queries/files'
@@ -35,7 +35,7 @@ import { useRemoveEntries } from '@/features/files/selection'
 import { Listing, ListTools, canDropInto, droppedPaths, fileDrag, hasPathDrag, type EntryActions } from './Listing'
 import { FileView, type FileViewActions } from './FileView'
 import { NameDialog, type NameDialogState } from './dialogs'
-import { sortEntries, useFilePrefs, useTopicFor, useUploads } from './state'
+import { sortEntries, useFilePrefs, useTopicFor, useUnsaved, useUploads } from './state'
 
 export default function FilesPage() {
   const t = useT()
@@ -46,6 +46,8 @@ export default function FilesPage() {
   const [params] = useSearchParams()
   const path = (params.get('path') || '').replace(/(.)\/+$/, '$1')
   const kindQ = useFileKind(path)
+  // deleted elsewhere while edited here: the editor stays, its text is not lost
+  const keepGone = useUnsaved((s) => !!s.paths[path])
   const isFile = kindQ.data === 'file' || kindQ.data === 'missing'
   const file = isFile ? path : null
   const dir = kindQ.data ? (isFile ? dirname(path) : path) : null
@@ -162,7 +164,7 @@ export default function FilesPage() {
         const target = resolvePath(cwd, v)
         if (root && !isInside(target, root)) return t('files.outsideRoot')
         if (dirname(target) === cwd && exists(basename(target))) return t('files.exists')
-        // The write endpoint has no "create only" flag: check the parent listing first (no overwrite).
+        // The parent listing first (the usual message), then a create-only write: a file made meanwhile is kept.
         try {
           const parent = await api.get<FileList>('/api/files/list', { path: dirname(target) })
           if (parent.entries.some((x) => x.name === basename(target))) return t('files.exists')
@@ -170,9 +172,9 @@ export default function FilesPage() {
           return errorMessage(e)
         }
         try {
-          await api.put('/api/files/write', { path: target, content: '' })
+          await api.put('/api/files/write', { path: target, content: '', create_only: true })
         } catch (e) {
-          return errorMessage(e)
+          return isApiError(e, 'exists') ? t('files.exists') : errorMessage(e)
         }
         await qc.invalidateQueries({ queryKey: qk.files.list(dirname(target)) })
         go(target, 'file')
@@ -354,6 +356,12 @@ export default function FilesPage() {
         }
         actions={
           <>
+            {list?.shared && !isInside(cwd || '', list.shared) ? (
+              <Button size={mobile ? 'icon' : 'sm'} variant={mobile ? 'ghost' : 'outline'} onClick={() => go(list.shared!, 'dir')} aria-label={t('files.shared')} title={t('files.sharedHint')} data-testid="files-shared">
+                <Users />
+                <span className="max-md:hidden">{t('files.shared')}</span>
+              </Button>
+            ) : null}
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <Button size={mobile ? 'icon' : 'sm'} variant={mobile ? 'ghost' : 'default'} disabled={!cwd} aria-label={t('files.new')}>
@@ -410,7 +418,7 @@ export default function FilesPage() {
           {!inline && (
             <section className="flex min-w-0 flex-1 flex-col" aria-label={t('files.viewer')}>
               {file ? (
-                kindQ.data === 'missing' ? (
+                kindQ.data === 'missing' && !keepGone ? (
                   <EmptyState
                     className="flex-1"
                     icon={FileQuestion}
@@ -423,7 +431,7 @@ export default function FilesPage() {
                     }
                   />
                 ) : (
-                  <FileView key={file} path={file} siblings={visible} folder={list?.entries} entry={entry} actions={viewActions} />
+                  <FileView key={file} path={file} siblings={visible} folder={list?.entries} entry={entry} actions={viewActions} gone={kindQ.data === 'missing'} />
                 )
               ) : kindQ.data ? (
                 <EmptyState

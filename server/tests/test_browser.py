@@ -88,8 +88,19 @@ def test_devtools_commands_that_are_refused():
 def test_the_policy_blocks_local_pages_and_downloads():
     from maxxing.browser import rules
     p = rules.policy(downloads=False)
-    assert "file://*" in p["URLBlocklist"] and "*" not in p["URLBlocklist"] and "URLAllowlist" not in p
+    # "*": what is not the web is refused (tiktok://, mailto:... opened the "Open xdg-open?" window of Chromium)
+    assert "file://*" in p["URLBlocklist"] and "*" in p["URLBlocklist"]
+    # the web stays open, and one exception to the blocked chrome:// pages: the list of suggestions under the address
+    # bar (noVNC display); no local or application scheme is let back in
+    assert {"http://*", "https://*", "chrome://omnibox-popup.top-chrome"} <= set(p["URLAllowlist"])
+    assert not [a for a in p["URLAllowlist"] if a.split(":")[0] in ("file", "javascript", "view-source", "tiktok")]
+    # and in the page itself such a link is cancelled, so that the page stays (script of the watcher, own world)
+    assert "preventDefault" in rules.APP_LINK_GUARD and "navigate" in rules.APP_LINK_GUARD and rules.APP_LINK_WORLD
     assert p["DownloadRestrictions"] == 3 and rules.policy(downloads=True)["DownloadRestrictions"] == 0
+    # the search engine of the settings is the one of Chromium's own address bar too (the window of the noVNC display)
+    assert p["DefaultSearchProviderSearchURL"] == "https://www.google.com/search?q={searchTerms}"
+    ddg = rules.policy(search="duckduckgo")
+    assert ddg["DefaultSearchProviderEnabled"] and ddg["DefaultSearchProviderSearchURL"] == "https://duckduckgo.com/?q={searchTerms}"
 
 
 
@@ -421,6 +432,21 @@ def test_ask_human_times_out(tmp_path, mx, monkeypatch):
     assert "Nobody answered" in text and _files(tmp_path)[0]["status"] == "timeout"
 
 
+def test_ask_human_switched_off_writes_nothing_in_the_current_folder(tmp_path, mx, monkeypatch):
+    """Settings -> Browser -> ask off: MAXXING_BROWSER_ASKS is empty; the request is answered at once, never written
+    in the folder the tools run in."""
+    from maxxing import browser_mcp
+    monkeypatch.setenv("MAXXING_BROWSER_ASKS", "")
+    monkeypatch.setenv("MAXXING_BROWSER_WAIT", "1")
+    monkeypatch.setattr(browser_mcp, "MIN_WAIT_S", 3)
+    cwd = tmp_path / "cwd"
+    cwd.mkdir()
+    monkeypatch.chdir(cwd)
+    t0 = time.time()
+    assert browser_mcp.wait("Sign in", "sign_in") == {"status": "none"}
+    assert time.time() - t0 < 2 and list(cwd.iterdir()) == []
+
+
 def test_a_request_is_announced_once_and_resolved(client, topic, mx):
     from maxxing import browser, feed
     from maxxing.browser import asks
@@ -524,9 +550,21 @@ def test_the_tools_offered_never_name_a_server_file():
     names = {t["name"] for t in tools}
     assert "navigate_page" in names and "click" in names and not names & cdm.BLOCKED_TOOLS
     for t in tools:
-        assert not set((t.get("inputSchema") or {}).get("properties") or {}) & set(cdm.SERVER_FILE_ARGS), t["name"]
+        keep = {"filePaths"} if t["name"] == cdm.UPLOAD_TOOL else set()   # to pool.call only (pool._upload), never the child
+        assert not set((t.get("inputSchema") or {}).get("properties") or {}) & (set(cdm.SERVER_FILE_ARGS) - keep), t["name"]
     nav = next(t for t in tools if t["name"] == "navigate_page")
     assert nav["description"].startswith(cdm.WHEN)
+
+
+def test_upload_file_is_offered_with_its_files_and_nothing_else_keeps_a_server_path():
+    from maxxing.browser import cdm
+    up = next(t for t in cdm.offered(cdm.shipped_tools()) if t["name"] == cdm.UPLOAD_TOOL)
+    assert up["description"] == cdm.UPLOAD_DESCRIPTION
+    assert up["inputSchema"]["properties"]["filePaths"]["maxItems"] == 20
+    # its paths go on to pool.call (replaced there by staged copies); every other tool loses its server files
+    args = {"uid": "1_2", "filePaths": ["a.png"], "filePath": "/etc/passwd"}
+    assert cdm.clean_args(args, cdm.UPLOAD_TOOL) == {"uid": "1_2", "filePaths": ["a.png"]}
+    assert cdm.clean_args(args, "click") == {"uid": "1_2"} and cdm.clean_args(args) == {"uid": "1_2"}
 
 
 def test_a_turn_gets_the_browser_only_when_it_is_on(client, topic, mx):
@@ -646,7 +684,10 @@ def test_cli_set_show(mx, capsys):
     assert browser.own_block(f"topic:{T}")["enabled"] is False
     assert cli.main(["browser", "settings", "--max-tabs", "99"]) == 1          # out of range
     assert cli.main(["browser", "profile", "rm", "main"]) == 1                 # main stays
+    (browser.actions_dir() / "shop.jsonl").parent.mkdir(parents=True, exist_ok=True)
+    (browser.actions_dir() / "shop.jsonl").write_text("{}\n")                 # its journal
     assert cli.main(["browser", "profile", "rm", "shop"]) == 0 and browser.profile("shop") is None
+    assert not (browser.actions_dir() / "shop.jsonl").exists()                 # erased with it
     with pytest.raises(SystemExit):
         cli.main(["browser", "set", "acme/nope", "on"])
 
@@ -882,6 +923,17 @@ def test_settings_of_before_the_profiles_become_the_main_profile(mx):
     browser.migrate()
     assert browser.profile_dir("main").is_dir() and not old.exists()
     assert (browser.tabs_dir() / "main.json").is_file()
+
+
+def test_the_removed_display_and_human_settings_leave_config_json_at_the_next_save(mx):
+    from maxxing import browser, config
+    config.update_config(browser={"display": "vnc", "human": "on", "idle_min": 40, "later_key": 1,
+                                  "profiles": [{"id": "main", "display": "vnc", "human": "on"}]})
+    browser.set_settings({"tab_sleep_min": 30})
+    saved = config.load_config()["browser"]
+    assert "display" not in saved and "human" not in saved and saved["tab_sleep_min"] == 30
+    assert saved["idle_min"] == 40 and saved["later_key"] == 1                   # nothing else is touched
+    assert "display" not in saved["profiles"][0]
 
 
 def test_profiles_are_added_changed_and_deleted(mx):
@@ -1259,6 +1311,87 @@ def test_an_http_proxy_with_endless_headers_marks_its_exit_down(monkeypatch):
     asyncio.run(go())
 
 
+def _fake_http_proxy(answer):
+    """A proxy on 127.0.0.1 that reads the CONNECT then calls answer(conn); returns its port."""
+    import socket
+    lsn = socket.socket()
+    lsn.bind(("127.0.0.1", 0))
+    lsn.listen()
+
+    def run():
+        while True:
+            c, _ = lsn.accept()
+
+            def one(c=c):
+                with contextlib.suppress(OSError):
+                    c.recv(4096)
+                    answer(c)
+                c.close()
+            threading.Thread(target=one, daemon=True).start()
+    threading.Thread(target=run, daemon=True).start()
+    return lsn.getsockname()[1]
+
+
+def _exit_test_in_thread(exits, port, monkeypatch, wait=10.0):
+    """_test_sync through the fake proxy (no DNS, no network); None when it is still running after `wait`."""
+    import socket
+    real = socket.getaddrinfo
+    monkeypatch.setattr(socket, "getaddrinfo", lambda h, *a, **k: real("127.0.0.1" if h == "ip-api.com" else h, *a, **k))
+    got: list = []
+    t = threading.Thread(target=lambda: got.append(exits._test_sync(exits.Upstream("http", "127.0.0.1", port), speed=False)),
+                         daemon=True)
+    t.start()
+    t.join(wait)
+    return got[0] if got else None
+
+
+def test_the_exit_test_gives_up_on_an_http_proxy_with_endless_headers(monkeypatch):
+    from maxxing.browser import exits
+
+    def endless(c):
+        c.sendall(b"HTTP/1.1 200 OK\r\n")
+        while True:
+            c.sendall(b"X-A: " + b"a" * 8000 + b"\r\n")
+    out = _exit_test_in_thread(exits, _fake_http_proxy(endless), monkeypatch)
+    assert out is not None and out["ok"] is False and "too long" in out["error"]
+
+
+def test_the_exit_test_gives_up_on_an_http_proxy_that_drips_its_answer(monkeypatch):
+    from maxxing.browser import exits
+
+    def drip(c):
+        for b in b"HTTP/1.1 200 OK\r\n" + b"X" * 1000:
+            c.sendall(bytes([b]))
+            time.sleep(0.1)
+    monkeypatch.setattr(exits, "CONNECT_TIMEOUT", 1.0)
+    out = _exit_test_in_thread(exits, _fake_http_proxy(drip), monkeypatch, wait=6.0)
+    assert out is not None and out["ok"] is False and out["error"]
+
+
+def test_the_exit_test_fails_cleanly_on_an_answer_that_is_not_a_json_object(monkeypatch):
+    from maxxing.browser import exits
+
+    def json_list(c):
+        c.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+        c.recv(4096)
+        c.sendall(b"HTTP/1.1 200 OK\r\n\r\n[]")
+    out = _exit_test_in_thread(exits, _fake_http_proxy(json_list), monkeypatch)
+    assert out is not None and out["ok"] is False and out["error"] == "no answer"
+
+
+def test_the_exit_test_survives_a_number_where_the_operator_is_expected(monkeypatch):
+    """An answer whose "as" is a number (misconfigured or hostile proxy) gives a clean result, not an uncaught
+    AttributeError (a 500 on POST /exits/{id}/test, the exit neither tested nor marked offline)."""
+    from maxxing.browser import exits
+
+    def as_number(c):
+        c.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+        c.recv(4096)
+        c.sendall(b'HTTP/1.1 200 OK\r\n\r\n{"status":"success","query":"1.2.3.4","as":123}')
+    out = _exit_test_in_thread(exits, _fake_http_proxy(as_number), monkeypatch)
+    assert out is not None and out["ok"] is True and out["asn"] == "123"
+
+
 def test_a_tool_waits_for_its_exit_then_says_it_is_offline(client, topic, mx, monkeypatch):
     """Down exit: the tool waits `exit_wait_s`, answers that the exit is offline, the session keeps a card and the user
     gets one notification; when it comes back, a session that asked to go on gets a message."""
@@ -1378,6 +1511,19 @@ def test_exits_come_back_and_resume_the_turns_that_asked(mx, monkeypatch):
     e = {"id": "phone", "name": "Phone"}
     exits.wait_down("sess01", f"topic:{T}", e, {"id": "shop", "name": "Shop"})
     exits.wait_down("sess02", f"topic:{T}", e, {"id": "shop", "name": "Shop"})
+    exits.set_resume("sess01")
+    exits._resume_waiters("phone")
+    assert sent == ["sess01"] and exits._waiters() == []
+
+
+def test_a_turn_still_running_when_its_exit_comes_back_gets_its_go_on_message_queued(mx, monkeypatch):
+    """Go on when it is back, while the turn that stopped is still running: the message is queued, not dropped."""
+    from maxxing.browser import exits
+    from maxxing.sessions import service, store
+    sent = []
+    monkeypatch.setattr(service, "send_message", lambda sid, text, *a, **k: sent.append(sid))
+    monkeypatch.setattr(store, "read", lambda sid: {"id": sid, "state": "running"})
+    exits.wait_down("sess01", f"topic:{T}", {"id": "phone", "name": "Phone"}, {"id": "shop", "name": "Shop"})
     exits.set_resume("sess01")
     exits._resume_waiters("phone")
     assert sent == ["sess01"] and exits._waiters() == []
@@ -2036,6 +2182,27 @@ def test_a_sessions_tabs_stay_awake_while_its_next_turn_runs(mx, monkeypatch):
     assert asyncio.run(p._sleep_turn_tabs(b, "session:s1")) is True and closed == ["t1"]
 
 
+def test_old_profile_tabs_sleep_while_the_session_runs_on_another_profile(mx, monkeypatch):
+    """The folder moved from profile A to B: the session runs on B, the tabs it left in A sleep all the same."""
+    from maxxing.browser import pool
+    from maxxing.sessions import store
+    p, b = _browser()
+    closed = []
+
+    class FakeWatcher:
+        def watched(self, nav=None):
+            return False
+
+        async def close_tab(self, target, sleep=False):
+            closed.append(target)
+    b.watcher = FakeWatcher()
+    b.tabs.resolve({"targetId": "t1", "type": "page", "url": "https://a.example/"})
+    b.tabs.assign("t1", {"kind": "session", "sid": "s1"}, "session:s1")
+    monkeypatch.setattr(store, "read", lambda sid: {"id": sid, "state": "running"})
+    monkeypatch.setattr(pool, "read_turn", lambda sid: {"owner": "x", "token": "y", "profile": b.pid + "-other"})
+    assert asyncio.run(p._sleep_turn_tabs(b, "session:s1")) is True and closed == ["t1"]
+
+
 def test_a_damaged_journal_line_never_breaks_the_profile_page(mx):
     from maxxing import browser
     from maxxing.browser import replays
@@ -2376,6 +2543,66 @@ def test_the_answer_to_a_fire_and_forget_command_is_not_an_event():
     assert [m.get("method") for m in seen] == ["Page.frameNavigated"]
 
 
+def test_without_a_unit_the_browser_starts_and_sets_its_own_downloads(mx, monkeypatch):
+    """Issue #263: in direct mode the start path sends Browser.setDownloadBehavior through the real command rules,
+    which refuse it to every client: the server's own call goes out, the same call without `own` stays refused."""
+    from maxxing.browser import pool as pool_mod, relay, rules, unit
+
+    class AnsweringWs(_MuteWs):
+        async def send(self, raw: str) -> None:
+            await super().send(raw)
+            self.answer({"id": self.sent[-1]["id"], "result": {}})
+
+    ws = AnsweringWs()
+
+    class FakeProxy:
+        def __init__(self, *a, **kw) -> None:
+            pass
+
+        async def start(self) -> None:
+            pass
+
+    class FakeWatcher:
+        def __init__(self, *a) -> None:
+            self.cdp = None
+
+        async def start(self) -> None:
+            self.cdp = relay.Cdp(ws)
+
+        def watched(self) -> bool:
+            return False
+
+    async def fake_start(*a):
+        return None
+
+    async def fake_ready(*a):
+        return "/devtools/browser/x"
+    monkeypatch.setenv("MAXXING_BROWSER_LAUNCH", "direct")
+    monkeypatch.setattr(unit, "available", lambda fresh=False: {"ok": True, "missing": []})
+    monkeypatch.setattr(unit, "prepare_dirs", lambda *a: None)
+    monkeypatch.setattr(unit, "user_ids", lambda: None)
+    monkeypatch.setattr(unit, "start", fake_start)
+    monkeypatch.setattr(unit, "ready", fake_ready)
+    monkeypatch.setattr(unit, "server_memory", lambda: (0, 0))
+    monkeypatch.setattr(pool_mod, "Proxy", FakeProxy)
+    monkeypatch.setattr(pool_mod, "Watcher", FakeWatcher)
+    monkeypatch.setattr(rules, "UPLOAD_ROOTS", list(rules.UPLOAD_ROOTS))
+    assert rules.check_command(json.dumps({"id": 1, "method": "Browser.setDownloadBehavior",
+                                           "params": {"behavior": "deny"}}))[0]   # still refused to clients
+    p, b = _browser()
+
+    async def go():
+        await p._start(b)
+        assert b.state == "running"
+        assert [m["method"] for m in ws.sent] == ["Browser.setDownloadBehavior"]
+        assert ws.sent[0]["params"] == {"behavior": "deny"}
+        with pytest.raises(PermissionError):
+            await b.watcher.cdp.call("Browser.setDownloadBehavior", {"behavior": "allow", "downloadPath": "/"})
+        assert len(ws.sent) == 1
+        await b.watcher.cdp.close()
+    asyncio.run(go())
+
+
 def test_a_cdp_message_that_is_not_an_object_does_not_stop_the_reader():
     from maxxing.browser import relay
     seen: list[dict] = []
@@ -2589,7 +2816,7 @@ def test_a_blocked_tool_is_refused_even_without_a_tools_list(monkeypatch):
     monkeypatch.setattr(browser, "active_for", lambda *a, **k: True)
     monkeypatch.setattr(browser, "profile", lambda *a, **k: seen.append("profile") or None)
     p = pool_mod.Pool()
-    for name in ("lighthouse_audit", "upload_file", "screencast_start"):
+    for name in ("lighthouse_audit", "screencast_start"):
         res = asyncio.run(p.call("sess01", name, {"outputDirPath": "/etc"}))
         assert res["isError"] and "Unknown browser tool" in res["content"][0]["text"]
     assert seen == []
@@ -2663,7 +2890,7 @@ def test_a_browser_found_dead_never_stops_the_one_started_again_meanwhile(mx, mo
     async def start(b):
         b.state, b.watcher = "running", _FakeWatcher()
 
-    async def unit_stop(slug, proc):
+    async def unit_stop(slug, proc, run=None):
         stopped.append(slug)
 
     async def unit_active(slug):
@@ -2688,7 +2915,7 @@ def test_an_idle_browser_taken_again_while_its_stop_waits_for_the_lock_stays(mx,
     b.state, b.watcher, b.last_use = "running", _FakeWatcher(), time.time() - 86400
     stopped = []
 
-    async def unit_stop(slug, proc):
+    async def unit_stop(slug, proc, run=None):
         stopped.append(slug)
 
     async def unit_active(slug):
@@ -2728,7 +2955,7 @@ def test_an_error_on_one_profile_never_stops_the_tidy_of_the_others(mx, monkeypa
     async def unit_active(slug):
         return True
 
-    async def unit_stop(slug, proc):
+    async def unit_stop(slug, proc, run=None):
         pass
     monkeypatch.setattr(pool_mod, "turn_alive", turn_alive)
     monkeypatch.setattr(browser, "feature_on", lambda: True)
@@ -2792,3 +3019,1111 @@ def test_a_tools_list_with_an_item_left_out_is_written_once(monkeypatch):
         assert len(writes) == 1 and cdm.shipped_tools() == [{"name": "click"}]
     finally:
         f.unlink(missing_ok=True)
+
+
+def test_an_exit_test_answer_dripping_byte_by_byte_times_out(monkeypatch):
+    """The exit test reads its answer within READ_BUDGET in all, not 30 s per byte."""
+    import socket as _socket
+    from maxxing.browser import exits
+    monkeypatch.setattr(exits, "READ_BUDGET", 0.5)
+
+    def drip(w):
+        with contextlib.suppress(OSError):
+            for _ in range(30):
+                w.sendall(b"x")
+                time.sleep(0.1)
+        w.close()
+
+    for partial in (False, True):
+        r, w = _socket.socketpair()
+        threading.Thread(target=drip, args=(w,), daemon=True).start()
+        t0 = time.monotonic()
+        try:
+            if partial:
+                got = exits._read_all(r, 65536, partial=True)
+                assert 0 < len(got) < 30
+            else:
+                with pytest.raises(TimeoutError):
+                    exits._read_all(r, 65536)
+        finally:
+            r.close()
+        assert time.monotonic() - t0 < 2
+
+
+def test_the_exit_test_gives_up_on_a_socks5_proxy_that_drips_its_answer(monkeypatch):
+    """The SOCKS5 handshake of the exit test has CONNECT_TIMEOUT in all, like the HTTP CONNECT, not 30 s per byte."""
+    import socket as _socket
+    from maxxing.browser import exits
+    monkeypatch.setattr(exits, "CONNECT_TIMEOUT", 0.5)
+
+    def proxy(w):
+        with contextlib.suppress(OSError):
+            w.recv(16)                                   # the greeting
+            w.sendall(b"\x05\x00")
+            w.recv(64)                                   # the CONNECT request
+            for b in b"\x05\x00\x00\x03\x1e" + b"a" * 30 + b"\x01\xbb":   # a domain answer, one byte at a time
+                w.sendall(bytes([b]))
+                time.sleep(0.1)
+        w.close()
+
+    r, w = _socket.socketpair()
+    r.settimeout(30)
+    threading.Thread(target=proxy, args=(w,), daemon=True).start()
+    t0 = time.monotonic()
+    try:
+        with pytest.raises(ConnectionError):
+            exits._socks5_sync(r, exits.Upstream(kind="socks5", host="127.0.0.1", port=1), "1.2.3.4", 443)
+    finally:
+        r.close()
+    assert time.monotonic() - t0 < 1.5
+
+
+def test_since_changes_for_a_queued_turn_that_uses_the_browser_again(mx, monkeypatch):
+    """A session that stays running (a queued message) keeps its Turn between two turns: `since` stayed the first
+    turn's, so a browser line hidden during turn 1 stayed hidden while turn 2 used the browser (hidden.ts)."""
+    from types import SimpleNamespace
+
+    from maxxing import browser
+    from maxxing.browser import pool as pool_mod, turns, unit
+    from maxxing.sessions import store
+
+    class _W:
+        cdp = SimpleNamespace(closed=False)
+
+        def watched(self, nav=None):
+            return False
+
+        def shown(self):
+            return set()
+
+        async def stop(self):
+            pass
+
+    async def active(_pid):
+        return True
+    sid = "a1b2c3d4e5f6"
+    pid = browser.set_profile({"name": "A"})["id"]
+    p = pool_mod.Pool()
+    b = p.browsers[pid] = pool_mod.Browser(browser.profile(pid), p.tabs(pid))
+    b.state, b.watcher = "running", _W()
+    monkeypatch.setattr(unit, "unit_active", active)
+    monkeypatch.setattr(browser, "feature_on", lambda: True)
+    monkeypatch.setattr(store, "read", lambda s: {"state": "running", "updated": time.time()})
+    turns.write_turn(sid, f"topic:{T}", pid)                       # turn 1 uses the browser
+    t1 = b.turns[sid] = pool_mod.Turn(sid, f"topic:{T}")
+    t1.child = SimpleNamespace(alive=True)
+    first = p.summary()["since"][sid]
+    assert asyncio.run(p._turn(b, sid, f"topic:{T}", None)).started == first   # same turn: unchanged
+    time.sleep(0.05)
+    turns.end_turn(sid)
+    turns.write_turn(sid, f"topic:{T}", pid)                       # the queued turn 2 starts, still running
+    asyncio.run(p._tidy(b))
+    assert sid in p.summary()["turns"]
+    assert asyncio.run(p._turn(b, sid, f"topic:{T}", None)) is t1
+    assert p.summary()["since"][sid] > first
+
+
+def test_since_follows_a_queued_turn_whose_folder_moved_to_another_profile(mx, monkeypatch):
+    """Turn 1 on profile B, the folder moves to profile A, the queued turn 2 uses A: B's Turn of the session must end,
+    else summary() may keep B and turn 1's `since` (a browser line hidden during turn 1 stays hidden)."""
+    from types import SimpleNamespace
+
+    from maxxing import browser
+    from maxxing.browser import pool as pool_mod, turns, unit
+    from maxxing.sessions import store
+
+    class _W:
+        cdp = SimpleNamespace(closed=False)
+
+        def watched(self, nav=None):
+            return False
+
+        def shown(self):
+            return set()
+
+        async def stop(self):
+            pass
+
+    async def active(_pid):
+        return True
+    monkeypatch.setattr(unit, "unit_active", active)
+    monkeypatch.setattr(browser, "feature_on", lambda: True)
+    monkeypatch.setattr(store, "read", lambda s: {"state": "running", "updated": time.time()})
+    p = pool_mod.Pool()
+    a, b = [p.browsers.setdefault(pid, pool_mod.Browser(browser.profile(pid), p.tabs(pid)))
+            for pid in (browser.set_profile({"name": n})["id"] for n in ("A", "B"))]
+    for x in (a, b):
+        x.state, x.watcher = "running", _W()
+    sid, owner = "a1b2c3d4e5f6", f"topic:{T}"
+    turns.write_turn(sid, owner, b.pid)                            # turn 1 on profile B (iterated last)
+    t1 = b.turns[sid] = pool_mod.Turn(sid, owner)
+    t1.child = SimpleNamespace(alive=True)
+    time.sleep(0.05)
+    turns.end_turn(sid)
+    turns.write_turn(sid, owner, a.pid)                            # the queued turn 2, on profile A
+    t2 = a.turns[sid] = pool_mod.Turn(sid, owner)
+    t2.child = SimpleNamespace(alive=True)
+    asyncio.run(p._tidy(b))
+    s = p.summary()
+    assert s["turns"][sid] == a.pid and s["since"][sid] == t2.started
+    assert sid not in b.turns
+
+
+@pytest.mark.parametrize("name,why,again", [("click", "the browser tools stopped", False),
+                                            ("click", "sent", True), ("take_snapshot", "the browser tools stopped", True)])
+def test_a_tools_child_dying_during_an_action_does_not_do_it_twice(mx, monkeypatch, name, why, again):
+    """The tools child died while a click ran: the click may have been done; it is reported as uncertain, never sent
+    again to a new child. A request that never reached the child, or a tool that changes nothing, is sent again."""
+    from types import SimpleNamespace
+
+    from maxxing import browser
+    from maxxing.browser import cdm, pool as pool_mod, replays
+
+    sent: list[str] = []
+
+    class _Child:
+        def __init__(self, first):
+            self.first, self.alive = first, True
+
+        async def call(self, method, params):
+            if self.first:
+                self.alive = False
+                if why == "sent":
+                    raise cdm.NotSent("the browser tools stopped (broken pipe)")
+                sent.append(params["name"])
+                raise RuntimeError(why)
+            sent.append(params["name"])
+            return {"content": [{"type": "text", "text": "done"}]}
+
+    p = pool_mod.Pool()
+    b = SimpleNamespace(trail={}, tabs=None, watcher=None, last_use=0, pid="main")
+    children = iter([_Child(True), _Child(False)])
+
+    async def turn(b_, sid, owner, sites):
+        t = b.turns.get(sid) if hasattr(b, "turns") else None
+        t = t or pool_mod.Turn(sid, owner)
+        b.turns = {sid: t}
+        if t.child is None or not t.child.alive:
+            t.child = next(children)
+        return t
+
+    async def ensure(pid):
+        return b
+
+    async def nothing(*a, **k):
+        return None
+    monkeypatch.setattr(cdm, "shipped_tools", lambda: [])
+    monkeypatch.setattr(pool_mod, "read_turn", lambda sid: {"owner": f"topic:{T}", "profile": "main"})
+    monkeypatch.setattr(browser, "active_for", lambda *a, **k: True)
+    monkeypatch.setattr(browser, "profile", lambda *a, **k: {"id": "main"})
+    monkeypatch.setattr(replays, "log_action", lambda *a, **k: None)
+    monkeypatch.setattr(p, "exit_ready", nothing)
+    monkeypatch.setattr(p, "ensure", ensure)
+    monkeypatch.setattr(p, "_turn", turn)
+    monkeypatch.setattr(p, "_level", nothing)
+    res = asyncio.run(p.call("sess01", name, {"uid": "1"}))
+    if again:
+        assert not res.get("isError") and sent == [name] * (1 if why == "sent" else 2)
+    else:
+        assert res["isError"] and "may have been done" in res["content"][0]["text"] and sent == [name]
+
+
+def test_a_new_wireguard_config_stops_the_running_one(mx, monkeypatch):
+    """A WireGuard exit given a new config: its running wireproxy (old config) is stopped, the next use starts the new
+    one; a change of name alone leaves it running."""
+    from maxxing.browser import exits
+    stopped = []
+    monkeypatch.setattr(exits, "stop_unit_sync", stopped.append)
+    conf = "[Interface]\nPrivateKey = x\n"
+    e = exits.set_exit({"name": "Box", "type": "wireguard"}, None, conf)
+    assert stopped == []                                           # a new exit: nothing running yet
+    exits.set_exit({"name": "Box 2"}, e["id"])
+    assert stopped == []
+    exits.set_exit({}, e["id"], conf + "# new\n")
+    assert stopped == [e["id"]]
+
+
+def test_a_proxy_exit_found_down_falls_back_to_the_server_when_the_profile_says_so(mx, monkeypatch):
+    """A proxy exit is never found down by its upstream (only by its check): a profile set to use this server's address
+    while its exit is down goes direct once the check marked it down; the other profiles keep the proxy."""
+    from maxxing import browser
+    from maxxing.browser import exits, pool as pool_mod
+    monkeypatch.setattr(exits, "_runtime", exits.Runtime())
+    e = exits.set_exit({"name": "Phone", "type": "proxy", "url": "socks5://127.0.0.1:9"})
+    browser.set_profile({"name": "Shop", "exit": e["id"], "on_exit_down": "vps"})
+    browser.set_profile({"name": "Bank", "exit": e["id"]})
+    p = pool_mod.Pool()
+    assert p._upstream("shop")[1] is not None                       # never checked: the proxy
+    exits.runtime().mark(e["id"], False, "refused")
+    assert p._upstream("shop") == (None, None)
+    assert p._upstream("bank")[1] is not None                       # never this server's address
+    exits.runtime().mark(e["id"], True)
+    assert p._upstream("shop")[1] is not None
+
+
+def test_tabs_not_written_stay_to_save(mx, monkeypatch):
+    """A save that fails (a full disk) keeps the tabs to save: the next save writes them."""
+    from maxxing import config
+    from maxxing.browser.tabs import Tabs
+    t = Tabs("shop")
+    t.items["k1"] = {"key": "k1", "url": "https://shop.example.com/", "at": 1, "nav": "me", "target": None}
+    t.dirty = True
+    real = config.write_json
+
+    def full(*a, **k):
+        raise OSError(28, "No space left on device")
+    monkeypatch.setattr(config, "write_json", full)
+    t.save()
+    assert t.dirty
+    monkeypatch.setattr(config, "write_json", real)
+    t.save()
+    assert not t.dirty and json.loads(t.file().read_text())["tabs"][0]["key"] == "k1"
+
+
+def test_two_first_calls_of_a_turn_start_one_tools_child(mx, monkeypatch):
+    """Two tool calls of a turn at once (Claude Code sends them in parallel), the first of the turn: one tools child
+    is started, never a second one left running unknown."""
+    from types import SimpleNamespace
+
+    from maxxing import browser
+    from maxxing.browser import cdm, pool as pool_mod
+    started = []
+
+    async def start(url, secret):
+        started.append(url)
+        await asyncio.sleep(0.1)
+        return SimpleNamespace(alive=True, tools=[])
+    monkeypatch.setattr(cdm.Child, "start", start)
+    monkeypatch.setattr(pool_mod, "read_turn", lambda sid: None)
+    pid = browser.set_profile({"name": "A"})["id"]
+    p = pool_mod.Pool()
+    b = pool_mod.Browser(browser.profile(pid), p.tabs(pid))
+
+    async def run():
+        return await asyncio.gather(p._turn(b, "sess01", f"topic:{T}", None), p._turn(b, "sess01", f"topic:{T}", None))
+    one, two = asyncio.run(run())
+    assert one is two and len(started) == 1
+
+
+@pytest.mark.parametrize("status,speed", [(b"200 OK", True), (b"403 Forbidden", False), (b"503 Busy", False)])
+def test_the_speed_test_counts_only_a_page_that_came(monkeypatch, status, speed):
+    """The speed of an exit: only from the 200 answer of the CDN; an error page (blocked by the proxy, a busy CDN)
+    gives no speed, never its own size as one."""
+    import socket
+    from types import SimpleNamespace
+
+    from maxxing.browser import exits
+    ip = b'{"status": "success", "query": "203.0.113.7", "country": "France"}'
+    answers = {80: b"HTTP/1.1 200 OK\r\n\r\n" + ip, 443: b"HTTP/1.1 " + status + b"\r\n\r\n" + b"x" * 200_000}
+
+    class _S:
+        def __init__(self, data):
+            self.data = data
+
+        def sendall(self, b):
+            pass
+
+        def settimeout(self, t):
+            pass
+
+        def recv(self, n):
+            chunk, self.data = self.data[:n], self.data[n:]
+            return chunk
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: [(None, None, None, None, ("127.0.0.1", a[1]))])
+    monkeypatch.setattr(exits, "_sock", lambda up, ip, port: _S(answers[port]))
+    monkeypatch.setattr(exits.ssl, "create_default_context", lambda: SimpleNamespace(wrap_socket=lambda raw, **k: raw))
+    out = exits._test_sync(None, speed=True)
+    assert out["ok"] and out["ip"] == "203.0.113.7"
+    assert ("mbps" in out) is speed
+
+
+def test_cli_says_a_device_exit_is_tested_from_the_page(mx, monkeypatch, capsys):
+    """A device exit's connection lives in the server's process: the CLI says so instead of a false "down"."""
+    from maxxing import cli
+    from maxxing.browser import exits
+    monkeypatch.setattr(exits, "get", lambda eid, s=None: {"id": eid, "type": "device", "device": "d1"})
+    monkeypatch.setattr(exits, "runtime", lambda: pytest.fail("not tested from the CLI"))
+    assert cli.main(["browser", "exit", "test", "phone"]) == 2
+    assert "Settings -> Browser" in capsys.readouterr().err
+
+
+# ---- the noVNC display (browser/vnc.py) ----------------------------------------------------------------------------
+def test_one_browser_a_real_window_once_its_screen_is_there_and_no_setting(mx, monkeypatch, client):
+    """No display setting: the browser has a real window (noVNC) once this server has its screen, else it runs
+    headless with the live view; settings and profiles of before that held a choice lose it."""
+    from maxxing import browser
+    from maxxing.browser import unit
+    monkeypatch.setattr(unit, "vnc_available", lambda fresh=False: {"ok": True, "missing": []})
+    assert browser.display() == "vnc"
+    monkeypatch.setattr(unit, "vnc_available", lambda fresh=False: {"ok": False, "missing": ["x11vnc"]})
+    assert browser.display() == "stream"
+    s = browser.clean_settings({"display": "vnc", "human": "on", "profiles": [{"id": "main", "display": "vnc", "human": "on"}]})
+    assert "display" not in s and "human" not in s
+    assert "display" not in s["profiles"][0] and "human" not in s["profiles"][0]
+    client.put("/api/settings", json={"browser_feature": True})
+    st = client.get("/api/browser").json()
+    assert "display" not in st["settings"] and st["vnc"] == {"ok": False, "missing": ["x11vnc"]}
+    assert {p["shown"] for p in st["profiles"]} == {"stream"}
+    r = client.put("/api/browser/profiles/main", json={"display": "vnc"})        # no such field any more: ignored
+    assert r.status_code == 200 and "display" not in r.json()
+
+
+def test_a_vnc_profile_has_a_window_and_the_standard_one_stays_headless(monkeypatch):
+    from maxxing.browser import unit
+    monkeypatch.setattr(unit, "chrome_major", lambda chrome: "140")
+    std = unit.chrome_args(Path("/x/chrome"))
+    vnc = unit.chrome_args(Path("/x/chrome"), display="vnc")
+    assert "--headless=new" in std and "--window-size=1280,800" in std
+    assert "--headless=new" not in vnc and "--window-position=0,0" in vnc
+    assert f"--window-size={unit.VNC_SCREEN[0]},{unit.VNC_SCREEN[1]}" in vnc
+    assert [a for a in std if a != "--headless=new" and not a.startswith("--window-size")] == \
+        [a for a in vnc if a in std and not a.startswith("--window-size")]     # everything else is the same browser
+
+
+def test_a_stop_lets_chromium_write_its_sign_ins_before_its_screen_goes(mx, monkeypatch, tmp_path):
+    """Stopped all at once, Chromium lost its screen (Xvfb) and died before writing its latest cookies: the unit asks
+    Chromium alone first (KillMode=mixed), the rest is killed once it is gone."""
+    from maxxing.browser import unit
+    monkeypatch.delenv("MAXXING_BROWSER_LAUNCH", raising=False)
+    monkeypatch.setattr(unit, "chrome_bin", lambda: tmp_path / "chrome")
+    monkeypatch.setattr(unit, "chrome_major", lambda chrome: "140")
+    seen: list[list[str]] = []
+
+    class Done:
+        returncode = 0
+
+        async def communicate(self):
+            return b"", b""
+
+    async def fake_exec(*cmd, **kw):
+        seen.append([str(c) for c in cmd])
+        return Done()
+
+    async def no_online(slug):
+        return None
+    monkeypatch.setattr(unit.asyncio, "create_subprocess_exec", fake_exec)
+    monkeypatch.setattr(unit, "_online", no_online)
+    (tmp_path / "run").mkdir()
+    asyncio.run(unit.start("main", tmp_path / "p", tmp_path / "run", {}, None, display="vnc"))
+    cmd = seen[0]
+    assert cmd[0] == "systemd-run" and "KillMode=mixed" in cmd and "TimeoutStopSec=15" in cmd
+    assert cmd[cmd.index("/bin/sh"):][:2] == ["/bin/sh", "/mxhost.sh"]          # host.sh execs Chromium: the main process
+    assert "exec \"${MX_CHROME" in unit.HOST_SH.read_text()
+
+
+def test_a_stop_asks_chromium_to_quit_first_so_its_sign_ins_are_written(mx, monkeypatch, tmp_path):
+    """Chromium's network process writes the cookies it holds in memory (the sign-ins of the last minutes) only when
+    the browser quits by itself: a stop sends Browser.close (a command of the server, past the rules that refuse it to
+    clients) and waits for the unit to end, then stops it; a unit stop alone signals Chromium only (KillMode=mixed)."""
+    from maxxing.browser import relay, unit
+    run = tmp_path / "run"
+    run.mkdir()
+    (run / "cdp.sock").touch()
+    calls: list = []
+    alive = {"on": True}
+
+    async def http_get(sock, path, timeout=5.0):
+        return {"webSocketDebuggerUrl": "ws://localhost/devtools/browser/abc"}
+
+    class FakeCdp:
+        @classmethod
+        async def open(cls, sock, path, on_event=None):
+            calls.append(("open", path))
+            return cls()
+
+        async def call(self, method, params=None, session=None, timeout=30.0, *, own=False):
+            calls.append((method, own))
+            alive["on"] = False
+            return {}
+
+        async def close(self):
+            calls.append("closed")
+
+    async def unit_active(slug):
+        return alive["on"]
+
+    class Proc:
+        async def wait(self):
+            calls.append("systemctl stop")
+            return 0
+
+    async def fake_exec(*cmd, **kw):
+        return Proc()
+    monkeypatch.setattr(unit, "http_get", http_get)
+    monkeypatch.setattr(relay, "Cdp", FakeCdp)
+    monkeypatch.setattr(unit, "unit_active", unit_active)
+    monkeypatch.setattr(unit.asyncio, "create_subprocess_exec", fake_exec)
+    asyncio.run(unit.stop("main", None, run))
+    assert calls == [("open", "/devtools/browser/abc"), ("Browser.close", True), "closed", "systemctl stop"]
+    from maxxing.browser import rules
+    assert rules.check_command('{"id": 1, "method": "Browser.close"}')[0]          # still refused to every client
+    calls.clear()
+    (run / "cdp.sock").unlink()                                                  # no DevTools: the plain stop
+    asyncio.run(unit.stop("main", None, run))
+    assert calls == ["systemctl stop"]
+
+
+def test_the_vnc_link_of_a_navigator(mx):
+    from maxxing import config
+    from maxxing.browser import vnc
+    assert vnc.link("main", "me") == ""                                       # no public address: no link to give
+    config.update_config(public_url="https://h.example.com/")
+    assert vnc.link("main", "session:abc123def") == "https://h.example.com/api/browser/vnc/main?nav=session:abc123def"
+
+
+def test_novnc_files_never_leave_their_folder(mx, monkeypatch):
+    from maxxing.browser import unit, vnc
+    root = unit.novnc_dir()
+    (root / "app").mkdir(parents=True)
+    (root / "vnc.html").write_text("<html>")
+    (root / "app" / "ui.js").write_text("x")
+    (root.parent / "secret.txt").write_text("no")
+    assert vnc.static_file("vnc.html") == (root / "vnc.html").resolve()
+    assert vnc.static_file("app/ui.js") is not None
+    for rel in ("../secret.txt", "app/../../secret.txt", "/etc/passwd", "app", "nothing.js", ""):
+        assert vnc.static_file(rel) is None, rel
+    assert set(unit.vnc_available(fresh=True)["missing"]) <= {"xvfb", "x11vnc", "xauth"}   # noVNC is there
+
+
+def test_a_novnc_file_name_too_long_is_not_found_not_an_error(mx):
+    from maxxing.browser import unit, vnc
+    root = unit.novnc_dir()
+    root.mkdir(parents=True, exist_ok=True)
+    assert vnc.static_file("x" * 300) is None          # ENAMETOOLONG -> 404, never a 500
+    assert vnc.static_file("app/" + "x" * 300 + ".js") is None
+
+def test_only_keys_and_clicks_of_the_vnc_page_count_as_the_person_using_it():
+    from maxxing.browser import vnc
+    assert vnc.is_input(bytes([4, 1, 0, 0, 0, 0, 0, 97]))                     # a key down
+    assert vnc.is_input(bytes([5, 1, 0, 10, 0, 20]))                          # the mouse, left button down
+    assert not vnc.is_input(bytes([5, 0, 0, 10, 0, 20]))                      # the mouse moving
+    assert not vnc.is_input(bytes([3, 1, 0, 0, 0, 0, 5, 160, 3, 132]))        # a picture request
+    assert not vnc.is_input(b"RFB 003.008\n") and not vnc.is_input(b"")
+
+
+def test_the_window_of_the_navigator_watched_is_on_the_screen_the_others_beside_it():
+    from maxxing.browser import unit, vnc
+
+    class Cdp:
+        def __init__(self):
+            self.bounds = {}
+
+        async def call(self, method, params=None, timeout=0, **kw):
+            if method == "Browser.getWindowForTarget":
+                return {"windowId": {"t-me": 1, "t-s1": 2, "t-s1b": 2, "t-s2": 3}[params["targetId"]]}
+            if method == "Browser.setWindowBounds":
+                self.bounds[params["windowId"]] = params["bounds"]["left"]
+            return {}
+
+    class Watcher:
+        cdp = Cdp()
+        pages = {"t-me": {}, "t-s1": {}, "t-s1b": {}, "t-s2": {}}
+        navs = {"t-me": "me", "t-s1": "session:one111", "t-s1b": "session:one111", "t-s2": "session:two222"}
+
+        def nav_of(self, tid):
+            return self.navs[tid]
+
+        def front(self, nav):
+            return next((t for t, n in self.navs.items() if n == nav), None)
+
+    async def run():
+        w = Watcher()
+        lay = vnc.Layout(w)
+        await lay.arrange()
+        assert w.cdp.bounds == {}                                              # nobody ever watched: nothing moves
+        await lay.join(1, "session:one111")
+        width = unit.VNC_SCREEN[0]
+        away = width * unit.VNC_TILES                                          # beside the screen
+        assert w.cdp.bounds == {1: away, 2: 0, 3: away} and lay.watched() and lay.watched("session:one111")
+        assert lay.front() == "t-s1" and not lay.watched("me")
+        assert await lay.join(2, "me") == 1                                    # a second one watched: the next tile
+        assert w.cdp.bounds == {1: width, 2: 0, 3: away} and sorted(lay.fronts()) == ["t-me", "t-s1"]
+        assert await lay.join(3, "session:two222") == 2
+        assert w.cdp.bounds == {1: width, 2: 0, 3: 2 * width}
+        await lay.leave(1)
+        await lay.leave(2)
+        await lay.leave(3)
+        assert not lay.watched() and lay.front() is None
+
+    asyncio.run(run())
+
+
+def test_more_navigators_watched_than_tiles_the_oldest_gives_its_place(monkeypatch):
+    from maxxing.browser import unit, vnc
+    monkeypatch.setattr(unit, "VNC_TILES", 2)
+
+    class Watcher:
+        cdp = None
+        pages: dict = {}
+
+        def front(self, nav):
+            return None
+
+    async def run():
+        lay = vnc.Layout(Watcher())
+        assert await lay.join(1, "session:a") == 0 and await lay.join(2, "session:b") == 1
+        await lay.leave(2)                                                     # nobody watches b any more
+        assert await lay.join(3, "session:c") == 1 and not lay.evicted         # c takes the tile nobody looks at
+        kick = lay.kicks[1]
+        assert await lay.join(4, "session:d") == 0                             # all watched: the oldest (a) leaves
+        assert kick.is_set() and lay.evicted == {"session:a"} and 1 not in lay.viewers
+        assert lay.tiles == ["session:d", "session:c"]
+        assert await lay.join(5, "session:a") in (0, 1) and "session:a" not in lay.evicted   # opened again by the person
+
+    asyncio.run(run())
+
+
+def test_a_window_takes_the_shape_its_viewer_has_for_it_inside_the_tile():
+    from maxxing.browser import unit, vnc
+
+    class Watcher:
+        cdp = None
+        pages: dict = {}
+
+    async def run():
+        lay = vnc.Layout(Watcher())
+        assert lay.size_of("me") == unit.VNC_SCREEN
+        assert await lay.resize("me", 1400, 660) == (1400, 660)
+        assert await lay.resize("me", 5000, 100) == (unit.VNC_SCREEN[0], vnc.VNC_MIN[1])    # never out of the tile
+        assert await lay.resize("me", 0, 0) == unit.VNC_SCREEN and lay.size_of("session:x") == unit.VNC_SCREEN
+
+    asyncio.run(run())
+
+
+def test_a_turn_on_a_vnc_profile_is_given_its_screen_link(mx, monkeypatch):
+    from maxxing import browser, browser_mcp, config
+    from maxxing.browser import turns, unit
+    config.update_config(public_url="https://h.example.com")
+    monkeypatch.setattr(unit, "vnc_available", lambda fresh=False: {"ok": False, "missing": ["xvfb"]})
+    f = turns.mcp_config("sess-vnc-1", f"topic:{T}", "main", browser.settings())
+    env = json.loads(Path(f).read_text())["mcpServers"][browser.MCP_NAME]["env"]
+    assert "MAXXING_BROWSER_VNC" not in env                                    # no screen on this server: no link
+    monkeypatch.setattr(unit, "vnc_available", lambda fresh=False: {"ok": True, "missing": []})
+    f = turns.mcp_config("sess-vnc-1", f"topic:{T}", "main", browser.settings())
+    env = json.loads(Path(f).read_text())["mcpServers"][browser.MCP_NAME]["env"]
+    assert env["MAXXING_BROWSER_VNC"] == "https://h.example.com/api/browser/vnc/main?nav=session:sess-vnc-1"
+    os.environ["MAXXING_BROWSER_VNC"] = env["MAXXING_BROWSER_VNC"]
+    try:
+        assert env["MAXXING_BROWSER_VNC"] in browser_mcp.instructions()
+    finally:
+        os.environ.pop("MAXXING_BROWSER_VNC")
+    assert browser_mcp.instructions() == browser_mcp.INSTRUCTIONS
+
+
+def test_the_vnc_link_opens_the_browser_in_its_harness_window(client, mx):
+    # signed in: the window of the app (the screen with Claude's request, the hand, copy / paste), not the bare noVNC page
+    r = client.get("/api/browser/vnc/main", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "/settings/browser?live=1"
+    r = client.get("/api/browser/vnc/main?nav=session:abc123def", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "/settings/browser?session=abc123def"
+    assert client.get("/api/browser/vnc/no-such-profile", follow_redirects=False).status_code == 404
+
+
+def test_the_bars_of_the_vnc_window_on_a_browser_that_is_not_running(client, mx):
+    r = client.get("/api/browser/profiles/main/vnc-state")
+    assert r.status_code == 200
+    d = r.json()
+    assert d["me"] is False and d["asks"] == [] and "browser" in d            # nobody has the hand, nothing asked
+    assert client.get("/api/browser/profiles/no-such-profile/vnc-state").status_code == 404
+    # letting go of a tab nobody holds is not an error; the actions on a page need a running browser
+    assert client.post("/api/browser/profiles/main/vnc-do", json={"action": "release"}).status_code == 200
+    for act in ("text", "copy", "chooser"):
+        r = client.post("/api/browser/profiles/main/vnc-do", json={"action": act, "text": "abc"})
+        assert r.status_code == 409 and r.json()["error"] == "not_running", act
+    assert client.post("/api/browser/profiles/main/vnc-do", json={"action": "format-disk"}).status_code == 400
+    assert client.post("/api/browser/profiles/main/vnc-do", json={"action": "text", "text": "x" * 2001}).status_code == 422
+
+
+def test_typing_as_key_presses_is_ours_and_never_reaches_the_tools_child():
+    # type_text types as key presses unless mode "fast"; fill / fill_form only with mode "keys"
+    from maxxing.browser import cdm
+    assert cdm.keyed("type_text", {"text": "a"}) and not cdm.keyed("type_text", {"text": "a", "mode": "fast"})
+    assert cdm.keyed("fill", {"mode": "keys"}) and not cdm.keyed("fill", {"uid": "1", "value": "a"})
+    assert cdm.keyed("fill_form", {"mode": "keys"}) and not cdm.keyed("click", {"mode": "keys"})
+    # our arguments are dropped for the child; fill keeps its uid
+    assert cdm.child_args("type_text", {"text": "a", "uid": "1", "mode": "fast", "delayMs": 5}) == {"text": "a"}
+    assert cdm.child_args("fill", {"uid": "1", "value": "a", "mode": "fast"}) == {"uid": "1", "value": "a"}
+    tools = cdm.offered([{"name": "type_text", "inputSchema": {"properties": {"text": {}}}},
+                         {"name": "fill", "inputSchema": {"properties": {"uid": {}, "value": {}}}}])
+    assert {"uid", "mode", "delayMs"} <= set(tools[0]["inputSchema"]["properties"])
+    assert tools[0]["description"] == cdm.TYPE_DESCRIPTION
+    assert tools[1]["inputSchema"]["properties"]["mode"]["default"] == "fast"
+
+
+def test_every_character_gets_the_key_a_person_would_press():
+    from maxxing.browser import keys
+    assert keys.key_of("a") == ("KeyA", 65, False) and keys.key_of("A") == ("KeyA", 65, True)
+    assert keys.key_of("!") == ("Digit1", 49, True) and keys.key_of("?") == ("Slash", 191, True)
+    assert keys.key_of("é") == ("KeyE", 69, False) and keys.key_of("Ç") == ("KeyC", 67, True)
+    assert keys.key_of("😀") is None and keys.key_of("€") is None   # typed without a key code
+def test_the_human_like_driving_is_asked_by_the_call_never_a_setting(mx, monkeypatch):
+    """`human: true` on click / hover / drag / fill: done by the hand (pool._human), never sent to the tools child;
+    without it the child does it at once. The tools offered carry the argument."""
+    from types import SimpleNamespace
+
+    from maxxing import browser
+    from maxxing.browser import cdm, pool as pool_mod, replays
+    tools = {t["name"]: t for t in cdm.offered(cdm.shipped_tools())}
+    for name in ("click", "hover", "drag", "fill"):
+        assert tools[name]["inputSchema"]["properties"]["human"]["type"] == "boolean"
+    assert "human" not in tools["navigate_page"]["inputSchema"].get("properties", {})
+    sent: list[dict] = []
+    handed: list[str] = []
+
+    class _Child:
+        alive = True
+
+        async def call(self, method, params):
+            sent.append(params)
+            return {"content": [{"type": "text", "text": "done"}]}
+
+    p = pool_mod.Pool()
+    b = SimpleNamespace(trail={}, tabs=None, watcher=None, last_use=0, pid="main")
+    t = pool_mod.Turn("sess01", f"topic:{T}")
+    t.child = _Child()
+
+    async def turn(*a):
+        return t
+
+    async def ensure(pid):
+        return b
+
+    async def nothing(*a, **k):
+        return None
+
+    async def hand(b_, t_, name, args):
+        handed.append(name)
+        assert "human" not in args
+        return {"content": [{"type": "text", "text": "by hand"}]}
+    monkeypatch.setattr(pool_mod, "read_turn", lambda sid: {"owner": f"topic:{T}", "profile": "main"})
+    monkeypatch.setattr(browser, "active_for", lambda *a, **k: True)
+    monkeypatch.setattr(browser, "profile", lambda *a, **k: {"id": "main"})
+    monkeypatch.setattr(replays, "log_action", lambda *a, **k: None)
+    for attr, fn in (("exit_ready", nothing), ("ensure", ensure), ("_turn", turn), ("_level", nothing), ("_human", hand)):
+        monkeypatch.setattr(p, attr, fn)
+    asyncio.run(p.call("sess01", "click", {"uid": "1_2", "human": True}))
+    assert handed == ["click"] and sent == []
+    asyncio.run(p.call("sess01", "click", {"uid": "1_2"}))
+    asyncio.run(p.call("sess01", "click", {"uid": "1_2", "human": False}))
+    assert handed == ["click"] and sent == [{"name": "click", "arguments": {"uid": "1_2"}}] * 2   # never "human"
+
+
+def test_the_human_like_hand_travels_presses_and_carries():
+    import random
+    from maxxing.browser import human
+    pts = human.path((10, 10), (600, 400), random.Random(3))
+    assert 8 <= len(pts) <= 48 and pts[-1] == (600, 400)                       # a travel, ending exactly on the target
+    assert any(abs((y - 10) - (x - 10) * 390 / 590) > 3 for x, y in pts[:-1])  # a curve, not the straight line
+    box = {"x": 100, "y": 200, "w": 80, "h": 30, "vw": 1000, "vh": 700}
+    for seed in range(20):
+        x, y = human.point_in(box, random.Random(seed))
+        assert 116 <= x <= 164 and 206 <= y <= 224                             # in the element, never on its edge
+
+    class Cdp:
+        def __init__(self):
+            self.sent = []
+
+        async def call(self, method, params=None, **kw):
+            assert method == "Input.dispatchMouseEvent"
+            self.sent.append(params)
+            return {}
+
+    async def run():
+        cdp = Cdp()
+        hand = human.Hand(cdp, "s1", pos=(5, 5), rng=random.Random(1), speed=0)
+        await hand.click(300, 200, count=2)
+        kinds = [e["type"] for e in cdp.sent]
+        assert kinds[-4:] == ["mousePressed", "mouseReleased", "mousePressed", "mouseReleased"]
+        assert [e["clickCount"] for e in cdp.sent[-4:]] == [1, 1, 2, 2] and kinds.count("mouseMoved") >= 8
+        assert hand.pos == (300, 200)
+        cdp.sent.clear()
+        await hand.wheel(900)
+        assert all(e["type"] == "mouseWheel" for e in cdp.sent) and len(cdp.sent) >= 7
+        assert 899 <= sum(e["deltaY"] for e in cdp.sent) <= 901                # notch after notch, the whole way
+        cdp.sent.clear()
+        await hand.drag((300, 200), (700, 500))
+        kinds = [e["type"] for e in cdp.sent]
+        assert kinds[-1] == "mouseReleased" and kinds.count("mousePressed") == 1
+        carried = cdp.sent[kinds.index("mousePressed") + 1:-1]
+        assert carried and all(e["type"] == "mouseMoved" and e["buttons"] == 1 for e in carried)   # the button held
+        assert (cdp.sent[-1]["x"], cdp.sent[-1]["y"]) == (700, 500) and not hand.down
+
+    asyncio.run(run())
+
+
+
+
+def test_a_window_nobody_opened_goes_to_the_tab_claude_just_used(tmp_path, monkeypatch):
+    """The Google sign-in window of a "Continue with Google" button (FedCM) says no opener: it is the session's when
+    Claude acted on one of its tabs a moment ago, the person's otherwise."""
+    import time
+    from maxxing import browser
+    from maxxing.browser.pool import Browser, POPUP_S
+    from maxxing.browser.tabs import Tabs
+    monkeypatch.setattr(browser, "tabs_dir", lambda: tmp_path)
+    t = Tabs("main")
+    b = Browser({"id": "main"}, t)
+    t.claim({"kind": "session", "sid": "s1"}, nav="session:s1")
+    assert t.resolve({"type": "page", "targetId": "A", "url": "https://shop.example/login"})["nav"] == "session:s1"
+    # nobody acted: a page without an opener is the person's
+    assert t.resolve({"type": "page", "targetId": "B", "url": "https://x.example/"})["nav"] != "session:s1"
+    # Claude clicked in A a moment ago: the window that appears by itself is the session's
+    b.claude_at["A"] = time.time()
+    assert t.resolve({"type": "page", "targetId": "C", "url": "https://accounts.example/signin"})["nav"] == "session:s1"
+    # long after: the person's again
+    b.claude_at["A"] = time.time() - POPUP_S - 1
+    assert t.resolve({"type": "page", "targetId": "D", "url": "https://y.example/"})["nav"] != "session:s1"
+
+
+@pytest.mark.parametrize("case", ["picker", "hidden_field", "nothing", "stale_uid", "snapshot"])
+def test_upload_file_is_done_by_harness_and_the_tools_child_never_gets_a_path(case):
+    """upload_file: the tools child only gets a click on the uid (never a file path, so it keeps its own path checks);
+    the picker that click opens is filled by Harness, else the page's only file field, else a clear error."""
+    from types import SimpleNamespace
+
+    from maxxing.browser import cdm, pool as pool_mod
+    assert not [a for a in cdm.ARGS if "unrestricted" in a]
+
+    child_calls: list[dict] = []
+    given: list[tuple] = []
+
+    class _Child:
+        async def call(self, method, params):
+            child_calls.append(params)
+            if params["name"] == "take_snapshot":
+                return {"content": [{"type": "text", "text": "the snapshot"}]}
+            if case == "stale_uid":                      # the button is gone (the page changed)
+                return {"isError": True, "content": [{"type": "text", "text": "No such element 1_4"}]}
+            if case in ("picker", "snapshot"):           # the click opened the page's picker
+                w.choosers["t1"] = {"tid": "t1", "node": 7, "multiple": True}
+            return {"content": [{"type": "text", "text": "clicked"}]}
+
+    class _Cdp:
+        async def call(self, method, params, session=None, timeout=None):
+            if method == "DOM.getDocument":
+                return {"root": {"nodeId": 1}}
+            if method == "DOM.querySelectorAll":
+                return {"nodeIds": [5] if case in ("hidden_field", "stale_uid") else [5, 6]}
+            if method == "DOM.getAttributes":
+                return {"attributes": ["type", "file"]}
+            if method == "DOM.setFileInputFiles":
+                given.append(("field", tuple(params["files"]), params["nodeId"]))
+            return {}
+
+    class _W:
+        cdp = _Cdp()
+        choosers: dict = {}
+
+        def front(self, nav):
+            return "t1"
+
+        def chooser_of(self, nav):
+            return self.choosers.get("t1")
+
+        async def _session(self, tid):
+            return "s1"
+
+        async def give_files(self, nav, paths):
+            given.append(("picker", tuple(paths)))
+            self.choosers.pop("t1", None)
+
+    w = _W()
+    p = pool_mod.Pool()
+    b = SimpleNamespace(watcher=w, pid="main")
+    t = SimpleNamespace(child=_Child(), last_target="t1", nav="session:s")
+    staged = ["/mxrun/uploads/a/one.png", "/mxrun/uploads/a/two.png"]
+    handed: dict = {"files": False}
+    res = asyncio.run(p._upload(b, t, "1_4", staged, {}, snapshot=case == "snapshot", handed=handed))
+    click = {"name": "click", "arguments": {"uid": "1_4"}}
+    if case == "snapshot":                               # includeSnapshot: the page after the files
+        assert child_calls == [click, {"name": "take_snapshot", "arguments": {}}]
+        assert [c["text"] for c in res["content"]][-1] == "the snapshot"
+    else:
+        assert child_calls == [click]                    # no path ever reaches the child
+    assert handed["files"] is (case in ("picker", "hidden_field", "snapshot"))
+    if case in ("picker", "snapshot"):
+        assert not res.get("isError") and given == [("picker", tuple(staged))]
+    elif case == "hidden_field":
+        assert not res.get("isError") and given == [("field", tuple(staged[:1]), 5)]   # not multiple: the first
+        assert "only the first" in res["content"][0]["text"]
+    elif case == "stale_uid":                            # never the page's other field instead
+        assert res["isError"] and given == [] and "No such element" in res["content"][0]["text"]
+    else:
+        assert res["isError"] and given == [] and "No file picker" in res["content"][0]["text"]
+    assert asyncio.run(p._upload(b, t, "", staged, {}))["isError"]
+
+
+@pytest.mark.parametrize("case", ["restart", "missing_file", "no_picker", "given"])
+def test_upload_file_through_pool_call_never_retries_with_paths_and_removes_unused_copies(mx, monkeypatch, tmp_path, case):
+    """A tools child that stopped before the click: no retry with the staged paths (its uid is gone), a clear answer.
+    Copies that no page got (a file missing, nothing opened, a restart) are removed at once; given ones stay."""
+    from types import SimpleNamespace
+
+    from maxxing import browser
+    from maxxing.browser import cdm, pool as pool_mod, replays
+    monkeypatch.setenv("MAXXING_BROWSER_LAUNCH", "direct")
+    sent: list[dict] = []
+
+    class _Child:
+        alive = True
+
+        async def call(self, method, params):
+            if case == "restart":
+                self.alive = False
+                raise cdm.NotSent("the browser tools stopped (broken pipe)")
+            sent.append(params)
+            return {"content": [{"type": "text", "text": "clicked"}]}
+
+    b = SimpleNamespace(trail={}, tabs=None, watcher=None, last_use=0, pid="main", run=tmp_path / "run")
+    t = pool_mod.Turn("sess01", f"topic:{T}")
+    t.child = _Child()
+
+    def claude_file(b_, owner_path, raw):
+        if raw == "missing.mp4":
+            raise browser.BrowserError(404, "upload", "No such file: missing.mp4")
+        return pool_mod.stage(b_, raw, data=b"x" * 10)
+
+    async def turn(*a):
+        return t
+
+    async def ensure(pid):
+        return b
+
+    async def nothing(*a, **k):
+        return None
+
+    async def upload(b_, t_, uid, staged, before, snapshot=False, handed=None):
+        await t_.child.call("tools/call", {"name": "click", "arguments": {"uid": uid}})
+        if case == "given":
+            handed["files"] = True
+            return {"content": [{"type": "text", "text": "File picker filled"}]}
+        return pool_mod._error("No file picker opened")
+    p = pool_mod.Pool()
+    monkeypatch.setattr(cdm, "shipped_tools", lambda: [])
+    monkeypatch.setattr(pool_mod, "read_turn", lambda sid: {"owner": f"topic:{T}", "profile": "main"})
+    monkeypatch.setattr(pool_mod, "claude_file", claude_file)
+    monkeypatch.setattr(browser, "active_for", lambda *a, **k: True)
+    monkeypatch.setattr(browser, "profile", lambda *a, **k: {"id": "main"})
+    monkeypatch.setattr(replays, "log_action", lambda *a, **k: None)
+    monkeypatch.setattr(p, "exit_ready", nothing)
+    monkeypatch.setattr(p, "ensure", ensure)
+    monkeypatch.setattr(p, "_turn", turn)
+    monkeypatch.setattr(p, "_level", nothing)
+    monkeypatch.setattr(p, "_upload", upload)
+    files = ["one.mp4", "missing.mp4"] if case == "missing_file" else ["one.mp4", "two.mp4"]
+    res = asyncio.run(p.call("sess01", cdm.UPLOAD_TOOL, {"uid": "1_4", "filePaths": files}))
+    left = [x for x in (b.run / "uploads").rglob("*") if x.is_file()]
+    assert not any("filePaths" in c.get("arguments", {}) for c in sent)        # never the child's own upload_file
+    if case == "given":
+        assert not res.get("isError") and len(left) == 2                       # the page may still read them
+    else:
+        assert res["isError"] and left == []
+    if case == "restart":
+        assert "take_snapshot" in res["content"][0]["text"]
+    assert asyncio.run(p.call("sess01", cdm.UPLOAD_TOOL, {"filePaths": ["one.mp4"]}))["isError"]   # no uid: no copy
+    assert [x for x in (b.run / "uploads").rglob("*") if x.is_file()] == left
+
+
+def test_the_vnc_stream_needs_a_one_use_token_the_cookie_and_the_same_origin(client, mx, monkeypatch):
+    """The noVNC stream drives a signed-in browser: like the live view and the terminal, it needs a fresh token of
+    POST /live-token on top of the cookie and the page's own origin."""
+    from starlette.websockets import WebSocketDisconnect
+
+    from maxxing import browser, security
+    from maxxing.api import browser as api_browser
+    client.put("/api/settings", json={"browser_feature": True})
+    monkeypatch.setattr(browser, "display", lambda: "stream")          # past the keys: a server without the screen
+    origin = {"origin": "http://testserver"}
+
+    def code(url, headers):
+        with pytest.raises(WebSocketDisconnect) as e:
+            with client.websocket_connect(url, headers=headers) as ws:
+                ws.receive_bytes()
+        return e.value.code
+    url = "/api/browser/vnc/main/ws?nav=me"
+    assert code(url, origin) == 4403                                         # no token
+    assert code(url + "&t=nope", origin) == 4403
+    tok = client.post("/api/browser/live-token").json()["token"]
+    assert code(f"{url}&t={tok}", {"origin": "https://evil.example.com"}) == 4403
+    tok = client.post("/api/browser/live-token").json()["token"]
+    assert code(f"{url}&t={tok}", origin) == 4409                            # past the keys: told the screen is missing
+    assert code(f"{url}&t={tok}", origin) == 4403                            # used once
+    tok = client.post("/api/browser/live-token").json()["token"]
+    client.cookies.delete(security.COOKIE)
+    assert code(f"{url}&t={tok}", origin) == 4403                            # a token without the signed-in cookie
+    client.cookies.set(security.COOKIE, security.make_cookie())
+    tok = client.post("/api/browser/live-token").json()["token"]
+    later = time.time() + api_browser.LIVE_TOKEN_S + 1
+    monkeypatch.setattr(api_browser.time, "time", lambda: later)
+    assert code(f"{url}&t={tok}", origin) == 4403                            # expired
+
+
+def test_the_vnc_screen_is_opened_with_a_cookie_and_without_ac():
+    """Without a unit (rootless install) the screen's socket /tmp/.X11-unix/X<N> is shared with every account."""
+    sh = __import__("maxxing.browser.unit", fromlist=["HOST_SH"]).HOST_SH.read_text()
+    xvfb = next(line for line in sh.splitlines() if line.strip().startswith("Xvfb "))
+    assert " -ac" not in xvfb and '-auth "$XAUTHORITY"' in xvfb
+    assert 'export XAUTHORITY="$R/Xauthority"' in sh
+    from maxxing.browser import unit
+    assert ("xauth", "xauth") in unit.VNC_TOOLS
+
+
+def _free_port() -> int:
+    import socket
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+@pytest.mark.skipif(os.geteuid() != 0 or not all(shutil.which(b) for b in ("Xvfb", "xauth", "xdpyinfo", "runuser", "socat")),
+                    reason="needs root, Xvfb, xauth, xdpyinfo, runuser and socat")
+def test_another_account_of_the_server_cannot_reach_the_vnc_screen(tmp_path):
+    """host.sh in direct mode: the browser (here a script) reaches the screen, the account nobody is refused."""
+    import signal
+    from maxxing.browser import unit
+    n = next(i for i in range(150, 400) if not Path(f"/tmp/.X11-unix/X{i}").exists() and not Path(f"/tmp/.X{i}-lock").exists())
+    run = tmp_path / "run"
+    run.mkdir(mode=0o700)
+    chrome = tmp_path / "chrome"
+    chrome.write_text('#!/bin/sh\nxdpyinfo -display "$DISPLAY" >/dev/null 2>&1; echo "$? $XAUTHORITY" > "$MX_RUN/own"\nexec sleep 60\n')
+    chrome.chmod(0o755)
+    env = {k: v for k, v in os.environ.items() if k not in ("XAUTHORITY", "DISPLAY")}
+    env.update(MX_RUN=str(run), MX_VNC="1", MX_DISPLAY=str(n), MX_SCREEN="640x480", MX_CHROME=str(chrome),
+               MX_PROXY_PORT=str(_free_port()), MX_CDP_PORT=str(_free_port()))
+    p = subprocess.Popen(["/bin/sh", str(unit.HOST_SH)], env=env, start_new_session=True,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    try:
+        assert wait_for(lambda: (run / "own").exists(), timeout=20)
+        other = subprocess.run(["runuser", "-u", "nobody", "--", "xdpyinfo", "-display", f":{n}"],
+                               capture_output=True, text=True, timeout=20, cwd="/",
+                               env={k: v for k, v in env.items() if not k.startswith("MX_")} | {"HOME": "/nonexistent"})
+        assert other.returncode != 0, other.stdout[:200]
+        assert (run / "own").read_text().split() == ["0", str(run / "Xauthority")]
+        assert (run / "Xauthority").stat().st_mode & 0o077 == 0
+    finally:
+        with contextlib.suppress(ProcessLookupError):
+            os.killpg(p.pid, signal.SIGTERM)
+        p.wait(10)
+
+
+def test_the_server_stopping_stops_every_browser_at_once_and_kills_what_is_cut_short(monkeypatch):
+    """Server shutdown: every profile is stopped at the same time within one deadline; a browser whose graceful quit
+    is cut short is killed at once, its tools child too, and its proxy no longer listens."""
+    from types import SimpleNamespace
+
+    from maxxing.browser import pool as pool_mod, unit
+
+    killed: list[str] = []
+    started: list[str] = []
+
+    async def slow_stop(slug, proc, run=None):
+        started.append(slug)
+        try:
+            await asyncio.sleep(30)                          # a profile that takes long to write its state
+        except asyncio.CancelledError:
+            unit.kill_now(slug, proc)
+            raise
+    monkeypatch.setattr(unit, "stop", slow_stop)
+    monkeypatch.setattr(unit, "kill_now", lambda slug, proc: killed.append(slug))
+
+    class _Proxy:
+        def __init__(self):
+            self.listening = True
+
+        def close(self):
+            self.listening = False
+
+        async def stop(self):
+            self.close()
+
+    class _Proc:
+        returncode = None
+
+        def kill(self):
+            self.returncode = -9
+
+    async def go():
+        p = pool_mod.Pool()
+        bs = []
+        for pid in ("a", "b", "c"):
+            t = SimpleNamespace(child=SimpleNamespace(proc=_Proc()))
+
+            async def turn_stop(t=t):
+                pass
+            t.stop = turn_stop
+            b = SimpleNamespace(pid=pid, state="running", released=asyncio.Event(), turns={"s": t}, watcher=None,
+                                proc=None, run=None, proxy=_Proxy(),
+                                tabs=SimpleNamespace(all_asleep=lambda: None, save=lambda: None))
+            p.browsers[pid] = b
+            bs.append(b)
+        t0 = time.monotonic()
+        with contextlib.suppress(asyncio.TimeoutError):
+            await asyncio.wait_for(p.stop_all(), 0.5)
+        return bs, time.monotonic() - t0, p
+    bs, took, p = asyncio.run(go())
+    assert sorted(started) == ["a", "b", "c"] and set(killed) == {"a", "b", "c"}     # all asked, none left running
+    assert took < 2 and not p.browsers
+    assert all(not b.proxy.listening and b.turns["s"].child.proc.returncode == -9 for b in bs)
+
+
+def test_installing_the_screen_stops_only_profiles_still_idle_once_the_start_lock_is_taken(monkeypatch):
+    """After the screen install, a profile shown another way restarts at its next use - unless it is starting, busy,
+    asked something, or became busy while another profile's start held the lock."""
+    from types import SimpleNamespace
+
+    from maxxing.browser import asks, pool as pool_mod
+
+    stopped: list[str] = []
+    monkeypatch.setattr(asks, "pending_for_profile", lambda pid: pid == "asked")
+
+    def fake(pid, state="running", display="headless"):
+        b = SimpleNamespace(pid=pid, state=state, display=display, turns={}, watcher=None, control={})
+        b.busy = lambda: bool(b.turns or b.control)
+        return b
+
+    async def go():
+        p = pool_mod.Pool()
+
+        async def stop_locked(pid, why):
+            stopped.append(pid)
+            p.browsers.pop(pid, None)
+        p._stop_locked = stop_locked
+        for b in (fake("late"), fake("idle"), fake("starting", "starting"), fake("asked"), fake("shown", display="vnc")):
+            p.browsers[b.pid] = b
+        busy = fake("busy")
+        busy.turns = {"s": object()}
+        p.browsers["busy"] = busy
+        async with p._start_lock:                            # another profile is starting
+            task = asyncio.create_task(p.stop_other_display("vnc"))
+            await asyncio.sleep(0.05)
+            p.browsers["late"].turns = {"s2": object()}      # a turn took it meanwhile
+        await task
+    asyncio.run(go())
+    assert stopped == ["idle"]
+
+
+def test_a_screen_that_could_not_be_installed_says_why_in_settings(client, mx, monkeypatch):
+    """The browser installed, its screen not (noVNC download, a package): the browser works headless, and Settings
+    shows why next to the Install button of the screen."""
+    from maxxing.api import browser as api_browser
+    from maxxing.browser import unit
+
+    def setup(log_line, screen_error=None):
+        log_line("The screen of the browser was not installed (download failed): ...")
+        screen_error("download failed")
+        return []
+    monkeypatch.setattr(unit, "setup", setup)
+    monkeypatch.setattr(unit, "available", lambda fresh=False: {"ok": True, "missing": []})
+    monkeypatch.setattr(unit, "vnc_available", lambda fresh=False: {"ok": False, "missing": ["noVNC"]})
+    for k, v in (("running", True), ("error", None), ("screen_error", None), ("log", [])):
+        monkeypatch.setitem(api_browser._setup, k, v)
+    api_browser._run_setup(False)
+    st = client.get("/api/browser").json()["setup"]
+    assert st["error"] is None and st["screen_error"] == "download failed" and st["running"] is False

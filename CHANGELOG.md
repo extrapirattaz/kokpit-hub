@@ -3,10 +3,254 @@
 All notable changes to Harness Maxxing. Versions follow semantic versioning (the alphas of 2.0.0 are below).
 `maxxing update` prints the lines added here since your installed version.
 
-## Unreleased
+## 2.3.0 - 2026-12-18
+
+New:
+- **The Harness Browser gets a real window.** The browser is now a real Chromium window on a virtual screen of the server, watched and driven inside Harness (noVNC), instead of a windowless browser and its live view. Nothing to choose: profiles, sign-ins, exits, Claude's tools and limits stay the same. Claude's request and **Hand back to Harness** stay in a bar under the screen, always at the same place; copy and paste, files for the page and full screen are there, and the browser always takes the size of your window; the window is framed in its project's colour and shows its profile and the session using it, so you always know whose sign-ins you are in; up to three sessions of a profile are watched at once, and Claude writes the link of its screen when it needs you. The screen (Xvfb, x11vnc, noVNC) is installed with the browser; on a server set up before, Settings → Browser shows **Install** (or `maxxing browser setup`), and until then the browser runs as before. Thanks to MatisseMoni.
+- **Claude can act like a person on sites that resist.** When a button ignores a click or a site refuses a field filled at once, Claude can ask for that one action to be done as a hand does it: the pointer travels along a curve, a click is a press held a moment, a drag is carried, fields are typed key by key. Slower, only when needed, no setting.
+- **Text typed with real key presses.** In the Harness Browser, `type_text` now presses a real key for each character (capitals, accents and emojis included), so the fields that listen to the keys (search boxes with suggestions, codes, chats, rich editors) take what Claude types. Claude can also ask for it when it fills a form. Thanks to MatisseMoni.
+- **Claude gives several files, and big ones, to a page.** In the Harness Browser, `upload_file` now takes up to 20 files of Claude's own folder at once, up to 2 GB each (a video for a post), and works on the button that opens the file window as well as on the file field itself: the window never opens, it is filled. Thanks to MatisseMoni.
+- **Another engine for one session.** With more than one engine ready, the model menu of a session (and of a new session) now lists the engines above the models: pick Codex, OpenCode or another one for this session only, and change it later as you change its model. The next message runs on it, the new engine is given what was said before, and coming back goes on with the previous engine's own thread. The engine of Settings -> Engine stays the default of everything else (agents, scheduled jobs, Jarvis, Telegram). Also from a terminal: `maxxing sessions new ... --engine codex`. See the page Engines of the documentation.
+- **Pinned messages in Team.** Pin an important message of a chat (its menu -> **Pin**): it stays at hand in a bar under the chat's name, for every member. A click on the bar shows the message and goes to the next pin; the list button shows them all, with **Unpin**.
+
+Fixed:
+- **Browser:** a sign-in made in the last minutes before a browser goes to sleep, is stopped or the server restarts is kept: the browser now closes itself properly and writes it first.
+- **Browser:** testing a SOCKS5 exit whose proxy answers very slowly says that it did not answer in time, as for an HTTP proxy.
+- **"Continue with Google" windows reach Claude's session, and sites no longer say "You are offline".** In the Harness Browser, the sign-in window Chromium opens by itself after such a button now belongs to the session that clicked it, instead of the person's browser where the session could not see it. Pages also stopped believing the browser was offline, which made some sign-in buttons do nothing. Thanks to MatisseMoni.
+- **Links that open an application no longer block a page.** In the Harness Browser, a link such as `mailto:` or an app's own address (`tiktok://`, `zoommtg:`) is now cancelled and the page stays as it is. In a browser with a window, Chromium answered with its own "Open xdg-open?" window, which Claude could neither see nor close. Thanks to MatisseMoni.
+- **Files:** a shortcut (symbolic link) whose target was removed shows in its folder again, so it can be renamed or deleted from the page.
+- **Webhooks:** the times of a store hook's CSV export and of `maxxing webhooks list`, `calls` and `data` are in the time zone of Settings, as on the page, instead of the server's.
+- **Webhooks:** a call whose event name holds a NUL character runs the script instead of failing, and a NUL in a hook's command or folder is refused when it is saved.
+- **Mail server:** the first domain added can be removed like the others (the server's mail name does not depend on it); only the last domain stays, and the server's own notices go to a domain that still has a mailbox.
+- **Signal:** an unreadable signal.json no longer wipes the linked account.
+- **Signal:** two attachments without a name in one message no longer overwrite each other.
+- **Signal:** saving the settings of a registered number no longer asks Signal for a new SMS code.
+- **Signal:** a thumbs up on an older message no longer answers the pending choice.
+- **Signal:** a mention of Harness no longer flattens the line breaks and indentation of the message.
+- **Signal:** no longer shown connected when signal-cli does not answer or no longer knows the account.
+- **LINE:** a reply rich in emojis is sent whole (in a second message) instead of losing its end.
+- **LINE:** a mention of a bot whose name has an emoji no longer eats the first character of the command.
+- **Grok:** reading its version no longer changes HOME for the whole server.
+- **Grok:** an error without details is shown instead of crashing the turn.
+- **Grok:** a decompression that takes too long is a failed install with a message, not a crash.
+- **Grok:** a refused model switch fails the turn instead of answering with the old model, and the cost uses the model that answered.
+- **Vibe:** a reinstall that fails keeps the version that worked.
+- Other engines get the approved MCP servers of the folder's .mcp.json even before Claude Code ever ran.
+- **MCP auto-load:** a server whose name has punctuation (tools.prod) is loaded again in the topics that used it.
+- **Engine skills catalogue:** descriptions on several lines are read, and skills started only by /name are no longer offered to other engines.
+- **Copilot:** an MCP tool whose input has a command is shown as that tool, not as a shell command.
+- **Grok, Qwen and Vibe:** a web search is shown as a web search with its words, not as an empty web fetch.
+- **Mail server:** the SPF check applies the first matching term, so an exclusion of this server is no longer shown as OK.
+- **Mail server log:** a delivery the other server deferred with the word reject is shown as waiting, not refused.
+- **Mail server:** logs --tail above 200 shows every event asked for.
+- **Mail server CLI:** logs, uninstall, domain remove, box remove and password, and alias set and remove answer in JSON with --json.
+- **Mail server CLI:** a domain written with a final dot works with mailserver dns.
+- **Mail server:** uninstall puts back the configuration as it was before the latest install, not as it was before the first one.
+- **Mail server:** Exim or Sendmail installed after an earlier mail server of Harness is detected again before an install.
+- **Mail server:** uninstall starts again the mail services that were running before and enables only those that were enabled.
+- **Mail server:** a failed restart, reload or Postfix setting is reported instead of being ignored.
+- **Mail server:** uninstall --purge says which data could not be deleted instead of announcing it all deleted.
+- **Mail server:** the certificate links are updated one at a time, so two open tabs no longer cause a passing error.
+- **Engine fallback:** when an engine refuses a turn before it starts, the next engine gets the original message and its files.
+- **Engine fallback:** an entry with its own model is checked against that model's provider key, not the engine's default model.
+- **Engine fallback:** an entry whose model its engine does not run is refused, and never runs on that engine's default model instead.
+- **engines model / favorite CLI:** saving one engine's setting no longer puts back old settings of the other engines.
+- **engines favorite:** adding a favorite when the list is full is refused with a message instead of being dropped silently.
+- **Engine accounts:** a new account gets a name no other account has, and accounts use refuses a name shared by several accounts.
+- memory-review learn --write no longer overwrites a skill that already exists: it is skipped and listed.
+- **memory-review:** run --json, apply, undo and reject exit with an error code when they fail.
+- **devices add:** warns when the pairing address only works on the server itself, and takes --url for the address devices reach.
+- **Providers:** a key limited to some topics is no longer suggested, since it cannot be selected.
+- **telegram mode simple:** the CLI says how many threads Telegram really deleted, and which could not be.
+- **hub keys / hub claude:** an account that did not get the change is reported and the command fails.
+- maxxing hub without a sub-command shows the status instead of crashing.
+- **Accounts:** when Incus does not answer, the shared folder is reported as not removed instead of passing for already gone.
+- **Accounts:** a disk limit Incus failed to set is an error and is no longer recorded as applied.
+- **macOS:** cleaning the caches never removes the folder of a running program whose path has a space, nor anything when ps fails.
+- **macOS:** the server log shown keeps its long lines whole.
+- **Discord:** a slash command reaches Harness before a message sent right after it.
+- **WhatsApp:** a bridge install cut in the middle is tried again at the next start instead of being taken for done.
+- **team send:** a file that cannot be copied is reported with a message instead of a Python trace.
+- **Engines:** two installs of the same engine (page and CLI) no longer run at once and break each other's download.
+- **Doctor:** the Claude sign-in check uses Harness's own Claude folder and accepts Claude Code running through a connected provider.
+- **Browser:** removing a profile from the CLI also erases its journal.
+- **Browser:** testing a device exit from the CLI says to test it from the page instead of reporting it down.
+- **Community and themes:** the install command to run again is shell-quoted and keeps --force, --source and --kind.
+- **Accounts:** the name update is refused by the form, like the server does.
+- **Accounts:** the host bar warns when the memory given is over the real memory, not a rounded one.
+- **Accounts:** leaving the new account form before the answer no longer jumps to the account.
+- **Accounts:** two keys deleted from the vault can be unticked from the organization again.
+- **Accounts:** saving limits, name or domain sends only what was changed here and keeps what was typed during the save; limits wait for the account to be created.
+- **Windows layout:** closing the Files window, or a project that moves it to another folder, asks before unsaved edits are lost.
+- **Windows layout:** a session of another project opened from a link shows up even before the workspace is loaded.
+- **Windows layout:** adding a widget while the desktop's widgets could not be read no longer removes the others.
+- **Presentation mode:** the tooltip of a desktop folder and the project color preview no longer show a real project name.
+- **Windows layout:** a maximized window dragged down and dropped back at the top fills the desktop again.
+- **Windows layout:** a desktop widget resized with a quick move follows the pointer to the end.
+- **Browser:** the session line no longer offers to close the tabs of a profile that has stopped.
+- **Browser:** the x of an agent run's browser line only hides it, it no longer closes the tabs another run of the agent is using.
+- **Browser settings:** Add a profile opens from an already open page, a deleted connection says so instead of loading forever, and an agent's window stays on its browser after handing back.
+- **Browser:** an exit's old test result is no longer shown after its settings change.
+- **Browser:** a Proxy connection can be added again, its address is asked before it is created.
+- **Browser:** the live picture of a browser whose last tab was closed no longer shows the closed page.
+- **Browser:** pasting more than 100,000 characters into the live view says the text was cut.
+- **Files:** a video replaced at the same path shows its own sound, length and qualities, not the old file's.
+- **Files:** Auto plays a ready copy of a video instead of showing an error when the copy it would pick failed.
+- **Files:** a video copy refused because the conversion queue was full is asked again a little later.
+- **Files:** a spreadsheet with more sheets than can be shown says some sheets are missing.
+- **Files:** editing a file that mixes Windows and Unix line breaks says saving will write them all the same way.
+- **Changes:** Restore puts back only the files an undo or a revert changed, joins only undos of the same session, and a failed undo says so.
+- **Changes:** Commit and push always runs the repository's verification first, even one just added in another tab.
+- **Changes:** Commit, push and open a pull request no longer pushes to the default branch when it is not main or master.
+- **Changes:** a verification that fails after a commit from the Uncommitted view is shown, with Push anyway.
+- **Changes:** Ctrl+Enter during a commit no longer starts a second one, and a proposed message no longer replaces what was typed meanwhile.
+- **Changes:** the commit message being written is kept when a file is opened to read it.
+- **Changes:** the link to what a commit takes keeps This turn in the view selector.
+- **Changes:** a diff still too long once shown whole says so instead of keeping a Show all button that does nothing.
+- **Backup:** a nightly backup that could not be scheduled is shown with Retry, and the last run's result is cleared when the repository changes.
+- **Settings:** security, signed-in browsers, backup, project packs and import show the error with Retry when they cannot be read, instead of loading forever.
+- **Devices:** the terminal of a device takes the window's size even when it was resized while connecting.
+- **E-mail:** the security chosen for a port no longer depends on the ports typed before it.
+- **E-mail:** All mailboxes says when empty mailboxes were checked, or why a check failed, instead of never checked.
+- **Mail server:** a reverse DNS that could not be checked is shown as not checked, not as set.
+- **Mail server:** adding an alias that already exists asks before replacing its recipients, and deleting one asks first, listing the aliases that go with it.
+- **Mail server:** DNS records published only in part are reported as an error, not as added.
+- **Mail server:** removing a domain says when Cloudflare kept some of its DNS records.
+- **Mail server:** the journal keeps its filter chips when the chosen kind has no event left after a refresh.
+- **Import:** Cancel is disabled while an import is being applied, since it can no longer stop it.
+- **Import:** the session that finishes an import starts in the general inbox, not in another project's inbox.
+- **Agents:** importing an agent file names its folder after the last file picked, unless a name was typed.
+- **MCP:** the connection dialog no longer shows the sign-in of a server opened before under another server's name.
+- **MCP:** the Connect button in a chat signs in to the server of that session's folder when two topics have a server of the same name.
+- **Agents:** the MCP servers offered in an agent's settings are only those its runs can load.
+- **Local models:** Copy the key copies it in one click, and a key renewed or revoked elsewhere is no longer shown.
+- **welcome:** the page scrolls on phones, the Continue button of a long step is reachable.
+- **Voice settings:** switching between Groq and OpenAI clears the key typed for the other engine.
+- **App updates:** a tab no longer reloads in the middle of an upload when another tab switches version, and a tab opened on the first visit picks up later updates.
+- **Share to the app:** two shares made in a row both reach the app, the second no longer erases or mixes with the first.
+- **Update button:** 'Updated' only once the new version answered its health check, and an update that never reports back offers to try again instead of spinning forever.
+- **Session tree:** a plain click made while a multi-selection loads is no longer overridden, and archived sessions are left out of a multi-selection.
+- **Notifications:** 'Mark all as read' waits for the list of the chosen source, so an event not shown yet stays unread.
+- **Welcome:** a UTC time zone you chose is kept when you come back to the language step, not replaced by the browser's.
+- **Welcome:** a step whose data cannot be loaded says so with Retry (and Skip on the profile step), and Back during a slow save no longer jumps ahead.
+- **Welcome import:** Back and Skip wait while an import is applied, and Continue after an import goes straight to the next step.
+- **Welcome summary:** with another engine than Claude, the summary shows that engine's connection instead of 'Claude connection: to do'.
+- **Welcome:** linking Telegram marks the messaging step done at once.
+- **Messaging settings:** a failed refresh no longer wipes the forms and what you were typing.
+- **Screenshot tool:** 'Whole session' captures the session on screen (not a hidden tab), says when the start of a session could not be loaded, and Enter on Cancel cancels.
+- **Session options:** the menu scrolls in a low window and follows the window size, and presentation mode hides session titles, artifact file names and the topics of a key.
+- Text boxes grow again when they get narrower, so no line of a draft is hidden.
+- **Key fields:** pasting the rest of a multi-line key after its first line keeps the line break.
+- **Install on your phone:** the QR code uses the public address when the page is open on localhost, instead of an address the phone cannot reach.
+- **Infra mail:** Refresh is no longer overwritten by an older answer arriving after it.
+- **Themes and Updates settings:** a list that cannot be loaded says so with Retry instead of looking empty, and Reload in Themes also refreshes the 'changed' badge.
+- **Settings:** the active section is scrolled fully into view in a long list, and confirming a word typed with an input method no longer opens a section.
+- **Status line:** 'agents have news' counts agents, not their unread results, and a quota window past its reset is no longer reported as used up.
+- Closing a session just created no longer flashes the new-session form while it slides away.
+- Right-click menus stay open when another area of the page scrolls by itself (a conversation receiving output).
+- **Time zone list:** the UTC offsets follow a daylight saving change while the app stays open.
+- **App icons:** flags and keycap emoji (1️⃣, #️⃣) are accepted as an app's emoji.
+- **German, Spanish and Chinese:** the avatar choices that had the same name now have distinct names.
+- **Cloud voices:** saying 'stop' also drops the request not handed over yet, and a request is sent in the language just detected.
+- **Cloud voices:** a session's answer or a tool result arriving while the connection opens or renews is delivered once it is up, and Gemini no longer sends the microphone to a connection not set up yet.
+- **Gemini voice:** words transcribed just after the model hands a request over go with that request, not with the next one.
+- **Wake word:** it can always be switched off, even while the phrase field holds an invalid phrase.
+- **Voice mode:** voices still to download cannot be picked while another voice installs, so the chosen voice is never left uninstalled.
+- **Listen:** Japanese inside a code block no longer disables Listen.
+- **Listen:** a reading that stops partway now says so.
+- **Terminal:** a network cut no longer drops the tab of a terminal still running on the server, it reconnects.
+- **Terminal drawer:** 'Close all' asks first when it would close terminals of other sessions, the drawer closes when its last shell exits, and 'Send the selection' follows the active tab.
+- **Welcome projects step:** Continue waits for the list of packs (with Retry if it fails), Back waits while packs are added, and a retry does not add a pack twice.
+- **Feature switches:** two quick clicks can no longer save the opposite of what is shown.
+- **Messaging app setup:** changes typed while a save runs are kept.
+- **Phone:** the Sessions button of a task project opens a session of that project, not the last session seen elsewhere.
+- **Team chat:** links ending with a closing bracket of their own (http://[::1], .../items[1]) keep it.
+- **What's new:** after a big update it shows every version received, and a changelog that failed to load says so and is offered again.
+- **Themes:** the theme in use follows the changes Claude makes to it without a page reload.
+
+## 2.2.0 - 2026-12-16
 
 Changed:
+- **No more license key.** Settings -> About, the welcome steps and the installer no longer ask for or show an Enterprise key; the `maxxing license` command is gone. Nothing changes for you: Harness Maxxing installs and updates from GitHub as before.
+
+New:
+- **Harness Maxxing is now open source, under the GNU AGPL v3.** Free for everyone, companies included, in one entity or many: use it, change it, share it, sell services around it. A modified version that you share or host for others must share its source code. The names "Harness Maxxing" and "Makushingu" and their logos stay protected: a fork needs its own name (TRADEMARKS.md). Settings -> About and the License page of the docs say what changes.
+- **Claude artifacts and web pages in the thread.** A page Claude publishes as a Claude artifact (Claude Code's `Artifact` tool, on claude.ai) now runs under its card, with a **claude.ai** button to the published page; an `.html` page of the server named in an answer shows the same way. The page stays sealed from your session, and text selected in it gets the **Quote** pill of the answers. Artifacts need Claude signed in to claude.ai on the server and `claude_quiet_start` off: Sessions -> Claude artifacts in the docs.
+- **Accounts: several people on one server.** A new page (Settings -> Features -> Accounts) gives each person a Harness of their own on your server, in a separate container with the processor, memory and disk you choose. You decide what every account may use, give them keys or a Claude connection, show your own product name and logo, and update them all from your Harness. A shared folder, off by default, can be read and written by your Harness and every account. [Show me](#show:accounts)
+
+Fixed:
+- **Harness Link 0.3.0 on Android.** The phone app of Harness Link 0.3.0 was still the 0.2.0 app; it is now the real 0.3.0, signed with the same key (installed phones update over it).
+- **Changes view: a file with a tab in its name shows its real line counts** instead of +0 -0.
+- **The installer no longer stops when Anthropic refuses the server and you chose another engine.** With Codex, OpenCode or another engine, a Claude Code download refused (a country Anthropic does not serve, a blocked address range) only warns and the installation goes on; the dependency updates no longer retry it either. A refused download is now named as such (403) instead of "not reachable", with a hint when IPv4 works.
+
+Fixed:
+- **A Team summary is no longer paid for on almost nothing.** "Joined" or "left" lines and deleted messages no longer count toward the two messages a summary needs, and the summary's message count leaves them out.
+
+Fixed:
+- **Team summaries no longer miss a contact's messages when their clock is late.** "Since the last summary" now goes by when the messages reached you, so what a contact wrote just after a summary is in the next one.
+
+## 2.1.2 - 2026-12-16
+
+New:
+- **Usage of your local models.** Local models -> **Usage** shows what each model did over 7 or 30 days: requests, tokens, speed, errors, minutes of audio, per day, per model and per caller (each API key, or Harness itself for dictation and the voice). Handy to see which tool uses what and which model is never used.
+- **A period for the usage.** Settings → Usage → Tokens now shows the period you pick: today, 3, 7, 15 or 30 days, last month, everything, or any days in a calendar (one click = one day, two clicks = a range). A click on a bar of the daily chart shows that day alone. The totals, costs, engines, the table and its CSV / JSON follow the period.
+- **Harness Link with several Harness Maxxing.** A computer or a phone can now be paired with more than one server: pairing a new one adds it instead of replacing the first. At each start Harness Link asks which one Claude should use (Enter = the last one used); on the phone, a list when the app opens and a **Switch Harness** button. `harness-link use` / `harness-link forget` pick or remove one.
+- **Italian and Portuguese.** The interface, the Telegram and messaging apps' messages, the notifications and the agent templates now also exist in Italian and Brazilian Portuguese. Pick yours in Settings → General (or on the sign-in screen).
+- **Frame Maxxing for videos, music and sound.** [Frame Maxxing](https://github.com/makushingu/frame-maxxing) (the `fm` command) is installed with the other tools: a film written as one HTML page with its own score, sound effects, voice and captions, checked and measured (loudness, flashes, black frames, cuts) before you see it; it also edits your own footage. Each finished render lands in the Notifications feed with a link that opens it in Files. Videos are still made with Remotion by default (`maxxing video new DIR`); Claude uses Frame Maxxing when you ask for it by name, for music, sound effects, captions or an edit of your footage (`maxxing video new --fm DIR`).
+
+- **OpenCode Zen and OpenCode Go.** The key of your OpenCode account can now be chosen in Settings → Providers, for OpenCode Zen (paid as you go) or the OpenCode Go plan, and used by the OpenCode and Maxxing Code engines. OpenCode also takes the other providers Harness lists: Groq, Cerebras, Together AI, Fireworks AI, Deep Infra, NVIDIA, Z.AI and MiniMax, with their plans.
+
+Changed:
+- **The real time under each answer.** The time shown under an answer now counts from your message to the end, sub-agents and background commands included (it could say "4 s" after 20 minutes), and the running timer no longer starts again when you add a message to the turn.
+- **Smoother E-mail page.** Mailboxes, folders and messages come in one after the other; a mail you archive, move or delete slides out while the others move up, and new mail slides in. A message opens with a soft fade (on a phone it slides in from the side, and the list comes back the same way). The compose window closes gently, and Cc / Bcc, attachments, flags, the unread dot and the mail server page animate too. Nothing moves when your system asks for reduced motion.
+- **Steer no longer stops a sub-agent.** When you steer while Claude waits for a sub-agent, the sub-agent finishes its work and your message is read right after its result, instead of the sub-agent being cut short.
+- **Team has its own sound.** A Team message now rings a short bubble instead of the two notes of a finished session, so you hear which one it is.
+- **Team opens the newest chat on a phone too.** Arriving on the Team page on a phone no longer shows an empty "Choose a chat" screen: the most recent chat is open, as on a computer, and **☰** shows the others.
+- **The right model under each answer.** When Claude handed work to sub-agents running on another model, the model shown under the answer could be the sub-agents' one (for example Sonnet for a session on Opus). It now always shows the model of the session itself.
+- **The anonymous count sees an update right away.** After an update, the server sends its new version within a minute instead of at the next daily signal, so the version counts of the installations stay current.
 - **Dependencies updated** (minor and patch versions only): web (@tanstack/react-query 5.108.4 -> 5.108.6, lucide-react 1.84.0 -> 1.88.0, vite 8.4.0 -> 8.4.1, @vitejs/plugin-react 6.3.0 -> 6.3.1, tailwind-merge 3.7.1 -> 3.7.3, the @radix-ui and @fontsource-variable packages) and server (fastapi 0.165.0 -> 0.165.2, httpx2 2.16.2 -> 2.18.0, huggingface-hub 2.5.0 -> 2.6.0, opentelemetry-api 1.45.2 -> 1.46.1, ctranslate2, filelock, idna). **Tools updated:** Scrapling 0.5.3, Remotion 4.0.548, uv 0.13.13, Claude Code 2.1.332; your server moves to them by itself after the update.
+- **Dependencies updated** (minor and patch versions only): web (lucide-react 1.88.0 -> 1.91.0, react-router 8.5.3 -> 8.5.4, vite 8.4.1 -> 8.4.2, @tanstack/react-query 5.108.6 -> 5.108.7, @codemirror/view 6.44.2 -> 6.44.3, the @radix-ui and @fontsource-variable packages) and server (fastapi 0.165.2 -> 0.168.0, uvicorn 0.55.0 -> 0.56.0, uvloop 0.23.0 -> 0.24.0, huggingface-hub 2.6.0 -> 2.7.0, protobuf 7.36.2 -> 7.37.0, httpx2 2.18.0 -> 2.18.1, ctranslate2, filelock, hf-xet, idna). **Tools updated:** Scrapling 0.5.4, Remotion 4.0.549, uv 0.13.15, Node.js 22.24.0; your server moves to them by itself after the update.
+
+Improved:
+- **Faster agents on a phone.** An agent's page draws its 40 newest messages first and the older ones as you scroll up (a long conversation froze the screen for seconds); it slides in when opened. In the Space view a room has at most 3 desks per row, so two rooms sit side by side on a computer or a tablet. The background loading of the other pages waits while you touch the screen.
+- **Open sessions on a phone, simpler.** Pick one of the two ways with the Tabs / Zones button of the session's header. **Tabs**: the row of tabs is replaced by a **tabs button** at the top right (a square with the number of open sessions): one tap drops a menu of them under it, to show one, close one or start a new one; a swipe while you read never changes the session. **Zones**: the sessions lie side by side and follow your finger: swipe left or right to drag the next one in, while the top bar stays still and larger dots show where you are. Swipes from the very edges of the screen are left to the phone (going back).
+- **Smoother sessions.** On a phone a session that comes on screen (from the list, the tabs button or after closing one) slides in under the still top bar instead of jumping, the menu of tabs drops in and its number bumps when it changes; on a computer a tab that opens grows in and a tab you close folds away.
+- **Subscription or API key: what each one cost.** Settings -> Usage -> Tokens has two new blocks: **Subscription cost (OAuth)**, the value at the API price of the turns your plans paid (Claude, ChatGPT), and **Real API cost (keys)**, what each API key really cost (OpenRouter, Anthropic API...), with the tokens of each one. Turns from before this version are counted by their model and engine.
+- **A tighter Apps panel on a phone.** Four apps per row with larger icons, instead of three with wide gaps; the icons take a light tint of the accent colour.
+
+Fixed:
+- **A full audit of Harness Maxxing.** About 200 bugs found by a complete review of the code are fixed: e-mail and mail server (a mail sent twice, a domain removal that could cut all mail, aliases lost), Harness Link (pause, the right server for allow / deny, a file sent to a computer replaced only once complete), sessions and separate copies, agents (no extra paid turn after a usage limit retry, a budget refused for a model without a known price), scheduled jobs, webhooks, backups, the installers, Telegram, the Harness Browser and many screens of the interface (a budget field no longer saved as 0, drafts and attachments no longer lost, settings changed elsewhere no longer overwritten).
+- **The memory review changes the right line.** When a memory held a longer line that began like the one to replace or remove ("Deploy with make and ssh" above "Deploy with make"), the review rewrote the longer one, and **Undo** of a removal did not bring the line back. It now takes the exact line, and Undo puts it back.
+- **The right number of files to commit after a rename.** A renamed file whose old name had a space in it ("my notes.txt") counted twice in the Changes view and on the Git page; it now counts once.
+- **A community package report says when its list is partial.** When a package has more findings than the report lists, its summary now says how many are shown out of how many were found (the most serious first; the counts include them all).
+- **A restore keeps an emptied backup list.** When every extra pattern had been removed from the backup list in Settings → Backup, restoring that backup put the default patterns back, so the next backups sent files you had taken out. The empty list now comes back as it was saved.
+- **One odd model in a price catalogue no longer hides every cost estimate.** When OpenRouter's or models.dev's public catalogue listed a model with an unexpected price field, the whole price list was thrown away: no cost estimate for any model until the next try, and a Codex turn could not count its cost at all. That model is now skipped and the others keep their prices.
+- **The summary of an automatic compaction no longer looks like the answer.** When a long session is summarized, the summary folds into the "Summary requested" row (a click opens it) and the session list keeps the preview of the real last answer: the session no longer seems to have stopped on a summary.
+- **No more negative costs on OpenRouter's routers.** A model with no fixed price in OpenRouter's catalogue (`openrouter/auto` and other routers, listed at -1) counted as a negative cost, which lowered the usage totals and an agent's spend. Such a model now has no estimate, like any unknown model.
+- **A restored script stays executable.** Restoring the memory backup brought a skill's or an extension's script back without its executable bit, so a skill that runs `./scripts/run.sh` failed with "permission denied". The backup now keeps the bit and a restore puts it back, also on a script whose text had not changed.
+- **Claude accounts no longer get mixed up.** When a session started before a switch renewed its sign-in afterwards, it could replace the sign-in of the account you had just chosen. Each renewed sign-in now goes back to its own account.
+- **Push with a token of Settings → Keys.** When a repository's own credentials are refused on push (an `https://github.com` remote), each GitHub token of Settings → Keys is now tried, as the docs said; it is passed to git for that push only, never written into the repository.
+- **An agent rule with a quote or a backslash now applies.** A rule such as refuse a command containing `rm -rf "/srv/data"` or `C:\Temp` never matched, because it was compared with the action written in an escaped form; it now refuses that action like any other rule.
+- **A notification posted again with the same `--dedupe` key no longer counts twice in a group.** With `--group`, a repeat folded into the group's notification forgot its key, so a script or webhook sending it again raised the count (x3 instead of x2); the key is now remembered and the repeat ignored.
+- **Renaming in a closed second sidebar.** With the second sidebar not pinned (shown over the page on hover), renaming a project, a topic or a mail folder in place no longer loses the name being typed when the pointer leaves the list: the list stays until the rename ends.
+- **A scheduled job that could never run is now refused when you save it.** A command or prompt holding an invisible
+  NUL character (pasted from a binary file or a terminal) was saved, then failed on every run with "embedded null
+  byte"; you now get a clear error right away.
+- **Backups no longer stop on the product's own lines of a customization.** The memory backup could fail every night
+  on "secret-looking content" that was only in the product's lines shown around a change (test fixtures,
+  translations). A customization is now checked on its message and the lines it adds.
+- **Security: sandbox, Git, files, memory, backups and packages hardened.** Sandboxed sessions on every engine stay inside their walls, repositories and files under the files root are more tightly contained, memory reviews and backup restores follow stricter rules, and community packages, imports and voice uploads are checked more strictly.
+- **A turn stopped by the 5-hour limit starts again after the reset.** Claude Code's message "You've hit your 5-hour limit · resets …" was not recognised as the usage limit (the hyphen in "5-hour"), so the sessions and agent runs it stopped were not started again by themselves.
+- **Every message sent to an agent during the usage limit starts again after the reset.** An agent kept only one retry: a second message sent to it while it waited for the reset took the place of the first one, which was never carried on. Each stopped conversation now starts again, one after the other.
+- **Token counts no longer miss part of a turn.** A turn in which you sent a new message while Claude was working ends more than once, and only its last part was counted: Settings -> Usage showed about 20 % fewer tokens than were used (the cost was right). Every part counts now, and the counters of older sessions are taken again from their history once.
+- **No more dots on every app on a computer.** The Apps panel marked each app of the sidebar with a blue dot, read as an unread notification; it is gone (the app's menu says whether it is in the sidebar), and the real counters (agents, Team, notifications) now show there as on a phone.
+- **Short session titles in the tabs bar.** A tab whose title has one or two letters kept the width of a long one, with an empty gap after its cross; it is now as wide as its content.
+- **A new schedule turns a one-time job into a repeating one.** `maxxing cron edit ID --schedule "0 9 * * *"` (or `maxxing agents cron AGENT --job ID --schedule`) on a job set to run once printed `changed: schedule` but kept the date and threw the schedule away. The job now repeats on the schedule you give.
+- **A theme can no longer leave unreadable text.** When a theme's text color failed on one surface (the sidebar) after passing on another (the background), only the text color went back to the built-in one, leaving the built-in text on the theme's background (for example dark on dark). Every pair is now checked again until all read well.
+- **Shadows with a hex color in a theme.** A theme shadow such as `0 4px 12px #e5e5e5` or `0 1px 2px #fff` was refused as "not a valid shadow" whenever its hex color had a letter in it; it now applies.
+- **A mail dated in UTC shows the right time.** A mail whose `Date` header ends in `-0000` (what many scripts and servers send) or has no time zone was read in the server's own time zone, so on a server outside UTC its date, the date an agent reads and the quote line of a reply were off by the difference (an hour in Paris).
+- **Accented text sent from a mailbox with an accented name.** When the mailbox's name had an accent (José), a mail with accented text was sent as raw 8-bit without telling the server (`BODY=8BITMIME`), and without switching to 7-bit for a server that does not take 8-bit: such a server could refuse or garble it. The name no longer matters, only the address.
+- **Removing a mail domain keeps its subdomain's records.** With both `example.org` and `shop.example.org` on the mail server, removing `example.org` also deleted on Cloudflare the MX, SPF, DKIM and DMARC records of `shop.example.org`, which then stopped receiving mail. Only the removed domain's own records go now.
 
 ## 2.1.1 - 2026-12-06
 

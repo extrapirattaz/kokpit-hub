@@ -7,6 +7,7 @@ import type { Pack } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { useT } from '@/i18n'
 import { Badge, Button, Checkbox, NamedIcon, Segmented, Skeleton, toast } from '@/components/ui'
+import { Callout, LoadFailed } from '@/features/common'
 
 function PackCard({ p, action, control, selected }: { p: Pack; action?: React.ReactNode; control?: React.ReactNode; selected?: boolean }) {
   const t = useT()
@@ -68,8 +69,9 @@ function useAdd() {
  *  default projects with "Put back". */
 export function PackCards() {
   const t = useT()
-  const { data, isPending } = usePacks()
+  const { data, isPending, error, refetch, isFetching } = usePacks()
   const { add, pending, variables } = useAdd()
+  if (!data && error) return <LoadFailed error={error} onRetry={() => void refetch()} busy={isFetching} />
   if (isPending || !data) {
     return (
       <div className="grid gap-3 md:grid-cols-2">
@@ -96,22 +98,38 @@ export function PackCards() {
   )
 }
 
-/** Onboarding: install all, choose, or none. `onDone` runs after the chosen packs are added. */
-export function PackChooser({ onDone, footer }: { onDone: () => void; footer: (next: () => void, busy: boolean) => React.ReactNode }) {
+/** Onboarding: install all, choose, or none. `onDone` runs after the chosen packs are added. `waiting` (footer): the
+ *  catalogue is not loaded yet, Continue would add nothing. */
+export function PackChooser({ onDone, footer }: { onDone: () => void; footer: (next: () => void, busy: boolean, waiting: boolean) => React.ReactNode }) {
   const t = useT()
-  const { data } = usePacks()
+  const { data, isError, refetch } = usePacks()
   const { add } = useAdd()
   const [mode, setMode] = React.useState<'all' | 'choose' | 'none'>('choose')
   const [picked, setPicked] = React.useState<Set<string>>(new Set())
   const [busy, setBusy] = React.useState(false)
+  // added during this visit: a retry after a failure does not add them twice (a second copy gets a suffixed folder)
+  const added = React.useRef(new Set<string>())
+  const alive = React.useRef(true)
+  React.useEffect(() => {
+    alive.current = true
+    return () => {
+      alive.current = false
+    }
+  }, [])
   const packs = (data?.packs || []).filter((p) => !p.basics)
-  const todo = packs.filter((p) => !p.installed && (mode === 'all' || (mode === 'choose' && picked.has(p.id))))
+  const todo = packs.filter((p) => !p.installed && !added.current.has(p.id) && (mode === 'all' || (mode === 'choose' && picked.has(p.id))))
+  const waiting = mode !== 'none' && !data
   const next = async () => {
+    if (waiting) return
     setBusy(true)
     try {
-      for (const p of todo) await add(p, true)
+      for (const p of todo) {
+        if (!alive.current) return // the step was left (Back): the rest is not added
+        await add(p, true)
+        added.current.add(p.id)
+      }
       if (todo.length) toast.success(t('packs.doneMany', { count: todo.length }))
-      onDone()
+      if (alive.current) onDone()
     } catch {
       /* the error toast is shown by the mutation */
     } finally {
@@ -136,6 +154,17 @@ export function PackChooser({ onDone, footer }: { onDone: () => void; footer: (n
           { value: 'none', label: t('packs.none') },
         ]}
       />
+      {mode !== 'none' && isError && !data && (
+        <Callout
+          tone="error"
+          title={t('packs.loadError')}
+          action={
+            <Button size="sm" variant="outline" onClick={() => void refetch()}>
+              {t('common.retry')}
+            </Button>
+          }
+        />
+      )}
       {mode !== 'none' && (
         <div className="grid gap-3 md:grid-cols-2" data-testid="pack-chooser">
           {packs.map((p) => (
@@ -161,7 +190,7 @@ export function PackChooser({ onDone, footer }: { onDone: () => void; footer: (n
           ))}
         </div>
       )}
-      {footer(() => void next(), busy)}
+      {footer(() => void next(), busy, waiting)}
     </div>
   )
 }

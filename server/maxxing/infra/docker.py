@@ -16,6 +16,7 @@ Folder: MAXXING_APPS_DIR (default /srv/apps); docker binary: MAXXING_DOCKER_BIN 
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -23,6 +24,7 @@ import secrets
 import shutil
 import socket
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -57,7 +59,11 @@ def _docker(*args: str, timeout: int = 120, cwd: Path | None = None) -> tuple[in
                            env={**os.environ, "LC_ALL": "C"})
         return r.returncode, r.stdout, r.stderr
     except FileNotFoundError:
+        if not cwd.is_dir():
+            return 127, "", f"{cwd}: folder not found"
         return 127, "", "docker: not installed"
+    except OSError as e:
+        return 126, "", f"docker: {e.strerror or e}"
     except subprocess.TimeoutExpired:
         return 124, "", f"docker took more than {timeout} s"
 
@@ -96,6 +102,10 @@ def install(restart: bool = False) -> dict:
     """Docker Engine + compose plugin from Docker's signed apt repository (not `get.docker.com | sh`), then the
     daemon defaults: published ports on 127.0.0.1 unless a file says otherwise, rotated logs. When Docker is already
     there, only the defaults are written; Docker restarts (and with it every container) only with restart=True."""
+    from .. import managed
+    if managed.active():       # an account of a Hub: Docker does not start inside its container (see docs 55-accounts)
+        raise ActionError("Docker apps are not available in an account of an organization: ask your administrator "
+                          "to run the app on the organization's server", "managed")
     steps = []
     if not shutil.which(_bin()):
         osr = _os_release()
@@ -162,9 +172,17 @@ def _write_daemon_defaults() -> bool:
 
 
 # ---- the rules ----------------------------------------------------------------------------------
+def _has_var(value) -> bool:
+    """True when compose would substitute a variable in `value` ($X or ${X}; $$ is a literal $)."""
+    return "$" in str(value).replace("$$", "")
+
+
 def _port(spec, svc: str, notes: list[str], problems: list[str]):
     """One entry of `ports:`, returned bound to 127.0.0.1 (or None when refused)."""
     if isinstance(spec, dict):
+        if _has_var(spec.get("published")):
+            problems.append(f"{svc}: port {spec.get('published')} uses a variable: write the numbers")
+            return None
         if spec.get("published") in (None, ""):
             problems.append(f"{svc}: port {spec.get('target')} has no host port: give one (e.g. 127.0.0.1:8080:{spec.get('target')})")
             return None
@@ -172,7 +190,7 @@ def _port(spec, svc: str, notes: list[str], problems: list[str]):
             notes.append(f"{svc}: port {spec.get('published')} bound to 127.0.0.1 (was {spec.get('host_ip') or 'every address'})")
         return {**spec, "host_ip": "127.0.0.1"}
     s = str(spec)
-    if "${" in s:
+    if _has_var(s):
         problems.append(f"{svc}: port '{s}' uses a variable: write the numbers")
         return None
     body, _, proto = s.partition("/")
@@ -209,6 +227,9 @@ def _mount(spec, svc: str, name: str, allow_socket: bool, problems: list[str]):
             problems.append(f"{svc}: anonymous volume {spec}: use a folder, ./data/<x>:{spec}")
             return None
         src, ro = parts[0], len(parts) > 2 and "ro" in parts[2].split(",")
+    if _has_var(src):
+        problems.append(f"{svc}: volume '{src}' uses a variable: write the path")
+        return None
     if src in ("/var/run/docker.sock", "/run/docker.sock"):
         if not allow_socket:
             problems.append(f"{svc}: mounts the Docker socket (full control of the server): refused without --allow-socket")
@@ -244,6 +265,16 @@ def validate(text: str, name: str = "app", allow_socket: bool = False) -> tuple[
             problems.append(f"'{key}' is not supported: one self-contained file")
     if doc.get("volumes"):
         problems.append("named volumes (top-level 'volumes:') are not used: keep data in ./data/<x> folders")
+    for key in ("configs", "secrets"):
+        for cname, c in (doc.get(key) or {}).items() if isinstance(doc.get(key), dict) else ():
+            f = c.get("file") if isinstance(c, dict) else None
+            if f is not None and (_has_var(f) or str(f).startswith(("/", "~")) or os.path.normpath(str(f)).startswith("..")):
+                problems.append(f"{key} {cname}: file {f} must be in the app folder")
+    nets = doc.get("networks") if isinstance(doc.get("networks"), dict) else {}
+    for nname, n in nets.items():
+        n = n if isinstance(n, dict) else {}
+        if "host" in (str(nname), str(n.get("name")), str(n.get("driver"))):
+            problems.append(f"network {nname}: the host network exposes every port: refused")
     if "version" in doc:
         doc.pop("version")
     for svc, s in doc["services"].items():
@@ -258,7 +289,7 @@ def validate(text: str, name: str = "app", allow_socket: bool = False) -> tuple[
         elif "@sha256:" not in str(img):
             last = str(img).rsplit("/", 1)[-1]
             tag = last.split(":", 1)[1] if ":" in last else ""
-            if not tag or tag == "latest" or "${" in tag:
+            if not tag or tag == "latest" or _has_var(img):
                 problems.append(f"{svc}: image {img} is not pinned: give a version tag (not latest)")
         if s.get("network_mode") == "host":
             problems.append(f"{svc}: network_mode host exposes every port: refused")
@@ -267,8 +298,9 @@ def validate(text: str, name: str = "app", allow_socket: bool = False) -> tuple[
         for k in ("pid", "ipc", "userns_mode", "uts", "cgroup"):
             if s.get(k) == "host":
                 problems.append(f"{svc}: {k}: host is refused")
-        if s.get("devices"):
-            problems.append(f"{svc}: devices are refused")
+        for k in ("devices", "device_cgroup_rules", "gpus", "volumes_from", "cgroup_parent"):
+            if s.get(k):
+                problems.append(f"{svc}: {k} is refused")
         caps = {str(c).upper().removeprefix("CAP_") for c in s.get("cap_add") or []}
         if caps & BAD_CAPS:
             problems.append(f"{svc}: capability {', '.join(sorted(caps & BAD_CAPS))} refused")
@@ -276,7 +308,7 @@ def validate(text: str, name: str = "app", allow_socket: bool = False) -> tuple[
             problems.append(f"{svc}: an unconfined security profile is refused")
         for f in ([s["env_file"]] if isinstance(s.get("env_file"), (str, dict)) else s.get("env_file") or []):
             p = f.get("path") if isinstance(f, dict) else f
-            if str(p).startswith("/") or os.path.normpath(str(p)).startswith(".."):
+            if _has_var(p) or str(p).startswith("/") or os.path.normpath(str(p)).startswith(".."):
                 problems.append(f"{svc}: env_file {p} must be in the app folder")
         if s.get("ports"):
             s["ports"] = [x for x in (_port(p, svc, notes, problems) for p in s["ports"]) if x is not None]
@@ -392,7 +424,10 @@ def app_add(name: str, compose: str, host: str | None = None, port: int | None =
         os.chmod(envf, 0o600)
         for k in secrets_ or []:
             key = f"APP_{name.upper().replace('-', '_')}_{k}"
-            vault.put(key, env[k], note=f"Docker app {name} (maxxing infra app)", expose=False)
+            try:                                         # my-app + PASSWORD and my + APP_PASSWORD share a name
+                vault.put(key, env[k], note=f"Docker app {name} (maxxing infra app)", expose=False, create=True)
+            except vault.VaultError as e:
+                raise ActionError(f"cannot keep the secret {k} as {key}: {e}", "secret_exists") from e
             keys.append(key)
         code, out, err = _compose(name, "config", "-q", timeout=60)
         if code != 0:
@@ -465,12 +500,71 @@ def app_status(name: str) -> dict:
             "error": None if code == 0 else _err(out, err)}
 
 
+LOGS_MAX = 1 << 20  # bytes of logs returned: --tail counts lines, and one line can be huge
+
+
+def _compose_tail(name: str, *args: str, timeout: int, cap: int = LOGS_MAX) -> tuple[int, str, str, bool]:
+    """_compose that keeps only the last `cap` bytes of stdout (and the first `cap` of stderr) in memory;
+    the last value says whether stdout was cut."""
+    d = apps_dir() / name
+    cmd = [_bin(), "compose", "-p", name, "-f", str(d / "compose.yaml"), "--env-file", str(d / ".env"), *args]
+    try:
+        p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=d,
+                             env={**os.environ, "LC_ALL": "C"})
+    except FileNotFoundError:
+        return 127, "", f"{d}: folder not found" if not d.is_dir() else "docker: not installed", False
+    except OSError as e:
+        return 126, "", f"docker: {e.strerror or e}", False
+    err = bytearray()
+
+    def drain_err() -> None:
+        with contextlib.suppress(OSError, ValueError):
+            while chunk := p.stderr.read1(1 << 16):
+                if len(err) < cap:
+                    err.extend(chunk[:cap - len(err)])
+    t = threading.Thread(target=drain_err, daemon=True)
+    t.start()
+    expired: list[bool] = []
+
+    def expire() -> None:
+        expired.append(True)
+        p.kill()
+    timer = threading.Timer(timeout, expire)
+    timer.start()
+    out, cut = bytearray(), False
+    try:
+        with contextlib.suppress(OSError, ValueError):
+            while chunk := p.stdout.read1(1 << 16):
+                out += chunk
+                if len(out) > 2 * cap:
+                    del out[:-cap]
+                    cut = True
+        code = p.wait()
+    finally:
+        timer.cancel()
+        t.join(5)
+        p.stdout.close()
+        p.stderr.close()
+    if expired:
+        return 124, "", f"docker took more than {timeout} s", False
+    if len(out) > cap:
+        del out[:-cap]
+        cut = True
+    if cut:  # start at a whole line
+        nl = out.find(b"\n")
+        if 0 <= nl < len(out) - 1:
+            del out[:nl + 1]
+    return code, out.decode(errors="replace"), err.decode(errors="replace"), cut
+
+
 def app_logs(name: str, tail: int = 200) -> str:
     _need(name)
-    code, out, err = _compose(name, "logs", "--no-color", "--tail", str(max(1, min(int(tail), 5000))), timeout=30)
+    code, out, err, cut = _compose_tail(name, "logs", "--no-color", "--tail", str(max(1, min(int(tail), 5000))),
+                                        timeout=30)
     if code != 0:
         raise ActionError("cannot read the logs: " + _err(out, err), "logs_failed")
-    return out + err
+    head = f"[earlier output cut: only the last {LOGS_MAX >> 20} MiB of the logs are shown]\n" if cut else ""
+    return head + out + err
 
 
 def app_action(name: str, verb: str) -> dict:
@@ -496,8 +590,11 @@ def app_remove(name: str, purge: bool = False) -> dict:
     if meta.get("url"):
         try:
             caddy.remove_site(name)
-        except caddy.CaddyError:
-            pass
+        except caddy.CaddyError as e:
+            if e.code != "not_found":                   # the address still points at the stopped app: keep it known
+                raise ActionError(f"the app is stopped but its address could not be removed: {e}", "site_failed") from e
+        meta["url"] = None                              # a later --purge must not remove a new site of that name
+        _save_meta(name, meta)
     registry.forget(f"app:local:{name}")
     d = apps_dir() / name
     if purge:
@@ -540,6 +637,15 @@ export function mount(el, ctx) {
 """
 
 
+def _page_is_ours(d: Path) -> bool:
+    """The folder holds the page written by page_create (its page.js starts with our header line)."""
+    try:
+        with open(d / "page.js", encoding="utf-8", errors="replace") as f:
+            return f.readline().startswith(PAGE_JS.split("%", 1)[0])
+    except OSError:
+        return False
+
+
 def page_create(name: str) -> dict:
     """A page of Harness (extension app-<name>) showing the app in an iframe, and the app's site told that Harness
     may show it (frame-ancestors: only the Harness address)."""
@@ -547,6 +653,10 @@ def page_create(name: str) -> dict:
     meta = _need(name)
     if not meta.get("url"):
         raise ActionError("the app has no address: add it with --host first", "no_url")
+    d = _ext_dir(name)
+    if d.exists() and not _page_is_ours(d):
+        raise ActionError(f"an extension {d.name} already exists and was not made by `maxxing infra app page`",
+                          "page_exists")
     hh = _harness_host()
     notes = []
     if hh:
@@ -554,7 +664,6 @@ def page_create(name: str) -> dict:
         if _site(meta["url"]) != _site(f"https://{hh}"):
             notes.append("the app and Harness are not on the same domain: a sign-in inside the page may be refused "
                          "by the browser (use the Open in a tab button)")
-    d = _ext_dir(name)
     d.mkdir(parents=True, exist_ok=True)
     (d / "manifest.json").write_text(json.dumps({"id": d.name, "name": name, "type": "page", "icon": "app-window",
                                                  "version": "1.0.0", "api": 1}, indent=2))
@@ -568,7 +677,8 @@ def page_create(name: str) -> dict:
 def page_remove(name: str) -> dict:
     from . import caddy
     meta = _need(name)
-    shutil.rmtree(_ext_dir(name), ignore_errors=True)
+    if _page_is_ours(_ext_dir(name)):                   # an extension app-<name> of the owner's own stays
+        shutil.rmtree(_ext_dir(name), ignore_errors=True)
     if meta.get("url"):
         try:
             caddy.set_frame_parent(name, None)

@@ -1313,12 +1313,12 @@ const SessionRow = React.memo(function SessionRow({
       <button
         type="button"
         onClick={(e) => {
-          if (withModifier(e) && !touchLayout) return void pickRange(s.id, e.currentTarget)
+          if (withModifier(e) && !touchLayout && !s.archived) return void pickRange(s.id, e.currentTarget)
           setAnchor(s.id)
           onOpen(s)
         }}
         onMouseDown={(e) => e.shiftKey && e.preventDefault()}
-        {...(!open && warmProps(s.id))} className="flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-md text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" data-session-row={s.id}>
+        {...(!open && warmProps(s.id))} className="flex min-w-0 flex-1 items-center gap-2 self-stretch rounded-md text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" data-session-row={s.id} data-archived={s.archived ? '' : undefined}>
         <span className="flex size-3.5 shrink-0 items-center justify-center">
           {(s.approvals || 0) + (s.browser_asks || 0) > 0 ? (
             <StatusDot tone="warn" pulse label={t('sessions.waitingYou')} />
@@ -1511,7 +1511,7 @@ function InlineRename({ initial, lead, bold, onSubmit, onDone }: { initial: stri
     }
   }
   return (
-    <div className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch pl-1 max-md:gap-2" data-testid="inline-rename">
+    <div className="flex min-w-0 flex-1 items-center gap-1.5 self-stretch pl-1 max-md:gap-2" data-testid="inline-rename" data-holds-list>
       {lead}
       <input
         ref={ref}

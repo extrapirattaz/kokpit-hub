@@ -58,6 +58,9 @@ def test_without_code_mode_there_is_no_copy(client, code):
     assert client.get("/api/code/copy-repos", params={"path": topic}).json() == {"enabled": False, "repos": []}
     r = client.post("/api/sessions", json={"path": topic, "message": "hi", "worktree": {"repo": str(clone)}})
     assert r.status_code == 403
+    r = client.post("/api/sessions", json={"path": topic, "message": "hi", "worktree": {
+        "repo": str(clone), "remember": True, "prepare": "touch /tmp/never"}})
+    assert r.status_code == 403 and worktrees.prefs(clone)["prepare"] == ""      # nothing kept for later
 
 
 def test_a_session_works_in_its_own_copy_and_branch(client, code, mx):
@@ -81,6 +84,32 @@ def test_the_branch_follows_the_title_until_it_is_pushed(client, code):
     r = client.patch(f"/api/sessions/{s['id']}", json={"title": "Login fix"})
     assert r.json()["worktree"]["branch"] == "session/login-fix"
     assert "session/login-fix" in _git(clone, "branch", "--list")
+
+
+def test_asking_origin_for_the_branch_never_runs_the_repositorys_remote_programs(client, code, tmp_path):
+    """The branch check runs by itself (a title): the origin is asked by URL, without the repository's config
+    (uploadpack, sshCommand, credential helper). A branch already on origin keeps its name."""
+    topic, clone = code
+    bare = tmp_path / "origin.git"
+    subprocess.run(["git", "clone", "-q", "--bare", str(clone), str(bare)], check=True, env={**ENV, "HOME": str(tmp_path)})
+    _git(clone, "remote", "add", "origin", str(bare))
+    flag = tmp_path / "ran"
+    hook = tmp_path / "hook.sh"
+    hook.write_text(f"#!/bin/sh\necho ran >> {flag}\nexec git-upload-pack \"$@\"\n")
+    hook.chmod(0o755)
+    _git(clone, "config", "remote.origin.uploadpack", str(hook))
+    _git(clone, "config", "core.sshCommand", str(hook))
+    s = _new(client, topic, clone)
+    wait_idle(client, s["id"])
+    branch = s["worktree"]["branch"]
+    r = client.patch(f"/api/sessions/{s['id']}", json={"title": "Login fix"})
+    assert r.json()["worktree"]["branch"] == "session/login-fix" and not flag.exists()
+    s = _new(client, topic, clone)
+    wait_idle(client, s["id"])
+    branch = s["worktree"]["branch"]
+    subprocess.run(["git", "-C", str(bare), "branch", branch, "main"], check=True, capture_output=True)
+    r = client.patch(f"/api/sessions/{s['id']}", json={"title": "Other fix"})
+    assert r.json()["worktree"]["branch"] == branch and not flag.exists()
 
 
 def test_a_copy_inside_the_repository_is_hidden_and_excluded(client, topic, mx):
@@ -110,6 +139,17 @@ def test_merge_into_the_base_then_the_copy_goes(client, code):
     client.post(f"/api/sessions/{s['id']}/messages", json={"text": "again WRITEFILE:y.txt NOTOOL"})
     wait_idle(client, s["id"])
     assert not (clone / "y.txt").exists()                                  # back in the topic folder
+
+
+def test_a_branch_on_a_relative_origin_is_seen_on_origin(tmp_path):
+    """An origin named by a relative path (../up.git) was asked from /: the pushed branch was seen missing and
+    renamed by the title."""
+    repo = _init(tmp_path / "repo")
+    subprocess.run(["git", "init", "-q", "--bare", str(tmp_path / "up.git")], check=True, capture_output=True)
+    _git(repo, "remote", "add", "origin", "../up.git")
+    _git(repo, "push", "-q", "origin", "main:session/x")
+    assert worktrees._on_origin(repo, "session/x") is True
+    assert worktrees._on_origin(repo, "session/y") is False
 
 
 def test_merge_from_origin_main_drops_the_branch_too(client, code, tmp_path):
@@ -157,6 +197,29 @@ def test_a_session_on_a_copy_cannot_move_topic(client, code):
     wait_idle(client, s["id"])
     r = client.patch(f"/api/sessions/{s['id']}", json={"path": "projects/acme/topics/other"})
     assert r.status_code == 409
+
+
+def test_a_topic_with_a_live_copy_cannot_be_renamed(client, code):
+    """The copy's path is not remapped by a rename: the session would fall back to the topic folder."""
+    topic, clone = code
+    s = _new(client, topic, clone, message="hi NOTOOL")
+    wait_idle(client, s["id"])
+    r = client.patch("/api/workspace/projects/acme/topics/blog", json={"name": "blog2"})
+    assert r.status_code == 409 and r.json()["error"] == "has_copy", r.text
+    assert client.get(f"/api/sessions/{s['id']}").json()["path"] == topic
+
+
+def test_the_continuation_goes_on_in_the_copy(client, code):
+    """Handoff: the new session works on the same copy, the archived one no longer holds it."""
+    topic, clone = code
+    s = _new(client, topic, clone, message="hi NOTOOL")
+    wait_idle(client, s["id"])
+    new = client.post(f"/api/sessions/{s['id']}/handoff").json()
+    wait_for(lambda: (store.read(s["id"]) or {}).get("archived"), 40)
+    wait_idle(client, new["id"], 40)
+    assert (store.read(new["id"]).get("worktree") or {}).get("path") == s["worktree"]["path"]
+    assert not store.read(s["id"]).get("worktree")
+    assert Path(s["worktree"]["path"]).is_dir()
 
 
 def test_preparation_and_env_files(client, code):
@@ -338,7 +401,7 @@ def test_discarding_a_copy_never_deletes_the_branch_it_was_switched_to(client, c
     assert r.json()["kept_branch"] == "precious"
 
 
-@pytest.mark.parametrize("prefix", ["a.lock", "x/.hid", "x/y.", "main", "main/x"])
+@pytest.mark.parametrize("prefix", ["a.lock", "x/.hid", "x/y.", "main", "main/x", "-x"])
 def test_a_prefix_git_would_refuse_is_refused(client, code, prefix):
     topic, clone = code
     r = client.put("/api/code/copy-prefs", json={"repo": str(clone), "prefix": prefix})
@@ -458,3 +521,18 @@ def test_a_copy_with_only_test_caches_left_is_merged_and_removed(client, code):
     assert r.status_code == 200, r.text
     assert not folder.exists()
     (clone / "notes.txt").write_text("x")                                # real work is still refused elsewhere
+
+
+def test_the_claude_conversation_follows_the_session_out_of_its_copy(mx, monkeypatch, tmp_path):
+    """The copy goes away: each thread of the session is moved back to the topic folder by its engine's driver
+    (a bare thread id was given before, and the move failed in silence)."""
+    from maxxing import engines
+    moved = []
+
+    class Drv:
+        def move_thread(self, csid, old, new):
+            moved.append((csid, old, new))
+    monkeypatch.setattr(engines, "driver", lambda eng: Drv())
+    monkeypatch.setattr(engines, "known", lambda eng: True)
+    worktrees._follow_transcript({"id": "s1", "csid": "c1", "path": "projects/acme/topics/blog"}, tmp_path / "copy")
+    assert [m[0] for m in moved] == ["c1"] and moved[0][1] == str(tmp_path / "copy")

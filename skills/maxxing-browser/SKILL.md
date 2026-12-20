@@ -42,13 +42,57 @@ maxxing browser show <p>/<t>      # what this folder gets, and where it comes fr
 - To sign in once for a whole project ahead of time: Settings -> Browser -> the project's profile -> open it.
 - Tabs the user opened in your browser are marked: leave them alone.
 
+## The browser's window (noVNC)
+- The browser is a real Chromium window on a virtual screen of the profile's unit, watched and taken over with noVNC.
+  No setting: profiles, sign-ins, cookies, exits, tools and limits (memory cap, sleep, profiles at once) are the same.
+- Screen missing on the server (`maxxing browser status` says so; Settings -> Browser shows **Install**):
+  `maxxing browser setup` (root: Xvfb, x11vnc, noVNC). Until then the browser runs headless with the live view; a
+  profile in use takes its window once it sleeps.
+- Your instructions give you the link of your screen: write it in your message whenever you ask the person to do
+  something in the browser (`ask_human` still notifies them and waits). It shows your session's window only; other
+  sessions of the profile have their own window and their own link.
+- The link opens the browser in its Harness window: the person sees your `ask_human` request in the bar under the screen (always there) and
+  answers with **Hand back to Harness** (with a word for you) or **Skip**; a page asking for a file shows there a button to
+  pick one; Ctrl/Cmd+V and the **Paste** button type their clipboard (any character), Ctrl/Cmd+C copies the selection.
+- Several sessions of a profile are watched at once (three places on its screen). The remote Chromium always
+  takes the size of the person's window (no setting), so a page may change layout when they resize it.
+- No picture: `journalctl -u maxxing-br-<install>-<profile>` (Xvfb / x11vnc run in that unit), then stop the
+  profile (its page -> Sleep) and open it again.
+
+## Typing (type_text, fill, fill_form)
+- `type_text` types with real key presses by default (keydown / keypress / input / keyup, trusted, Shift for
+  capitals, accents and emojis included, ~40 ms between keys with some randomness): give `uid` to click the field
+  first (caret at the end of its text), otherwise the keys go to the focused field (or the page). `delayMs` sets the
+  pace; `mode: "fast"` is the old quick typing.
+- `fill` / `fill_form` stay quick by default; `mode: "keys"` clicks each text field, clears it and types it key by
+  key (selects and checkboxes are filled the usual way). Use it when a field ignores a value set at once: search
+  boxes with suggestions, codes, chats, rich editors, "type to continue" checks.
+- A line break is Enter only in a multi-line field (textarea, editor): in a one-line field it would send the form.
+  `submitKey` (type_text) presses a key after the text: only when sending is wanted.
+- `human: true` on `click`, `hover`, `drag`, `fill`, `fill_form`: that action is carried out as a person's hand does
+  (curved pointer travel, held clicks, carried drags, wheel, typed keys; every trusted event), 1 to 3 s each. Only
+  when a site ignores or refuses the quick action (a button that does nothing, a value rejected, a bot check); never
+  by default. No setting.
+
+## Giving a file to a page (upload_file)
+- `upload_file(uid, filePaths)`: photos, videos, PDFs of your own folder (the topic, or the project; absolute paths
+  or paths relative to it); up to 20 files, 2 GB each. Anything else is refused: copy the file into your folder first.
+- `uid` from `take_snapshot`: the `<input type=file>` (often shown as a button with "No file chosen") **or** the
+  button that opens the file window ("Photo", "Media", "Add a file"): the window is caught and filled, never shown.
+  Never click that button yourself first: the window would wait for the person.
+- A file field hidden behind a styled zone: give the uid of that zone; when the click opens nothing, the page's
+  only file field gets the files (several fields: the answer asks for the right button).
+- Several files only where the page takes several; a picker that takes one gets the first (the answer says so).
+- Then `take_snapshot` (or `includeSnapshot: true`): the page shows the file (preview, name, an editor), and wait
+  for its upload (video: a few seconds) before the next step.
+
 ## When it goes wrong
 | Symptom | What to do |
 |---|---|
 | "not set up on this server" | `maxxing browser setup` (root), or **Set up** in Settings -> Features |
 | A page refused (agent in its sandbox) | only its domains: the notification **Add this domain**, or `maxxing agents set <path> domains='["example.com"]'` (owner) |
 | A page refused (anyone) | this server, local networks, raw IPs, `file:` and Chromium pages are refused on purpose |
-| Google "unusual traffic" | Google spots a driven Chromium, not the address: the search engine setting (⋮ menu of the window) -> DuckDuckGo or Bing |
+| Google "unusual traffic" | Google spots a driven Chromium, not the address: the search engine setting (Settings -> Browser -> How it works; ⋮ menu of the live view) -> DuckDuckGo or Bing, from the profile's next start |
 | A site blocks the browser | Settings -> Browser -> the profile's connection -> **Test** (the eye = the address sites see); **Data center** => a phone (Tailscale), a home box (WireGuard) or an ISP proxy |
 | "the connection is down" | stop using the browser and say so; the session shows **Go on when it is back** / **Retry now** |
 | Tailscale phone never online | the phone on, same account, **Run as exit node** on, **and** the exit node approved in the Tailscale admin console (machine -> Edit route settings -> Use as exit node) |

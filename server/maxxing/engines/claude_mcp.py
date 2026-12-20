@@ -215,11 +215,16 @@ PLAIN_SHORT_VALUE_RE = re.compile(r"(?:[\d.]+:)?\d+(?:-\d+)?(?::\d+(?:-\d+)?)?(?
                                   r"|[a-z]+(?:-[a-z]+)+|@[a-z0-9][a-z0-9._-]*/[a-z0-9][a-z0-9._-]*(?:@[\w.^~-]+)?"
                                   r"|(?:\.{1,2}/|/|~/)\S*|[a-z][a-z0-9+.-]*://\S+")    # an address: judged by _url_secret
 USER_FLAGS = ("-u", "--user")           # curl-style -u user:password
+USER_GROUP_FLAG_RE = re.compile(r"-[a-zA-Z]+u")  # curl short options grouped with -u last: -su / -sSu user:password
+USER_GROUP_RE = re.compile(r"-[a-zA-Z]*u(.+)")  # same, the value glued: -sSubob:hunter2
 
 
 def _user_secret(v: str) -> bool:
-    """`bob:hunter2` after -u / --user: a password written in clear (`bob` alone or `bob:${PASS}` is not)."""
-    _, colon, pw = v.partition(":")
+    """`bob:hunter2` after -u / --user (or glued, -ubob:hunter2): a password written in clear (`bob` alone, `bob:${PASS}`
+    or a numeric uid:gid such as docker's `-u 1000:1000` is not)."""
+    user, colon, pw = v.partition(":")
+    if user.isdigit() and pw.isdigit():
+        return False
     return bool(colon) and bool(pw) and not _only_refs(pw)
 
 
@@ -233,12 +238,14 @@ def _has_userinfo(v: str) -> bool:
     return any(not _only_refs(m.group(1)) for m in USERINFO_RE.finditer(str(v)))
 
 
-def _secret_args(args: Any) -> list[bool]:
+def _secret_args(args: Any, command: Any = "") -> list[bool]:
     """Which command-line arguments carry a literal secret: a token, a login in an address, `--api-key=value`,
     `NAME=value` / `-e NAME=value` (docker, env) or `Authorization: value` with a secret-looking name, the value after `--token` / `--api-key`, or a non-plain
     header after `-H` / `--header`, the value of `--pw` / `--pat` / `--passwd`, and the value after `-p` / `-k` unless it
-    reads as a port, a package, a path or an address."""
+    reads as a port, a package, a path or an address. Grouped short options ending in u (-sSu, -sSubob:pw) are read
+    the curl way only for a curl command: elsewhere -output:json or -menu are options of their own."""
     out, after = [], ""
+    curl = any("curl" in str(x).lower() for x in [command, *_list(args)])
     for a in map(str, _list(args)):
         name, eq, value = a.partition("=")
         header = HEADER_ARG_RE.match(a)
@@ -257,6 +264,10 @@ def _secret_args(args: Any) -> list[bool]:
             secret = not (h and h.group(1).lower() in PLAIN_HEADERS) and not _only_refs(value)
         elif name in USER_FLAGS and eq:                               # --user=bob:hunter2
             secret = _user_secret(value)
+        elif a[:2] == "-u" and len(a) > 2:                           # -ubob:hunter2 (curl)
+            secret = _user_secret(a[2:])
+        elif curl and (grouped := USER_GROUP_RE.fullmatch(a)) and _user_secret(grouped.group(1)):  # -sSubob:hunter2 (curl)
+            secret = True
         elif a[:2] in SHORT_SECRET_FLAGS and len(a) > 2 and not eq and not re.fullmatch(r"[a-z]+(?:-[a-z]+)*", a[2:]):
             secret = not PLAIN_SHORT_VALUE_RE.fullmatch(a[2:]) and not _only_refs(a[2:])  # -pHunter2pw (not -profile)
         elif after == "env" or (eq and ENV_ARG_RE.match(name)):     # docker -e NAME=value, env NAME=value
@@ -276,7 +287,7 @@ def _secret_args(args: Any) -> list[bool]:
                                                                      or SECRET_FLAG_FULL_RE.match(a))
         after = ("header" if a in ("-H", "--header") else "env" if a in ("-e", "--env")
                  else "value" if value_flag else "short" if a in SHORT_SECRET_FLAGS
-                 else "user" if a in USER_FLAGS else "")
+                 else "user" if a in USER_FLAGS or (curl and USER_GROUP_FLAG_RE.fullmatch(a)) else "")
     return out
 
 
@@ -298,8 +309,8 @@ def _refs(cfg: dict) -> set[str]:
     return {m.group(1) for v in vals for m in REF_RE.finditer(str(v))}
 
 
-def _blank_args(args: Any) -> list:
-    return ["" if hid else a for a, hid in zip(_list(args), _secret_args(args))]
+def _blank_args(args: Any, command: Any = "") -> list:
+    return ["" if hid else a for a, hid in zip(_list(args), _secret_args(args, command))]
 
 
 def _command_secret(cmd: Any) -> bool:
@@ -313,7 +324,7 @@ EXPORT_KEYS = ("type", "command", "args", "env", "headers", "url", "disabled")
 def _public(cfg: dict) -> dict:
     headers, lh = _masked(cfg.get("headers"), plain=PLAIN_HEADERS)
     env, le = _masked(cfg.get("env"))
-    args = [MASK if hid else str(a) for a, hid in zip(_list(cfg.get("args")), _secret_args(cfg.get("args")))]
+    args = [MASK if hid else str(a) for a, hid in zip(_list(cfg.get("args")), _secret_args(cfg.get("args"), cfg.get("command")))]
     url = cfg.get("url")
     shown = _url_masked(str(url)) if url else url
     command = cfg.get("command")
@@ -405,7 +416,7 @@ def servers() -> list[dict]:
             continue
         folder = str(f.parent)
         sources = [_dict(projects.get(folder)), *auto.mcpjson_settings(folder)]   # .claude.json and settings files
-        refused = {n for x in sources for n in _list(x.get("disabledMcpjsonServers"))}
+        refused = {n for x in sources for n in _list(x.get("disabledMcpjsonServers")) if isinstance(n, str)}
         for name, cfg in servers_.items():
             approved = auto.mcpjson_approved(name, sources) and name not in refused
             add("project", folder, name, cfg, approved=approved)
@@ -417,6 +428,10 @@ def servers() -> list[dict]:
 def _env() -> dict[str, str]:
     from . import claude_code
     return claude_code.claude_env()
+
+
+NO_CLAUDE = ("Claude Code is not installed: adding, removing and checking MCP servers use it "
+             "(`maxxing deps update claude` installs it)")
 
 
 def _bin() -> str:
@@ -437,7 +452,7 @@ def _cli(args: list[str], folder: str | None, timeout: int = CLI_TIMEOUT) -> str
         r = subprocess.run([_bin(), "mcp", *args], cwd=_cwd(folder), env=_env(), capture_output=True, text=True,
                            timeout=timeout, errors="replace", stdin=subprocess.DEVNULL)
     except FileNotFoundError:
-        raise McpError(500, "no_claude", "Claude Code is not installed") from None
+        raise McpError(500, "no_claude", NO_CLAUDE) from None
     except OSError as e:
         raise McpError(500, "cli_failed", f"cannot start Claude Code: {e}") from None
     except subprocess.TimeoutExpired:
@@ -611,7 +626,7 @@ def _redacted(cfg: dict) -> dict:
         if k in c:
             c[k] = {str(n): (str(v) if _only_refs(v) else "") for n, v in _dict(c[k]).items()}
     if "args" in c:
-        c["args"] = _blank_args(c["args"])
+        c["args"] = _blank_args(c["args"], c.get("command"))
     if c.get("url"):
         c["url"] = _url_masked(str(c["url"]), "") or "https://redacted.invalid/"
     if _command_secret(c.get("command")):
@@ -758,16 +773,20 @@ def _replace(target: Path, raw: bytes, mode: int) -> None:
         raise
 
 
+_mcp_json_lock = threading.Lock()                   # two removals at once: never one reading before the other wrote
+
+
 def remove(sid: str) -> None:
     scope, folder, name = parse_id(sid)
     if scope == "project":
         f = Path(folder or "") / ".mcp.json"
-        try:
-            data = json.loads(_read_mcp_json(f))
-            data.get("mcpServers", {}).pop(name)
-        except (OSError, ValueError, KeyError, AttributeError, TypeError, RecursionError):
-            raise McpError(404, "not_found", f"no {name} in {f}") from None
-        _write_mcp_json(f, data)
+        with _mcp_json_lock:
+            try:
+                data = json.loads(_read_mcp_json(f))
+                data.get("mcpServers", {}).pop(name)
+            except (OSError, ValueError, KeyError, AttributeError, TypeError, RecursionError):
+                raise McpError(404, "not_found", f"no {name} in {f}") from None
+            _write_mcp_json(f, data)
     elif folder is not None and not Path(folder).is_dir():
         def drop(d: dict) -> bool:
             p = _dict(_dict(d.get("projects")).get(folder))
@@ -815,7 +834,7 @@ def export() -> list[dict]:
             if k in c:
                 c[k] = _blank_secrets(c[k])
         if "args" in c:
-            c["args"] = _blank_args(c["args"])
+            c["args"] = _blank_args(c["args"], c.get("command"))
         if c.get("url"):
             c["url"] = _url_masked(str(c["url"]), "")
         return {"name": name, "where": rel, "config": c}
@@ -994,7 +1013,7 @@ def login_start(sid: str, wait: float = 30.0) -> dict:
     except BaseException as e:
         os.close(master)
         if isinstance(e, FileNotFoundError):
-            raise McpError(500, "no_claude", "Claude Code is not installed") from None
+            raise McpError(500, "no_claude", NO_CLAUDE) from None
         if isinstance(e, OSError):
             raise McpError(500, "cli_failed", f"cannot start Claude Code: {e}") from None
         raise

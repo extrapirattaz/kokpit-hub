@@ -12,8 +12,10 @@ is refused wherever it is and however the part is encoded (these formats have no
 from __future__ import annotations
 
 import math
+import os
 import posixpath
 import re
+import struct
 import time
 import zipfile
 import zlib
@@ -147,10 +149,52 @@ class _Capped:
 _ZIP_ERRORS = (zipfile.BadZipFile, zlib.error, OSError, EOFError, RuntimeError, NotImplementedError, ValueError)
 
 
+ENTRIES_MAX = 100_000      # parts of a document's archive: zipfile reads all of them before the first one is used
+
+
+def _entries(path: Path) -> int:
+    """The number of parts of a zip (end of central directory, zip64 too), at most ENTRIES_MAX + 1; 0 if it cannot
+    tell (zipfile then says what is wrong). zipfile ignores the count written there and reads the whole central
+    directory: when that directory is bigger than the count says, its headers are counted instead."""
+    try:
+        with path.open("rb") as f:
+            size = f.seek(0, os.SEEK_END)
+            f.seek(max(0, size - 65558))
+            base = f.tell()
+            tail = f.read()
+            i = tail.rfind(b"PK\x05\x06")
+            if i < 0 or len(tail) - i < 22:
+                return 0
+            n, cd_size = struct.unpack("<HI", tail[i + 10:i + 16])
+            end = base + i
+            if i >= 20 and tail[i - 20:i - 16] == b"PK\x06\x07":       # zip64: zipfile reads its record, just before
+                end = base + i - 20 - 56
+                f.seek(end)
+                rec = f.read(56)
+                if rec[:4] != b"PK\x06\x06" or len(rec) < 56:
+                    return n
+                n, cd_size = struct.unpack("<QQ", rec[32:48])
+            if cd_size <= 46 * max(n, 1) + (1 << 20) or n > ENTRIES_MAX:
+                return n
+            f.seek(max(0, end - cd_size))       # where zipfile starts reading it
+            count = 0
+            while count <= ENTRIES_MAX:
+                head = f.read(46)
+                if len(head) < 46 or head[:4] != b"PK\x01\x02":
+                    break
+                count += 1
+                f.seek(sum(struct.unpack("<HHH", head[28:34])), os.SEEK_CUR)
+            return max(n, count)
+    except (OSError, ValueError, OverflowError, struct.error):
+        return 0
+
+
 class _Pack:
     """The archive of a document: its parts, their relationships, and the budget of the reading."""
 
     def __init__(self, path: Path):
+        if _entries(path) > ENTRIES_MAX:
+            raise Unreadable("too_large", "This document holds too many parts to be shown")
         try:
             self.zf = zipfile.ZipFile(path)
         except _ZIP_ERRORS:

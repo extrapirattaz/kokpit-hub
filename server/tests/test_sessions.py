@@ -51,6 +51,16 @@ def test_create_runs_first_turn(client, topic, mx):
     assert client.get(f"/api/sessions/{s['id']}").json()["unread"] is False
 
 
+def test_result_names_the_main_model_not_a_costlier_subagent(client, topic):
+    # Claude Code's result lists every model of the turn; a sub-agent on another model may have cost more
+    s = client.post("/api/sessions", json={"path": topic, "message": "SUBCOSTLY", "model": "claude-opus-5-5"}).json()
+    s = wait_idle(client, s["id"])
+    assert s["real_model"] == "claude-opus-5-5"
+    result = all_events(client, s["id"])[-1]
+    assert result["type"] == "result" and result["model"] == "claude-opus-5-5"
+    assert result["context_window"] == 1000000
+
+
 def test_hide_message_appends_a_hide_event(client, topic):
     s = client.post("/api/sessions", json={"path": topic, "message": "oops NOTOOL"}).json()
     wait_idle(client, s["id"])
@@ -64,6 +74,12 @@ def test_hide_message_appends_a_hide_event(client, topic):
     assert client.post(f"/api/sessions/{s['id']}/hide", json={"at": 1.5}).status_code == 404     # no such message
     assert client.post(f"/api/sessions/{s['id']}/hide", json={"at": "x"}).status_code == 422
     assert normalize.normalize({"type": "mx_hide", "ref": "bad"}) == []
+
+
+def test_a_summary_turn_keeps_its_kind_in_the_thread():
+    """The thread folds the answer of a compaction / handoff into its request, not the answer to any message of Harness."""
+    user = lambda kind: normalize.normalize({"type": "mx_user", "text": "x", "source": "system", "kind": kind, "at": 1})[0]
+    assert [user(k).get("kind") for k in ("compact", "handoff", "seed", "user")] == ["compact", "handoff", "seed", None]
 
 
 def test_second_turn_resumes_and_list(client, topic, mx):
@@ -249,6 +265,7 @@ def test_compact_and_handoff(client, topic, mx):
     assert n["path"] == topic
     users = [e for e in all_events(client, new["id"]) if e["type"] == "user"]
     assert users[0]["text"].startswith("Context carried over") and users[0]["source"] == "system"
+    assert not n["last_text"]                   # the seed turn's acknowledgement is not shown as the last answer
 
 
 def test_sse_stream(client, topic):
@@ -656,6 +673,142 @@ def test_side_question_with_an_odd_answer_line(client, tmp_path, monkeypatch, ou
         assert status == 200 and r["answer"] == "hi" and r["cost_usd"] == 0 and r["duration_ms"] >= 0
 
 
+def test_a_side_question_over_the_limit_is_refused_not_cut(client, monkeypatch):
+    """Over QUESTION_MAX characters the question is refused with a message (shown in the side panel): the end of
+    the queued messages sent as a side question was silently dropped."""
+    from maxxing.sessions import aside
+    asked = []
+    monkeypatch.setattr(aside, "_require", lambda sid: {"id": sid, "csid": "c", "fresh": False, "state": "idle"})
+    monkeypatch.setattr(aside, "_run", lambda m, csid, cwd, cfg, q, first=False: asked.append(q) or {"answer": "a"})
+    r = client.post("/api/sessions/s1/ask", json={"question": "x" * aside.QUESTION_MAX + "END"})
+    assert r.status_code == 413 and r.json()["error"] == "too_long" and str(aside.QUESTION_MAX) in r.json()["message"]
+    assert asked == []
+    r = client.post("/api/sessions/s1/ask", json={"question": "x" * (aside.QUESTION_MAX - 3) + "END"})
+    assert r.status_code == 200 and asked == ["x" * (aside.QUESTION_MAX - 3) + "END"]
+
+
+def test_queued_messages_asked_as_a_side_question_come_back_when_it_fails():
+    """The side question takes the queue (server and client) before /ask: a 413 / 409 / 429 / 504 lost the messages.
+    A failed /ask now puts them back in the composer (web sources, no browser here)."""
+    import re
+    from pathlib import Path
+    web = Path(__file__).resolve().parents[2] / "web" / "src" / "pages" / "sessions"
+    side = (web / "Aside.tsx").read_text(encoding="utf-8")
+    start = side[side.index("const start = React.useCallback"):side.index("const close = React.useCallback")]
+    assert re.search(r"\(question: string, onFail\?: \(\) => void\)", start)
+    assert re.search(r"\.catch\(\(e\) => \{[^}]*error: errorMessage\(e\)[^}]*\}\)\s*onFail\?\.\(\)", start)
+    col = (web / "Column.tsx").read_text(encoding="utf-8")
+    on_ask = col[col.index("const onAsk = async"):col.index("const compact = useCompactSession")]
+    back = re.search(r"const back = \(\) =>\s*composer\.current\?\.bringBack\(\{ text: r\.messages[^\n]*"
+                     r"attachments: r\.messages\.flatMap\(\(m\) => m\.attachments\)", on_ask)
+    assert back and re.search(r"aside\.start\([\s\S]*, back\)\n", on_ask)
+
+
+def test_side_question_timeout_stops_the_children_of_claude_too(client, tmp_path, monkeypatch):
+    """On a timeout the whole process group goes: MCP servers and shells Claude started are not left orphaned."""
+    import os
+    from maxxing import config
+    from maxxing.sessions import aside
+    pids = tmp_path / "pids"
+    fake = tmp_path / "claude"
+    fake.write_text(f"#!/bin/sh\nsleep 61 & echo $! >> {pids}\nsleep 62 & echo $! >> {pids}\nwait\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr(claude_code, "claude_bin", lambda: str(fake))
+    monkeypatch.setattr(aside, "ASK_TIMEOUT_S", 2)
+    with pytest.raises(service.SessionError) as e:
+        aside._run({"id": "s", "model": ""}, "c", str(tmp_path), config.load_config(), "q")
+    assert e.value.status == 504
+
+    def running(pid: str) -> bool:                       # a zombie waiting for its new parent to reap it is gone
+        try:
+            with open(f"/proc/{pid}/stat") as f:
+                return f.read().rsplit(")", 1)[1].split()[0] != "Z"
+        except OSError:
+            return False
+    left = pids.read_text().split()
+    for _ in range(30):
+        if not any(running(p) for p in left):
+            break
+        time.sleep(0.1)
+    alive = [p for p in left if running(p)]
+    for p in alive:
+        os.kill(int(p), 9)                               # (the test leaves nothing behind either way)
+    assert alive == []
+
+
+def test_side_question_timeout_returns_even_if_a_detached_child_keeps_the_pipes(tmp_path, monkeypatch):
+    """A descendant that left the process group (setsid, detached) and keeps stdout open is not killed by the
+    timeout: the call must still return soon after it instead of waiting for that descendant to exit."""
+    import os
+    from maxxing import config
+    from maxxing.sessions import aside
+    pidf = tmp_path / "pid"
+    fake = tmp_path / "claude"
+    fake.write_text(f"#!/bin/sh\nsetsid sleep 30 & echo $! > {pidf}\nsleep 60\n")
+    fake.chmod(0o755)
+    monkeypatch.setattr(claude_code, "claude_bin", lambda: str(fake))
+    monkeypatch.setattr(aside, "ASK_TIMEOUT_S", 1)
+    t0 = time.monotonic()
+    try:
+        with pytest.raises(service.SessionError) as e:
+            aside._run({"id": "s", "model": ""}, "c", str(tmp_path), config.load_config(), "q")
+    finally:
+        try:
+            os.kill(int(pidf.read_text()), 9)
+        except (OSError, ValueError):
+            pass
+    assert e.value.status == 504 and time.monotonic() - t0 < 15
+
+
+def test_one_shot_answer_is_kept_when_a_detached_child_keeps_stdout_open(tmp_path):
+    """Claude answered and exited, but a descendant that left its process group (setsid) still holds stdout:
+    the call returns the answer already read, it does not wait the whole timeout and report "No answer"."""
+    import os
+    import signal
+    pidf = tmp_path / "pid"
+    fake = tmp_path / "claude"
+    fake.write_text(f"#!/bin/sh\nsetsid sleep 20 & echo $! > {pidf}\n"
+                    "echo '{\"type\":\"result\",\"result\":\"hello\",\"total_cost_usd\":0.01}'\n")
+    fake.chmod(0o755)
+    t0 = time.monotonic()
+    try:
+        r = claude_code.Driver()._oneshot([str(fake)], "q", str(tmp_path), dict(os.environ), 6)
+    finally:
+        try:
+            os.killpg(int(pidf.read_text()), signal.SIGKILL)   # setsid: the sleep leads its own group
+        except (OSError, ValueError):
+            pass
+    assert not r.get("timeout") and r["ok"] and r["text"] == "hello"
+    assert time.monotonic() - t0 < 5
+
+
+def test_one_shot_kills_what_claude_left_in_its_process_group(tmp_path):
+    """Claude answered and exited while a child of its own group (an MCP server, a shell) still holds stdout: the
+    answer is returned and that child does not outlive the call."""
+    import os
+    pidf = tmp_path / "pid"
+    fake = tmp_path / "claude"
+    fake.write_text(f"#!/bin/sh\nsleep 20 & echo $! > {pidf}\n"
+                    "echo '{\"type\":\"result\",\"result\":\"hello\",\"total_cost_usd\":0.01}'\n")
+    fake.chmod(0o755)
+    r = claude_code.Driver()._oneshot([str(fake)], "q", str(tmp_path), dict(os.environ), 6)
+    pid = int(pidf.read_text())
+    try:
+        assert r["ok"] and r["text"] == "hello"
+
+        def gone():
+            try:
+                return " Z" in open(f"/proc/{pid}/stat").read().rsplit(")", 1)[1][:3]      # (a zombie is gone)
+            except OSError:
+                return True
+        wait_for(gone, 3)
+    finally:
+        try:
+            os.kill(pid, 9)
+        except OSError:
+            pass
+
+
 def test_move_session_to_another_topic(client, topic, mx):
     from pathlib import Path
     from maxxing import workspace
@@ -716,6 +869,9 @@ def test_auto_compact_after_a_big_context(client, topic, mx):
     evs = all_events(client, s["id"])
     notes = [e["text"] for e in evs if e["type"] == "note"]
     assert any("150k tokens" in n for n in notes) and any(n.startswith("Context compacted") for n in notes)
+    said = [e["text"] for e in evs if e["type"] == "assistant"]
+    assert said[-1].startswith("Summary:")             # the preview keeps the real answer, not the summary
+    assert s2["last_text"] and s2["last_text"] in said[:-1]
     meta = store.read(s["id"])
     assert meta["csid"] != s["id"] and meta["seed"] and (meta["context_tokens"] or 0) < 100000   # the gauge starts again
     time.sleep(1)
@@ -1086,6 +1242,40 @@ def test_old_archived_sessions_go_to_the_trash(client, topic):
     assert "archived_at" not in store.read(ids["recent"])
 
 
+def test_a_session_unarchived_during_the_purge_stays(mx, monkeypatch):
+    """The purge read the session as old and archived, the owner unarchives it right then: it is decided again under
+    the meta lock and stays out of the trash."""
+    now = time.time()
+    meta = store.new_meta("", "late")
+    meta.update(archived=True, archived_at=now - 100 * 86400, updated=now - 100 * 86400, created=now - 100 * 86400,
+                state="idle")
+    store.create(meta)
+    real, done = store.read, []
+
+    def racing(sid, *a, **k):
+        m = real(sid, *a, **k)
+        if sid == meta["id"] and not done:
+            done.append(1)
+            store.update(sid, archived=False)                         # after the purge's read
+        return m
+    monkeypatch.setattr(store, "read", racing)
+    assert service.purge_archived(90, now=now) == []
+    monkeypatch.setattr(store, "read", real)
+    assert store.read(meta["id"]) is not None
+
+
+@pytest.mark.parametrize("bad", ["nan", float("nan")])
+def test_a_nan_archive_date_does_not_send_a_fresh_archive_to_the_trash(mx, bad):
+    """archived_at read as nan (damaged or hand-edited file) next to a recent update: the session waits for the delay
+    like any other, nan no longer slips past the cutoff."""
+    now = time.time()
+    meta = store.new_meta("", "nan")
+    meta.update(archived=True, archived_at=bad, updated=now, created=now, state="idle")
+    store.create(meta)
+    assert service.purge_archived(30, now=now) == []
+    assert store.read(meta["id"]) is not None
+
+
 def test_approving_a_plan_twice_queues_it_once(client, topic, monkeypatch):
     from maxxing.sessions import service, store
     sid = client.post("/api/sessions", json={"path": topic}).json()["id"]
@@ -1095,3 +1285,266 @@ def test_approving_a_plan_twice_queues_it_once(client, topic, monkeypatch):
     first = client.post(f"/api/sessions/{sid}/plan/approve", json={"text": ""}).json()
     second = client.post(f"/api/sessions/{sid}/plan/approve", json={"text": ""}).json()   # a double click
     assert first["queued"] is True and second["queued"] is False and len(queued) == 1
+    store.update(sid, plan_mode=True, plan_ready=False)                 # a new plan under way, an old tab clicks
+    client.post(f"/api/sessions/{sid}/plan/approve", json={"text": ""})
+    assert store.read(sid)["plan_mode"] is True and len(queued) == 1
+
+
+def test_a_summary_of_a_plan_mode_session_stays_read_only(client, topic, mx):
+    """Compaction and hand-off re-read what a plan-mode session read (an outside pull request): never with more rights
+    than plan mode, and the continuation keeps it."""
+    s = client.post("/api/sessions", json={"path": topic, "message": "read it NOTOOL", "plan_mode": True}).json()
+    wait_idle(client, s["id"], 20)
+    assert client.post(f"/api/sessions/{s['id']}/compact").json() == {"ok": True}
+    s2 = wait_idle(client, s["id"], 20)
+    c = calls(mx)[-1]
+    assert "Summarize this conversation" in c["prompt"]
+    assert c["argv"][c["argv"].index("--permission-mode") + 1] == "plan"
+    assert "--dangerously-skip-permissions" not in c["argv"] and s2["plan_ready"] is False
+    new = client.post(f"/api/sessions/{s['id']}/handoff").json()
+    assert store.read(new["id"])["plan_mode"] is True
+
+
+def test_a_model_id_never_reads_as_an_option(client, topic):
+    """A model id goes after `--model` on the engine's command line, its provider prefix taken off: no part of it
+    starts with "-"."""
+    from maxxing import config, engines
+    for bad in ("--settings", "openrouter/--mcp-config=/x", "a/-b"):
+        r = client.post("/api/sessions", json={"path": topic, "message": "hi NOTOOL", "model": bad})
+        assert r.status_code == 400, bad
+        assert not config.MODEL_RE.fullmatch(bad) and not engines._MODEL_REF.fullmatch(bad)
+    assert config.MODEL_RE.fullmatch("openrouter/z-ai/glm-4.6") and engines._MODEL_REF.fullmatch("claude-opus-4-1")
+
+
+def test_a_side_question_in_a_sandboxed_topic_reads_inside_its_walls(client, topic, mx, monkeypatch):
+    from maxxing import agent_guard
+    from maxxing.sessions import store
+    sid = client.post("/api/sessions", json={"path": topic, "message": "build the thing NOTOOL"}).json()["id"]
+    wait_idle(client, sid, 20)
+    seen = []
+    real = agent_guard.topic_policy
+    monkeypatch.setattr(agent_guard, "topic_policy", lambda p, c="": seen.append(p) or real(p, c))
+    monkeypatch.setattr(agent_guard, "available", lambda fresh=False: {"ok": True, "missing": []})
+    store.update(sid, permission_mode="sandbox")
+    assert client.post(f"/api/sessions/{sid}/ask", json={"question": "where?"}).status_code == 200
+    assert seen == [topic]
+    argv = calls(mx)[-1]["argv"]
+    assert argv[argv.index("--permission-mode") + 1] == "plan" and "sandbox" in " ".join(argv)
+    monkeypatch.setattr(agent_guard, "available", lambda fresh=False: {"ok": False, "missing": ["bwrap"]})
+    r = client.post(f"/api/sessions/{sid}/ask", json={"question": "where?"})
+    assert r.status_code == 409 and r.json()["error"] == "sandbox_unavailable"
+
+
+def test_a_session_never_moves_into_an_agents_folder_nor_keeps_its_agent_out_of_it(client, topic, mx):
+    from maxxing import workspace
+    agent = f"{topic}/agents/writer"
+    (workspace.root() / agent).mkdir(parents=True)
+    s = client.post("/api/sessions", json={"path": topic}).json()
+    r = client.patch(f"/api/sessions/{s['id']}", json={"path": agent})
+    assert r.status_code == 400 and store.read(s["id"])["path"] == topic
+    store.update(s["id"], path=agent, env={"MAXXING_AGENT": agent, "MAXXING_AGENT_CHAT": "1", "X": "1"})
+    assert client.patch(f"/api/sessions/{s['id']}", json={"path": topic}).status_code == 200
+    assert store.read(s["id"])["env"] == {"X": "1"}
+
+
+def test_an_agents_next_message_keeps_its_session_an_agents(client, topic, mx):
+    from maxxing.sessions import service
+    s = service.create_session(topic, message="run NOTOOL", source="agent", cron=True)
+    wait_idle(client, s["id"])
+    service.send_message(s["id"], "again NOTOOL", source="agent")
+    assert store.read(s["id"])["cron"] is True                      # never mirrored as a person's session
+    wait_idle(client, s["id"])
+    service.send_message(s["id"], "me NOTOOL", source="web")
+    assert store.read(s["id"])["cron"] is False                     # the owner talks to it: a normal one
+    wait_idle(client, s["id"])
+@pytest.mark.parametrize("bad", ["nan", "inf", "-inf", "1e999"])
+def test_stop_and_list_survive_non_finite_counters(client, topic, bad):
+    """turns / pid / cost_usd read as nan or infinity (damaged or hand-edited file) no longer make the session list
+    and Stop fail with a 500: they count as 0."""
+    sid = client.post("/api/sessions", json={"path": topic, "message": "hello NOTOOL"}).json()["id"]
+    wait_idle(client, sid)
+    with store.edit(sid) as m:
+        m.update(state="running", spawned_at=None, turns=bad, pid=bad, cost_usd=bad)
+    r = client.get("/api/sessions")
+    assert r.status_code == 200 and any(x["id"] == sid for x in r.json())
+    service.stop(sid)
+    assert store.read(sid)["state"] != "running"
+
+
+def test_a_huge_integer_counter_does_not_break_the_session_list(mx):
+    """turns / pid / cost_usd written as an integer too large for a float (hand-edited file) count as 0 instead of
+    making the session list fail with OverflowError."""
+    meta = store.new_meta("", "huge")
+    store.create(meta)
+    p = store.meta_path(meta["id"])
+    m = json.loads(p.read_text())
+    m.update(turns=10 ** 400, pid=10 ** 400, cost_usd=10 ** 400)
+    p.write_text(json.dumps(m))
+    assert service._num(10 ** 400) == 0
+    s = service.public(store.read(meta["id"]))
+    assert s["turns"] == 0 and s["cost_usd"] == 0
+
+
+def _damaged_meta(**kw) -> str:
+    """A session file written by hand next to a normal one."""
+    meta = store.new_meta("", "damaged")
+    store.create(meta)
+    p = store.meta_path(meta["id"])
+    m = json.loads(p.read_text())
+    m.update(kw)
+    p.write_text(json.dumps(m).replace('"__BIG__"', "1" + "0" * 400).replace('"__INF__"', "1e999"))
+    return meta["id"]
+
+
+def test_an_updated_that_is_not_a_number_does_not_break_the_session_list(mx):
+    """"updated": "yesterday" next to numbers made the sort fail (TypeError): GET /api/sessions answered 500."""
+    ok = store.new_meta("", "ok")
+    store.create(ok)
+    bad = _damaged_meta(updated="yesterday")
+    assert [s["id"] for s in service.list_sessions()] == [ok["id"], bad]
+
+@pytest.mark.parametrize("bad", [{"path": 5}, {"code_repos": 5}, {"worktree": {"path": "/x", "prepare": "running"}}])
+def test_a_field_of_the_wrong_type_does_not_break_the_session_list(mx, bad):
+    """path not a text, code_repos not a list, worktree.prepare not an object (hand-edited file): the session is
+    listed with that field empty instead of making GET /api/sessions answer 500."""
+    ok = store.new_meta("", "ok")
+    store.create(ok)
+    sid = _damaged_meta(**bad)
+    got = {s["id"]: s for s in service.list_sessions()}
+    assert set(got) == {ok["id"], sid}
+    assert got[sid]["path"] == "" and got[sid]["code_repos"] == []
+    assert not (got[sid]["worktree"] or {}).get("preparing")
+
+@pytest.mark.parametrize("spawned", ["__BIG__", "__INF__", "time.time() + 86400"])
+def test_a_running_session_with_a_damaged_spawned_at_is_repaired(mx, spawned):
+    """spawned_at too large for a float made the session list fail (OverflowError); infinite or far in the future it
+    kept the session running with no runner forever (its queue blocked). Both are repaired like no spawned_at."""
+    ref = _damaged_meta(state="running")                  # no runner, no spawned_at: repaired to error
+    sid = _damaged_meta(state="running", spawned_at=time.time() + 86400 if spawned.startswith("time") else spawned)
+    assert {s["id"] for s in service.list_sessions()} == {ref, sid}
+    assert service.get_session(ref)["state"] == "error"
+    assert service.get_session(sid)["state"] == "error"
+
+@pytest.mark.parametrize("action", ["inject", "steer"])
+def test_inject_and_steer_survive_unreadable_pid(client, topic, action):
+    """A pid that is not a number (damaged or hand-edited file) no longer makes Inject / Steer fail with a 500."""
+    sid = client.post("/api/sessions", json={"path": topic, "message": "hello NOTOOL"}).json()["id"]
+    wait_idle(client, sid)
+    with store.edit(sid) as m:
+        m.update(state="running", spawned_at=None, pid="abc", turn_id="t1", runner_caps=["inject"],
+                 queue=[{"text": "more", "kind": "user", "source": "web"}])
+    r = getattr(service, action)(sid)
+    assert r["session"]["id"] == sid
+
+
+def test_stop_survives_an_unreadable_pid_while_the_runner_lives(client, topic, monkeypatch):
+    """A pid that is not a number while a runner still holds the run lock: after the wait, Stop no longer fails with
+    a 500 on it (nothing was signalled, nothing is killed)."""
+    import fcntl
+    import os
+
+    from maxxing.sessions import spawn
+    sid = client.post("/api/sessions", json={"path": topic, "message": "hello NOTOOL"}).json()["id"]
+    wait_idle(client, sid)
+    with store.edit(sid) as m:
+        m.update(state="running", spawned_at=None, pid="abc")
+    monkeypatch.setattr(service, "STOP_WAIT_S", 0.5)
+    monkeypatch.setattr(spawn, "stop_unit", lambda *a, **k: None)
+    fd = os.open(store._path(sid, ".run"), os.O_RDWR | os.O_CREAT)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
+        service.stop(sid)
+    finally:
+        os.close(fd)
+
+
+@pytest.mark.parametrize("bad", [{"queue": "abc"}, {"queue": ["x"]}, {"turns": "abc"}, {"pid": "abc"}])
+def test_stop_and_delete_survive_malformed_metadata(client, topic, bad):
+    """A hand-edited or damaged meta (queue not a list of objects, turns/pid not numbers) no longer makes Stop and
+    Delete fail with a 500 while the session stays running: the turn is stopped and the session deleted."""
+    s = client.post("/api/sessions", json={"path": topic, "message": "hello NOTOOL"}).json()
+    sid = s["id"]
+    wait_idle(client, sid)
+    with store.edit(sid) as m:
+        m.update(state="running", spawned_at=None, **bad)
+    service.stop(sid)
+    m = store.read(sid)
+    assert m["state"] == "idle" and m["queue"] == []
+    with store.edit(sid) as m:
+        m.update(state="running", spawned_at=None, **bad)
+    service.delete_session(sid)
+    assert store.read(sid) is None
+
+
+@pytest.mark.parametrize("bad", [{"unit": 5}, {"voice": 5}])
+def test_a_damaged_unit_or_voice_does_not_break_the_session_endpoints(client, topic, bad):
+    """A "unit" that is not a string (running session, no runner) or the "voice" of a queued message that is not a
+    list made public() fail: GET /api/sessions/{id}, the Agents page and the Claude update check answered 500."""
+    from maxxing import agents, claude_update
+    if "unit" in bad:
+        sid = _damaged_meta(state="running", spawned_at=None, pid=None, unit=5)
+    else:
+        sid = _damaged_meta(state="running", spawned_at=time.time(), pid=None,
+                            queue=[{"text": "x", "held": True, "voice": 5}])
+    assert sid in {s["id"] for s in client.get("/api/sessions").json()}
+    assert client.get(f"/api/sessions/{sid}").status_code == 200
+    agents._session_stats({"": [store.read(sid)]})
+    claude_update.busy_reason()
+
+
+def test_a_session_public_cannot_read_is_not_found_not_a_500(client, topic, monkeypatch):
+    """Whatever field breaks public(), the single session, the agents' stats and the update check skip it, like the
+    session list does."""
+    from maxxing import agents, claude_update
+    sid = _damaged_meta()
+
+    def boom(m):
+        raise AttributeError("damaged")
+    monkeypatch.setattr(service, "_queue_preview", boom)
+    assert service.get_session(sid) is None
+    assert client.get(f"/api/sessions/{sid}").status_code == 404
+    assert agents._session_stats({"": [store.read(sid)]})[""]["sessions"] == 0
+    claude_update.busy_reason()
+
+
+@pytest.mark.parametrize("field, bad, want", [
+    ("title", 5, "Untitled"), ("title", ["a"], "Untitled"), ("state", {"a": 1}, "idle"), ("last_text", 7, ""),
+    ("permission_mode", ["x"], ""), ("model", 3, ""), ("effort", {"x": 1}, ""),
+    ("created", "yesterday", None), ("updated", "yesterday", None)])
+def test_a_text_or_date_of_the_wrong_type_is_not_sent_raw(client, topic, field, bad, want):
+    """public() returned title, state, last_text, permission_mode, model, effort, created and updated as found in
+    the file: a number as title reached the browser (title.toLowerCase() threw in the sidebar)."""
+    sid = _damaged_meta(**{field: bad})
+    row = next(s for s in client.get("/api/sessions").json() if s["id"] == sid)
+    assert row[field] == want
+    assert client.get(f"/api/sessions/{sid}").json()[field] == row[field]
+
+
+def test_find_session_and_handoff_work_with_a_numeric_title(client, topic):
+    """A numeric title made find_session (unicodedata.normalize) and handoff (re.sub) raise TypeError."""
+    sid = client.post("/api/sessions", json={"path": topic, "message": "hello NOTOOL"}).json()["id"]
+    wait_idle(client, sid)
+    with store.edit(sid) as m:
+        m["title"] = 5
+    assert service.find_session("Untitled")["id"] == sid
+    with pytest.raises(service.SessionError):
+        service.find_session("some other title")
+    new = service.handoff(sid)
+    assert new["title"].startswith("Untitled (cont.")
+
+
+def test_a_session_that_cannot_reach_the_trash_keeps_its_history(mx, monkeypatch, tmp_path):
+    """Deleting a topic: when the move to the trash fails (disk full), the session's files are not erased."""
+    sid = "12345678-1234-1234-1234-1234567890ab"
+    store._path(sid, ".json").parent.mkdir(parents=True, exist_ok=True)
+    store._path(sid, ".json").write_text("{}")
+    store._path(sid, ".log").write_text('{"type": "mx_note"}\n')
+    real = service.shutil.move
+
+    def full(src, dst):
+        if src.endswith(".log"):
+            raise OSError(28, "No space left on device")
+        return real(src, dst)
+    monkeypatch.setattr(service.shutil, "move", full)
+    service.trash_sessions([sid], tmp_path / "trash")
+    assert store._path(sid, ".log").read_text() == '{"type": "mx_note"}\n'

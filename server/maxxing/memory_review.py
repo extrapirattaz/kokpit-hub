@@ -17,9 +17,13 @@ level (global|project|topic|agent|skill), action, text, old, why, source, at, st
 "learned": {path: newest session seen}, "reviewed": {session id: turns it had when read}, "learned_at": when}."""
 from __future__ import annotations
 
+import fcntl
 import json
 import logging
+import os
 import re
+import stat
+import tempfile
 import threading
 import time
 import uuid
@@ -115,7 +119,40 @@ LEARN_MIN, LEARN_DAYS, LEARN_TOPICS = 3, 14, 10   # a topic is read when it has 
 REVIEW_TURNS, REVIEW_IDLE_S, REVIEW_DAYS, REVIEW_SESSIONS, REVIEW_KEEP = 3, 2 * 3600, 7, 10, 2
 SKILL_IDLE_DAYS, SKILL_EMPTY, SKILL_ASKS = 30, 40, 3      # days without a use; characters of an "empty" skill; asked a day
 ACCEPT, REFUSE, UNDO = "accept", "refuse", "undo"
-_lock = threading.RLock()
+
+
+class _StateLock:
+    """Read, change, write the state file in one step: against the other threads (RLock) and the other processes
+    (flock on memory_proposals.lock: the server and `maxxing memory` write it). Re-entrant, like the RLock."""
+
+    def __init__(self) -> None:
+        self._threads = threading.RLock()
+        self._depth = 0
+        self._fd: int | None = None
+
+    def __enter__(self) -> "_StateLock":
+        self._threads.acquire()
+        if not self._depth:
+            try:
+                config.state_dir().mkdir(parents=True, exist_ok=True)
+                fd = os.open(config.state_dir() / "memory_proposals.lock", os.O_RDWR | os.O_CREAT, 0o600)
+            except OSError:
+                fd = None                                  # no state folder to write in: the writes fail anyway
+            if fd is not None:
+                fcntl.flock(fd, fcntl.LOCK_EX)
+            self._fd = fd
+        self._depth += 1
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self._depth -= 1
+        if not self._depth and self._fd is not None:
+            os.close(self._fd)                             # releases the flock
+            self._fd = None
+        self._threads.release()
+
+
+_lock = _StateLock()
 
 
 def _file() -> Path:
@@ -126,15 +163,20 @@ def _data() -> dict:
     try:
         d = json.loads(_file().read_text())
         return d if isinstance(d, dict) else {}
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):      # RecursionError: a damaged file nested too deep for json
         return {}
 
 
 def _write(d: dict) -> None:
     p = _file()
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(d, indent=1, ensure_ascii=False))
-    tmp.replace(p)
+    fd, tmp = tempfile.mkstemp(dir=p.parent, prefix=".memory_proposals.", suffix=".tmp")   # its own: never another's
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(json.dumps(d, indent=1, ensure_ascii=False))
+        os.replace(tmp, p)
+    except BaseException:
+        Path(tmp).unlink(missing_ok=True)
+        raise
 
 
 def _num(v) -> bool:
@@ -148,12 +190,13 @@ def _seen(d: dict, key: str) -> dict:
 
 
 def load() -> list[dict]:
-    """The proposals; an entry without its id, state, level, action, path or text, or with a date that is not a
-    number (a hand edit), is left out."""
+    """The proposals; an entry without its id, state, level, action, path or text, with a date that is not a number
+    or a skill that is not an object (a hand edit), is left out."""
     items = _data().get("proposals")
     return [x for x in items if isinstance(x, dict) and x.get("id")
             and all(isinstance(x.get(k), str) for k in ("state", "level", "action", "path", "text"))
-            and isinstance(x.get("old", ""), str) and _num(x.get("at", 0))] if isinstance(items, list) else []
+            and isinstance(x.get("old", ""), str) and _num(x.get("at", 0))
+            and isinstance(x.get("skill") or {}, dict)] if isinstance(items, list) else []
 
 
 def _save(items: list[dict]) -> None:
@@ -186,40 +229,101 @@ def transcript(sid: str, actions: bool = False) -> str:
             parts.append("[FAILED] " + " ".join(str(txt or "").split())[:300])
         elif actions and ev.get("type") == "tool_result" and isinstance(txt, str) and txt.strip():
             parts.append("[GOT] " + " ".join(txt.split())[-240:])
-    text = "\n\n".join(parts)
+    from . import logs
+    text = logs.redact("\n\n".join(parts))                                  # never a secret sent to the model
     if len(text) > TRANSCRIPT_MAX:
         text = text[:TRANSCRIPT_MAX // 4] + "\n\n[...]\n\n" + text[-TRANSCRIPT_MAX * 3 // 4:]
     return text
 
 
 def levels(path: str) -> dict[str, Path]:
-    """The memory files a session of this workspace path loads: {"global", "project", "topic"} -> file."""
+    """The memory files a session of this workspace path loads: {"global", "project", "topic"} -> file. A level whose
+    file is not a plain file of the workspace (a link, a folder, a name like "..") is left out: never read nor written."""
     ws = config.workspace()
     out = {"global": ws / "memory.md"}
     parts = Path(path.strip("/")).parts
+    if any(s in (".", "..") for s in parts):
+        return {k: v for k, v in out.items() if _safe(v)}
     if len(parts) >= 2 and parts[0] == "projects":
         out["project"] = ws / "projects" / parts[1] / "memory.md"
     if len(parts) >= 4 and parts[2] == "topics":
         out["topic"] = ws / "projects" / parts[1] / "topics" / parts[3] / "memory.md"
     if len(parts) >= 6 and parts[4] == "agents":
         out["agent"] = out["topic"].parent / "agents" / parts[5] / "memory.md"
-    return out
+    return {k: v for k, v in out.items() if _safe(v)}
+
+
+WHOLE_MAX = 1_000_000          # bytes of a memory file the review rewrites (a bigger one is left alone)
+
+
+def _safe(p: Path) -> bool:
+    """Inside the workspace, no symbolic link from the workspace down to the file, and the file is a regular one or
+    does not exist yet (the review runs outside any sandbox: a memory.md turned into a link must not lead elsewhere)."""
+    ws = config.workspace()
+    try:
+        rel = p.relative_to(ws)
+        q = ws
+        for s in rel.parts:
+            if s in ("", ".", ".."):
+                return False
+            q = q / s
+            if q.is_symlink():
+                return False
+        return not q.exists() or q.is_file()
+    except (ValueError, OSError):
+        return False
+
+
+def _load(p: Path, limit: int) -> bytes | None:
+    """At most `limit` + 1 bytes of a regular file, without following a link (None: missing, not a file, unreadable)."""
+    try:
+        fd = os.open(p, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        with os.fdopen(fd, "rb", closefd=False) as f:
+            return f.read(limit + 1)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
 
 
 def _read(p: Path) -> str:
-    try:
-        return p.read_text("utf-8", "replace")[:MEMORY_MAX]
-    except OSError:
-        return ""
+    b = _load(p, MEMORY_MAX * 4) if _safe(p) else None
+    return b.decode("utf-8", "replace")[:MEMORY_MAX] if b else ""
 
 
 def _whole(p: Path) -> str:
     """The whole memory file, to be written back (`_read` cuts it for the model). Bytes that are not UTF-8 (a file
     saved as Latin-1) go through unchanged."""
+    b = _load(p, WHOLE_MAX) if _safe(p) else None
+    return b.decode("utf-8", "surrogateescape") if b else ""
+
+
+def _put(f: Path, body: str) -> bool:
+    """Write a memory file in place of the old one (a new file next to it, then renamed: a link put there meanwhile is
+    replaced, never followed). Its folder must already exist: nothing is created around it."""
+    if not _safe(f) or not f.parent.is_dir() or (f.exists() and f.stat().st_size > WHOLE_MAX):
+        return False
+    fd, tmp = tempfile.mkstemp(dir=f.parent, prefix=".memory.", suffix=".tmp")
     try:
-        return p.read_text("utf-8", "surrogateescape")
+        with os.fdopen(fd, "w", encoding="utf-8", errors="surrogateescape") as out:
+            out.write(body)
+        try:
+            os.chmod(tmp, stat.S_IMODE(os.stat(f).st_mode))
+        except OSError:
+            os.chmod(tmp, 0o644)
+        os.replace(tmp, f)
+        return True
     except OSError:
-        return ""
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        return False
 
 
 def _known(path: str) -> str:
@@ -241,16 +345,18 @@ def review(sid: str, model: str = "haiku", text: str | None = None, prompt: str 
     payload = "TODAY: " + time.strftime("%Y-%m-%d") + "\n\n" + "".join(
         f"=== MEMORY ({lvl}) ===\n{_read(p) or '(empty)'}\n\n" for lvl, p in files.items()) + _known(path) \
         + "=== CONVERSATION ===\n" + convo
+    from . import logs
     t0 = time.time()
     out, cost, err = _ask(PROMPTS.get(prompt, RULES), payload, model)
     if err:
         return {"proposals": [], "cost": 0.0, "ms": int((time.time() - t0) * 1000), "error": err}
     raw = out.get("proposals") or []
     new = []
+    allowed = {"agent"} if prompt == "agent" else set(files)                  # an agent's run: its own memory only
     for x in raw if isinstance(raw, list) else []:
-        if not isinstance(x, dict) or x.get("level") not in files or x.get("action") not in ("add", "replace", "remove"):
+        if not isinstance(x, dict) or x.get("level") not in files or x.get("level") not in allowed or x.get("action") not in ("add", "replace", "remove"):
             continue
-        txt = " ".join(str(x.get("text") or "").split())[:400]
+        txt = logs.redact(" ".join(str(x.get("text") or "").split()))[:400]   # nor written into a memory
         if x["action"] != "remove" and not txt:
             continue
         new.append({"id": uuid.uuid4().hex[:8], "sid": sid, "path": path, "level": x["level"], "action": x["action"],
@@ -260,6 +366,12 @@ def review(sid: str, model: str = "haiku", text: str | None = None, prompt: str 
     with _lock:
         _save(load() + new)
     return {"proposals": new, "cost": cost, "ms": int((time.time() - t0) * 1000)}
+
+
+# what apply / undo / reject answer when they did it (any other answer says why not)
+DONE = frozenset({"skill moved to the Trash", "skill written", "added", "replaced", "removed",   # apply
+                  "skill removed", "taken back",                                                    # undo
+                  "rejected"})                                                                      # reject
 
 
 def apply(pid: str) -> str:
@@ -302,19 +414,29 @@ def _apply(pid: str) -> str:
     line = dated(it["text"] if it["text"].startswith("- ") else "- " + it["text"])
     done, old_line = "added", ""
     if it["action"] in ("replace", "remove") and it["old"] and it["old"] in body:
-        old_line = next((ln for ln in body.split("\n") if it["old"] in ln), it["old"])
+        old_line = _old_line(body.split("\n"), it["old"])
         body = body.replace(old_line + "\n", (line + "\n") if it["action"] == "replace" else "", 1)
         done = "replaced" if it["action"] == "replace" else "removed"
-    elif it["action"] == "remove":
-        done = "old bullet not found"
+    elif it["action"] == "remove":                                          # nothing to remove: nothing written
+        it["state"] = "rejected"
+        _save(items)
+        return "old bullet not found"
     else:
         body = body.rstrip("\n") + "\n" + line + "\n"
-    f.parent.mkdir(parents=True, exist_ok=True)
-    f.write_text(body, "utf-8", "surrogateescape")
+    if not _put(f, body):
+        return "no memory file at this level"
     it["state"], it["at"] = "applied", int(time.time())
     it["undo"] = {"line": line if done in ("added", "replaced") else "", "old": old_line if done != "added" else ""}
     _save(items)
     return done
+
+
+def _old_line(lines: list[str], old: str) -> str:
+    """The line of the memory a replace or remove takes: the bullet that is exactly `old` (with or without its "- "),
+    else the first line that contains it. "- Deploy with make" must not take "- Deploy with make and ssh" above it."""
+    want = old.strip().removeprefix("- ").strip()
+    return next((ln for ln in lines if ln.strip().removeprefix("- ").strip() == want), None) \
+        or next((ln for ln in lines if old in ln), old)
 
 
 _DATED = re.compile(r"\b\d{4}-\d{2}-\d{2}\b")
@@ -387,6 +509,8 @@ def _undo(pid: str) -> str:
         return "restore it from Settings -> Trash"
     if it["level"] == "skill":
         f = skill_file(it["path"], it.get("skill") or {})
+        if not _safe(f):
+            return "not removed: the skill folder is now a link, remove it by hand"
         if f.exists():
             f.unlink()
             if not any(f.parent.iterdir()):
@@ -402,10 +526,10 @@ def _undo(pid: str) -> str:
             body = body.replace(line + "\n", (old + "\n") if old else "", 1)
         elif line:
             return "the bullet changed since: edit the memory by hand"
-        elif old and old not in body:
+        elif old and old not in body.split("\n"):                  # a whole line: not a piece of a longer bullet
             body = body.rstrip("\n") + "\n" + old + "\n"
-        if f:
-            f.write_text(body, "utf-8", "surrogateescape")
+        if f and not _put(f, body):
+            return "no memory file at this level"
         done = "taken back"
     it["state"] = "rejected"
     _save(items)
@@ -447,10 +571,11 @@ def _ask(system: str, payload: str, model: str) -> tuple[dict, float, str]:
 def learn(path: str, model: str = "haiku") -> dict:
     """The recent sessions of one workspace folder -> {"skills": [...], "rules": [...], "cost"} (nothing written)."""
     from .sessions import store
+    from .sessions.service import _num as num
     path = path.strip("/")
     metas = [m for m in (store.read(i) for i in store.list_ids()) if m and str(m.get("path") or "").strip("/") == path]
-    metas.sort(key=lambda m: m.get("created") or 0)
-    blocks = [f"=== SESSION {n} ({time.strftime('%Y-%m-%d', time.localtime(m.get('created') or 0))}) ===\n"
+    metas.sort(key=lambda m: num(m.get("created")))
+    blocks = [f"=== SESSION {n} ({time.strftime('%Y-%m-%d', time.localtime(num(m.get('created'))))}) ===\n"
               + transcript(m["id"], actions=True)[:LEARN_CHARS] for n, m in enumerate(metas[-LEARN_SESSIONS:], 1)]
     if len(blocks) < 2:
         return {"skills": [], "rules": [], "cost": 0.0, "sessions": len(blocks)}
@@ -483,14 +608,36 @@ def skill_file(path: str, skill: dict) -> Path:
 def write_skill(path: str, skill: dict, asked: bool = True) -> Path:
     """A skill -> <folder>/.claude/skills/<name>/SKILL.md (says where it comes from)."""
     name = skill_name(skill)
-    d = skill_file(path, skill).parent
+    f = skill_file(path, skill)
+    if not _safe(f):
+        raise ValueError(f"{path!r}: its skill folder goes through a link")
+    d = f.parent
     d.mkdir(parents=True, exist_ok=True)
     steps = "\n".join(f"{n}. {' '.join(str(s).split())}" for n, s in enumerate(skill.get("steps") or [], 1))
-    desc = " ".join(str(skill.get("description") or "").split()).replace('"', "'")
-    (d / "SKILL.md").write_text(f"---\nname: {name}\ndescription: \"{desc}\"\n---\n\n# {name}\n\n"
-                                f"({'Proposed by Harness from repeated sessions and accepted by the owner' if asked else 'Written by Harness from repeated sessions'} on "
-                                f"{time.strftime('%Y-%m-%d')}.)\n\n{steps}\n")
-    return d / "SKILL.md"
+    desc = " ".join(str(skill.get("description") or "").split()).replace('"', "'").replace("\\", "/")   # YAML-safe
+    text = (f"---\nname: {name}\ndescription: \"{desc}\"\n---\n\n# {name}\n\n"
+            f"({'Proposed by Harness from repeated sessions and accepted by the owner' if asked else 'Written by Harness from repeated sessions'} on "
+            f"{time.strftime('%Y-%m-%d')}.)\n\n{steps}\n")
+    fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, "O_NOFOLLOW", 0), 0o644)  # never a linked SKILL.md
+    with os.fdopen(fd, "w", encoding="utf-8") as out:
+        out.write(text)
+    return f
+
+
+def _safe(f: Path) -> bool:
+    """No link between the workspace and `f` (a skill folder swapped for a link to another folder of the workspace
+    would make Undo delete, or a write change, that folder's file)."""
+    ws = config.workspace()
+    try:
+        rel = f.relative_to(ws)
+    except ValueError:
+        return False
+    p = ws
+    for part in rel.parts:
+        p = p / part
+        if p.is_symlink():
+            return False
+    return True
 
 
 # ---- the product's own use: proposals as notifications ------------------------------------------------
@@ -606,11 +753,12 @@ def after_run(session: dict) -> list[dict]:
 def _learnable() -> list[tuple[str, float]]:
     """(topic path, its newest session) for the topics with enough recent sessions and a new one since the last look."""
     from .sessions import store
+    from .sessions.service import _num as num
     seen = _seen(_data(), "learned")
     since, by = time.time() - LEARN_DAYS * 86400, {}
     for i in store.list_ids():
         m = store.read(i) or {}
-        p, at = str(m.get("path") or "").strip("/"), float(m.get("created") or 0)
+        p, at = str(m.get("path") or "").strip("/"), num(m.get("created"))
         if at >= since and len(Path(p).parts) == 4 and p.startswith("projects/") and m.get("source") != "agent" \
                 and not m.get("cron"):
             by.setdefault(p, []).append(at)
@@ -623,10 +771,11 @@ def _reviewable() -> list[tuple[str, int, str]]:
     read, quiet now. Agent runs (read after each run) and scheduled jobs are not the owner's."""
     from . import agents
     from .sessions import store
+    from .sessions.service import _num as num
     seen, now, out = _seen(_data(), "reviewed"), time.time(), []
     for i in store.list_ids():
         m = store.read(i) or {}
-        turns, at, path = int(m.get("turns") or 0), float(m.get("updated") or 0), str(m.get("path") or "")
+        turns, at, path = int(num(m.get("turns"))), num(m.get("updated")), str(m.get("path") or "")
         if turns - int(seen.get(i) or 0) >= REVIEW_TURNS and now - REVIEW_DAYS * 86400 <= at <= now - REVIEW_IDLE_S \
                 and m.get("state") != "running" and m.get("source") not in ("agent", "cron") and not m.get("cron") \
                 and not agents.is_agent_path(path):

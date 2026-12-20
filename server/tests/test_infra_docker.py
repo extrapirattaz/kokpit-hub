@@ -50,6 +50,21 @@ def test_rules_rewrite_ports_and_add_limits():
     ("services:\n  a:\n    image: x/y:1\n    ports: ['80']\n", "no host port"),
     ("services:\n  a:\n    image: x/y:1\n    ports: ['${P}:80']\n", "variable"),
     ("services:\n  a:\n    image: x/y:1\n    env_file: /etc/secrets\n", "env_file"),
+    ("services:\n  a:\n    image: x/y:1\n    configs: [c]\nconfigs:\n  c: {file: /etc/shadow}\n", "configs c"),
+    ("services:\n  a:\n    image: x/y:1\n    secrets: [k]\nsecrets:\n  k: {file: ../../root/.ssh/id_rsa}\n", "secrets k"),
+    ("services:\n  a:\n    image: x/y:1\n    networks: [hn]\nnetworks:\n  hn: {external: true, name: host}\n", "host network"),
+    ("services:\n  a:\n    image: x/y:1\n    networks: [host]\nnetworks:\n  host: {external: true}\n", "host network"),
+    ("services:\n  a:\n    image: x/y:1\n    device_cgroup_rules: ['b *:* rwm']\n", "device_cgroup_rules"),
+    ("services:\n  a:\n    image: x/y:1\n    volumes_from: ['container:other']\n", "volumes_from"),
+    ("services:\n  a:\n    image: x/y:1\n    cgroup_parent: /\n", "cgroup_parent"),
+    ("services:\n  a:\n    image: x/y:1\n    gpus: all\n", "gpus"),
+    ("services:\n  a:\n    image: x/y:1\n    volumes: ['./$X:/host']\n", "variable"),
+    ("services:\n  a:\n    image: x/y:1\n    volumes: [{type: bind, source: ./data/$X, target: /x}]\n", "variable"),
+    ("services:\n  a:\n    image: x/y:1\n    ports: ['127.0.0.1:$P:80']\n", "variable"),
+    ("services:\n  a:\n    image: x/y:1\n    ports: [{target: 80, published: $P}]\n", "variable"),
+    ("services:\n  a:\n    image: nginx:$T\n", "not pinned"),
+    ("services:\n  a:\n    image: x/y:1\n    env_file: ./$E\n", "env_file"),
+    ("services:\n  a:\n    image: x/y:1\n    configs: [c]\nconfigs:\n  c: {file: ./$F}\n", "configs c"),
     ("not: [compose\n", "YAML"),
     ("services: {}\n", "no services"),
 ])
@@ -63,6 +78,10 @@ def test_rules_allow_what_is_safe():
     docker.validate("services:\n  a:\n    image: x/y@sha256:" + "a" * 64 + "\n"
                     "    volumes: ['/etc/localtime:/etc/localtime:ro', './data/a:/a', {type: tmpfs, target: /tmp}]\n")
     docker.validate("services:\n  a:\n    image: x/y:1\n    volumes: ['/var/run/docker.sock:/s:ro']\n", allow_socket=True)
+    docker.validate("services:\n  a:\n    image: x/y:1\n    configs: [c]\n    secrets: [k]\n"
+                    "configs:\n  c: {file: ./conf/app.ini}\nsecrets:\n  k: {environment: TOKEN}\n")
+    docker.validate("services:\n  a:\n    image: x/y:1\n    networks: [back]\nnetworks:\n  back: {}\n")
+    docker.validate("services:\n  a:\n    image: x/y:1\n    volumes: ['./data/a$$b:/a']\n")
 
 
 @pytest.fixture
@@ -176,3 +195,89 @@ def test_containers_become_docker_resources():
     assert umami["status"] == "warn" and umami["status_detail"] == "partly_running"
     assert lonely["status"] == "down" and lonely["status_detail"] == "stopped"
     assert "site:local:kuma.example.com" in kuma["links"] and "app:local:kuma" in res["site:local:kuma.example.com"]["links"]
+
+
+@pytest.fixture
+def kuma_app(fake_docker, client, tmp_path, monkeypatch):
+    """An app folder `kuma` (no caddy, no page) served by the fake docker; returns the API client."""
+    config.update_config(infra_page=True)
+    d = tmp_path / "apps" / "kuma"
+    d.mkdir(parents=True)
+    (d / "compose.yaml").write_text("services: {}\n")
+    (d / ".env").write_text("")
+    (d / docker.META).write_text(json.dumps({"name": "kuma", "url": None}))
+    monkeypatch.setenv("MAXXING_APPS_DIR", str(tmp_path / "apps"))
+    return client
+
+
+def test_docker_not_executable_is_a_readable_error(kuma_app, tmp_path):
+    (tmp_path / "docker").chmod(0o644)  # no execute bit for anyone, root included
+    r = kuma_app.get("/api/infra/apps/kuma/logs", params={"tail": 5})
+    assert r.status_code == 422 and "Permission denied" in r.text
+    s = kuma_app.get("/api/infra/apps/kuma")
+    assert s.status_code == 200 and "Permission denied" in s.json()["error"]
+    assert kuma_app.post("/api/infra/apps/kuma/restart").status_code == 422
+
+
+def test_missing_app_folder_is_not_reported_as_docker_absent(fake_docker, tmp_path):
+    code, _, err = docker._docker("ps", cwd=tmp_path / "gone")
+    assert code == 127 and "folder not found" in err and "not installed" not in err
+
+
+def test_logs_are_capped_and_keep_the_end(kuma_app, tmp_path):
+    big = 40 << 20  # one 40 MiB line, then the newest one
+    (tmp_path / "docker").write_text("#!/bin/sh\ncase \"$*\" in\n"
+                                     f"  *' logs '*) head -c {big} /dev/zero | tr '\\0' 'x'; echo; echo 'web-1 | newest';;\n"
+                                     "esac\nexit 0\n")
+    r = kuma_app.get("/api/infra/apps/kuma/logs", params={"tail": 1})
+    assert r.status_code == 200 and len(r.content) < 4 << 20
+    logs = r.json()["logs"]
+    assert logs.startswith("[earlier output cut") and logs.rstrip().endswith("web-1 | newest")
+    assert kuma_app.get("/api/infra/apps/kuma/logs").json()["logs"].count("newest") == 1
+
+
+def test_logs_small_output_unchanged(kuma_app):
+    assert kuma_app.get("/api/infra/apps/kuma/logs").json()["logs"] == "web-1 | listening\n"
+
+
+def test_app_page_never_overwrites_or_deletes_an_extension_of_the_owner(fake_docker, fake_caddy):
+    docker.app_add("kuma", GOOD, host="kuma.example.com")
+    ext = extensions.root() / "app-kuma"
+    ext.mkdir(parents=True)
+    (ext / "manifest.json").write_text('{"id": "app-kuma", "name": "mine", "type": "page"}')
+    (ext / "page.js").write_text("// my own page\n")
+    with pytest.raises(ActionError) as e:
+        docker.page_create("kuma")
+    assert e.value.code == "page_exists" and (ext / "page.js").read_text() == "// my own page\n"
+    docker.page_remove("kuma")
+    assert (ext / "page.js").read_text() == "// my own page\n"
+
+
+def test_an_app_secret_never_replaces_the_key_of_another_app(fake_docker, fake_caddy):
+    docker.app_add("my-app", GOOD, secrets_=["PASSWORD"])
+    first = vault.get("APP_MY_APP_PASSWORD")
+    with pytest.raises(ActionError) as e:
+        docker.app_add("my", GOOD.replace("3001:3001", "3002:3002"), secrets_=["APP_PASSWORD"])
+    assert e.value.code == "secret_exists"
+    assert vault.get("APP_MY_APP_PASSWORD") == first and not (docker.apps_dir() / "my").exists()
+
+
+def test_a_late_purge_leaves_a_new_site_of_the_same_name(fake_docker, fake_caddy):
+    docker.app_add("demo", GOOD, host="demo.example.com")
+    docker.app_remove("demo")
+    caddy.add_site("demo", port=4000, host="demo.example.com")
+    docker.app_remove("demo", purge=True)
+    assert (fake_caddy / "sites" / "demo.caddy").exists()
+
+
+def test_app_remove_reports_a_site_that_could_not_be_removed(fake_docker, fake_caddy, monkeypatch):
+    docker.app_add("kuma", GOOD, host="kuma.example.com")
+
+    def broken(name):
+        raise caddy.CaddyError("caddy refused the new config")
+    monkeypatch.setattr(caddy, "remove_site", broken)
+    with pytest.raises(ActionError) as e:
+        docker.app_remove("kuma", purge=True)
+    assert e.value.code == "site_failed"
+    assert (docker.apps_dir() / "kuma").exists() and "app:local:kuma" in registry.resources()
+    assert docker._meta("kuma")["url"] == "https://kuma.example.com/"

@@ -54,8 +54,15 @@ rules in **one field**, `"css"` of `theme.json`: a string, or a list of lines, a
   starts with `&` (the page), `&.dark` for the dark mode, `&:not(.dark)` for the light one.
 - Refused as a whole, with a warning (the rest of the theme still works): `url()` and other images, `@import`,
   `@font-face` and every at-rule except `@media`, `@supports` and `@container`, `position: fixed`, `if()`, `attr()`,
-  `::before` / `::after` on the page itself (`&`, `html`, `body`, `:root`), a `position` other than `static` on any
-  `::before` / `::after` / `::backdrop`, a `z-index` over 9, `<`, backslashes, control characters, unbalanced braces or quotes.
+  a text in `list-style` or `list-style-type` (a string or `var()`),
+  `::before` / `::after` on the page itself (`&`, `html`, `body`, `:root`), on any pseudo-element (`::before`,
+  `::after`, `::backdrop`, `::scroll-button()`...) a `position` other than `static`, a `transform` (or `translate`,
+  `rotate`, `scale`, `offset`), a `z-index`, a grid cell, a negative or computed margin, an offset (`inset`, `top`,
+  `right`, `bottom`, `left` other than `auto`), a text (`content` other than `''` or `none`), a size that could
+  stretch it (`width`, `height`, `min-width`, `min-height`, `padding` of 100px or more, in `%`, `em`, a viewport unit
+  or `var()`; a `zoom` over 1), `-webkit-box-reflect` or
+  `all: inherit` (vendor-prefixed names such as `-webkit-transform` count too), a `z-index` over 9, `<`,
+  backslashes, control characters, unbalanced braces or quotes.
 - **Unlike the values, these rules may look wrong after an update** (the interface they style changes). So an update
   that changes the interface's CSS **switches them off by itself**: Settings -> Appearance -> Options says "Switched
   off" with a button that asks Harness to check them. Harness looks at the pages with the new version, fixes the

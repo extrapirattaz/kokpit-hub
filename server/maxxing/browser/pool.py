@@ -22,8 +22,10 @@ from __future__ import annotations
 import asyncio
 import base64
 import contextlib
+import json
 import logging
 import os
+import random
 import re
 import secrets
 import shutil
@@ -33,7 +35,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from .. import browser, bus, config
-from . import cdm, domains, exits, navs, replays, rules, unit
+from . import cdm, domains, exits, human as human_mod, keys, navs, replays, rules, unit
 from .live import Watcher
 from .proxy import Proxy
 from .tabs import Tabs, public as tab_public
@@ -47,12 +49,18 @@ CHILD_IDLE = 300.0                     # a turn's tools stop after this long wit
 CONTROL_IDLE = 60.0                    # the person's hand on a tab lapses after this long without input
 TAB_WAIT = 100.0                       # Claude's command on a tab the person has waits at most this long
 TURN_END_SLEEP = 15 * 60.0             # a session's tabs sleep this long after its turn ended (if no new turn)
+POPUP_S = 5.0                          # a page nobody opened, this soon after Claude's command on a tab: its popup
 CLAUDE_BUSY = 15.0                     # Claude acted on a tab this recently: it is "using" it
 EXIT_POLL = 10.0                       # a tool waiting for its exit checks it this often
 TRAIL_MAX = 30                         # pages a person went to in a tab of a turn (told to Claude after)
 PICTURE_MAX = 400_000                  # bytes of the picture given back to Claude with a hand-back
 MEM_WARN, MEM_CRITICAL = 0.85, 0.92    # share of the server's memory (or of a browser's cap)
-UPLOAD_MAX = 50 * 1024 * 1024          # one file given to a page (by Claude or by the person)
+UPLOAD_MAX = 50 * 1024 * 1024          # one file the person gives to a page from the live view (read in memory)
+CLAUDE_UPLOAD_MAX = 2 * 1024 * 1024 * 1024   # one file Claude gives to a page (upload_file: copied on disk, videos)
+UPLOAD_KEEP = 6 * 3600                 # a staged copy older than this is removed at the next upload (pages read it at once)
+UPLOAD_FREE_MIN = 1024 * 1024 * 1024   # disk left free after a copy
+RETRY_SAFE = {"take_snapshot", "take_screenshot", "list_pages", "select_page", "wait_for", "get_console_message",
+              "list_console_messages", "get_css_styles"}   # sent again on a new tools child if the old one died
 
 
 def _session_running(sid: str) -> bool:
@@ -74,9 +82,12 @@ class Turn:
         self.sites: list[str] | None = None             # what it may open (its turn file: _turn)
         self.child: cdm.Child | None = None
         self.lock = asyncio.Lock()
+        self.starting = asyncio.Lock()                   # one tools child started at a time (calls come in parallel)
         self.last_call = time.time()
         self.told_at = time.time()
+        self.started = time.time()                       # this use of the browser (a hidden line comes back on a new one)
         self.last_target: str | None = None
+        self.mouse: dict[str, tuple[float, float]] = {}  # tab -> where the human-like hand left the pointer (human.py)
         self.nav = navs.of_turn(sid, owner)
         kind = "agent" if owner.startswith("agent:") else "session"
         self.by = {"kind": kind, "sid": sid, "path": self.path}
@@ -111,9 +122,11 @@ class Browser:
         self.claude_at: dict[str, float] = {}       # targetId -> last command of a turn on it
         self.turn_ended: dict[str, float] = {}      # session navigator -> when its last turn ended
         self.trail: dict[str, list[dict]] = {}      # targetId -> pages the person went to
+        tabs.recent = self._recent                  # whose is a page nobody opened (tabs.resolve)
         self.mem = 0
         self.last_input: dict[str, float] = {}      # navigator -> the person's last input in it
         self.create_lock = asyncio.Lock()           # one new tab at a time: each lands in its navigator
+        self.display = "stream"                     # how it was started: "stream" (headless) or "vnc" (noVNC screen)
         self.level = ""                             # CPU priority given to its unit (unit.set_level)
 
     @property
@@ -123,6 +136,12 @@ class Browser:
     @property
     def data(self) -> Path:
         return browser.profile_dir(self.pid)
+
+    def _recent(self) -> dict | None:
+        """The tab Claude acted on a moment ago (POPUP_S), if any: a window that appears by itself right after is its."""
+        now = time.time()
+        near = [(at, tid) for tid, at in self.claude_at.items() if now - at < POPUP_S]
+        return self.tabs.of_target(max(near)[1]) if near else None
 
     def busy(self) -> bool:
         """Someone uses it now: a turn, a viewer, the person's hand."""
@@ -201,6 +220,7 @@ class Pool:
             raise browser.BrowserError(503, "unavailable", "The browser is not set up on this server (missing: "
                                        + ", ".join(av["missing"]) + "). Run `maxxing browser setup` as root.")
         s = browser.settings()
+        b.display = await asyncio.to_thread(browser.display)   # ONE browser: a real window once its screen is installed
         downloads = (config.workspace() / "downloads" / "browser") if s["downloads"] else None
         await asyncio.to_thread(browser.migrate)
         await asyncio.to_thread(unit.prepare_dirs, b.data, b.run, downloads)
@@ -212,15 +232,20 @@ class Pool:
             root = str(b.run / "uploads") + "/"
             if root not in rules.UPLOAD_ROOTS:
                 rules.UPLOAD_ROOTS.append(root)
-        b.proc = await unit.start(b.pid, b.data, b.run, rules.policy(s["downloads"]), downloads)
+        b.proc = await unit.start(b.pid, b.data, b.run, rules.policy(s["downloads"], s["search"]), downloads,
+                                  **({"display": "vnc"} if b.display == "vnc" else {}))
         b.ws_path = await unit.ready(b.run, b.proc, b.pid)
         b.watcher = Watcher(b.run / "cdp.sock", b.ws_path, b.tabs)
         b.watcher.on_state = self._changed
         b.watcher.on_move = lambda tid, url, title: self._moved(b, tid, url, title)
         b.watcher.may_follow = lambda tid: self._may_follow(b, tid)
+        if b.display == "vnc":
+            from . import vnc
+            b.watcher.vnc = vnc.Layout(b.watcher, run=b.run)
         await b.watcher.start()
         if unit._direct():                          # no managed policy in this mode: downloads off, or to their folder
-            await b.watcher.cdp.call("Browser.setDownloadBehavior", unit.download_behavior(downloads))
+            await b.watcher.cdp.call("Browser.setDownloadBehavior", unit.download_behavior(downloads),
+                                     own=True)   # blocked for every client, not for us
         b.state = "running"
         b.last_use = time.time()
         self.server_mem = await asyncio.to_thread(unit.server_memory)
@@ -236,6 +261,8 @@ class Pool:
             if p["on_exit_down"] == "vps":
                 return None, None
             raise exits.ExitDown(f"the exit {p['exit']!r} of this profile no longer exists")
+        if p["on_exit_down"] == "vps" and e["type"] == "proxy" and (exits.runtime().state.get(e["id"]) or {}).get("ok") is False:
+            return None, None                       # a proxy is never found down here, only by its check
         try:
             return e["id"], exits.runtime().upstream(e)
         except exits.ExitDown:
@@ -257,24 +284,54 @@ class Pool:
             return
         b.state = "stopped"
         b.released.set()
-        for t in list(b.turns.values()):
-            await t.stop()
-        if b.watcher is not None:
-            with contextlib.suppress(Exception):
-                await b.watcher.stop()
         try:
-            await unit.stop(b.pid, b.proc)
-        except Exception:  # noqa: BLE001
-            log.exception("stopping the browser")
+            for t in list(b.turns.values()):
+                await t.stop()
+            if b.watcher is not None:
+                with contextlib.suppress(Exception):
+                    await b.watcher.stop()
+            try:
+                await unit.stop(b.pid, b.proc, b.run)
+            except Exception:  # noqa: BLE001
+                log.exception("stopping the browser")
+        except asyncio.CancelledError:              # cut short (the server stops): nothing of it stays running
+            for t in list(b.turns.values()):
+                proc = getattr(t.child, "proc", None)
+                if proc is not None and proc.returncode is None:
+                    with contextlib.suppress(ProcessLookupError):
+                        proc.kill()
+            unit.kill_now(b.pid, b.proc)
+            raise
+        finally:
+            if b.proxy:
+                b.proxy.close()
         if b.proxy:
             await b.proxy.stop()
         b.tabs.all_asleep()
         await asyncio.to_thread(b.tabs.save)
         log.info("Harness Browser profile %s stopped (%s)", pid, why or "asked")
 
+    async def stop_other_display(self, display: str) -> None:
+        """The screen was installed: the running profiles shown another way that nobody uses stop (their next use
+        starts them with it). Checked again under the start lock: one that got busy or started meanwhile stays."""
+        from . import asks
+
+        def idle(b: Browser) -> bool:
+            return b.state == "running" and b.display != display and not b.busy() \
+                and not asks.pending_for_profile(b.pid)
+        for b in [b for b in self.running() if idle(b)]:
+            async with self._start_lock:
+                if self.browsers.get(b.pid) is not b or not idle(b):
+                    continue
+                await self._stop_locked(b.pid, "its screen was installed")
+            self._changed()
+
     async def stop_all(self) -> None:
-        for pid in list(self.browsers):
-            await self.stop(pid, "server stops")
+        """Every profile at once (the server gives them one deadline): a slow one never keeps the others running."""
+        async with self._start_lock:
+            await asyncio.gather(*(self._stop_locked(pid, "server stops") for pid in list(self.browsers)),
+                                 return_exceptions=True)
+        self._changed()
 
     def by_secret(self, pid: str, secret: str) -> tuple[Browser, Turn] | None:
         b = self.browsers.get(pid)
@@ -343,6 +400,9 @@ class Pool:
             return await self.stop(b.pid, "turned off" if p else "its profile was deleted")
         for sid, t in list(b.turns.items()):
             ended = not await asyncio.to_thread(turn_alive, sid)
+            if not ended:                       # the folder moved to another profile: its next turn uses that browser
+                f = await asyncio.to_thread(read_turn, sid)
+                ended = f is not None and (f.get("profile") or browser.MAIN) != b.pid
             if ended or (now - t.last_call > CHILD_IDLE and not t.lock.locked()):
                 await t.stop()
                 b.turns.pop(sid, None)
@@ -380,7 +440,10 @@ class Pool:
             return True
         if not b.watcher or b.control.get(nav) or b.watcher.watched(nav) or any(x.nav == nav for x in b.turns.values()):
             return False
-        if await asyncio.to_thread(_session_running, nav.split(":", 1)[1]):
+        sid = nav.split(":", 1)[1]
+        f = await asyncio.to_thread(read_turn, sid)
+        elsewhere = f is not None and (f.get("profile") or browser.MAIN) != b.pid   # the folder moved to another profile
+        if not elsewhere and await asyncio.to_thread(_session_running, sid):
             return False                # a new turn that has not used the browser yet: its pages may be in use
         going = b.tabs.awake(nav)
         for tab in going:
@@ -460,7 +523,7 @@ class Pool:
         p = browser.profile(pid)
         if p is None:
             return _error("The browser profile of this turn was deleted.")
-        args = cdm.clean_args(args)
+        args = cdm.clean_args(args, name)
         sites = sites_of(turn)
         why = rules.page_refusal(args.get("url"), sites) if isinstance(args.get("url"), str) else None
         if why:
@@ -482,22 +545,67 @@ class Pool:
             log.warning("the browser did not start for %s: %s", sid, e)
             return _error(f"The browser did not start: {e}")
         b.last_use = t.last_call = time.time()
-        if name == "upload_file" and isinstance(args.get("filePath"), str):
+        # the human-like driving (human.py), asked by the call itself (`human: true`, no setting): click / hover / drag
+        # by the pointer's travel, fields typed key by key unless the call says "fast"
+        human = args.get("human") is True and name in cdm.HUMAN_TOOLS
+        args = {k: v for k, v in args.items() if k != "human"} if "human" in args else args
+        keyed = cdm.keyed(name, args) or (human and name in ("fill", "fill_form") and args.get("mode") != "fast")
+        handed = human and name in human_mod.TOOLS
+        if not keyed:
+            args = cdm.child_args(name, args)
+        staged: list[str] | None = None
+        asked_before: dict = {}
+        if name == cdm.UPLOAD_TOOL and "filePaths" in args:
+            # every file is copied into the profile's uploads folder (the only files the relay lets reach a page):
+            # the page gets the copy, by path, never the bytes through the DevTools protocol
+            raw = args["filePaths"]
+            if not isinstance(raw, list) or not raw or len(raw) > 20 or not all(isinstance(x, str) for x in raw):
+                return _error("filePaths: give 1 to 20 file paths.")
+            if not str(args.get("uid") or ""):          # checked before any copy (a video is big)
+                return _error(UPLOAD_NO_UID)
+            staged = []
             try:
-                args = {**args, "filePath": await asyncio.to_thread(claude_file, b, t.path, args["filePath"])}
+                for x in raw:
+                    staged.append(await asyncio.to_thread(claude_file, b, t.path, x))
             except browser.BrowserError as e:
+                unstage(b, staged)                      # the copies already made go: nothing was given
                 return _error(e.message)
+            except BaseException:
+                unstage(b, staged)
+                raise
+            args = {**args, "filePaths": staged}
+            asked_before = {k: dict(v) for k, v in b.watcher.choosers.items()} if b.watcher else {}
+            # done by Harness, never by the tools child: it gets no file path at all (its own path checks stay on).
+            # A click on the field or the button opens the page's file picker, which the watcher catches and fills.
+        if name == cdm.UPLOAD_TOOL and staged is None:   # never the child's own upload_file
+            return _error("upload_file: give filePaths, the files of your folder to give to the page.")
         told = trail_text(self._untold(b, t))
         ok = False
+        given = {"files": False}                        # upload_file: the page may read the copies (kept)
         try:
             async with t.lock:
                 await self._level(b)
                 try:
-                    res = await t.child.call("tools/call", {"name": name, "arguments": args})  # type: ignore[union-attr]
-                except RuntimeError:
+                    if staged is not None:              # upload_file: by Harness (_upload), never by the child
+                        res = await self._upload(b, t, str(args.get("uid") or ""), staged, asked_before,
+                                                 snapshot=args.get("includeSnapshot") is True, handed=given)
+                    elif keyed:                         # real key presses, sent by us (keys.py)
+                        res = await self._keyed(b, t, name, args, human=human)
+                    else:
+                        # None: the hand leaves it to the tools child (an element in a frame, covered, out of reach)
+                        res = await self._human(b, t, name, args) if handed else None
+                        if res is None:
+                            res = await t.child.call("tools/call", {"name": name, "arguments": args})  # type: ignore[union-attr]
+                except RuntimeError as e:
                     if t.child and t.child.alive:
                         raise
                     await t.stop()
+                    if staged is not None:              # its uid belonged to the tools that stopped
+                        return _error("The browser tools restarted: take_snapshot, then upload_file again with the "
+                                      "new uid.")
+                    if not isinstance(e, cdm.NotSent) and name not in RETRY_SAFE:
+                        return _error(f"The browser tools stopped during {name}: it may have been done. "
+                                      "Look at the page (take_snapshot) before doing it again.")
                     t = await self._turn(b, sid, owner, sites)
                     res = await t.child.call("tools/call", {"name": name, "arguments": args})  # type: ignore[union-attr]
             ok = not res.get("isError")
@@ -518,6 +626,8 @@ class Pool:
         except (asyncio.TimeoutError, RuntimeError) as e:
             return _error(f"Browser: {e or 'timed out'}")
         finally:
+            if staged and not given["files"]:
+                unstage(b, staged)
             b.last_use = t.last_call = time.time()
             page = ""
             if t.last_target and b.watcher and t.last_target in b.watcher.pages:
@@ -527,6 +637,294 @@ class Pool:
                                      "args": replays.summary(name, args),
                                      "ok": ok, "ms": int((time.time() - t0) * 1000), "page": replays.page(page)})
             self._changed()
+
+    async def _human(self, b: Browser, t: Turn, name: str, args: dict) -> dict | None:
+        """click, hover and drag asked with `human: true` (human.py): the pointer travels to the element (the wheel
+        first when it is out of sight), then presses, as a person's hand does. The answers are the tools child's own
+        words. None = the child does it its usual way: an element in a frame, covered by another, of no size, or
+        the page not ready. Called with t.lock held."""
+        if not b.watcher or not b.watcher.cdp or t.child is None:
+            return None
+        child, cdp = t.child, b.watcher.cdp
+
+        async def script(fn: str, uid: str) -> object:
+            """evaluate_script on the element of a uid; its JSON answer (None when it failed)."""
+            r = await child.call("tools/call", {"name": "evaluate_script", "arguments": {"function": fn, "args": [uid]}})
+            text = "".join(c.get("text", "") for c in r.get("content") or [] if c.get("type") == "text")
+            if r.get("isError") or "```json" not in text:
+                return None
+            with contextlib.suppress(ValueError):
+                return json.loads(text.split("```json", 1)[1].split("```", 1)[0])
+            return None
+
+        def seen(box: object) -> bool:
+            return (isinstance(box, dict) and 4 <= box["y"] + box["h"] / 2 <= box["vh"] - 4
+                    and 4 <= box["x"] + box["w"] / 2 <= box["vw"] - 4)
+
+        async def reach(hand: human_mod.Hand, uid: object) -> tuple[float, float] | None:
+            """Brings the element of `uid` in sight (the wheel, notch after notch) and gives the point to aim at."""
+            if not isinstance(uid, str) or not uid:
+                return None
+            box = await script(human_mod.BOX_FN, uid)
+            if not isinstance(box, dict) or not box.get("top") or box["w"] < 1 or box["h"] < 1:
+                return None
+            for _ in range(8):
+                if seen(box):
+                    break
+                before = box["y"]
+                await hand.wheel(box["y"] + box["h"] / 2 - box["vh"] * random.uniform(0.38, 0.58))
+                box = await script(human_mod.BOX_FN, uid)
+                if not isinstance(box, dict):
+                    return None
+                if abs(box["y"] - before) < 2:          # the wheel does not move it (a list of its own, a fixed bar)
+                    await script(human_mod.SCROLL_FN, uid)
+                    box = await script(human_mod.BOX_FN, uid)
+                    break
+            if not seen(box):
+                return None
+            x, y = human_mod.point_in(box)              # type: ignore[arg-type]
+            return (x, y) if await script(human_mod.hit_fn(x, y), uid) is True else None
+
+        tid = t.last_target or b.watcher.front(t.nav)
+        if not tid:
+            return None
+        try:
+            s = await b.watcher._session(tid)
+            hand = human_mod.Hand(cdp, s, t.mouse.get(tid))
+            if name == "drag":
+                a = await reach(hand, args.get("from_uid"))
+                if a is None:
+                    return None
+                # the target must be in sight with the source: a drag does not turn the wheel on its way
+                box = await script(human_mod.BOX_FN, str(args.get("to_uid") or ""))
+                if not isinstance(box, dict) or not box.get("top") or not seen(box) or box["w"] < 1 or box["h"] < 1:
+                    return None
+                await hand.drag(a, human_mod.point_in(box))
+                said = "Successfully dragged an element"
+            else:
+                at = await reach(hand, args.get("uid"))
+                if at is None:
+                    return None
+                if name == "hover":
+                    await hand.move(*at)
+                    said = "Successfully hovered over the element"
+                else:
+                    await hand.click(*at, count=2 if args.get("dblClick") else 1)
+                    said = "Successfully double clicked on the element" if args.get("dblClick") else \
+                        "Successfully clicked on the element"
+            if hand.pos:
+                t.mouse[tid] = hand.pos
+                for k in [k for k in t.mouse if k not in b.watcher.pages]:
+                    t.mouse.pop(k, None)
+        except (RuntimeError, asyncio.TimeoutError) as e:
+            return _error(f"The pointer stopped on its way: {e or 'timed out'}. Take a snapshot to see the page.")
+        if name != "hover":                             # what the action started (a page that loads) settles
+            await asyncio.sleep(0.25)
+            for _ in range(32):
+                with contextlib.suppress(Exception):
+                    r = await cdp.call("Runtime.evaluate", {"expression": "document.readyState", "returnByValue": True},
+                                       session=s, timeout=3)
+                    if (r.get("result") or {}).get("value") in ("complete", "interactive"):
+                        break
+                await asyncio.sleep(0.25)
+        content = [{"type": "text", "text": said}]
+        if args.get("includeSnapshot"):
+            snap = await child.call("tools/call", {"name": "take_snapshot", "arguments": {}})
+            content += list(snap.get("content") or [])
+        return {"content": content}
+
+    async def _keyed(self, b: Browser, t: Turn, name: str, args: dict, human: bool = False) -> dict:
+        """type_text (by default), fill and fill_form with mode "keys": every character is a real key press sent
+        through the live view's session of the tab (keys.Typist), so pages that listen to the keys see them. The
+        field is clicked first (the tools child, by its uid); selects, checkboxes and files stay with fill.
+        Called with t.lock held."""
+        if not b.watcher or not b.watcher.cdp:
+            return _error("The browser is not ready: try again in a moment.")
+        child = t.child
+
+        async def tool(tool_name: str, arguments: dict) -> dict:
+            if human and tool_name == "click":          # the field is clicked by the human-like hand
+                r = await self._human(b, t, "click", arguments)
+                if r is not None:
+                    return r
+            return await child.call("tools/call", {"name": tool_name, "arguments": arguments})  # type: ignore[union-attr]
+
+        async def script(fn: str, uid: str) -> object:
+            """evaluate_script on the element of a uid; its JSON answer (None when it failed)."""
+            r = await tool("evaluate_script", {"function": fn, "args": [uid]})
+            text = "".join(c.get("text", "") for c in r.get("content") or [] if c.get("type") == "text")
+            if r.get("isError") or "```json" not in text:
+                return None
+            with contextlib.suppress(ValueError):
+                return json.loads(text.split("```json", 1)[1].split("```", 1)[0])
+            return None
+
+        try:
+            delay = int(args.get("delayMs", human_mod.TYPE_DELAY_MS if human else 40))
+        except (TypeError, ValueError):
+            return _error("delayMs: a number of milliseconds (0 to 1000).")
+
+        async def typist() -> tuple[keys.Typist, str]:
+            # the tab the tools child acts on (its last target), else the one in front
+            tid = t.last_target or b.watcher.front(t.nav)        # type: ignore[union-attr]
+            if not tid:
+                raise RuntimeError("no page to type in")
+            s = await b.watcher._session(tid)                   # type: ignore[union-attr]
+            return keys.Typist(b.watcher.cdp, s, delay, human=human), s      # type: ignore[union-attr]
+
+        async def focused_kind(s: str) -> str:
+            r = await b.watcher.cdp.call("Runtime.evaluate", {"expression": keys.FOCUSED_JS,  # type: ignore[union-attr]
+                                                               "returnByValue": True}, session=s, timeout=5)
+            return str((r.get("result") or {}).get("value") or "none")
+
+        async def into(uid: str, value: str, clear: bool) -> str | None:
+            """Clicks the field of `uid`, clears it (or puts the caret at its end), types `value`. An error text."""
+            kind = await script(keys.KIND_FN, uid)
+            if kind not in ("line", "multiline"):
+                return "other"
+            r = await tool("click", {"uid": uid})
+            if r.get("isError"):
+                return "Could not click the field " + uid + ": " + "".join(
+                    c.get("text", "") for c in r.get("content") or [] if c.get("type") == "text")[:300]
+            had = await script(keys.caret_fn(clear), uid)
+            ty, _ = await typist()
+            if clear and isinstance(had, int) and had > 0:
+                await ty.press("Backspace")                    # the selected text goes, as a person removes it
+            await ty.type(value, multiline=kind == "multiline")
+            return None
+
+        try:
+            if name == "type_text":
+                text = args.get("text")
+                if not isinstance(text, str) or len(text) > 10_000:
+                    return _error("text: the text to type (10,000 characters at most).")
+                uid = args.get("uid")
+                if isinstance(uid, str) and uid:
+                    r = await tool("click", {"uid": uid})
+                    if r.get("isError"):
+                        return r
+                    await script(keys.caret_fn(False), uid)
+                ty, s = await typist()
+                kind = await focused_kind(s)
+                n = await ty.type(text, multiline=kind == "multiline")
+                msg = f"Typed {n} characters as key presses"
+                if kind == "none":                              # pages that listen to the keys of the whole page
+                    msg += " (no field had the focus: the keys went to the page; give a uid to type in a field)"
+                if ty.fallbacks:
+                    msg += f" ({ty.fallbacks} without a key, inserted as text)"
+                if isinstance(args.get("submitKey"), str) and args["submitKey"]:
+                    r = await tool("press_key", {"key": args["submitKey"]})
+                    if r.get("isError"):
+                        return r
+                    msg += f", then pressed {args['submitKey']}"
+                return {"content": [{"type": "text", "text": msg + "."}]}
+            elements = ([{"uid": args.get("uid"), "value": args.get("value")}] if name == "fill"
+                        else args.get("elements"))
+            if not isinstance(elements, list) or not elements:
+                return _error("Nothing to fill.")
+            done: list[str] = []
+            for e in elements:
+                uid, value = (e or {}).get("uid"), (e or {}).get("value")
+                if not isinstance(uid, str) or not isinstance(value, str):
+                    return _error("Each element needs a uid and a value.")
+                err = await into(uid, value, clear=True)
+                if err == "other":                              # a select, a checkbox...: the usual fill
+                    r = await tool("fill", {"uid": uid, "value": value})
+                    if r.get("isError"):
+                        return _error(f"{uid}: " + "".join(c.get("text", "") for c in r.get("content") or []
+                                                           if c.get("type") == "text")[:300]
+                                      + (f" (already filled: {', '.join(done)})" if done else ""))
+                elif err:
+                    return _error(err + (f" (already filled: {', '.join(done)})" if done else ""))
+                done.append(uid)
+            return {"content": [{"type": "text", "text": f"Filled {', '.join(done)} with real key presses "
+                                                         "(text fields; the others the usual way). "
+                                                         "Take a snapshot to check."}]}
+        except (RuntimeError, asyncio.TimeoutError) as e:
+            return _error(f"Typing stopped: {e or 'timed out'}. Take a snapshot to see what was typed.")
+
+    async def _upload(self, b: Browser, t: Turn, uid: str, staged: list[str], before: dict, snapshot: bool = False,
+                      handed: dict | None = None) -> dict:
+        """upload_file, done here so that the tools child never gets a file path (it keeps its own path checks, and
+        the staged copies only exist inside the browser's unit): a click on `uid` (the <input type=file> or the
+        button / zone that opens the picker) opens the page's file picker, which the watcher catches and fills with
+        the staged copies. A click that opens nothing (a styled zone over a hidden <input>): the page's only file
+        field gets them; a click that failed (a uid gone with the page) gives nothing. handed["files"]: the page was
+        given the copies (they stay). Called with t.lock held."""
+        handed = {} if handed is None else handed
+        if not b.watcher or not b.watcher.cdp or t.child is None:
+            return _error("The browser is not ready: try again.")
+        if not uid:
+            return _error(UPLOAD_NO_UID)
+        tid = t.last_target or b.watcher.front(t.nav)
+        if tid:
+            with contextlib.suppress(Exception):
+                await b.watcher._session(tid)          # attached = its file pickers are caught
+        res = await t.child.call("tools/call", {"name": "click", "arguments": {"uid": uid}})
+        if res.get("isError"):                          # never another field than the one asked for
+            return res
+        out = await self._chooser_upload(b, t, staged, before, None, handed)
+        if out is None:
+            out = await self._only_file_field(b, t, staged, handed)
+        if out is None:
+            return _error("No file picker opened: give the uid of the file field itself, or of the button that opens "
+                          "the picker (take_snapshot to find it).")
+        if snapshot and not out.get("isError"):
+            snap = await t.child.call("tools/call", {"name": "take_snapshot", "arguments": {}})
+            out = {**out, "content": [*out["content"], *(snap.get("content") or [])]}
+        return out
+
+    async def _only_file_field(self, b: Browser, t: Turn, staged: list[str], handed: dict | None = None) -> dict | None:
+        """The files go to the page's only <input type=file> (hidden ones too, as many pages have), None when the
+        page has none or several (then the uid of the right button is needed). The relay still checks the paths."""
+        tid = t.last_target or (b.watcher.front(t.nav) if b.watcher else None)
+        if not tid or not b.watcher or not b.watcher.cdp:
+            return None
+        cdp = b.watcher.cdp
+        try:
+            s = await b.watcher._session(tid)
+            doc = await cdp.call("DOM.getDocument", {"depth": 0}, session=s, timeout=5)
+            q = await cdp.call("DOM.querySelectorAll", {"nodeId": doc["root"]["nodeId"],
+                                                        "selector": "input[type=file]"}, session=s, timeout=5)
+            nodes = q.get("nodeIds") or []
+            if len(nodes) != 1:
+                return None
+            attrs = (await cdp.call("DOM.getAttributes", {"nodeId": nodes[0]}, session=s, timeout=5)).get("attributes") or []
+            multiple = "multiple" in attrs[::2]
+            kept = staged if multiple else staged[:1]
+            if handed is not None:
+                handed["files"] = True
+            await cdp.call("DOM.setFileInputFiles", {"files": kept, "nodeId": nodes[0]}, session=s, timeout=15)
+        except Exception as e:  # noqa: BLE001 - a page that changed meanwhile
+            log.info("Harness Browser %s: upload to the file field failed: %s", b.pid, e)
+            return None
+        note = "" if len(kept) == len(staged) else " This field takes one file: only the first was given."
+        return {"content": [{"type": "text", "text": f"File field filled with {', '.join(kept)}.{note} "
+                                                     "Take a snapshot to check the page shows it."}]}
+
+    async def _chooser_upload(self, b: Browser, t: Turn, staged: list[str], before: dict, res: dict | None,
+                              handed: dict | None = None) -> dict | None:
+        """upload_file on a button that opens the file picker: the live view intercepts every picker (for the person),
+        so chrome-devtools-mcp never sees it. The picker this click opened (a new one in the watcher) gets the files."""
+        if not b.watcher:
+            return res
+        for _ in range(10):                             # the event may land just after the tool gave up
+            c = b.watcher.chooser_of(t.nav)
+            if c and before.get(c["tid"]) != {"node": c["node"], "multiple": c["multiple"]}:
+                break
+            await asyncio.sleep(0.2)
+        else:
+            return res
+        if handed is not None:
+            handed["files"] = True
+        try:
+            await b.watcher.give_files(t.nav, staged)
+        except (RuntimeError, asyncio.TimeoutError) as e:
+            return _error(f"The page opened its file picker but did not take the files: {e}")
+        kept = staged if c["multiple"] else staged[:1]
+        note = "" if len(kept) == len(staged) else " This picker takes one file: only the first was given."
+        return {"content": [{"type": "text", "text": f"File picker filled with {', '.join(kept)}.{note} "
+                                                     "Take a snapshot to check the page shows it."}]}
 
     async def _keep_to(self, b: Browser, t: Turn, sites: list[str]) -> list[str]:
         """A sandboxed agent's tabs stay on its domains: a page it reached another way (a link, a redirect, a script)
@@ -587,21 +985,29 @@ class Pool:
                 await t.stop()
             t = b.turns[sid] = Turn(sid, owner)
             self._changed()
+        else:                                    # a session that stayed running (a queued message): its next turn
+            f = read_turn(sid)                   # is a new use of the browser (a hidden line comes back: `since`)
+            at = f.get("at") if f else None
+            if isinstance(at, (int, float)) and at > t.started:
+                t.started = time.time()
+                self._changed()
         t.sites = sites
-        if t.child is not None and t.child.alive:
+        async with t.starting:
+            if t.child is not None and t.child.alive:
+                return t
+            await t.stop()
+            if not b.tabs.awake(t.nav) and b.watcher:
+                asleep = b.tabs.asleep(t.nav)                        # its last tab again, else an empty one
+                tid = await self.create(b, asleep[-1]["by"] if asleep else t.by,
+                                        asleep[-1]["url"] if asleep else "about:blank", t.nav,
+                                        key=asleep[-1]["key"] if asleep else None)
+                t.last_target = tid or t.last_target
+            from ..config import local_host, local_port
+            t.child = await cdm.Child.start(f"ws://{local_host()}:{local_port()}/api/browser/cdp/{b.pid}", t.secret,
+                                            **({"max_width": unit.VNC_SCREEN[0]} if b.display == "vnc" else {}))
+            if t.child.tools:
+                await asyncio.to_thread(cdm.remember_tools, t.child.tools)
             return t
-        await t.stop()
-        if not b.tabs.awake(t.nav) and b.watcher:
-            asleep = b.tabs.asleep(t.nav)                            # its last tab again, else an empty one
-            tid = await self.create(b, asleep[-1]["by"] if asleep else t.by,
-                                    asleep[-1]["url"] if asleep else "about:blank", t.nav,
-                                    key=asleep[-1]["key"] if asleep else None)
-            t.last_target = tid or t.last_target
-        from ..config import local_host, local_port
-        t.child = await cdm.Child.start(f"ws://{local_host()}:{local_port()}/api/browser/cdp/{b.pid}", t.secret)
-        if t.child.tools:
-            await asyncio.to_thread(cdm.remember_tools, t.child.tools)
-        return t
 
     async def create(self, b: Browser, by: dict, url: str, nav: str, key: str | None = None) -> str:
         """A new tab in a navigator (in its window). One at a time per profile: the page Chromium announces next is
@@ -921,8 +1327,8 @@ class Pool:
         moved = src.take(keys)
         dst = self.tabs(new)
         dst.put(moved)
+        await asyncio.to_thread(dst.save)           # where they go first: a failed save never loses them
         await asyncio.to_thread(src.save)
-        await asyncio.to_thread(dst.save)
         self._changed()
 
     # ---- what the UI shows -----------------------------------------------------------------------------------
@@ -936,6 +1342,7 @@ class Pool:
         c = (b.control.get(nav) if nav else next(iter(b.control.values()), None)) if b else None
         turns = [t for t in (b.turns.values() if b else []) if nav is None or t.nav == nav]
         return {"profile": pid, "nav": nav, "state": b.state if b else "stopped",
+                "display": b.display if b else browser.display(),
                 "started": b.started if b else None, "last_use": b.last_use if b else None,
                 "stops_at": (b.last_use + s["idle_min"] * 60) if b else None,
                 "tabs": [tab_public(t, front) for t in rows],
@@ -992,6 +1399,7 @@ class Pool:
         running = self.running()
         return {"running": [b.pid for b in running], "mem": sum(b.mem for b in running),
                 "turns": {sid: b.pid for b in running for sid in b.turns},
+                "since": {sid: t.started for b in running for sid, t in b.turns.items()},
                 "tabs": {pid: len([t for t in self.tabs(pid).awake()]) for pid in [b.pid for b in running]},
                 "cap": unit.MEMORY_MAX_BYTES, "server_used": used, "server_total": total, "level": self.mem_level()}
 
@@ -1028,7 +1436,8 @@ def trail_text(trail: list[dict]) -> str:
 
 
 # ---- files given to a page ---------------------------------------------------------------------------------------
-def stage(b: Browser, name: str, data: bytes | None = None, src: BinaryIO | None = None) -> str:
+def stage(b: Browser, name: str, data: bytes | None = None, src: BinaryIO | None = None,
+          limit: int | None = None) -> str:
     """Copy a file into the profile's uploads folder (emptied at each start); returns its path as Chromium sees it.
     `src` is a file already opened and checked by the caller: at most UPLOAD_MAX bytes of it are copied (413 above).
     run/<profile> belongs to the browser's user, who could put a link in place of `uploads`: every step goes through
@@ -1053,6 +1462,7 @@ def stage(b: Browser, name: str, data: bytes | None = None, src: BinaryIO | None
         fds.append(root)
         if os.fstat(root).st_uid != os.geteuid():         # swapped in between: never written into
             raise browser.BrowserError(409, "upload", "The uploads folder of this browser changed: try again.")
+        _prune_uploads(root)
         sub = secrets.token_hex(6)
         os.mkdir(sub, 0o750, dir_fd=root)
         d = os.open(sub, flags, dir_fd=root)
@@ -1061,13 +1471,14 @@ def stage(b: Browser, name: str, data: bytes | None = None, src: BinaryIO | None
         fd = os.open(safe, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o640, dir_fd=d)
         with os.fdopen(fd, "wb") as out:
             if src is not None:
-                left = UPLOAD_MAX + 1                           # the file may grow after the caller's check
+                limit = UPLOAD_MAX if limit is None else limit  # read at call time (CLAUDE_UPLOAD_MAX for upload_file)
+                left = limit + 1                                # the file may grow after the caller's check
                 while left and (chunk := src.read(min(left, 1 << 20))):
                     out.write(chunk)
                     left -= len(chunk)
                 if not left:
                     os.unlink(safe, dir_fd=d)
-                    raise browser.BrowserError(413, "upload", f"{safe} is larger than {UPLOAD_MAX // 1024 // 1024} MB.")
+                    raise browser.BrowserError(413, "upload", f"{safe} is larger than {limit // 1024 // 1024} MB.")
             else:
                 out.write(data or b"")
             os.fchmod(out.fileno(), 0o640)
@@ -1084,8 +1495,45 @@ def stage(b: Browser, name: str, data: bytes | None = None, src: BinaryIO | None
     return str(f) if unit._direct() else f"/mxrun/uploads/{sub}/{safe}"
 
 
+def unstage(b: Browser, staged: list[str]) -> None:
+    """Remove copies made by stage() that no page was given (a failed or refused upload_file): a big video must not
+    wait for the next pruning. Through folders opened without following links, like stage()."""
+    subs = {x for x in (Path(p).parent.name for p in staged) if re.fullmatch(r"[0-9a-f]{12}", x)}
+    if not subs:
+        return
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fds: list[int] = []
+    try:
+        fds.append(os.open(b.run, flags))
+        fds.append(os.open("uploads", flags, dir_fd=fds[0]))
+        if os.fstat(fds[1]).st_uid != os.geteuid():
+            return
+        for sub in subs:
+            with contextlib.suppress(OSError):
+                shutil.rmtree(sub, dir_fd=fds[1])
+    except OSError:
+        pass
+    finally:
+        for x in fds:
+            os.close(x)
+
+
+def _prune_uploads(root: int) -> None:
+    """Remove the staged copies older than UPLOAD_KEEP (`root` = the uploads folder, opened without following links):
+    big videos must not pile up while a browser runs for days (the folder is also emptied at each start)."""
+    now = time.time()
+    for sub in os.listdir(root):
+        try:
+            st = os.lstat(sub, dir_fd=root)
+            if stat.S_ISDIR(st.st_mode) and now - st.st_mtime > UPLOAD_KEEP:
+                shutil.rmtree(sub, dir_fd=root)
+        except OSError:
+            pass
+
+
 def claude_file(b: Browser, owner_path: str, raw: str) -> str:
-    """A file Claude gives to a page (upload_file): one of its folder (the topic, or the project), at most UPLOAD_MAX."""
+    """A file Claude gives to a page (upload_file): one of its folder (the topic, or the project), at most
+    CLAUDE_UPLOAD_MAX (copied on disk, never read in memory). Returns the staged copy as Chromium sees it."""
     rel = browser.topic_of(owner_path) or browser.project_of(owner_path)
     if not rel:
         raise browser.BrowserError(403, "upload", "Files can only be given to a page from a project or topic folder.")
@@ -1109,9 +1557,16 @@ def claude_file(b: Browser, owner_path: str, raw: str) -> str:
                                                       "the file there first.")
         if not stat.S_ISREG(st.st_mode):
             raise browser.BrowserError(404, "upload", f"No such file: {p}")
-        if st.st_size > UPLOAD_MAX:
-            raise browser.BrowserError(413, "upload", f"{p.name} is larger than {UPLOAD_MAX // 1024 // 1024} MB.")
-        return stage(b, p.name, src=f)
+        if st.st_size > CLAUDE_UPLOAD_MAX:
+            raise browser.BrowserError(413, "upload", f"{p.name} is larger than {CLAUDE_UPLOAD_MAX // 1024 ** 3} GB.")
+        b.run.mkdir(parents=True, exist_ok=True)
+        if shutil.disk_usage(b.run).free - st.st_size < UPLOAD_FREE_MIN:
+            raise browser.BrowserError(507, "upload", f"Not enough disk space to give {p.name} to the browser.")
+        return stage(b, p.name, src=f, limit=CLAUDE_UPLOAD_MAX)
+
+
+UPLOAD_NO_UID = ("upload_file: give the uid (take_snapshot) of the file field or of the button that opens the file "
+                 "picker.")
 
 
 def _error(text: str) -> dict:

@@ -132,6 +132,19 @@ def test_relay_key_file_is_private(mx):
     assert len(k) >= 32 and stat.S_IMODE(p.stat().st_mode) == 0o600 and notify.relay_key() == k
 
 
+@pytest.mark.parametrize("content", ["", "short", "x" * 31])
+def test_a_damaged_relay_key_is_replaced(client, content):
+    """An empty or cut-short relay.key (power cut, disk full, hand edit) is replaced, not kept forever."""
+    p = config.state_dir("messaging") / "relay.key"
+    p.write_text(content)
+    k = notify.relay_key()
+    assert len(k) >= 32 and p.read_text() == k and notify.relay_key() == k
+    p.write_text(content)
+    r = TestClient(client.app, client=("127.0.0.1", 40000), raise_server_exceptions=False).post(
+        "/api/messaging/relay", json={"what": "health"}, headers={"X-Maxxing-Relay": "a" * 43, "X-Maxxing": "1"})
+    assert r.status_code == 403
+
+
 def test_relay_bad_json(client):
     r = _local(client).post("/api/messaging/relay", content=b"{", headers={"X-Maxxing-Relay": notify.relay_key()})
     assert r.status_code == 400
@@ -254,6 +267,13 @@ def test_link_requires_setup(fake):
     assert fake.post("/api/messaging/discord/link").status_code == 409
 
 
+def test_link_refuses_an_app_that_is_off(fake):
+    config.set_secret("msg_discord_token", TOKEN)
+    store.update("discord", enabled=False)
+    r = fake.post("/api/messaging/discord/link")
+    assert r.status_code == 409 and '"off"' in r.text and store.pending_link("discord") is None
+
+
 # ---- delete ----------------------------------------------------------------------------------
 def test_delete_forgets_settings_secrets_and_state(fake):
     assert fake.put("/api/messaging/discord/setup", json={"values": {"token": TOKEN}}).status_code == 200
@@ -303,6 +323,9 @@ def test_cli_unknown_app_and_link(no_server, capsys):
     assert _cli(["link", "discord"]) == 1                     # not set up: no code
     assert store.pending_link("discord") is None
     config.set_secret("msg_discord_token", TOKEN)
+    assert _cli(["link", "discord"]) == 1 and store.pending_link("discord") is None   # off: it would never read it
+    assert "maxxing messaging on discord" in capsys.readouterr().out
+    store.update("discord", enabled=True)
     assert _cli(["link", "discord"]) == 0
     assert store.pending_link("discord")["code"] in capsys.readouterr().out
 

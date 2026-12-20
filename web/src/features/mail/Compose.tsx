@@ -14,7 +14,7 @@ import { fetchMailCompose, useMailSaveDraft, useMailSend } from '@/lib/queries'
 import { busyEnd, busyStart } from '@/lib/busy'
 import { cn } from '@/lib/utils'
 import { useT } from '@/i18n'
-import { forgetCompose, forgetReply, holdCompose, rememberReply, saveCompose, saveFiles } from './localDraft'
+import { forgetCompose, forgetReply, holdCompose, newSlot, rememberReply, saveCompose, saveFiles } from './localDraft'
 
 export type ComposeInit = {
   mode: 'new' | MailComposeMode
@@ -36,6 +36,8 @@ export type ComposeInit = {
   source?: { folder: string; uid: number; attachments: MailAttachment[]; acc?: string; unread?: { skip: number; order: number[] } }
   /** the draft this message replaces (dropped once sent or saved again); `acc` when not `acc` above */
   draft?: { folder: string; uid: number; acc?: string }
+  /** the slot of the kept copy this message was opened from (localDraft.ts); a new one when absent */
+  slot?: string
   /** a message this browser kept (localStorage + IndexedDB) and opens again after a reload */
   restored?: { showCc: boolean; kept: MailAttachment[]; files: File[] }
 }
@@ -45,12 +47,39 @@ const MAX_TOTAL = 25 * 1024 * 1024
 
 export const signatureBlock = (a: MailAccount | undefined) => (a?.signature?.trim() ? `\n\n-- \n${a.signature.trim()}` : '')
 
-const split = (s: string) =>
-  s
-    .split(/[,;\n]/)
-    .map((x) => x.trim())
-    .filter(Boolean)
+/** The addresses of a To / Cc / Bcc field: cut at a comma, a semicolon or a line break, but not inside a quoted name
+ *  or <...> (`"Doe, John" <j@x.com>` is one recipient). */
+const split = (s: string) => {
+  const out: string[] = []
+  let cur = ''
+  let quoted = false
+  let angle = false
+  for (let i = 0; i < s.length; i++) {
+    const c = s[i]
+    if (quoted && c === '\\' && i + 1 < s.length) {
+      cur += c + s[++i]
+      continue
+    }
+    if (c === '"' && !angle) quoted = !quoted
+    else if (c === '<' && !quoted) angle = true
+    else if (c === '>' && !quoted) angle = false
+    else if (!quoted && !angle && (c === ',' || c === ';' || c === '\n')) {
+      out.push(cur)
+      cur = ''
+      continue
+    }
+    cur += c
+  }
+  out.push(cur)
+  return out.map((x) => x.trim()).filter(Boolean)
+}
 const join = (a: string[]) => a.join(', ')
+
+/** A file's key among the ones picked: removing one does not change the others' (their chip does not pop again). */
+const fileKey = (files: File[], i: number) => {
+  const id = (f: File) => `${f.name}:${f.size}:${f.lastModified}`
+  return `f${id(files[i])}:${files.slice(0, i).filter((f) => id(f) === id(files[i])).length}`
+}
 
 function Field({ label, children, extra }: { label: string; children: React.ReactNode; extra?: React.ReactNode }) {
   return (
@@ -92,6 +121,8 @@ export function Compose({ init, accounts, onClose }: { init: ComposeInit; accoun
   // the drafts read around a save (before: a draft not read back yet; after: the new one) count as the save
   const [reading, setReading] = React.useState(false)
   const busy = send.isPending || save.isPending || reading
+  // what is typed during a send would be lost (the dialog closes once it went): the fields wait for it
+  const sending = send.isPending
   const [dirty, setDirty] = React.useState(!!init.restored)
   // counts the user's changes: a save only marks the message clean if nothing changed while it ran
   const edits = React.useRef(0)
@@ -135,10 +166,12 @@ export function Compose({ init, accounts, onClose }: { init: ComposeInit; accoun
   })
 
   // ---- the copy kept in this browser (a reload, a closed tab or Back does not lose the message)
+  // its own slot: another tab's message is never written over nor forgotten from here
+  const [slot] = React.useState(() => init.slot ?? newSlot())
   const snapshot = React.useRef<() => void>(() => {})
   snapshot.current = () => {
     if (closed.current || !dirty) return
-    saveCompose({
+    saveCompose(slot, {
       mode: init.mode, acc, to: split(to), cc: split(cc), bcc: split(bcc), subject, text,
       in_reply_to: init.in_reply_to, references: init.references, reply: init.reply, replyAcc, source, draft,
       showCc, kept, files: files.length,
@@ -150,10 +183,18 @@ export function Compose({ init, accounts, onClose }: { init: ComposeInit; accoun
     return () => window.clearTimeout(id)
   }, [dirty, acc, to, cc, bcc, showCc, subject, text, kept, source, draft])
   React.useEffect(() => {
-    if (dirty && !closed.current) void saveFiles(files)
-  }, [dirty, files])
-  // while the dialog is open, other tabs leave its kept copy alone
-  React.useEffect(() => holdCompose(), [])
+    if (dirty && !closed.current) void saveFiles(slot, files)
+  }, [slot, dirty, files])
+  // while the dialog is open, other tabs leave its kept copy alone; a kept copy another tab opened first is left to it
+  React.useEffect(
+    () =>
+      holdCompose(slot, init.slot !== undefined, () => {
+        closed.current = true
+        onClose()
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [slot],
+  )
   React.useEffect(() => {
     const flush = () => snapshot.current()
     window.addEventListener('pagehide', flush)
@@ -201,10 +242,16 @@ export function Compose({ init, accounts, onClose }: { init: ComposeInit; accoun
   }, [blocker])
 
   /** The dialog is done with this message (sent, saved and closed, or thrown away): no copy stays in the browser. */
+  const [open, setOpen] = React.useState(true)
+  const closing = React.useRef(0)
+  React.useEffect(() => () => window.clearTimeout(closing.current), [])
   const finish = () => {
     closed.current = true
-    forgetCompose()
-    onClose()
+    forgetCompose(slot)
+    // the dialog plays its closing animation (sheet down / fade), then the page drops it; nothing is sent or saved
+    // again meanwhile (Ctrl+Enter still reaches the closing dialog)
+    setOpen(false)
+    closing.current = window.setTimeout(onClose, 200)
   }
 
   // A draft saved by this dialog whose re-read failed (mailbox busy, network): its attachments are read now. Returns
@@ -247,7 +294,7 @@ export function Compose({ init, accounts, onClose }: { init: ComposeInit; accoun
   )
 
   const doSend = async () => {
-    if (inFlight.current || busy) return
+    if (closed.current || inFlight.current || busy) return
     setError(null)
     if (!recipients) return setError(t('mail.compose.noRecipient'))
     if (recipients > MAX_RECIPIENTS) return setError(t('mail.compose.tooMany', { max: MAX_RECIPIENTS }))
@@ -255,7 +302,7 @@ export function Compose({ init, accounts, onClose }: { init: ComposeInit; accoun
     const sendText = t('mail.compose.send')
     if (unsure && !(await confirm({ title: sendText, description: t('mail.compose.resendConfirm'), confirmText: sendText }))) return
     if (!subject.trim() && !(await confirm({ title: t('mail.compose.noSubjectConfirm'), confirmText: sendText }))) return
-    if (inFlight.current) return
+    if (closed.current || inFlight.current) return
     inFlight.current = true
     hold()
     const sent = draft
@@ -291,7 +338,7 @@ export function Compose({ init, accounts, onClose }: { init: ComposeInit; accoun
     )
   }
   const doSave = async (close: boolean) => {
-    if (inFlight.current || busy) return
+    if (closed.current || inFlight.current || busy) return
     setError(null)
     inFlight.current = true
     hold()
@@ -360,13 +407,13 @@ export function Compose({ init, accounts, onClose }: { init: ComposeInit; accoun
         return
       }
       setDirty(false)
-      forgetCompose()
+      forgetCompose(slot)
       if (close) finish()
       else toast.success(t('mail.compose.saved'))
     }
   }
   const tryClose = async () => {
-    if (busy || inFlight.current) return
+    if (closed.current || busy || inFlight.current) return
     if (dirty && !(await confirm({ title: t('mail.compose.discard'), description: t('mail.compose.discardConfirm'), confirmText: t('common.close') }))) return
     finish()
   }
@@ -375,11 +422,21 @@ export function Compose({ init, accounts, onClose }: { init: ComposeInit; accoun
     setDirty(true)
     set(v)
   }
+  // the attachments taken from a message are read from its mailbox: another From cannot send them, so they leave
+  // the message (asked first) rather than stay shown and be dropped at the send
+  const changeFrom = async (v: string) => {
+    if (v === acc) return
+    const drops = !!source && kept.length > 0 && v !== source.acc
+    if (drops && !(await confirm({ title: t('mail.compose.from'), description: t('mail.compose.fromDropsFiles', { count: kept.length }), confirmText: t('common.change') }))) return
+    if (closed.current) return
+    if (drops) setKept([])
+    touch(setAcc)(v)
+  }
 
   const title = { new: t('mail.compose.new'), reply: t('mail.compose.reply'), replyall: t('mail.compose.reply'), forward: t('mail.compose.forward'), draft: t('mail.compose.draft') }[init.mode]
 
   return (
-    <Dialog open onOpenChange={(o) => !o && tryClose()}>
+    <Dialog open={open} onOpenChange={(o) => !o && open && tryClose()}>
       <DialogContent
         className="gap-0 md:max-w-3xl md:p-0"
         onInteractOutside={(e) => e.preventDefault()}
@@ -404,7 +461,7 @@ export function Compose({ init, accounts, onClose }: { init: ComposeInit; accoun
                 aria-label={t('mail.compose.from')}
                 value={acc}
                 disabled={busy}
-                onValueChange={touch(setAcc)}
+                onValueChange={(v) => void changeFrom(v)}
                 options={accounts.map((a) => ({ value: a.id, label: a.name ? `${a.name} <${a.address}>` : a.address }))}
               />
             </Field>
@@ -413,26 +470,26 @@ export function Compose({ init, accounts, onClose }: { init: ComposeInit; accoun
             label={t('mail.to')}
             extra={
               !showCc && (
-                <button type="button" className="relative text-xs text-muted-foreground hover:text-foreground before:absolute before:-inset-3 before:content-['']" onClick={() => touch(setShowCc)(true)}>
+                <button type="button" className="relative text-xs text-muted-foreground hover:text-foreground before:absolute before:-inset-3 before:content-['']" onClick={() => setShowCc(true)}>
                   {t('mail.compose.ccBcc')}
                 </button>
               )
             }
           >
-            <Input ref={toInput} className={bare} value={to} onChange={(e) => touch(setTo)(e.target.value)} aria-label={t('mail.to')} placeholder="name@example.com" />
+            <Input ref={toInput} className={bare} value={to} readOnly={sending} onChange={(e) => touch(setTo)(e.target.value)} aria-label={t('mail.to')} placeholder="name@example.com" />
           </Field>
           {showCc && (
-            <>
+            <div className="mx-unfold">
               <Field label={t('mail.cc')}>
-                <Input className={bare} value={cc} onChange={(e) => touch(setCc)(e.target.value)} aria-label={t('mail.cc')} />
+                <Input className={bare} value={cc} readOnly={sending} onChange={(e) => touch(setCc)(e.target.value)} aria-label={t('mail.cc')} />
               </Field>
               <Field label={t('mail.compose.bcc')}>
-                <Input className={bare} value={bcc} onChange={(e) => touch(setBcc)(e.target.value)} aria-label={t('mail.compose.bcc')} />
+                <Input className={bare} value={bcc} readOnly={sending} onChange={(e) => touch(setBcc)(e.target.value)} aria-label={t('mail.compose.bcc')} />
               </Field>
-            </>
+            </div>
           )}
           <Field label={t('mail.compose.subject')}>
-            <Input className={cn(bare, 'font-medium')} value={subject} onChange={(e) => touch(setSubject)(e.target.value)} aria-label={t('mail.compose.subject')} />
+            <Input className={cn(bare, 'font-medium')} value={subject} readOnly={sending} onChange={(e) => touch(setSubject)(e.target.value)} aria-label={t('mail.compose.subject')} />
           </Field>
           <Textarea
             ref={body}
@@ -441,13 +498,14 @@ export function Compose({ init, accounts, onClose }: { init: ComposeInit; accoun
             minRows={10}
             maxRows={22}
             value={text}
+            readOnly={sending}
             onChange={(e) => touch(setText)(e.target.value)}
             aria-label={t('mail.compose.body')}
           />
           {(kept.length > 0 || files.length > 0) && (
-            <div className="flex flex-wrap gap-2 py-2">
+            <div className="mx-unfold flex flex-wrap gap-2 py-2">
               {kept.map((a) => (
-                <span key={`k${a.index}`} className="flex max-w-64 items-center gap-1.5 rounded-lg border bg-card px-2 py-1 text-xs">
+                <span key={`k${a.index}`} className="mx-pop flex max-w-64 items-center gap-1.5 rounded-lg border bg-card px-2 py-1 text-xs">
                   <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
                   <span className="truncate">{a.filename}</span>
                   <span className="shrink-0 text-muted-foreground">{fmtBytes(a.size)}</span>
@@ -457,7 +515,7 @@ export function Compose({ init, accounts, onClose }: { init: ComposeInit; accoun
                 </span>
               ))}
               {files.map((f, i) => (
-                <span key={`f${i}`} className="flex max-w-64 items-center gap-1.5 rounded-lg border bg-card px-2 py-1 text-xs">
+                <span key={fileKey(files, i)} className="mx-pop flex max-w-64 items-center gap-1.5 rounded-lg border bg-card px-2 py-1 text-xs">
                   <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />
                   <span className="truncate">{f.name}</span>
                   <span className="shrink-0 text-muted-foreground">{fmtBytes(f.size)}</span>
@@ -468,7 +526,7 @@ export function Compose({ init, accounts, onClose }: { init: ComposeInit; accoun
               ))}
             </div>
           )}
-          {error && <p className="py-2 text-xs text-destructive" role="alert">{error}</p>}
+          {error && <p className="mx-unfold py-2 text-xs text-destructive" role="alert">{error}</p>}
         </div>
         <div className="flex items-center gap-2 px-1 pt-3 md:border-t md:px-5 md:py-3">
           <Button onClick={doSend} disabled={busy} data-testid="mail-send">

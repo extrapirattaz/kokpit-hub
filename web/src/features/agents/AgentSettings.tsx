@@ -154,11 +154,15 @@ export function AgentSettings({ agent: a, section }: { agent: AgentDetail; secti
     const id = setTimeout(() => document.getElementById(`ag-sec-${section}`)?.scrollIntoView({ block: 'start' }), 250)
     return () => clearTimeout(id)
   }, [section])
+  // bumped by every edit: one made while a save is on its way keeps the form dirty (else the saved values replace it)
+  const rev = React.useRef(0)
   const set = <K extends keyof Draft>(k: K, v: Draft[K]) => {
     setD((x) => ({ ...x, [k]: v }))
     setDirty(true)
+    rev.current++
   }
-  const save = () =>
+  const save = () => {
+    const sent = rev.current
     saver.mutate(
       {
         path: a.path,
@@ -173,11 +177,12 @@ export function AgentSettings({ agent: a, section }: { agent: AgentDetail; secti
         rules: d.rules.filter((r) => r.match.trim()).map((r) => ({ tool: r.tool, match: r.match.trim(), reason: r.reason.trim() })),
       },
       {
-        onSuccess: () => (setDirty(false), toast.success(t('agents.settings.saved'))),
+        onSuccess: () => (rev.current === sent && setDirty(false), toast.success(t('agents.settings.saved'))),
         // a refused rule is shown under the rules; anything else as a toast
         onError: (e) => !(isApiError(e) && e.code === 'bad_rule') && toast.error(errorMessage(e)),
       },
     )
+  }
   const ruleError = saver.error && isApiError(saver.error) && saver.error.code === 'bad_rule' ? errorMessage(saver.error) : null
   const titles: Record<SectionId, string> = {
     essential: t('agents.settings.sec.essential'),
@@ -216,11 +221,11 @@ export function AgentSettings({ agent: a, section }: { agent: AgentDetail; secti
             </FormField>
             {/* the model of our conversation, when the agent (or the owner) set one apart: empty = the one above */}
             <FormField label={t('agents.field.chatModel')} hint={t('agents.settings.sec.chatModelDesc')}>
-              <ModelSelect id="ag-chat-model" value={d.chatModel} onChange={(v) => set('chatModel', v)} defaultLabel={t('agents.field.subModelServer')} />
+              <ModelSelect id="ag-chat-model" value={d.chatModel} onChange={(v) => set('chatModel', v)} defaultLabel={t('agents.field.chatModelSame')} />
             </FormField>
-            {/* the model of the sub-agents its turns start (searches it delegates): empty = the same as Model */}
+            {/* the model of the sub-agents its turns start (searches it delegates): empty = the server's subagent_model */}
             <FormField label={t('agents.field.subModel')} hint={t('agents.settings.sec.subModelDesc')}>
-              <ModelSelect id="ag-sub-model" value={d.subModel} onChange={(v) => set('subModel', v)} defaultLabel={t('agents.field.chatModelSame')} />
+              <ModelSelect id="ag-sub-model" value={d.subModel} onChange={(v) => set('subModel', v)} defaultLabel={t('agents.field.subModelServer')} />
             </FormField>
             <LimitsFields value={d.limits} onChange={(l) => set('limits', l)} part="budget" />
           </div>
@@ -241,7 +246,7 @@ export function AgentSettings({ agent: a, section }: { agent: AgentDetail; secti
             {/* MCP servers loaded in each of its turns, whatever its topic used lately */}
             <div className="grid gap-2 py-3" data-testid="agent-mcp">
               <Label title={t('agents.settings.mcp')} desc={t('agents.settings.mcpDesc')} />
-              <McpPins value={a.mcp || []} onChange={(mcp) => patch.mutate({ path: a.path, mcp })} />
+              <McpPins value={a.mcp || []} folder={a.path} onChange={(mcp) => patch.mutate({ path: a.path, mcp })} />
             </div>
           </div>
         </Section>

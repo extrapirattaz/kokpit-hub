@@ -69,6 +69,9 @@ class FakeService:
     def last_assistant_text(self, sid, turn_only=False):
         return "**Hello** from Claude"
 
+    def ended_turn_text(self, sid, at=None, died=False):
+        return self.last_assistant_text(sid, True)
+
     def stop(self, sid):
         self.stopped.append(sid)
         self.sessions[sid]["state"] = "idle"
@@ -250,6 +253,32 @@ def test_split_keeps_code_blocks_closed():
     assert all(p.count("```") % 2 == 0 for p in parts)
 
 
+@pytest.mark.parametrize("fence", ["~~~", "````"])
+def test_a_tilde_or_long_fence_is_opened_as_it_is_closed_and_reopened_when_cut(fence):
+    """Markdown apps (Discord, Teams): a ~~~ block was opened as ~~~ but closed as ```, and split() only knows ```:
+    the closing ``` opened a block that swallowed the rest, and a cut block was neither closed nor reopened."""
+    assert mfmt.convert(f"{fence}py\ncode\n{fence}\nafter", "markdown") == "```py\ncode\n```\nafter"
+    parts = mfmt.render(f"intro\n{fence}\n" + "\n".join(f"line {k}" for k in range(150)) + f"\n{fence}\nend", "markdown", 400)
+    assert len(parts) > 2 and all(p.count("```") % 2 == 0 for p in parts)
+    assert parts[-1].endswith("end") and not any(fence in p for p in parts)
+
+
+@pytest.mark.parametrize("fence", ["~~~", "````"])
+def test_a_backtick_line_inside_a_tilde_or_long_fence_stays_in_the_block(fence):
+    out = mfmt.convert(f"{fence}\n```py\n@everyone **bold**\n{fence}\nafter", "markdown")
+    lines = out.split("\n")
+    assert [ln for ln in lines if ln.startswith("```")] == ["```", "```"], out   # one block: opened, closed
+    assert lines[-1] == "after" and "@everyone **bold**" in lines[1:-2]
+    parts = mfmt.render(f"{fence}\n```\n" + "\n".join(f"line {k}" for k in range(150)) + f"\n{fence}\nend", "markdown", 400)
+    for p in parts:                                     # each cut part: every line of code inside a block
+        inside = False
+        for ln in p.split("\n"):
+            if ln.startswith("```"):
+                inside = not inside
+            elif ln.startswith("line"):
+                assert inside, parts
+
+
 def test_api_lists_the_apps(client):
     r = client.get("/api/messaging")
     assert r.status_code == 200
@@ -260,3 +289,28 @@ def test_api_lists_the_apps(client):
 def test_relay_needs_the_key(client):
     r = client.post("/api/messaging/relay", json={"what": "report"}, headers={"X-Maxxing": "1"})
     assert r.status_code == 403
+
+
+def test_an_attachment_name_held_by_a_dangling_link_is_not_used(tmp_path):
+    outside = tmp_path / "outside.txt"
+    folder = tmp_path / "attachments"
+    folder.mkdir()
+    (folder / "invoice.pdf").symlink_to(outside)        # a link planted where the next file would land
+    dest = mcore._unique(folder / "invoice.pdf")
+    assert dest.name == "invoice-2.pdf"
+    dest.write_text("chat file")                        # what a bridge writing through the path does
+    assert not outside.exists()
+
+
+def test_two_attachments_of_the_same_name_at_once_get_two_names(tmp_path):
+    folder = tmp_path / "attachments"
+    a = mcore._unique(folder / "report.pdf")
+    b = mcore._unique(folder / "report.pdf")             # the first one is not written yet
+    assert a != b and a.exists() and b.name == "report-2.pdf"
+
+
+def test_a_tab_before_backticks_inside_a_block_does_not_close_it():
+    """A tab is 4 columns (CommonMark): a tab + ``` line is code, not the closer - it closed the block, the rest
+    came out as text and an orphan fence was left open."""
+    out = mfmt.convert("```\n\t```\nx\n```", "markdown")
+    assert out.count("\n```") == 1 and out.startswith("```\n\t`") and out.endswith("\nx\n```")

@@ -81,6 +81,38 @@ export function sideBySide(before: Col[], after: Col[], widths: Record<string, n
   return { cols, widths: rest }
 }
 
+/** What the strip was when the project filter first hid a session: the session each stacked one sat under, and
+ *  the widths. A session comes back under the same one, its column at its width. */
+export type HiddenLayout = { above: Record<string, string>; widths: Record<string, number> }
+
+type Filtered = { cols: Col[]; widths: Record<string, number>; hidden: Col[]; hiddenOrder: string[]; hiddenLayout: HiddenLayout; focused: string | null }
+
+/** The project filter (see `showOnly`): the new state, or null when nothing changes. */
+export function filterCols(s: Filtered, inside: ((c: Col) => boolean) | null): Filtered | null {
+  const out = inside ? s.cols.filter((c) => !inside(c)) : []
+  const back = inside ? s.hidden.filter(inside) : s.hidden
+  if (!out.length && !back.length) return null
+  const first = !s.hidden.length
+  const hiddenOrder = first ? s.cols.map((c) => c.key) : s.hiddenOrder
+  const layout: HiddenLayout = first
+    ? { above: Object.fromEntries(s.cols.flatMap((c, i) => (c.below && i > 0 ? [[c.key, s.cols[i - 1].key]] : []))), widths: { ...s.widths } }
+    : s.hiddenLayout
+  const rank = new Map(hiddenOrder.map((k, i) => [k, i]))
+  let cols = s.cols
+  for (const c of out) cols = detach(cols, c.key)
+  // back where they were: among the sessions that were open then; the ones opened since stay after them
+  const at = (c: Col) => rank.get(c.key) ?? hiddenOrder.length
+  const sorted = [...cols, ...back].map((c, i) => ({ c, i })).sort((a, b) => at(a.c) - at(b.c) || a.i - b.i).map((x) => x.c)
+  cols = normalizeCols(sorted.map((c, i) => (!c.below && i > 0 && layout.above[c.key] === sorted[i - 1].key ? { ...c, below: true } : c)))
+  const widths = { ...s.widths }
+  for (const c of cols) if (!c.below && widths[c.key] === undefined && typeof layout.widths[c.key] === 'number') widths[c.key] = layout.widths[c.key]
+  const split = sideBySide(s.cols, cols, widths)
+  const hidden = [...s.hidden.filter((c) => !back.includes(c)), ...out]
+  const focused = split.cols.some((c) => c.key === s.focused) ? s.focused : (split.cols[0]?.key ?? null)
+  return { cols: split.cols, widths: split.widths, hidden, hiddenOrder: hidden.length ? hiddenOrder : [],
+    hiddenLayout: hidden.length ? layout : { above: {}, widths: {} }, focused }
+}
+
 /** Whether `key` can move one strip column to the left (-1) or right (+1): a session of a pair always can (it leaves
  *  the pair on that side). */
 function canShift(cols: Col[], key: string, dir: -1 | 1): boolean {
@@ -173,6 +205,7 @@ type State = {
   hidden: Col[]
   /** The order of every open session when the filter first hid some: they come back where they were. */
   hiddenOrder: string[]
+  hiddenLayout: HiddenLayout
   /** The project filter: only the sessions `inside` says yes to stay on screen, the others wait in `hidden`
    *  (null: no filter, everything is back). Nothing is opened nor closed. */
   showOnly: (inside: ((c: Col) => boolean) | null) => void
@@ -401,24 +434,8 @@ export const useSessionsUI = create<State>()(
       },
       hidden: [],
       hiddenOrder: [],
-      showOnly: (inside) =>
-        set((s) => {
-          const out = inside ? s.cols.filter((c) => !inside(c)) : []
-          const back = inside ? s.hidden.filter(inside) : s.hidden
-          if (!out.length && !back.length) return s
-          const hiddenOrder = s.hidden.length ? s.hiddenOrder : s.cols.map((c) => c.key)
-          const rank = new Map(hiddenOrder.map((k, i) => [k, i]))
-          let cols = s.cols
-          for (const c of out) cols = detach(cols, c.key)
-          // back where they were: among the sessions that were open then; the ones opened since stay after them
-          const at = (c: Col) => rank.get(c.key) ?? hiddenOrder.length
-          cols = normalizeCols([...cols, ...back].map((c, i) => ({ c, i })).sort((a, b) => at(a.c) - at(b.c) || a.i - b.i).map((x) => x.c))
-          const split = sideBySide(s.cols, cols, s.widths)
-          cols = split.cols
-          const hidden = [...s.hidden.filter((c) => !back.includes(c)), ...out]
-          const focused = cols.some((c) => c.key === s.focused) ? s.focused : (cols[0]?.key ?? null)
-          return { cols, widths: split.widths, hidden, hiddenOrder: hidden.length ? hiddenOrder : [], focused }
-        }),
+      hiddenLayout: { above: {}, widths: {} },
+      showOnly: (inside) => set((s) => filterCols(s, inside) ?? s),
       dropStack: null,
       setDropStack: (dropStack) => {
         const cur = get().dropStack
@@ -450,6 +467,7 @@ export const useSessionsUI = create<State>()(
         flatDesc: s.flatDesc,
         hidden: s.hidden,
         hiddenOrder: s.hiddenOrder,
+        hiddenLayout: s.hiddenLayout,
       }),
       // Unknown values (older or edited storage) fall back to the defaults.
       merge: (persisted, current) => {
@@ -472,6 +490,9 @@ export const useSessionsUI = create<State>()(
         const open = new Set(p.cols.map((c) => c.key))
         p.hidden = (Array.isArray(p.hidden) ? p.hidden : []).filter((c) => c && typeof c.key === 'string' && !open.has(c.key))
         p.hiddenOrder = Array.isArray(p.hiddenOrder) ? p.hiddenOrder.filter((k) => typeof k === 'string') : []
+        const lay = (p.hiddenLayout ?? {}) as Partial<HiddenLayout>
+        const rec = (o: unknown, t: string) => Object.fromEntries(Object.entries(o && typeof o === 'object' ? o : {}).filter(([, v]) => typeof v === t))
+        p.hiddenLayout = { above: rec(lay.above, 'string') as Record<string, string>, widths: rec(lay.widths, 'number') as Record<string, number> }
         return p
       },
     },
@@ -674,7 +695,7 @@ export function saveAtts(k: string, atts: DraftAtt[]) {
  * back into the composer. */
 /** `tagged`: its id was sent with it (`client_id`), the server keeps it; older entries are checked on their text. */
 /** `page`: the page load that sent it (an open tab's sends are not left over, see `leftOutbox`). */
-export type OutboxEntry = { id: string; at: number; text: string; body: string; quotes: string[]; notes?: Record<string, string>; attachments: string[]; tagged?: boolean; page?: string }
+export type OutboxEntry = { id: string; at: number; text: string; body: string; quotes: string[]; notes?: Record<string, string>; attachments: string[]; tagged?: boolean; page?: string; /** refused, already back in the draft: not brought back again */ restored?: boolean }
 const outboxKey = (k: string) => `${draftKey(k)}:out`
 function readOutbox(k: string): OutboxEntry[] {
   try {
@@ -694,6 +715,7 @@ function readOutbox(k: string): OutboxEntry[] {
         attachments: strings(e.attachments),
         ...(e.tagged === true ? { tagged: true } : {}),
         ...(typeof e.page === 'string' ? { page: e.page } : {}),
+        ...(e.restored === true ? { restored: true } : {}),
       }))
   } catch {
     return []
@@ -730,6 +752,12 @@ if (typeof window !== 'undefined') {
 export function outboxDone(k: string, id: string) {
   if (leaving) return
   writeOutbox(k, readOutbox(k).filter((e) => e.id !== id))
+}
+/** The send was refused and its message is back in the draft (`stored`: in the stored draft already, else in the box,
+ *  stored with it unless the page goes away now): a load before the entry is removed does not bring it back twice. */
+export function outboxRestored(k: string, id: string, stored = false) {
+  if (leaving && !stored) return
+  writeOutbox(k, readOutbox(k).map((e) => (e.id === id ? { ...e, restored: true } : e)))
 }
 /** Moves the entries of draft `from` to draft `to` (a new column became a session). */
 export function outboxMove(from: string, to: string) {

@@ -627,7 +627,7 @@ listing (`clear_cache()` in tests). Web: `features/git/` (GitGraph = lane layout
 
 ## maxxing.team  (owner: organisation)
 Chats between people, `<state>/team/team.json` (format in the docstring), one lock (`_lock`, a `config.ProcessLock` shared with `maxxing team`), atomic writes, bus
-topic `team`. `state()`, `messages(cid)`, `create_chat`, `send`, `react`, `create_poll`, `vote`, `mark_read`,
+topic `team`. `state()`, `messages(cid)`, `create_chat`, `send`, `react`, `create_poll`, `vote`, `pin` (chat `pins`, shared, event `pin`), `mark_read`,
 `mark_sent` (a "to a session" click), `edit_message` / `delete_message`, `update_group` / `leave_group` / `set_muted`,
 `typing` and the read receipt (signals through `teampeer.signal_all`, never queued), `summarize(cid, ids, since)` (one `claude -p` without tools, Sonnet,
 prompt `SUMMARY_PROMPT`, titles in the chat's language). Every local change goes to the other members (`_post_mine`: a new message, stored with its `pending` list in one save; `_broadcast`: the other events)
@@ -647,9 +647,9 @@ invites (the code, 15 min), shared files, outbox. `readiness()` (public https ad
 `create_invite`, `join`, `hello` (public side; 409 for an address already linked: an invitation never replaces a
 key), `answer`, `forget` (a member of shared groups stays as `group`), `verify(request)` -> (sender, scope: "" =
 contact key, else the one group its key is for; signature, time ±300 s and not before `_STARTED` (the nonce cache is in memory), rate limits on
-`security.client_key`), `receive(frm, event, scope)` (a group key: message / vote / react of that group only),
+`security.client_key`), `receive(frm, event, scope)` (a group key: message / vote / react / pin of that group only),
 `add_group_peer` (never for a contact or a request), `send(addresses, event, msg)` -> outbox, worker `start()` /
-`_outbox_round()` (`RETRY` backoff, `OUTBOX_DAYS`; a failing address waits, the others go; no key = dropped),
+`_outbox_round()` (`RETRY` backoff, `OUTBOX_DAYS`; a failing address waits, the others go; no key = dropped; a 403/404 on a `NEWER_KINDS` event = dropped: an older server refuses it for good),
 `share_file` / `file_for` (scope checked) / `fetch_file` (signed GET, ≤ `upload_max_mb`, keeps
 `upload_min_free_mb` free, `FETCH_DEADLINE`; `team._fetch` reserves the name, 4 downloads at a time).
 Outgoing calls go through `_http()`: `_PublicBackend` resolves the name once and connects to that IP, refused
@@ -724,6 +724,39 @@ unless public (no DNS rebinding to a local address). `team_insecure` / MAXXING_T
   skill `maxxing-infra`. Web: `features/infra/` (InfraPage = route `/infra`, nav `useNav()` when `infra_page`;
   InfraBlock = ```infra in `components/ui/markdown.tsx`, lazy; bus topic `infra`).
 
+## maxxing.hub, maxxing.managed  (owner: organisation) - Accounts
+
+- `hub/incus.py`: the only caller of `incus` (`MAXXING_INCUS_BIN`): `run/ok`, `instances()` (state, memory, disk, cpu
+  ns), `exists` (False only on "not found": any other failure raises), `get_config`, `launch`, `set_config`,
+  `set_root_size` (False on a pool without quotas), `set_proxy`, `exec_` (stdin text, bytes or a file; stdout to a log
+  file), `start` (raises unless already running) / `stop` / `delete`, `snapshot/restore`.
+- `hub/__init__.py`: `org()` / `set_org()` / `set_org_claude()` / `set_logo()`; `accounts()`, `create()` (record +
+  `pending/<id>.json` with the password, 0600), `provision()` (steps container -> network -> code -> install -> rules
+  -> address, each re-runnable, only for `creating` / `error`; status `error` + `step` on any exception, log in
+  `logs/<id>.log`; TIMEZONE of the host passed to install.sh only there), `spawn_provision()` (systemd-run unit
+  `maxxing-hub-<id>`; `MAXXING_SPAWN=direct` in tests), `resume_creations()` (api/hub.py `startup`: accounts left in
+  `creating` are spawned again), `update()` (limits recorded after `apply_limits` succeeded), `apply_limits()`,
+  `sync()` / `sync_all()` (`maxxing managed apply` again), `suspend/resume/delete` (delete keeps the record when Incus
+  fails), `enter_url()`, `update_account()` / `update_all()` (the account's `claude-maxxing` service stopped, then
+  snapshot `before-update`, restore on failure, stop at the first broken account), `status()`
+  (processor share from two looks at the cpu counter), `check()`, `setup()` (apt incus + preseed: bridge `incusbr0`,
+  btrfs pool file; ufw rules for the bridge). `resolve(org, account)` turns the rules (`all` / `account` / `free`)
+  into what one account is told. Writers take `<state>/hub/.lock` (flock): the server, the CLI and a creation unit.
+  `_busy(id)` (`hub/locks/<id>.lock`, non-blocking flock, 409 `busy`): one provision / update / delete of an account
+  at a time. Ownership: `create()` gives the account a random `tag`, set as `user.harness-account` on its container at
+  launch; `provision()` refuses (`container_taken`) and `delete()` leaves alone an `hm-<id>` without it (accounts
+  recorded before the tag have none and take their container as before). `setup()` adds the bridge and the default
+  profile's `eth0` when a pool exists without a managed network.
+- Shared folder of the accounts: `hub.share_dir()` (`<workspace>/shared`), `share_on()`, `share_all()`, `share_status()`; `incus.set_disk(name, device, source, path)` (shift) / `remove_device`; `managed.share_path()` (either side, never raises).
+- `managed.py`: `load()` (None on an installation of its own: one stat), `apply(doc)` (forced features into config,
+  `public_url`, password, organization keys into the vault with a note - never over a key of the account's own: only
+  names in `managed.json` `keys` are replaced or removed -, the Claude secret, the account's own one set aside in the
+  secret `managed_own_claude` and put back when the organization's goes, brand files), `release()`,
+  `locked()` / `guard(changes)` (raises `ManagedError("managed")`), `org_key(name)`, `public()` (for the UI, no
+  secret), `brand()` / `brand_logo()` (an account's, or the Hub's own), `sign_enter(key)` / `check_enter(token)`
+  (HMAC-SHA256, 60 s, nonce used once per process).
+- Rules are not a security boundary (root inside the container); limits and separation are Incus's.
+
 ## maxxing.local_models  (owner: organisation) - Local models
 
 - `local_models.py`: discovery (`discover()`, cached 5 s: Ollama `/api/version|tags|ps` at `MAXXING_OLLAMA_URL` /
@@ -736,7 +769,8 @@ unless public (no DNS rebinding to a local address). `team_insecure` / MAXXING_T
 - Keys in `<state>/local_models.json` (0600): `{keys: [{id, name, hash: sha256, hint: last 4, default, created,
   last_used}]}`; values `hm-local-<43 urlsafe>`. The default key's value also goes to the vault (`LOCAL_MODELS_API_KEY`),
   removed with it. `check_key` compares hashes with `hmac.compare_digest`; last use kept in memory, written at most
-  once a minute.
+  once a minute. Every read-modify-write of the file (create, revoke, default key, last use) holds `_lock` and a
+  `fcntl.flock` on `<state>/local_models.lock` (the CLI is another process).
 - Read only: no install, pull or delete. The page's "Ask a session" buttons open a session draft (`draftUrl` in the
   harness topic, `sessionPrompt()` adds the machine and the scan) and the skill `maxxing-local-models` does the work.
 - `harness_models()`: the voice models of Harness as models of the list (server `harness`, source `Harness`):
@@ -774,7 +808,8 @@ optional auth scheme word) or a `PLAIN_HEADERS` header; URL userinfo and query v
 0600 temp file + `os.replace`.
 
 ## maxxing.engines  (stdlib only, also used by the runner) - Engines
-ONE active engine for the whole of Harness (docs/dev/ENGINES.md):
+ONE active engine for the whole of Harness (docs/dev/ENGINES.md); a session may choose its own
+(`of_session(meta, cfg)`: meta `engine_choice`, else `active(cfg)`):
 - `CAPS` / `ORDER`: the capability matrix; `active(cfg)` (config `engine`, unknown / planned = Claude Code), `caps(id)`,
   `usable(id)`, `command(id)` (argv replacing `claude`; tests: `MAXXING_ENGINE_<ID>_CMD`), `runner_caps(id)`,
   `provider_of(model)`, `model_fits(id, model)`, `settings_of(cfg, id)` / `settings_changes(cfg, id, patch)`
@@ -935,6 +970,9 @@ Modules:
   proxy socket, MemoryMax 1536M, in `maxxing-turns.slice` when CPU priorities are on); `set_level(pid, live|background)`
   -> `cpu.set_level` (live while someone watches it or Claude acted in the last 15 s). Chromium gets `--lang` /
   `--accept-lang` from the interface's language and `TZ` from the Harness time zone (`unit.locale`, `unit.timezone`).
+  Stop (`unit.stop(slug, proc, run)`, `stop_all_units`): `unit.close` asks Chromium to quit first (`Browser.close`,
+  `own=True`: refused to clients by rules.json) so its network process writes the in-memory cookies; then
+  `systemctl stop` (`KillMode=mixed`: Chromium alone is signalled, Xvfb / x11vnc / socat once it is gone).
 - `navs` the navigators: `me` (the person's one, `navigators.json`: its profile; older `me-<n>` ignored),
   `agent:<path>` (lasting), `session:<sid>` (temporary: `pool._close_sessions` in `tidy` closes its tabs once no turn,
   person or viewer used them for `idle_min`; `replays.sessions(pid)` = the journal lines of those, from actions with a
@@ -953,6 +991,45 @@ Modules:
   frames never larger than the viewer. It also intercepts the page's file chooser (`chooser`, files from
   `POST /files` -> `give_files`) and its dialogs (`dialog`, answered with `{"t":"dialog"}`), copies the selection
   (`{"t":"copy"}`), and turns what is typed in the address bar into an address or a search (`rules.address`).
+- `vnc` the browser's screen (no setting): `browser.display()` = "vnc" when `unit.vnc_available()` (Xvfb, x11vnc,
+  noVNC; installed by `unit.setup` -> `setup_vnc`, a failure there is logged and leaves "stream" = headless + live
+  view, Settings -> Browser `ScreenSetup` offers Install; after a setup `api._apply_display` stops the running
+  profiles nobody uses so they start with their window). vnc: `unit.start(display="vnc")` -> `MX_VNC=1`, host.sh starts Xvfb
+  (`unit.VNC_SCREEN`) and x11vnc on `run/<pid>/vnc.sock` in the same unit, Chromium without `--headless`.
+  `vnc.Layout` (`Watcher.vnc`): the windows of the navigator watched at (0, 0), the others at left = screen width
+  (`Browser.setWindowBounds`; a window there still paints); `Watcher.watched()` / `shown()` count its viewers.
+  Routes (api/browser.py): `GET /vnc/{pid}?nav=` (the link, `vnc.link`, given to the turn as `MAXXING_BROWSER_VNC` ->
+  `browser_mcp.instructions()`), `GET /novnc/{file}` (`unit.novnc_dir()`, pinned tarball), `WS /vnc/{pid}/ws`
+  (cookie + same origin + a one-use token of `POST /live-token`, as the live view; `open_for_person`, `Layout.join`, `vnc.relay`; a key / click = `pool.input`).
+  Signed in, `GET /vnc/{pid}` redirects to the app (`/settings/browser?live=1|session=|nav=`): `VncView.tsx` draws the
+  screen itself (noVNC `core/rfb.js` imported from `/api/browser/novnc/`, no iframe) with the bars of the live view,
+  fed by `GET /profiles/{pid}/vnc-state` (public state, `me` = the person has the hand, pending asks of the navigator;
+  it attaches the front page so its file chooser is intercepted) and `POST /profiles/{pid}/vnc-do` (release | done |
+  skip | chooser | text = `Input.insertText` | copy = `COPY_JS`). Paste: short ASCII is typed as keysyms, the rest goes
+  through `text` (x11vnc's clipboard loses non-ASCII and is deaf after a cold start). Policy: `URLAllowlist` lets
+  `chrome://omnibox-popup.top-chrome` through (the suggestions under the address bar); `DefaultSearchProvider*` =
+  the `search` setting (`rules.policy(downloads, search)`, written at the profile's start).
+  Tiles: the Xvfb screen is `unit.VNC_TILES` x `VNC_SCREEN` wide, one x11vnc `-clip` per tile (host.sh: vnc.sock,
+  vnc1.sock...; `MX_TILES` unset = one). `Layout.join` gives a tile (its own, a free one, an unwatched one, else the
+  oldest: its viewers' relays end through `Layout.kicks`, `vnc-state.evicted`). Size (always, no choice): the view sends its place as `vnc-do` `size` ->
+  `Layout.resize` (window bounds inside the tile, never wider than 1440: a scaled capture would bring the corner bug
+  back); the view crops the tile's picture to `vnc-state.win`.
+- `human` the human-like driving (human.py), asked per call: `human: true` on click / hover / drag / fill /
+  fill_form (`cdm.HUMAN_TOOLS`, `cdm.HUMAN_ARG` added to their schemas; stripped before the child). No setting.
+  pool.call: click / hover / drag -> `Pool._human` (box of the uid by evaluate_script, wheel
+  until in sight, `human.Hand` = `Input.dispatchMouseEvent` on the watcher's session; None = the tools child does
+  it: frame, covered, no size), fill / fill_form typed by keys unless mode "fast", `Typist(human=True)`.
+  Sign-in windows: a popup a page opens is a page of its navigator (its opener). A window Chromium opens by itself
+  (the Google sign-in of a FedCM "Continue with Google" button) names no opener: `tabs.resolve` gives it to the tab
+  Claude acted on in the last `pool.POPUP_S` seconds (`Browser._recent`), else to the person. The account chooser of
+  FedCM itself is drawn by Chromium in its window: Claude's tools do not see it.
+  `unit._online`: PrivateNetwork leaves the loopback alone and Chromium then says `navigator.onLine` false (sites
+  answer "You are offline"); an unused dummy interface `mx0` with an address, added from the server, makes it true.
+  Links to applications (`tiktok://`, `mailto:`...): a real window answered them with "Open xdg-open?", a window of
+  Chromium itself that no tool sees or closes and that takes every click and key of the page. Two layers refuse them:
+  the watcher runs `rules.APP_LINK_GUARD` in every page (own world, `navigate` event cancelled: the page stays as it
+  is), and the policy refuses what is not the web (`URLBlocklist` `*`, `URLAllowlist` `rules.WEB_SCHEMES`) - alone, it
+  would replace a tab that opens such a link with "This page is blocked".
 - `tabs` the tabs of a profile, `rules` (pages never opened, a list of sites, Chromium policy, `rules.json` DevTools command rules), `relay`
   (DevTools between a client and `cdp.sock`, filtered), `view` (what a turn's tools see: only the tabs and pages of their navigator - other navigators' events dropped,
   auto-attached foreign tabs detached at once, `Target.getTargets` filtered, commands naming a foreign target refused,
@@ -987,6 +1064,8 @@ Startup (`api.browser.startup`): stop units of a previous run, clear turn files,
   changes. The branch that ran at that point is kept in `<state>/update/pre-update-branch.json` `{commit, branch}`
   (`""` = detached HEAD): `_back_to`, `--resume` and `--rollback` check it out (or detach) before the reset, so
   the branch an update switched to (or main, from a detached test checkout) is never rewritten.
+  When that checkout fails (the branch is in another worktree), `_back_to` returns None: no reset, no restart,
+  FAIL + `_notify`, pending gets `rollback_failed: true` (exit 4 stays; the branch-switch and conflict paths exit 1).
 
 ## maxxing.smartupdate  (owner: core)
 - `preflight(branch=None, fetch=True) -> Preflight`: `git worktree add --detach <state>/update/mx-preflight-*/code
@@ -1020,14 +1099,15 @@ the web UI" + customizations touching `web/dist` (the edits made before 2.0.0a13
   (`maxxing custom check`).
 
 ## maxxing.license  (owner: core)
-The optional Enterprise key: `activate(key)`, `release()`, `remove_key()`, `status()` (`has_key`, `key_hint` = `HM-…` + the last 4 characters, never
-the key) talk to `{API}/v1/activate|release` (activation token kept as `license_seat`, only to free the seat;
-machine = sha256("harness-maxxing:" + /etc/machine-id)). Also `API`, `USER_AGENT`, `disk_version()` (used by
-`register.py`, `feedback.py`).
+`API`, `USER_AGENT`, `read_answer()`, `disk_version()` (used by `register.py`, `feedback.py`) and `status()`
+(`enabled`, `moved_to_git`, `move_error`, `move_tried_at` only). The optional key of a company is gone (no
+activation, no `maxxing license` command, no `/api/settings/license`); what an older version stored
+(`license_key`, `license_seat`, the details in config.json "license") is never shown and is dropped by
+`forget_old_key()` at every start (`api/system._after_update`; the archive token stays until the move).
 Installs from before 2.0.0a87 (`enabled()` = `license_token` in secrets.json) run the code of a signed archive
 imported by their old code as a commit on `refs/remotes/origin/<branch>`. `move_to_git()` makes them a clone of
 `GIT_URL` on `stable` (the `stable` commit with the same tree, else the same `__version__`; customizations
-rebased; `license_token` -> `license_seat`). Triggers: `api/system._after_update` at every start (after
+rebased; `license_token`, `license_key`, `license_seat` dropped). Triggers: `api/system._after_update` at every start (after
 `MAXXING_MOVE_QUIET_S`, never while `maxxing-update` runs), the hourly loop (`move_due`, every 6 h after a
 failure) and `cmd_update` (saves uncommitted non-`web/` changes first, then stops with the reason if the move
 fails). Until then `_fetch` / `check_update` / `_refresh_remote` fetch nothing. Downloading and verifying archives
@@ -1038,7 +1118,7 @@ is gone (2.0.0a93): the old code that still runs on those servers does it.
 `maxxing/cmd_core.py` (init, doctor, update, status, harden, uninstall), `cmd_cron.py` (cron run/sync/list),
 `cmd_backup.py` (backup run/restore/status), `cmd_telegram.py` (telegram status/test),
 `cmd_sessions.py` (sessions compact-logs), `cmd_memory.py` (memory), `cmd_import.py` (import), `cmd_video.py` (video new/status), `cmd_voice.py` (voice status/set/download/transcribe),
-`cmd_custom.py` (custom status/save/drop/export/restore), `cmd_license.py` (license activate/status/remove/release),
+`cmd_custom.py` (custom status/save/drop/export/restore),
 `cmd_webhooks.py` (webhooks list/show/add/edit/test/calls/replay/data/run...), `cmd_agents.py` (agents list/run/send/on/off: `<agent>` = full path, `p/t/a` or a unique slug; `send` reads the sender
 and hop count from `MAXXING_AGENT` / `MAXXING_AGENT_DEPTH` and frames the text as data; exit 1 = not started).
 Startup speed: `configure(parser)` runs only for the command being run (the first non-option argument),

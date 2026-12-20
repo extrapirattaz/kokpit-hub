@@ -4,6 +4,8 @@ import os
 import time
 from pathlib import Path
 
+import pytest
+
 from maxxing.engines import claude_code, contract as C
 from maxxing.sessions import journal, normalize
 
@@ -275,6 +277,116 @@ def test_a_helper_follows_an_import_only_where_the_turn_could_read(mx, tmp_path)
     assert helper.imported_files(str(topic)) == got + [str(topic / "private" / "notes.md"), str(topic / "denied.md")]
 
 
+def test_a_helper_reads_the_folders_claude_md_only_as_a_file_the_turn_could_read(mx, tmp_path):
+    """The folder's CLAUDE.md is the turn's to write: a link to a file outside the workspace, a FIFO or a huge file
+    put there never reach the model's instructions nor block the helper."""
+    import os
+    from maxxing import config
+    from maxxing.engines import helper
+    topic = Path(config.workspace()) / "projects" / "acme" / "topics" / "blog"
+    topic.mkdir(parents=True)
+    md = topic / "CLAUDE.md"
+    md.write_text("# Blog")
+    assert helper.own_text(str(md), str(topic)) == "# Blog"
+    md.unlink()
+    outside = tmp_path / "outside.txt"
+    outside.write_text("host secret")
+    md.symlink_to(outside)
+    assert helper.own_text(str(md), str(topic)) is None
+    md.unlink()
+    os.mkfifo(md)
+    assert helper.own_text(str(md), str(topic)) is None              # returns at once (never waits for a writer)
+    md.unlink()
+    md.write_text("x" * (helper.IMPORT_MAX + 10))
+    assert len(helper.own_text(str(md), str(topic))) == helper.IMPORT_MAX
+
+
+def test_a_helper_reads_the_folders_claude_md_only_as_a_regular_file_of_the_workspace(mx, tmp_path):
+    """The folder's CLAUDE.md made a link to a file out of the workspace, or to a device or a pipe: nothing is read
+    (a helper reads it outside the engine's walls); a link inside the workspace is still followed."""
+    import os
+    from maxxing import config
+    from maxxing.engines import helper
+    ws = Path(config.workspace())
+    topic = ws / "projects" / "acme" / "topics" / "blog"
+    topic.mkdir(parents=True)
+    outside = tmp_path / "outside.md"
+    outside.write_text("outside")
+    md = topic / "CLAUDE.md"
+    for target in (outside, Path("/dev/zero")):
+        md.symlink_to(target)
+        assert helper.own_text(str(topic / 'CLAUDE.md'), str(topic)) is None and helper.imported_files(str(topic)) == []
+        md.unlink()
+    os.mkfifo(tmp_path / "fifo")
+    (ws / "fifo").symlink_to(tmp_path / "fifo")
+    md.symlink_to(ws / "fifo")
+    assert helper.own_text(str(topic / 'CLAUDE.md'), str(topic)) is None
+    md.unlink()
+    (ws / "AGENTS.md").write_text("# Shared rules")
+    md.symlink_to(ws / "AGENTS.md")
+    assert helper.own_text(str(topic / 'CLAUDE.md'), str(topic)) == "# Shared rules"
+
+
+def test_a_helper_never_reads_an_import_swapped_for_a_link_after_the_check(mx, tmp_path, monkeypatch):
+    """An import is checked, then read: a file swapped for a link to a file out of the workspace in between is not
+    read through the link (Codex gets nothing of it), and a name that breaks the check is skipped, not raised."""
+    from maxxing import config
+    from maxxing.engines import codex, helper
+    ws = Path(config.workspace())
+    topic = ws / "projects" / "acme" / "topics" / "blog"
+    topic.mkdir(parents=True)
+    (topic / "memory.md").write_text("facts")
+    (topic / "CLAUDE.md").write_text("# Blog\n@memory.md\n")
+    secret = tmp_path / "secret.md"
+    secret.write_text("TOP-SECRET")
+    real = helper.imported_files
+
+    def check_then_swap(cwd, policy=None):
+        got = real(cwd, policy)
+        assert got == [str(topic / "memory.md")]
+        (topic / "memory.md").unlink()
+        (topic / "memory.md").symlink_to(secret)
+        return got
+    monkeypatch.setattr(helper, "imported_files", check_then_swap)
+    monkeypatch.setattr(helper, "servers_of", lambda run: {})
+    monkeypatch.setattr(codex.skills, "catalogue", lambda cwd: "")
+    run = helper.Run(eng=codex, spec=C.TurnSpec(session="s", cwd=str(topic), thread="t"), cwd=str(topic), tid="t",
+                     model="")
+    text = codex.instructions(run)
+    assert "# Blog" in text and "TOP-SECRET" not in text
+    assert helper.read_import(str(topic / "memory.md")) is None
+    monkeypatch.setattr(helper, "imported_files", real)
+    (topic / "loop.md").symlink_to(topic / "loop.md")
+    (topic / "CLAUDE.md").write_text("# Blog\n@loop.md\n@bad\x00name.md\n")
+    assert helper.imported_files(str(topic)) == []
+
+
+def test_a_helper_never_reads_the_folders_claude_md_through_a_folder_swapped_for_a_link(mx, tmp_path, monkeypatch):
+    """The folder's CLAUDE.md is checked with its links resolved, then opened: a folder above the file swapped for a
+    link to a folder out of the workspace in between is not followed (O_NOFOLLOW guards only the last name)."""
+    import shutil
+    from maxxing import config
+    from maxxing.engines import helper, sandbox
+    ws = Path(config.workspace())
+    topic = ws / "projects" / "acme" / "topics" / "blog"
+    (topic / "sub").mkdir(parents=True)
+    (topic / "sub" / "rules.md").write_text("# Rules")
+    (topic / "CLAUDE.md").symlink_to(topic / "sub" / "rules.md")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "rules.md").write_text("TOPSECRET")
+    assert helper.own_text(str(topic / "CLAUDE.md"), str(topic)) == "# Rules"
+    real = sandbox.unreadable
+
+    def check_then_swap(path, policy=None):
+        got = real(path, policy)
+        shutil.rmtree(topic / "sub")
+        (topic / "sub").symlink_to(outside)
+        return got
+    monkeypatch.setattr(sandbox, "unreadable", check_then_swap)
+    assert helper.own_text(str(topic / "CLAUDE.md"), str(topic)) is None
+
+
 def test_a_helper_turn_ends_with_a_result_when_the_engine_says_what_it_cannot_read(tmp_path):
     """A translator that raises on an event, or a CLI that prints broken characters, never ends the helper without
     a `result`: the engine is killed and the turn is an error that says why."""
@@ -323,6 +435,23 @@ def test_codex_prices_are_not_asked_again_at_each_event_when_the_catalogue_is_do
     assert len(calls) == 1
 
 
+
+@pytest.mark.parametrize("text", ["[]", "3", json.dumps({"at": 9e18, "models": []}), json.dumps({"at": [1]}),
+                                  json.dumps({"at": 9e18, "models": "x"})])
+def test_a_damaged_codex_prices_cache_never_breaks_the_cost(tmp_path, monkeypatch, text):
+    """prices.json truncated or rewritten (a list, a number, odd fields): no estimate, never a crash of the turn's
+    accounting."""
+    import urllib.request
+    from maxxing.engines import codex
+    monkeypatch.setattr(codex, "home", lambda: tmp_path)
+    monkeypatch.setattr(urllib.request, "urlopen", lambda *a, **k: (_ for _ in ()).throw(OSError("no network")))
+    monkeypatch.setattr(codex, "_prices_failed", {"at": 0.0})
+    monkeypatch.setattr(codex, "_prices_mem", {"at": 0.0, "models": None})
+    (tmp_path / "prices.json").write_text(text)
+    assert codex.cost_of("gpt-6.2-sol", {"input": 10, "output": 10}) == 0.0
+    monkeypatch.setattr(codex, "_prices_mem", {"at": 0.0, "models": None})     # then within the retry delay
+    assert codex.cost_of("gpt-6.2-sol", {"input": 10, "output": 10}) == 0.0
+
 def test_non_finite_number_at_any_depth_drops_only_its_item():
     good = [json.dumps({"type": "mx_user", "text": "hi", "at": 1.0}),
             json.dumps({"v": 2, "type": "assistant", "text": "hello", "at": 2.0}),
@@ -361,3 +490,60 @@ def test_claude_code_says_when_a_compaction_starts_and_ends():
     assert failed[0]["level"] == "warn" and "too long" in failed[0]["text"]
     done = claude_code.translate({"type": "system", "subtype": "compact_boundary"})
     assert done[0]["type"] == "note" and not done[0].get("compacting")
+
+
+def test_a_helper_turn_whose_binary_is_gone_ends_with_an_error(tmp_path):
+    """The engine's binary was removed (or is not executable): the turn says so, the helper does not crash."""
+    from maxxing.engines import helper
+
+    class Eng:
+        ID, LABEL, API_DOMAINS, WINDOW, COST_KIND = "acme", "Acme", [], 0, "none"
+
+        @staticmethod
+        def home():
+            return tmp_path
+
+    class Turn(helper.Turn):
+        def argv(self, binary):
+            return [binary]
+
+    noexec = tmp_path / "noexec"
+    noexec.write_text("#!/bin/sh\n")
+    for binary in (tmp_path / "nope", noexec):
+        run = helper.Run(eng=Eng, spec=C.TurnSpec(session="s", cwd=str(tmp_path)), cwd=str(tmp_path), tid="t",
+                         model="m")
+        turn = Turn(run, None, "hi")
+        turn.run_cli(str(binary), dict(os.environ))
+        res = turn.result(time.time())
+        assert not res["ok"] and "Acme could not start" in res["errors"][0] and C.check(res) == ""
+
+
+def test_engine_version_is_asked_again_when_the_binary_is_rewritten_with_the_same_size_and_date(tmp_path):
+    """npm extracts with a fixed date and a launcher often keeps its size: the rewrite changes only ctime."""
+    from maxxing.engines import helper
+    p = tmp_path / "kimi"
+    p.write_text('#!/bin/sh\necho "tool 1.0.0"\n')
+    p.chmod(0o755)
+    npm_date = 499162500 * 10**9                                         # 1985-10-26, as npm writes it
+    os.utime(p, ns=(npm_date, npm_date))
+    assert helper.version_of(str(p)) == "1.0.0"
+    st0 = os.stat(p)
+    time.sleep(0.01)
+    with open(p, "r+") as f:                                             # same inode, same size, same date
+        data = f.read().replace("1.0.0", "1.0.1")
+        f.seek(0)
+        f.write(data)
+    os.utime(p, ns=(npm_date, npm_date))
+    st1 = os.stat(p)
+    assert (st0.st_ino, st0.st_size, st0.st_mtime_ns) == (st1.st_ino, st1.st_size, st1.st_mtime_ns)
+    assert helper.version_of(str(p)) == "1.0.1"
+
+
+def test_a_huge_version_output_is_cut_before_it_is_kept_and_shown(tmp_path):
+    from maxxing.engines import helper
+    p = tmp_path / "loud"
+    p.write_text("#!/bin/sh\nhead -c 3000000 /dev/zero | tr '\\0' a\n")
+    p.chmod(0o755)
+    v = helper.version_of(str(p))
+    assert v == "a" * 200
+    assert all(len(x) <= 200 for x in helper._versions.values())

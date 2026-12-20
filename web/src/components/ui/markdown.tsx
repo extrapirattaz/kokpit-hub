@@ -121,6 +121,8 @@ type MarkdownProps = {
   /** A picture of this site -> the URL to load at once, or null: it waits for a click like a remote one (default: all
    *  load as written). A text from outside (an agent's answer) could embed `![](/api/...)`, a GET with the owner's cookies. */
   localImage?: (src: string) => string | null
+  /** false: a ```pr-review block stays code (a file anyone could have written: no card that publishes a review). */
+  reviews?: boolean
 }
 
 /** For a text written elsewhere (another server, GitHub): code blocks stay code - no ```pr-review, ```git, ```infra or
@@ -140,15 +142,16 @@ export const PLAIN_BLOCKS: Components = {
  */
 // Memoized: a parent that re-renders for something else (a dictionary group arriving re-renders every `useT` user)
 // reuses the parsed tree instead of parsing and highlighting the whole text again.
-export const Markdown = React.memo(function Markdown({ children, className, onLink, components, localImage }: MarkdownProps) {
+export const Markdown = React.memo(function Markdown({ children, className, onLink, components, localImage, reviews = true }: MarkdownProps) {
   // Re-render once the grammars are there - only the messages that have something to highlight (the others would
   // parse their whole text again for the same output).
   React.useSyncExternalStore(subscribeLowlight, FENCE_LANG.test(children) ? lowlightReady : noHighlight)
   const comps = React.useMemo<Components>(
     () => ({
       a({ href = '', children: c, node: _n, ...rest }) {
-        if (!SAFE_URL.test(href)) return <span>{c}</span>
+        // a bare relative path (`guide.md`) is not in SAFE_URL but a file the page can open: onLink decides (no scheme)
         const handler = onLink?.(href)
+        if (!SAFE_URL.test(href) && !(handler && !/^[a-z][a-z\d+.-]*:/i.test(href))) return <span>{c}</span>
         // a link to a file of the conversation: its title is the real path (the text may say anything); refused by
         // onLink (outside what the answer may open: an agent's scope) it is plain text, out of the file menus too
         const file = href.startsWith(FILE_HREF) ? (fileHrefPath(href) ?? '') : undefined
@@ -194,7 +197,7 @@ export const Markdown = React.memo(function Markdown({ children, className, onLi
             </React.Suspense>
           )
         }
-        if (lang === 'pr-review') {
+        if (lang === 'pr-review' && reviews) {
           const code = textOf(child?.props?.children).replace(/\n$/, '')
           return (
             <React.Suspense fallback={<CodeBlock code={code} className="my-3" />}>
@@ -219,9 +222,10 @@ export const Markdown = React.memo(function Markdown({ children, className, onLi
       img({ src, alt }) {
         const s = typeof src === 'string' ? src : ''
         if (!SAFE_URL.test(s) || /^mailto:/i.test(s)) return null
-        if (EXTERNAL.test(s)) return <RemoteImage src={s} alt={alt || ''} />
+        // keyed by address: the click that loaded one picture never loads another one put at the same place
+        if (EXTERNAL.test(s)) return <RemoteImage key={s} src={s} alt={alt || ''} />
         const local = localImage ? localImage(s) : s
-        return local === null || !loadsAtOnce(local) ? <RemoteImage src={s} alt={alt || ''} /> : <img src={local} alt={alt || ''} loading="lazy" />
+        return local === null || !loadsAtOnce(local) ? <RemoteImage key={s} src={s} alt={alt || ''} /> : <img src={local} alt={alt || ''} loading="lazy" />
       },
       // A cell that holds a sentence keeps a readable width: on a narrow screen the table scrolls sideways (globals.css)
       // instead of squeezing the sentence to one word a line.
@@ -234,7 +238,7 @@ export const Markdown = React.memo(function Markdown({ children, className, onLi
       },
       ...components,
     }),
-    [onLink, components, localImage],
+    [onLink, components, localImage, reviews],
   )
   const deep = React.useMemo(() => tooDeep(children), [children])
   // Parsing is one blocking pass: a huge text (a 2 MB .md, a giant table) would freeze the page for seconds; a very

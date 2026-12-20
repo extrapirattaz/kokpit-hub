@@ -391,3 +391,99 @@ async def test_the_answer_goes_as_a_voice_note_too(api, tg, svc, monkeypatch):
     assert v["voice"] == {"filename": "note.ogg", "size": 9} and v["duration"] == 3 and v["disable_notification"]
     assert not (config.state_dir("voice") / "note.ogg").exists()   # the file is removed once sent
     assert any(p.get("text") == "Here is the plan" for p in tg.sent())   # the text came first, in full
+
+
+async def test_stop_replying_to_a_deleted_session_never_stops_the_last_one(api, tg, svc):
+    """Simple mode: /stop replying to an answer of a session deleted since says so; the last session (another one)
+    keeps running and keeps its queue."""
+    await _link_simple(api, tg)
+    old, _ = await _start(tg, svc, "First thing")
+    svc.finish(old, "first answer")
+    await wait_for(lambda: any(p.get("text") == "first answer" for p in tg.sent()), what="answer")
+    ans = _bot("first answer", tg)
+    answer_mid = max(int(k.split(":")[1]) for k, v in gateway._msgs_all().items() if v.get("sid") == old)
+    tg.message("Second thing")                         # a second session, the last one written to from Telegram
+    await wait_for(lambda: sum("Where should" in (p.get("text") or "") for p in tg.sent()) == 2, what="where? 2")
+    tg.callback(f"w:0:{gateway._path_hash(TOPIC)}")
+    await wait_for(lambda: any(m["text"] == "Second thing" for m in svc.sent), what="sent 2")
+    new = next(m["sid"] for m in svc.sent if m["text"] == "Second thing")
+    assert new != old
+    svc.sessions.pop(old)                              # the first one is deleted
+    tg.message("/stop", **_reply_to(ans, answer_mid))
+    await wait_for(lambda: any("no longer exists" in (p.get("text") or "") for p in tg.sent()), what="gone")
+    assert svc.stopped == [] and svc.sessions[new]["state"] == "running"
+
+
+async def test_continue_goes_to_the_session_the_button_named(api, tg, svc):
+    """"↩ Continue <A>" offered, then a reply continues session B (now the last one): the tap still sends the waiting
+    message to A, the session it named."""
+    await _link_simple(api, tg)
+    b_sid, _ = await _start(tg, svc, "Thing B")
+    svc.finish(b_sid, "answer B")
+    await wait_for(lambda: any(p.get("text") == "answer B" for p in tg.sent()), what="answer B")
+    ans_b = _bot("answer B", tg)
+    b_mid = max(int(k.split(":")[1]) for k, v in gateway._msgs_all().items() if v.get("sid") == b_sid)
+    tg.message("Thing A")
+    await wait_for(lambda: sum("Where should" in (p.get("text") or "") for p in tg.sent()) == 2, what="where? 2")
+    tg.callback(f"w:0:{gateway._path_hash(TOPIC)}")
+    await wait_for(lambda: any(m["text"] == "Thing A" for m in svc.sent), what="sent A")
+    a_sid = next(m["sid"] for m in svc.sent if m["text"] == "Thing A")
+    svc.finish(a_sid, "answer A")
+    await wait_for(lambda: any(p.get("text") == "answer A" for p in tg.sent()), what="answer A")
+    n = len(tg.sent())
+    tg.message("for A")                                 # not a reply: "where?" with "↩ Continue Thing A"
+    await wait_for(lambda: any("Where should" in (p.get("text") or "") for p in tg.sent()[n:]), what="where? 3")
+    where = next(p for p in tg.sent()[n:] if "Where should" in (p.get("text") or ""))
+    first = where["reply_markup"]["inline_keyboard"][0][0]
+    assert "Continue" in first["text"]
+    tg.message("for B", **_reply_to(ans_b, b_mid))       # B is now the last session written to
+    await wait_for(lambda: any(m["text"] == "for B" for m in svc.sent), what="sent B")
+    tg.callback(first["callback_data"])
+    await wait_for(lambda: any(m["text"] == "for A" for m in svc.sent), what="continued")
+    assert next(m["sid"] for m in svc.sent if m["text"] == "for A") == a_sid
+
+
+async def test_a_message_queued_meanwhile_never_takes_the_quote_and_voice_of_the_running_one(api, tg, svc, monkeypatch):
+    """A voice note runs; a typed message is queued behind it. The voice note's answer still quotes the voice note
+    and comes as a voice note (Settings -> Voice: voice), not as the typed message's."""
+    from maxxing import tts, voice
+    ogg = config.state_dir("voice") / "note.ogg"
+    ogg.write_bytes(b"OggS-fake")
+    made: list[str] = []
+
+    def note(text, voice_id=None, speed=1.0, lang=None, limit=1500):
+        made.append(text)
+        return {"file": "note.ogg", "seconds": 3.4, "voice": "fr_FR-tom-medium", "cut": False}
+
+    monkeypatch.setattr(tts, "voice_note", note)
+    monkeypatch.setattr(tts, "out_dir", lambda: ogg.parent)
+    voice.update_settings(telegram_reply="voice")
+    await _link_simple(api, tg)
+    real, calls = gateway.Gateway._track, []
+
+    def track(self, *a, **k):                         # the first message was a voice note, the next one typed
+        calls.append(1)
+        return real(self, *a, **{**k, "heard": len(calls) == 1})
+    monkeypatch.setattr(gateway.Gateway, "_track", track)
+    sid, mid = await _start(tg, svc, "spoken question")
+    tg.message("typed follow-up", reply_to_message={"message_id": mid, "from": {"id": 555, "is_bot": False}, "text": "x"})
+    await wait_for(lambda: len(svc.sent) == 2, what="queued")
+    svc.finish(sid, "spoken answer")
+    await wait_for(lambda: any(p.get("text") == "spoken answer" for p in tg.sent()), what="answer")
+    await asyncio.sleep(0.5)
+    assert _bot("spoken answer", tg)["reply_parameters"]["message_id"] == mid
+    assert made == ["spoken answer"] and len(tg.sent("sendVoice")) == 1
+
+
+def test_the_cli_says_how_many_threads_telegram_really_deleted(mx_state, monkeypatch, capsys):
+    from maxxing import cli, cmd_telegram  # noqa: F401
+    gateway.mutate_tg(lambda t: t.update(mode="threads", chat_id=555, threads={"#crons": 5, "#alerts": 6}))
+    monkeypatch.setattr(gateway, "token", lambda: "tok")
+    monkeypatch.setattr(gateway, "session_threads", lambda: {f"s{k}": {} for k in range(3)})
+
+    async def three() -> int:
+        return 3
+    monkeypatch.setattr(gateway, "_purge_direct", three)
+    assert cli.main(["telegram", "mode", "simple"]) == 0
+    out = capsys.readouterr()
+    assert "3 thread(s) deleted" in out.out and "2 thread(s) could not be deleted" in out.err

@@ -136,3 +136,47 @@ def test_asking_systemd_on_a_mac_answers_no_such_unit(tmp_path, monkeypatch):
     r = subprocess.run([str(folder / "systemctl"), "is-active", "caddy"], capture_output=True, text=True)
     assert r.returncode == 1 and r.stdout == ""
     assert os.environ["PATH"].endswith(str(folder))          # at the end: a real command always wins
+
+
+@pytest.mark.parametrize("arg, says", [("--check", "not available on macOS"), ("--uninstall", "maxxing uninstall"),
+                                       ("--help", "Harness Maxxing on macOS")])
+def test_options_of_install_sh_never_start_an_install_on_a_mac(arg, says, tmp_path):
+    """install.sh hands its options over: --check, --help and --uninstall used to install on a Mac."""
+    r = sh(f'mac_args {arg}; echo INSTALLING', tmp_path)
+    assert "INSTALLING" not in r.stdout and says in r.stdout + r.stderr
+    assert "INSTALLING" in sh('mac_args --yes; echo INSTALLING', tmp_path).stdout
+
+
+def test_a_copy_never_overwrites_uncommitted_changes_of_the_install(tmp_path):
+    """rsync --delete from an unpacked copy wiped the local changes of a git install without a word."""
+    src, dest = tmp_path / "src", tmp_path / "app"
+    for d in (src, dest):
+        (d / "server/maxxing").mkdir(parents=True)
+        (d / "server/pyproject.toml").write_text("[project]\n")
+        (d / "server/maxxing/deps.toml").write_text("")
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(dest)]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "add", "-A"], check=True)
+    subprocess.run([*git, "commit", "-qm", "x"], check=True)
+    (dest / "server/mine.py").write_text("my change")
+    r = sh(f'USER_ROOT="{tmp_path}"; INSTALL_DIR="{dest}"; SOURCE_DIR="{src}"; fetch_code', tmp_path)
+    assert (dest / "server/mine.py").read_text() == "my change", r.stdout + r.stderr
+    assert "local changes" in r.stdout
+
+
+def test_a_running_path_with_a_space_keeps_its_cache_folder(mx, monkeypatch, tmp_path):
+    npx = tmp_path / "First Last" / ".npm" / "_npx" / "abc"
+    monkeypatch.setattr(mac, "_out", lambda argv, timeout=0: (0, f"node {npx}/node_modules/.bin/mcp --stdio\n"))
+    monkeypatch.setattr(deps.sys, "platform", "darwin")
+    assert any(p.startswith(str(npx)) for p in mac.process_paths())
+    assert deps._in_use([npx]) == {npx}
+    monkeypatch.setattr(mac, "_out", lambda argv, timeout=0: (1, ""))           # ps failed: nothing is removed
+    assert deps._in_use([npx]) == {npx}
+
+
+def test_the_log_tail_keeps_long_lines_whole(monkeypatch, tmp_path):
+    log = tmp_path / "server.log"
+    log.write_text("a\n" + "x" * 600 + "\n" + "b\n")
+    monkeypatch.setattr(mac, "log_path", lambda: log)
+    assert mac.log_tail(2) == ["x" * 600, "b"]
+    assert mac.log_tail(2, block=7) == ["x" * 600, "b"] and mac.log_tail(5, block=7) == ["a", "x" * 600, "b"]

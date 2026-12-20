@@ -217,6 +217,63 @@ def test_a_message_written_during_the_turn_is_added_to_it(mx):
     assert len({c["prompt"] for c in calls}) == 1                         # one turn: no second prompt of its own
 
 
+def test_a_message_the_turn_refused_runs_next_and_is_said(mx):
+    """The agent answered the message written during the turn with an error: it was dropped without a word."""
+    import time
+    store = mx["tmp"] / "fake-mxcode-r"
+    store.mkdir(exist_ok=True)
+    start = contract.cmd_start(contract.TurnSpec(session="s", cwd=str(mx["ws"]), thread="t-r", stream=True,
+                                                 model="openrouter/test/model"))
+    env = {**os.environ, "MAXXING_STATE": str(mx["state"]), "OPENROUTER_API_KEY": "sk-or-turn",
+           "MAXXING_CODE_BIN": str(TESTS / "fake_maxxing_code.py"), "FAKE_MXCODE_DIR": str(store)}
+    p = subprocess.Popen([sys.executable, "-m", "maxxing.engines", "maxxing-code"], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=mx["ws"], env=env)
+    p.stdin.write(start + contract.cmd_message("WAIT for more"))
+    p.stdin.flush()
+    end = time.time() + 30
+    while not (store / "calls.jsonl").exists() and time.time() < end:
+        time.sleep(0.05)
+    p.stdin.write(contract.cmd_message("REFUSE this one"))
+    p.stdin.flush()
+    out, err = p.communicate(timeout=60)
+    evs = [json.loads(x) for x in out.splitlines() if x.startswith("{")]
+    assert any(e["type"] == "note" and "did not take the message" in e["text"] for e in evs), (evs, err)
+    calls = [json.loads(x) for x in (store / "calls.jsonl").read_text().splitlines()]
+    assert calls[-1]["prompt"] == "REFUSE this one", calls                # run as the next message
+
+
+def test_stop_cuts_a_message_that_outlived_the_first_prompt(mx):
+    """The first prompt of the turn ended while the message written during it was still being worked on: Stop (or
+    the budget) did nothing, the turn was already "ended"."""
+    import time
+    store = mx["tmp"] / "fake-mxcode-h"
+    store.mkdir(exist_ok=True)
+    start = contract.cmd_start(contract.TurnSpec(session="s", cwd=str(mx["ws"]), thread="t-h", stream=True,
+                                                 model="openrouter/test/model"))
+    env = {**os.environ, "MAXXING_STATE": str(mx["state"]), "OPENROUTER_API_KEY": "sk-or-turn",
+           "MAXXING_CODE_BIN": str(TESTS / "fake_maxxing_code.py"), "FAKE_MXCODE_DIR": str(store)}
+    p = subprocess.Popen([sys.executable, "-m", "maxxing.engines", "maxxing-code"], stdin=subprocess.PIPE,
+                         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=mx["ws"], env=env)
+    p.stdin.write(start + contract.cmd_message("WAIT for more"))
+    p.stdin.flush()
+    calls = store / "calls.jsonl"
+
+    def records() -> list[dict]:
+        return [json.loads(x) for x in calls.read_text().splitlines()] if calls.exists() else []
+    end = time.time() + 30
+    while not records() and time.time() < end:
+        time.sleep(0.05)
+    p.stdin.write(contract.cmd_message("HANG on this"))
+    p.stdin.flush()
+    while not any(c.get("late") for c in records()) and time.time() < end:
+        time.sleep(0.05)
+    time.sleep(0.3)                                    # the first prompt's reply is read: the turn is "ended"
+    p.stdin.write(contract.cmd_interrupt())
+    p.stdin.flush()
+    p.communicate(timeout=60)
+    assert records()[-1]["late"] == "cancelled", records()
+
+
 def test_the_topics_agents_become_its_sub_agent_types(mx):
     subs = {"reviewer": {"description": "Reviewer: reads\nthe diff", "prompt": "Review the change.",
                          "tools": ["Read", "Grep", "Bash(git diff:*)", "mcp__x__y"], "model": "openrouter/a/b"},

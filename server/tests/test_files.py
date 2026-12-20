@@ -60,6 +60,16 @@ def test_write_conflict(client, tree):
     assert client.put("/api/files/write", json={"path": str(tree / "new.md"), "content": "n"}).status_code == 200
 
 
+def test_a_create_only_write_never_replaces_a_file(client, tree):
+    # "Keep my version as a copy" picked a free name from a cached list, then replaced a file made there meanwhile.
+    p = str(tree / "b (mine).txt")
+    assert client.put("/api/files/write", json={"path": p, "content": "mine", "create_only": True}).status_code == 200
+    r = client.put("/api/files/write", json={"path": p, "content": "again", "create_only": True})
+    assert r.status_code == 409 and r.json()["error"] == "exists"
+    assert (tree / "b (mine).txt").read_text() == "mine"
+    assert [f.name for f in tree.iterdir() if f.name.startswith(".mx-")] == []
+
+
 def test_mkdir_move_delete(client, tree, mx):
     assert client.post("/api/files/mkdir", json={"path": str(tree / "x" / "y")}).json() == {"ok": True}
     assert client.post("/api/files/mkdir", json={"path": str(tree / "x")}).status_code == 409
@@ -400,3 +410,93 @@ def test_hand_edited_path_settings_of_the_wrong_type_use_the_defaults(client, tr
     assert config.claude_dir() == claude
     assert gitview._root() == tree
     assert client.get("/api/files/list").json()["root"] == str(tree)
+
+
+def test_a_script_file_is_served_as_text(client, tree):
+    """A .js under the files root, loaded by the UI's own origin, would count as 'self' for its script-src."""
+    for name in ("app.js", "mod.mjs"):
+        (tree / name).write_text("alert(1)")
+        r = client.get("/api/files/raw", params={"path": str(tree / name)})
+        assert r.status_code == 200 and r.headers["content-type"].startswith("text/plain")
+        assert r.headers["x-content-type-options"] == "nosniff" and r.text == "alert(1)"
+
+
+def test_two_moves_to_the_same_name_at_once_never_overwrite(mx, monkeypatch):
+    """Two POST /move to one destination together: one moves, the other gets the 409, no file is lost."""
+    import threading
+    import time
+
+    from fastapi import HTTPException
+
+    from maxxing.api import files
+    a, b, dst = mx["files"] / "a.txt", mx["files"] / "b.txt", mx["files"] / "c.txt"
+    a.write_text("A")
+    b.write_text("B")
+    real = shutil.move
+
+    def slow(s, d):
+        time.sleep(0.3)
+        return real(s, d)
+    monkeypatch.setattr(files.shutil, "move", slow)
+    out: list = []
+
+    def go(src):
+        try:
+            out.append(files._move(src, dst))
+        except HTTPException as e:
+            out.append(e.status_code)
+    ts = [threading.Thread(target=go, args=(p,)) for p in (a, b)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert sorted(map(str, out)) == ["409", "{'ok': True}"]
+    assert sorted(p.name for p in mx["files"].iterdir() if p.suffix == ".txt") in (["a.txt", "c.txt"], ["b.txt", "c.txt"])
+
+
+def test_two_saves_of_one_version_at_once_give_one_409(mx, monkeypatch):
+    """Two tabs save the same opened version together: one wins, the other gets the 409; a stale save never brings
+    back a file deleted meanwhile."""
+    import threading
+    import time
+
+    from fastapi import HTTPException
+
+    from maxxing.api import files
+    p = mx["files"] / "note.md"
+    p.write_text("v1")
+    os.utime(p, (p.stat().st_mtime - 60, p.stat().st_mtime - 60))    # opened a minute ago
+    m = p.stat().st_mtime
+    real = os.replace
+
+    def slow(s, d):
+        time.sleep(0.3)
+        return real(s, d)
+    out: list = []
+
+    def go(text):
+        try:
+            out.append(files._write(p, text, m)["ok"])
+        except HTTPException as e:
+            out.append(e.status_code)
+    with monkeypatch.context() as mp:
+        mp.setattr(files.os, "replace", slow)
+        ts = [threading.Thread(target=go, args=(t,)) for t in ("tab 1", "tab 2")]
+        for t in ts:
+            t.start()
+        for t in ts:
+            t.join()
+    assert sorted(map(str, out)) == ["409", "True"]
+    m = p.stat().st_mtime
+    p.unlink()
+    with pytest.raises(HTTPException) as e:
+        files._write(p, "stale", m)
+    assert e.value.status_code == 409 and not p.exists()
+
+
+def test_two_names_shown_the_same_are_a_409_not_a_guess(client, mx):
+    """`caf\\xe9.txt` (Latin-1) and a literal `caf\\ufffd.txt` side by side: the path the UI sends back is ambiguous."""
+    open(os.fsencode(str(mx["files"])) + b"/caf\xe9.txt", "wb").close()
+    (mx["files"] / "caf�.txt").write_text("literal")
+    r = client.get("/api/files/read", params={"path": str(mx["files"] / "caf�.txt")})
+    assert r.status_code == 409 and r.json()["error"] == "ambiguous"

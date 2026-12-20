@@ -4,6 +4,7 @@ running twice, mail lost past one check, a send cut in the middle, the page swit
 from __future__ import annotations
 
 import email.message
+import email.policy
 import email.utils
 import os
 import threading
@@ -604,3 +605,157 @@ def test_a_huge_subject_is_cut_before_it_is_parsed(client, acc, srv):
     assert m["subject"] == row["subject"] and m["message_id"] == "<big@x.fr>"
     refs = m["references"].split()                                       # message ids: never parsed nor cut
     assert len(refs) == 3000 and refs[0] == "<r0@x.fr>" and refs[-1] == "<r2999@x.fr>"
+
+
+# ---------------------------------------------------------------- refused commands, read-only folders, auth errors
+
+def test_a_command_the_server_refuses_is_a_mail_error_and_keeps_the_connection(client, acc, srv, monkeypatch):
+    _grant(client, rights=["read"], trigger={"enabled": True, "folder": "Gone"})   # a folder deleted since
+    fired = []
+    monkeypatch.setattr(agents, "fire", lambda path, **kw: fired.append(kw) or {"started": True})
+    srv.commands.clear()
+    with pytest.raises(imap.MailError) as e:                              # tagged BAD: no folder Gone
+        imap.messages(acc, "Gone")
+    assert e.value.code == "imap"
+    poll.poll_account(acc)
+    srv.add("INBOX", _raw("bob@x.org", "new"))
+    r = poll.poll_account(acc)                                            # the other folders are still checked
+    assert r["ok"] and r["new"] == 1
+    assert not store.position(acc["id"], "Gone")["ok"]
+    assert len(srv.sent("AUTHENTICATE")) == 1                             # the connection was kept
+
+
+def test_a_read_only_folder_says_so_and_keeps_the_connection(client, acc, srv):
+    uid = srv.add("INBOX", _raw("bob@x.org", "hi"))
+    srv.folders["INBOX"].readonly = True
+    srv.commands.clear()
+    with pytest.raises(imap.MailError) as e:
+        imap.act(acc, "INBOX", [uid], "flag")
+    assert e.value.code == "invalid" and "read-only" in e.value.message
+    assert imap.messages(acc, "INBOX")["messages"][0]["uid"] == uid
+    assert len(srv.sent("AUTHENTICATE")) == 1                             # not "connection lost", no new sign-in
+
+
+def test_the_list_flags_every_kind_of_mail_with_files(client, acc, srv):
+    def mk(ctype: str) -> bytes:
+        return (f"From: a@x.fr\r\nTo: me@example.com\r\nSubject: {ctype}\r\nContent-Type: {ctype}\r\n\r\nx\r\n").encode()
+    want = {"application/pdf; name=a.pdf": True, "image/png": True, "multipart/mixed; boundary=b": True,
+            "multipart/signed; boundary=b": True, "multipart/report; report-type=delivery-status": True,
+            "text/plain; charset=utf-8": False, "text/html": False, "multipart/alternative; boundary=b": False,
+            "multipart/related; boundary=b": False}
+    for ct in want:
+        srv.add("INBOX", mk(ct))
+    got = {r["subject"]: r["attachments"] for r in imap.messages(acc, "INBOX")["messages"]}
+    assert got == want
+
+
+def test_the_texts_of_a_check_come_in_one_fetch_and_one_bad_mail_holds_none_back(client, acc, srv, monkeypatch):
+    _grant(client, rights=["read"], trigger={"enabled": True})
+    fired = []
+    monkeypatch.setattr(agents, "fire", lambda path, **kw: fired.append(kw) or {"started": True})
+    poll.poll_account(acc)
+    for i in range(4):
+        srv.add("INBOX", _raw("bob@x.org", f"n{i}", body=f"text number {i}"))
+    real = imap._parse
+    monkeypatch.setattr(imap, "_parse", lambda raw: (_ for _ in ()).throw(LookupError("x-bogus"))
+                        if b"text number 2" in raw else real(raw))
+    srv.commands.clear()
+    assert poll.poll_account(acc)["started"] == 1
+    bodies = [c for c in srv.sent("FETCH") if "BODY.PEEK[]<" in c.upper()]
+    assert len(bodies) == 1 and len(srv.sent("EXAMINE")) == 3            # samples, headers, then every text at once
+    text = fired[0]["text"]
+    assert all(f"text number {i}" in text for i in (0, 1, 3)) and "text number 2" not in text and "Subject: n2" in text
+
+
+def test_out_of_office_bounces_and_lists_never_start_an_agent(client, acc, srv, monkeypatch):
+    _grant(client, rights=["read"], trigger={"enabled": True})
+    fired = []
+    monkeypatch.setattr(agents, "fire", lambda path, **kw: fired.append(kw) or {"started": True})
+    poll.poll_account(acc)
+
+    def add(sender: str, subject: str, **headers):
+        m = email.message.EmailMessage()
+        m["From"], m["To"], m["Subject"] = sender, "me@example.com", subject
+        for k, v in headers.items():
+            m[k.replace("_", "-")] = v
+        m.set_content("x")
+        srv.add("INBOX", m.as_bytes())
+    add("bob@x.org", "Out of office", Auto_Submitted="auto-replied")
+    add("agent@y.org", "From a robot", Auto_Submitted="auto-generated; type=agent")
+    add("news@z.org", "Weekly", Precedence="bulk")
+    add("MAILER-DAEMON@mx.x.org", "Undelivered Mail Returned to Sender")
+    add("bob@x.org", "A person", Auto_Submitted="no")
+    add("ann@x.org", "Another person")
+    r = poll.poll_account(acc)
+    assert r["new"] == 6 and r["started"] == 1
+    assert "Subject: A person" in fired[0]["text"] and "Subject: Another person" in fired[0]["text"]
+    assert not any(s in fired[0]["text"] for s in ("Out of office", "robot", "Weekly", "Undelivered"))
+    assert any("AUTO-SUBMITTED" in c.upper() for c in srv.sent("FETCH"))
+    assert len(imap.messages(acc, "INBOX")["messages"]) == 6              # still in the mailbox
+
+
+def test_a_refused_password_is_not_sent_again_at_every_check(client, acc, srv, monkeypatch):
+    _grant(client, rights=["read"], trigger={"enabled": True, "folder": "Archive"})
+    imap.forget(acc["id"])
+    srv.password = "changed at the provider"
+    srv.commands.clear()
+    for _ in range(3):
+        r = poll.poll_account(acc)
+        assert not r["ok"] and "refused" in r["error"]
+    assert len(srv.sent("AUTHENTICATE")) == 1                             # one try, then a pause
+    assert "refused" in store.position(acc["id"], "INBOX")["error"]       # shown as before
+    s = imap._slot(acc["id"])
+    s.auth = (time.time() - 1, *s.auth[1:])                               # the pause is over: tried again, longer pause
+    poll.poll_account(acc)
+    assert len(srv.sent("AUTHENTICATE")) == 2 and s.auth[2] == 2 * imap.AUTH_BACKOFF_S
+    srv.password = PW
+    assert client.patch(f"/api/mail/accounts/{acc['id']}", json={}).status_code == 200   # the owner fixed it
+    assert poll.poll_account(acc)["ok"] and imap.auth_failed(acc["id"]) is None
+
+
+@pytest.mark.parametrize("zone", ["-0000", "+0000", ""])
+def test_a_date_header_in_utc_is_read_as_utc_whatever_the_servers_zone(zone, monkeypatch):
+    monkeypatch.setenv("TZ", "Europe/Paris")
+    time.tzset()
+    try:
+        msg = email.message_from_bytes(f"Date: Mon, 01 Jan 2024 10:00:00 {zone}\r\n\r\n".encode(),
+                                       policy=email.policy.default)
+        assert imap._date(msg, None) == 1704103200       # 10:00 UTC: "-0000" or no zone is UTC, not Paris
+    finally:
+        monkeypatch.undo()
+        time.tzset()
+
+
+def test_samples_read_before_a_check_are_not_kept_after_it(mx, monkeypatch):
+    import contextlib
+    store._samples.clear()
+    row = {"uid": 1, "from": {"email": "a@x.org"}, "auth_server": "mx.old", "received": 1.0}
+    store.remember("a", "INBOX", [row])
+    real = store.conn
+
+    @contextlib.contextmanager
+    def racing():                     # the query is done; a check lands before the reader stores its copy
+        with real() as c:
+            yield c
+        monkeypatch.setattr(store, "conn", real)
+        store.remember("a", "INBOX", [{**row, "uid": 2, "auth_server": "mx.new"}])
+    monkeypatch.setattr(store, "conn", racing)
+    assert store.auth_samples("a")[0][0] == "mx.old"
+    assert store.auth_samples("a")[0][0] == "mx.new"
+
+
+def test_excerpts_read_a_uid_that_comes_after_the_body(monkeypatch):
+    import contextlib
+    raw = b"Subject: hi\r\nContent-Type: text/plain\r\n\r\nthe body of the mail\r\n"
+
+    class M:
+        def uid(self, *a):                # some servers send UID after the literal, as FLAGS
+            return "OK", [(b"1 (BODY[]<0> {%d}" % len(raw), raw), b" UID 7)"]
+
+    @contextlib.contextmanager
+    def fake(acc):
+        yield M()
+    monkeypatch.setattr(imap, "session", fake)
+    monkeypatch.setattr(imap, "_select", lambda m, folder, readonly=False: None)
+    out = imap.excerpts({}, "INBOX", [7])
+    assert "the body of the mail" in out[7]["text"]

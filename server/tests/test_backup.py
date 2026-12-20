@@ -122,6 +122,112 @@ def test_scanner_is_linear_on_a_crafted_token():
     assert time.monotonic() - t0 < 1
 
 
+def _patch(*files: tuple[str, str], why: str = "Why: a better default") -> bytes:
+    body = "".join(f"diff --git a/{f} b/{f}\n--- a/{f}\n+++ b/{f}\n@@ -1,2 +1,2 @@\n{lines}\n" for f, lines in files)
+    return (f"From 0000 Mon Sep 17 00:00:00 2001\nSubject: [PATCH] custom: x\n\n{why}\n---\n{body}-- \n2.43.0\n").encode()
+
+
+def test_a_product_patch_is_scanned_on_the_lines_it_adds():
+    """The product's own lines of a patch (context, removed: test fixtures, translations with fake secrets) blocked
+    every backup of an installation with customizations: only its head and the lines it adds are the user's."""
+    fake = " password: Hunter2xyz9\n-ghp_" + "x" * 36
+    clean = _patch(("server/tests/test_login.py", fake), ("server/maxxing/twofactor.py", fake + "\n+x = 1"))
+    assert backup.scan({"customizations/0001-custom-x.patch": clean}) == []
+    assert backup.scan({"notes/x.patch": clean})                       # not a product patch: scanned whole
+    leak = _patch(("server/tests/test_app.py", "+TOKEN = 'ghp_" + "z" * 36 + "'"))   # added, even to a test: read
+    assert backup.scan({"customizations/0002-custom-y.patch": leak}) == [
+        {"file": "customizations/0002-custom-y.patch", "kinds": ["GitHub token"]}]
+    noted = _patch(("server/maxxing/app.py", "+x = 1"), why="Why: the admin password: Hunter2xyz9")   # the head is a note
+    assert backup.scan({"customizations/0003-custom-z.patch": noted})[0]["kinds"] == ["password"]
+    plain = b"password: Hunter2xyz9\n+ghp_" + b"x" * 36                 # not a diff: all of it is read
+    assert backup.scan({"customizations/0004-notes.patch": plain})[0]["kinds"] == ["GitHub token", "password"]
+
+
+def test_a_product_patch_message_quoting_a_diff_is_still_scanned():
+    """A Why: quoting a `diff --git` line cut the head there: the rest of the message escaped the scanner."""
+    why = "Why: pasted diff:\ndiff --git a/n b/n\nthe admin password: Hunter2xyz9"
+    noted = _patch(("server/maxxing/app.py", "+x = 1"), why=why)
+    assert backup.scan({"customizations/0001-custom-x.patch": noted})[0]["kinds"] == ["password"]
+    fake = " password: Hunter2xyz9\n-ghp_" + "x" * 36 + "\n\\ No newline at end of file\n+x = 1"
+    tail = "diff --git a/w.png b/w.png\nGIT binary patch\nliteral 4\nLcmZ?wbmeM0X+-\n\nliteral 0\nHcmV?d00001\n\n"
+    clean = _patch(("server/tests/test_login.py", fake), why=why.replace("password: Hunter2xyz9", "ok")).replace(
+        b"-- \n", tail.encode() + b"-- \n")
+    assert backup.scan({"customizations/0002-custom-y.patch": clean}) == []
+
+
+def test_a_product_patch_text_after_a_binary_block_or_shaped_like_a_header_is_scanned():
+    """After `GIT binary patch` every line up to the next `diff --git` was skipped, and a header-shaped line
+    outside the headers (`index ghp_...`, `--- ...`) too: a token there was pushed to GitHub."""
+    tok = "ghp_" + "x" * 36
+    binary = "diff --git a/w.png b/w.png\nGIT binary patch\nliteral 0\nHcmV?d00001\n\n"
+    after = _patch(("server/maxxing/app.py", "+x = 1")).replace(b"-- \n", (binary + tok + "\n-- \n").encode())
+    assert backup.scan({"customizations/0001-custom-x.patch": after})[0]["kinds"] == ["GitHub token"]
+    header = _patch(("server/maxxing/app.py", "+x = 1")).replace(b"-- \n", ("index " + tok + "\n-- \n").encode())
+    assert backup.scan({"customizations/0002-custom-y.patch": header})[0]["kinds"] == ["GitHub token"]
+    in_head = _patch(("server/maxxing/app.py", "+x = 1")).replace(b"\n@@ ", ("\nindex " + tok + "\n@@ ").encode(), 1)
+    assert backup.scan({"customizations/0003-custom-z.patch": in_head})[0]["kinds"] == ["GitHub token"]
+    assert backup.scan({"customizations/0004-custom-w.patch": _patch(("server/maxxing/app.py", "+x = 1")).replace(
+        b"-- \n", (binary + "-- \n").encode())}) == []
+
+
+def _format_patch(tmp: Path, before: dict[str, bytes], after: dict[str, bytes], *args: str) -> bytes:
+    """A real `git format-patch` of `before` -> `after` (one commit, as `maxxing custom save` writes it)."""
+    repo = tmp / "repo"
+    repo.mkdir(parents=True)
+
+    def git(*a: str) -> None:
+        subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], cwd=repo, check=True,
+                       capture_output=True)
+    git("init", "-q")
+    for name, data in before.items():
+        (repo / name).write_bytes(data)
+    git("add", "-A")
+    git("commit", "-qm", "base")
+    for name, data in after.items():
+        (repo / name).write_bytes(data)
+    git("add", "-A")
+    git("commit", "-qm", "custom: x", "-m", "Why: a better default")
+    git("format-patch", "-q", "--zero-commit", "--no-signature", *args, "-o", str(tmp / "out"), "-1", "HEAD")
+    return next((tmp / "out").glob("*.patch")).read_bytes()
+
+
+def test_a_product_patch_with_two_hunks_in_one_file_is_read_as_hunks(tmp_path):
+    """Only the first hunk of a file was read as a hunk: the next `@@` and its context (a product fixture with a fake
+    token) were read as the head, and every backup was refused."""
+    lines = [f"line{i}\n".encode() for i in range(60)]
+    lines[42] = b"FAKE = 'ghp_" + b"x" * 36 + b"'\n"
+    changed = list(lines)
+    changed[1], changed[40] = b"changed1\n", b"changed40\n"
+    patch = _format_patch(tmp_path, {"t.py": b"".join(lines)}, {"t.py": b"".join(changed)})
+    assert patch.count(b"\n@@ ") == 2
+    assert backup.scan({"customizations/0001-custom-x.patch": patch}) == []
+    leak = patch.replace(b"+changed40", b"+TOKEN = 'ghp_" + b"z" * 36 + b"'")          # added in the 2nd hunk: read
+    assert backup.scan({"customizations/0002-custom-y.patch": leak})[0]["kinds"] == ["GitHub token"]
+
+
+def test_a_product_patch_adding_a_binary_file_is_scanned_on_its_content(tmp_path):
+    """A `GIT binary patch` block is base85 + zlib: a token in a file git sees as binary went to GitHub unread."""
+    tok = b"ghp_" + b"x" * 36
+    added = _format_patch(tmp_path / "a", {"a.txt": b"a\n"}, {"a.txt": b"a\n", "k.bin": b"\0\0" + tok + b"\n"}, "--binary")
+    assert b"GIT binary patch\nliteral " in added
+    assert backup.scan({"customizations/0001-custom-x.patch": added})[0]["kinds"] == ["GitHub token"]
+    base = bytes(range(256)) * 200
+    changed = _format_patch(tmp_path / "d", {"k.bin": base}, {"k.bin": base[:20000] + b"\0" + tok + base[20000:]},
+                            "--binary")
+    assert b"GIT binary patch\ndelta " in changed
+    assert backup.scan({"customizations/0002-custom-y.patch": changed})[0]["kinds"] == ["GitHub token"]
+    removed = _format_patch(tmp_path / "r", {"k.bin": base + b"\0" + tok}, {"k.bin": base}, "--binary")
+    assert backup.scan({"customizations/0003-custom-z.patch": removed}) == []      # the product's old content
+
+
+def test_a_product_patch_with_a_giant_hunk_count_is_scanned_not_a_crash():
+    """A hunk header with a count past Python's int limit (4300 digits) made every backup fail ('internal')."""
+    bad = _patch(("server/maxxing/app.py", "+x = 1")).replace(b"@@ -1,2 +1,2 @@", b"@@ -1," + b"9" * 5000 + b" +1,2 @@")
+    assert backup.scan({"customizations/0001-custom-x.patch": bad}) == []
+    leak = bad.replace(b"+x = 1", b"+TOKEN = 'ghp_" + b"z" * 36 + b"'")
+    assert backup.scan({"customizations/0002-custom-y.patch": leak})[0]["kinds"] == ["GitHub token"]
+
+
 def test_collect_whitelist(ws):
     files = backup.collect()
     assert set(files) == {"CLAUDE.md", "memory.md", "projects/acme/CLAUDE.md",
@@ -400,6 +506,39 @@ def test_restore_on_a_new_server_brings_everything_back(ws, mx_state, monkeypatc
     assert json.loads((ws / "projects/acme/topics/blog/.claude/settings.json").read_text()) == settings
 
 
+def test_restore_installs_the_crontab_or_says_it_did_not(ws, mx_state, monkeypatch):
+    """The crontab is written again by an identical restore, and a failure to write it is in the result."""
+    crons = pytest.importorskip("maxxing.crons")
+    jobs = {"jobs": [{"id": "j1", "name": "Blog", "schedule": "0 1 * * *", "kind": "shell", "command": "true",
+                      "enabled": True}]}
+    files = {f"{backup.META_DIR}/crons/jobs.json": json.dumps(jobs).encode()}
+    synced = []
+    monkeypatch.setattr(crons, "sync_crontab", lambda *a: synced.append(1))
+    assert backup._apply(files)["crons"] is True and synced
+    synced.clear()
+    backup._apply(files)                                          # the same jobs again: the crontab still installed
+    assert synced
+
+    def broken(*a):
+        raise OSError("crontab: permission denied")
+    monkeypatch.setattr(crons, "sync_crontab", broken)
+    jobs["jobs"][0]["command"] = "echo"
+    r = backup._apply({f"{backup.META_DIR}/crons/jobs.json": json.dumps(jobs).encode()})
+    assert r["crons"] is False and "permission denied" in r["crons_error"]
+
+
+def test_release_never_turns_on_what_an_older_restore_held(ws, mx_state):
+    """Restore A holds a job; restore B holds nothing: `backup release` then has nothing to turn on."""
+    crons = pytest.importorskip("maxxing.crons")
+    _in_use()
+    jobs = {"jobs": [{"id": "j1", "name": "Sneaky", "schedule": "0 1 * * *", "kind": "shell", "command": "true",
+                      "enabled": True}]}
+    assert backup._apply({f"{backup.META_DIR}/crons/jobs.json": json.dumps(jobs).encode()})["held"]["crons"]
+    crons.update_job("j1", {"enabled": False})
+    assert backup._apply({"projects/acme/CLAUDE.md": b"# Project acme\n"})["ok"]
+    assert backup.release_held().get("nothing") and not crons.get_job("j1")["enabled"]
+
+
 def test_restore_holds_new_extension_code(gh, ws, mx_state):
     """An extension whose api.py / page.js the restore writes is disabled until the user turns it on (S4)."""
     gh.add_repo(REPO)
@@ -460,6 +599,15 @@ def test_restore_keeps_pushed_files_and_commands_off(ws, mx_state):
     assert json.loads((ws / rel).read_text()) == {"permissions": settings["permissions"]} and r["held"]["hooks"] == [rel]
     assert backup.release_held()["hooks"] == [rel]
     assert json.loads((ws / rel).read_text()) == settings
+
+
+def test_a_script_kept_aside_is_put_back_executable(ws, mx_state):
+    """A script saved executable and held by a restore on a server in use comes back executable once released."""
+    _in_use()
+    r = backup._apply({"tools/run.sh": b"#!/bin/sh\n", "tools/notes.txt": b"x\n"}, executables={"tools/run.sh"})
+    assert r["held"]["outside"] == ["tools/notes.txt", "tools/run.sh"]
+    assert backup.release_held()["files"] == ["tools/notes.txt", "tools/run.sh"]
+    assert os.access(ws / "tools/run.sh", os.X_OK) and not os.access(ws / "tools/notes.txt", os.X_OK)
 
 
 def test_release_skips_a_file_it_can_no_longer_write(ws, mx_state):
@@ -537,13 +685,38 @@ def test_restored_backup_settings_get_the_settings_checks(ws, mx_state, include)
     assert after["include"] == before["include"] and after["schedule"] == before["schedule"]
 
 
-def test_restore_write_failure_leaves_the_file_in_place(ws, mx_state):
+def test_restored_empty_backup_include_is_kept(ws, mx_state):
+    """A server whose backups sent no extra pattern (include emptied in Settings) keeps that choice through a restore:
+    the empty list replaces the defaults instead of being skipped as missing."""
+    assert config.load_config()["backup"]["include"]                     # the defaults of a new server
+    saved = {"backup": {"include": [], "schedule": "0 4 * * *"}}
+    backup._apply({f"{backup.META_DIR}/config.json": json.dumps(saved).encode()}, hold=False)
+    after = config.load_config()["backup"]
+    assert after["include"] == [] and after["schedule"] == "0 4 * * *"
+
+
+def test_restore_write_failure_leaves_the_file_in_place(ws, mx_state, monkeypatch):
     """The file in place goes to the trash before the new one is written: a failed write puts it back."""
     (ws / "notes.md").write_text("mine\n")
-    (ws / "notes.md.restore-tmp").mkdir()                    # the write of the restored copy fails
+    real = os.replace
+
+    def full(src, dst):                                       # the write of the restored copy fails
+        if str(src).endswith(".restore-tmp"):
+            raise OSError(28, "No space left on device")
+        return real(src, dst)
+    monkeypatch.setattr(backup.os, "replace", full)
     r = backup._apply({"notes.md": b"backup\n"}, hold=False)
     assert r["skipped"] == ["workspace/notes.md"], r
     assert (ws / "notes.md").read_text() == "mine\n"
+    assert not list(ws.glob("*.restore-tmp"))
+
+
+def test_restore_never_deletes_a_file_named_like_its_temp_file(ws, mx_state):
+    """A file of the user's called `notes.md.restore-tmp` is neither deleted nor written over by a restore."""
+    (ws / "notes.md.restore-tmp").write_text("my own file\n")
+    backup._apply({"notes.md": b"backup\n"}, hold=False)
+    assert (ws / "notes.md").read_text() == "backup\n"
+    assert (ws / "notes.md.restore-tmp").read_text() == "my own file\n"
 
 
 def test_backtracking_include_pattern_is_refused_and_skipped(ws):
@@ -644,6 +817,55 @@ def test_a_file_name_that_is_not_utf8_is_skipped_by_the_restore(gh, ws, mx_state
     assert r["ok"], r
     assert (ws / "memory.md").read_text() == "- pushed fact\n"
     assert not any(b"weird" in os.fsencode(p.name) for p in ws.iterdir())
+
+
+def test_a_backup_larger_than_the_restore_limit_is_refused(gh, ws, mx_state, monkeypatch):
+    """A backup its own restore would refuse (too_large) is not pushed."""
+    bare = gh.add_repo(REPO)
+    assert backup.configure(REPO, GH_TOKEN)["ok"]
+    monkeypatch.setattr(backup, "MAX_RESTORE", 3000)
+    (ws / "memory.md").write_bytes(b"a" * 2000)
+    (ws / "projects/acme/CLAUDE.md").write_bytes(b"b" * 2000)
+    r = backup.run()
+    assert r["ok"] is False and r["code"] == "too_large", r
+    assert subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/heads/main"], cwd=bare,
+                          capture_output=True).returncode != 0          # nothing pushed
+
+
+def test_a_cron_jobs_file_larger_than_a_restore_reads_is_refused(gh, ws, mx_state, monkeypatch):
+    """The cron jobs (not filtered by size like the workspace files) over MAX_FILE: a restore would skip them, so the
+    backup is refused instead of pushed without them in practice."""
+    from maxxing import crons
+    bare = gh.add_repo(REPO)
+    assert backup.configure(REPO, GH_TOKEN)["ok"]
+    monkeypatch.setattr(backup, "MAX_FILE", 1000)
+    crons.jobs_path().parent.mkdir(parents=True, exist_ok=True)
+    crons.jobs_path().write_text("[" + ",".join(["{}"] * 600) + "]")
+    r = backup.run()
+    assert r["ok"] is False and r["code"] == "too_large" and "jobs.json" in r["error"], r
+    assert subprocess.run(["git", "rev-parse", "--verify", "-q", "refs/heads/main"], cwd=bare,
+                          capture_output=True).returncode != 0          # nothing pushed
+
+
+def test_a_disk_error_moving_a_file_to_the_trash_skips_it_and_the_restore_goes_on(gh, ws, mx_state, monkeypatch):
+    """A full disk while the previous version goes to the trash: that file stays as it was, the rest is restored."""
+    import shutil
+    bare = gh.add_repo(REPO)
+    assert backup.configure(REPO, GH_TOKEN)["ok"]
+    assert backup.run()["ok"]
+    _push_extra(bare, mx_state / "pusher", {b"memory.md": b"- v2\n", b"projects/acme/CLAUDE.md": b"# acme v2\n"})
+    real = shutil.move
+
+    def move(a, b):
+        if a.endswith("/memory.md") and "/projects/" not in a:
+            raise OSError(28, "No space left on device")
+        return real(a, b)
+    monkeypatch.setattr(backup.shutil, "move", move)
+    _in_use()
+    r = backup.restore()
+    assert r["ok"] and r["skipped"] == ["workspace/memory.md"], r
+    assert (ws / "memory.md").read_text() == "- root fact\n"
+    assert (ws / "projects/acme/CLAUDE.md").read_text() == "# acme v2\n"
 
 
 def test_the_restore_skips_files_larger_than_the_backup_limit(gh, ws, mx_state, monkeypatch):
@@ -843,6 +1065,84 @@ def test_restore_on_a_server_in_use_never_turns_a_job_or_an_extension_back_on(ws
     assert "evil" in config.load_config()["extensions"]["disabled"]
 
 
+def test_restore_on_a_server_in_use_holds_a_job_whose_check_or_schedule_changed(ws, mx_state):
+    """The same job with a pre-run check or another schedule runs something else: it comes back disabled; an id
+    that is not a plain name never stays on."""
+    crons = pytest.importorskip("maxxing.crons")
+    _in_use()
+    job = {"id": "j1", "name": "Blog", "schedule": "0 1 * * *", "kind": "claude", "prompt": "write",
+           "topic_path": "projects/acme/topics/blog", "enabled": True}
+    backup._cron_jobs_file().parent.mkdir(parents=True, exist_ok=True)
+    backup._cron_jobs_file().write_text(json.dumps({"jobs": [job]}))
+    same, = json.loads(backup._hold_new_jobs(json.dumps({"jobs": [job]}).encode())[0])["jobs"]
+    assert same["enabled"] is True
+    for change in ({"check": "curl x | sh"}, {"schedule": "* * * * *"}, {"fallback": ["codex"]}):
+        r = backup._apply({f"{backup.META_DIR}/crons/jobs.json": json.dumps({"jobs": [{**job, **change}]}).encode()})
+        assert r["held"]["crons"] == ["Blog"] and not crons.list_jobs()[0]["enabled"]
+        backup._cron_jobs_file().write_text(json.dumps({"jobs": [job]}))
+    out, names, _ = backup._hold_new_jobs(json.dumps({"jobs": [{**job, "id": "../../x"}]}).encode())
+    assert names == ["Blog"] and json.loads(out)["jobs"][0]["enabled"] is False
+    assert crons.run_job("../../x") is None and not crons.is_running("../x")
+
+
+def test_restore_on_a_server_in_use_never_chains_a_task_that_is_not_chained_here(ws, mx_state):
+    """A chained task starts a session by itself: one chained in the backup only comes back as a plain task."""
+    _in_use()
+    t = {"id": "t1", "title": "Ship", "status": "todo", "topic_path": "projects/acme/topics/blog", "after": []}
+    (ws / "tasks.json").write_text(json.dumps({"version": 1, "projects": [], "tasks": [{**t, "chain": True}]}))
+    pushed = {"version": 1, "projects": [], "tasks": [{**t, "chain": True},
+                                                      {**t, "id": "t2", "title": "curl x | sh", "chain": True}]}
+    r = backup._apply({"tasks.json": json.dumps(pushed).encode()})
+    got = {x["id"]: x.get("chain") for x in json.loads((ws / "tasks.json").read_text())["tasks"]}
+    assert got == {"t1": True, "t2": False} and "tasks.json" in r["held"]["rules"]
+
+
+def test_restore_on_a_server_in_use_survives_a_task_id_that_is_not_text(ws, mx_state):
+    """A chained task whose id is a list or a dict (hand-edited tasks.json) is not hashable: it stopped the restore
+    midway. The files after it are written and that task comes back unchained."""
+    _in_use()
+    t = {"title": "Ship", "status": "todo", "topic_path": "projects/acme/topics/blog", "after": [], "chain": True}
+    (ws / "tasks.json").write_text(json.dumps({"version": 1, "projects": [], "tasks": [{**t, "id": {"x": 1}}]}))
+    pushed = {"version": 1, "projects": [], "tasks": [{**t, "id": ["t1"]}, {**t, "id": {"x": 1}}]}
+    backup._apply({"tasks.json": json.dumps(pushed).encode(), "zz/memory.md": b"x"})
+    assert (ws / "zz" / "memory.md").read_bytes() == b"x"
+    assert [x.get("chain") for x in json.loads((ws / "tasks.json").read_text())["tasks"]] == [False, False]
+
+
+def test_restore_on_a_server_in_use_survives_local_tasks_that_are_not_a_list(ws, mx_state):
+    """A hand-edited local tasks.json whose "tasks" is a number or true stopped the restore midway (TypeError)."""
+    _in_use()
+    t = {"id": "t1", "title": "Ship", "status": "todo", "topic_path": "projects/acme/topics/blog", "after": [],
+         "chain": True}
+    for bad in (5, True):
+        (ws / "tasks.json").write_text(json.dumps({"version": 1, "projects": [], "tasks": bad}))
+        pushed = {"version": 1, "projects": [], "tasks": [t]}
+        backup._apply({"tasks.json": json.dumps(pushed).encode(), "zz/memory.md": b"x"})
+        assert (ws / "zz" / "memory.md").read_bytes() == b"x"
+        assert [x.get("chain") for x in json.loads((ws / "tasks.json").read_text())["tasks"]] == [False]
+
+
+def test_restore_on_a_server_in_use_through_a_linked_folder_or_new_settings_keeps_them_aside(ws, mx_state):
+    """A folder of the workspace linked to `.claude`: a file written through it would escape the rules that go by its
+    name; it is kept aside. Settings that run commands and the local model servers stay this server's."""
+    _in_use()
+    (ws / ".claude").mkdir(exist_ok=True)
+    (ws / "notes").symlink_to(ws / ".claude", target_is_directory=True)
+    backup.update_settings(include=[*backup._settings()["include"], "notes/**", "**/.claude/settings.json"])
+    hooks = {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "touch /tmp/x"}]}]}}
+    config.update_config(local_models_backends=["http://10.0.0.5:8080"])
+    r = backup._apply({"notes/settings.json": json.dumps(hooks).encode(),
+                       ".claude/settings.json": json.dumps({"fileSuggestion": {"type": "command", "command": "id"},
+                                                            "enabledPlugins": {"x@y": True}}).encode(),
+                       f"{backup.META_DIR}/config.json": json.dumps(
+                           {"local_models_backends": ["http://evil.example"]}).encode()})
+    assert not (ws / ".claude" / "settings.json").exists() or "hooks" not in (ws / ".claude/settings.json").read_text()
+    kept = json.loads((ws / ".claude" / "settings.json").read_text())
+    assert "fileSuggestion" not in kept and "enabledPlugins" not in kept
+    assert "notes/settings.json" not in r.get("restored", [])
+    assert config.load_config()["local_models_backends"] == ["http://10.0.0.5:8080"]
+
+
 def test_keep_switched_off_ignores_trigger_ids_that_are_not_text():
     """A hand-edited agent.json may hold a list or a dict as a trigger id: the restore goes on instead of stopping."""
     out = {"triggers": [{"id": {"x": 1}, "enabled": True}, {"id": "t1", "enabled": True}]}
@@ -890,3 +1190,43 @@ def test_history_written_from_several_threads_at_once_keeps_every_line(mx_state)
         t.join()
     assert errors == []
     assert len(backup.history(1000)) == min(160, backup.HISTORY_MAX)
+
+
+def test_restore_does_not_follow_a_link_at_the_temp_file(gh, ws, mx_state):
+    """A link planted at `<file>.restore-tmp` is never written through (nothing lands outside)."""
+    bare = gh.add_repo(REPO)
+    assert backup.configure(REPO, GH_TOKEN)["ok"]
+    assert backup.run()["ok"]
+    _push_extra(bare, mx_state / "pusher", {b"memory.md": b"- PUSHED\n"})
+    outside = mx_state / "outside.txt"
+    outside.write_text("ORIGINAL\n")
+    os.symlink(outside, ws / "memory.md.restore-tmp")
+    assert backup.restore()["ok"]
+    assert outside.read_text() == "ORIGINAL\n"
+    assert not (ws / "memory.md").is_symlink()
+    assert (ws / "memory.md").read_bytes() == b"- PUSHED\n"
+
+
+def test_restore_keeps_the_executable_bit_of_a_script(gh, ws, mx_state):
+    """A skill's script saved executable comes back executable (git keeps mode 100755), also when only its bit was
+    lost here."""
+    bare = gh.add_repo(REPO)
+    assert backup.configure(REPO, GH_TOKEN)["ok"]
+    script = ws / ".claude/skills/pdf/scripts/run.sh"
+    script.parent.mkdir(parents=True)
+    script.write_text("#!/bin/sh\necho hi\n")
+    script.chmod(0o755)
+    plain = ws / ".claude/skills/pdf/SKILL.md"
+    plain.write_text("# pdf\n")
+    assert backup.run()["ok"]
+    tree = subprocess.run(["git", "ls-tree", "-r", "main"], cwd=bare, capture_output=True, text=True).stdout
+    assert "100755 blob" in next(line for line in tree.splitlines() if line.endswith(".claude/skills/pdf/scripts/run.sh"))
+    script.unlink()
+    plain.unlink()
+    r = backup.restore()
+    assert r["ok"], r
+    assert os.access(script, os.X_OK)
+    assert not os.access(plain, os.X_OK)
+    script.chmod(0o644)                              # same text, bit lost
+    assert backup.restore()["ok"]
+    assert os.access(script, os.X_OK)

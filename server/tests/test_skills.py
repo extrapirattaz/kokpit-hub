@@ -98,6 +98,12 @@ def test_a_nul_in_the_topic_path_gives_a_list_not_a_500(mx):
     assert isinstance(skills.for_topic("projects/a/topics/t\x00"), list)
 
 
+def test_an_escaped_quote_inside_a_double_quoted_value_does_not_close_it():
+    """`\\"` inside "..." is a quote of the text: the ` # ...` after it is text, not a comment."""
+    assert skills._front('---\ndescription: "say \\" # not a comment"\n---\n')["description"] == 'say " # not a comment'
+    assert skills._front('---\ndescription: "a \\\\" # c\n---\n')["description"] == "a \\"
+
+
 def test_the_front_matter_survives_a_bom_comments_and_a_dashed_line():
     assert skills._front("﻿---\nname: x\n---\n") == {"name": "x"}
     out = skills._front('---\nname: h\ndisable-model-invocation: true # c\ndescription: "Hi there" # c\n---\n')
@@ -116,3 +122,16 @@ def test_front_matter_decodes_the_yaml_quote_escapes():
     from maxxing import skills
     assert skills._front("---\ndescription: 'it''s ok'\n---\n") == {"description": "it's ok"}
     assert skills._front('---\ndescription: "say \\"hi\\" \\\\ now"\n---\n') == {"description": 'say "hi" \\ now'}
+
+
+def test_the_engine_catalogue_reads_folded_values_and_leaves_manual_skills_out(mx, monkeypatch):
+    from maxxing import config
+    from maxxing.engines import skills as eskills
+    d = mx["ws"] / ".claude" / "skills"
+    for name, body in (("manual", "description: >-\n  Deploy the site\n  to prod\ndisable-model-invocation: true\n"),
+                       ("auto", "description: >-\n  Write the\n  weekly report\n")):
+        (d / name).mkdir(parents=True)
+        (d / name / "SKILL.md").write_text(f"---\nname: {name}\n{body}---\nbody\n")
+    monkeypatch.setattr(config, "claude_dir", lambda: mx["tmp"] / "no-claude")
+    text = eskills.catalogue(str(mx["ws"]))
+    assert "manual" not in text and "- auto: Write the weekly report (" in text

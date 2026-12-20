@@ -25,7 +25,17 @@ def info(cfg: dict, keys: set[str]) -> dict:
     via = engines.provider_of(engines.settings_of(cfg, "claude-code")["model"])
     if not method and via and providers.connected(cfg, via):
         method = via                         # no Claude account: its default model goes through another provider
-    return {"installed": True, "pinned": PIN, "signed_in": signed, "needs": [] if method else ["signin"]}
+    there = installed()
+    return {"installed": there, "pinned": PIN, "signed_in": signed,
+            "needs": [n for n, missing in (("install", not there), ("signin", not method)) if missing]}
+
+
+def installed() -> bool:
+    """Is there a `claude` to start? The installer may have gone on without it (another engine, a refused download):
+    `maxxing deps update claude` adds it."""
+    import shutil
+    from maxxing.sessions import spawn
+    return shutil.which(claude_bin(), path=spawn.base_env()["PATH"]) is not None
 
 
 # ==== accounts (engines/accounts.py, docs/dev/ENGINES.md "Accounts") =================================================
@@ -34,7 +44,8 @@ def info(cfg: dict, keys: set[str]) -> dict:
 # API key is no subscription (capture says None). Applying an account leaves exactly one live credential: the
 # token (and no key; the file stays, inert) or the file (and no token, no key). Signing in with a token already
 # replaces an API key in Settings, so a switch does the same. The folder itself (transcripts, MCP servers, settings)
-# is shared by every account and never touched.
+# is shared by every account and never touched. Claude Code renews its login IN PLACE: a turn of the previous account
+# can write it back after a switch, `account_same` tells whose it is and Harness puts the active account back.
 def account_capture() -> dict | None:
     from maxxing import claude_auth, config
     s = config.load_secrets()
@@ -67,6 +78,22 @@ def account_apply(cred: dict) -> None:
         health._usage.update(at=0.0, data=None)      # (this process only: the usage endpoint answer is cached 60 s)
     except Exception:  # noqa: BLE001
         pass
+
+
+def _identity(cred: dict) -> tuple:
+    """Whose sign-in: the person AND the organization (one person can hold a plan of their own and a seat in a team),
+    else the refresh token (a file of an older Claude Code names nobody)."""
+    if cred.get("kind") != "file":
+        return ("token", cred["token"]) if cred.get("token") else ()
+    o = _json.loads(cred["content"])["claudeAiOauth"]
+    if o.get("accountUuid"):
+        return "account", o["accountUuid"], o.get("organizationUuid")
+    return ("refresh", o["refreshToken"]) if o.get("refreshToken") else ()
+
+
+def account_same(a: dict, b: dict) -> bool:
+    who = _identity(a)
+    return bool(who) and who == _identity(b)
 
 
 def account_clear() -> None:
@@ -739,7 +766,7 @@ from zoneinfo import ZoneInfo as _ZoneInfo   # noqa: E402
 LIMIT_RESET_GRACE_S = 900                # "resets 4pm" read at 4:05pm: that reset, not tomorrow's
 # Claude Code's own usage-limit message, at the start of a line (an answer quoting another service's "rate limit" is
 # not one): "Claude AI usage limit reached|<epoch>", "You've hit your limit · resets 4pm", "5-hour limit reached ∙ …"
-_LIMIT_RE = _re.compile(r"^\W*(?:claude ai usage limit reached|you(?:'|’)ve hit your (?:\w+ )?limit"
+_LIMIT_RE = _re.compile(r"^\W*(?:claude ai usage limit reached|you(?:'|’)ve hit your (?:[\w-]+ )?limit"
                        r"|(?:5-hour|session|weekly|opus|sonnet|usage) limit reached)", _re.I | _re.M)
 # An answer that is Claude Code's API error: "API Error: 529 {…overloaded_error…}", "API Error: Connection error."
 _API_ERROR_RE = _re.compile(
@@ -1072,17 +1099,62 @@ class Driver(C.Engine):
 
     def _oneshot(self, cmd: list[str], prompt: str, cwd: str, env: dict, timeout: float) -> dict:
         """`claude -p --output-format json` -> {ok, text, cost (the total it reports), duration_ms, error, rc}."""
+        import signal
         import subprocess
         out = {"ok": False, "text": "", "cost": 0.0, "duration_ms": 0, "error": ""}
-        try:
-            r = subprocess.run(cmd, input=prompt, capture_output=True, text=True, timeout=timeout, cwd=cwd, env=env,
-                               start_new_session=True)
-        except subprocess.TimeoutExpired:
-            out.update(error=f"No answer from {self.label} after {int(timeout)} s", timeout=True)
-            return out
+        try:                                             # its own process group: a timeout stops its children too
+            p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                 text=True, cwd=cwd, env=env, start_new_session=True)
         except (OSError, ValueError) as e:
             out.update(error=f"{self.label} could not start: {e}"[:300], spawn_failed=True)
             return out
+        import time
+        deadline, data_in = time.monotonic() + timeout, prompt
+        try:                                             # waits for claude itself, not for the end of its stdout:
+            while True:                                  # a descendant that left the group may keep it open
+                try:
+                    stdout, stderr = p.communicate(input=data_in,
+                                                   timeout=max(0.05, min(0.5, deadline - time.monotonic())))
+                    break
+                except subprocess.TimeoutExpired:
+                    data_in = None                       # (a retry must not send the input again)
+                    if p.poll() is None:
+                        if time.monotonic() >= deadline:
+                            raise
+                        continue
+                try:                                     # claude exited: a short grace, then what it wrote
+                    stdout, stderr = p.communicate(timeout=2)
+                except subprocess.TimeoutExpired as e:
+                    stdout, stderr = (x.decode("utf-8", "replace") if isinstance(x, bytes) else (x or "")
+                                      for x in (e.output, e.stderr))
+                    for f in (p.stdout, p.stderr):
+                        try:
+                            f.close()
+                        except OSError:
+                            pass
+                break
+        except subprocess.TimeoutExpired:                # MCP servers and shells it started must not outlive it
+            try:
+                _os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            try:                                         # a descendant that left the group may keep the pipes open
+                p.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                for f in (p.stdout, p.stderr):
+                    try:
+                        f.close()
+                    except OSError:
+                        pass
+                p.wait()
+            out.update(error=f"No answer from {self.label} after {int(timeout)} s", timeout=True)
+            return out
+        if p.pid > 0:                                    # claude ended: what it left in its group goes with it
+            try:                                         # (never 0: killpg(0) would be our own group)
+                _os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+        r = subprocess.CompletedProcess(cmd, p.returncode, stdout, stderr)
         try:
             data = _json.loads(r.stdout.strip().splitlines()[-1]) if r.stdout.strip() else {}
         except ValueError:

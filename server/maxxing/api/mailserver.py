@@ -66,6 +66,13 @@ async def post_install(body: InstallIn):
         return await _run(mailserver.install, body.domain, body.host)
 
 
+@router.post("/refresh", dependencies=[Depends(_installed)])
+async def post_refresh():
+    """Write the configuration again (after an upgrade of Harness or Dovecot) and read the certificate again."""
+    await _run(mailserver.refresh)
+    return await _run(mailserver.status)
+
+
 @router.post("/checks")
 async def post_checks(domain: Optional[str] = None):
     """Check now: `?domain=` the DNS of that domain (1-2 s); without, every domain and sending (about 10 s)."""
@@ -79,8 +86,8 @@ async def post_domain(body: DomainIn):
 
 @router.delete("/domains/{name}")
 async def delete_domain(name: str):
-    await _run(mailserver.remove_domain, name)
-    return {"ok": True}
+    dns = await _run(mailserver.remove_domain, name)
+    return {"ok": True, **({"dns": dns} if dns else {})}
 
 
 @router.post("/domains/{name}/publish")
@@ -147,4 +154,4 @@ async def post_flush():
 @router.get("/logs", dependencies=[Depends(_installed)])
 async def get_logs(tail: int = 300):
     text = await _run(system.logs, max(10, min(tail, 5000)))
-    return {"logs": text, "events": journal.events(text)}
+    return {"logs": text, "events": await asyncio.to_thread(journal.events, text)}   # 5000 lines: off the event loop

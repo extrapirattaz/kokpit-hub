@@ -1,7 +1,8 @@
 // Wake word (server maxxing/wake.py): while it is on (Settings -> Voice -> Voice mode, off by default) and the tab is
 // visible, the page listens to the microphone and sends each short burst of speech (cut by its level, the same
 // detection as the local call; silence is never sent) to the server, whose LOCAL Whisper says whether it starts
-// with the owner's phrase. One listener per page (the first message box that asks for it), none during a call.
+// with the owner's phrase. One listener per page (the first message box that asks for it), none during a call; the
+// ones refused wait, and the first of them takes the microphone when the listener stops (split view: a column closes).
 import { startCapture, toWav, type Capture } from './capture'
 
 const PREROLL_FRAMES = 8 // ~0.35 s kept before the start: the first word is not cut
@@ -12,7 +13,28 @@ const MAX_MS = 5500 // a long sentence is not a wake phrase (the server takes at
 
 export type WakeHit = { rest: string }
 
-let owner: symbol | null = null // the one listener of the page
+let owner: WakeListener | null = null // the one listener of the page
+const waiting: WakeListener[] = [] // refused by start(), in order: the next owner when it stops
+let calls = 0 // calls running on this page (any column): no listener meanwhile
+
+/** The microphone is free again: the first listener still waiting takes it (none during a call). */
+function handOver() {
+  if (calls) return
+  const next = waiting.shift()
+  if (next) void next.start().catch((e: unknown) => next.fail(e instanceof Error ? e.message : String(e)))
+}
+
+/** A call starts (in any column): the listener of the page lets the microphone go and waits for releaseWake(). */
+export function holdWake() {
+  calls++
+  owner?.pause()
+}
+
+/** That call ended: the first listener waiting listens again once no call is left. */
+export function releaseWake() {
+  if (calls > 0) calls--
+  if (!owner) handOver()
+}
 
 export class WakeListener {
   private cap: Capture | null = null
@@ -24,7 +46,7 @@ export class WakeListener {
   private floor = 0.02
   private recStart = 0
   private lastLoud = 0
-  private readonly id = Symbol('wake')
+  private gen = 0 // bumped by pause(): a microphone granted after it is let go
 
   constructor(
     private language: string | undefined,
@@ -34,23 +56,60 @@ export class WakeListener {
 
   /** Starts listening when no other listener of this page does; false otherwise. */
   async start(): Promise<boolean> {
-    if (owner && owner !== this.id) return false
-    owner = this.id
+    if (this.closed) return false
+    if ((owner && owner !== this) || calls) {
+      if (!waiting.includes(this)) waiting.push(this)
+      return false
+    }
+    owner = this
+    const mine = ++this.gen
+    let cap: Capture
     try {
-      this.cap = await startCapture((pcm, level) => this.frame(pcm, level))
+      cap = await startCapture((pcm, level) => this.frame(pcm, level))
     } catch (e) {
-      owner = null
+      // stopped while the microphone was being asked for: stop() already handed it over to the next one
+      if (owner === this) {
+        owner = null
+        handOver()
+      }
       throw e
     }
+    if (mine !== this.gen) {
+      cap.stop() // a call started meanwhile: pause() put it back in line
+      return false
+    }
+    this.cap = cap
     if (this.closed) this.stop()
     return true
+  }
+
+  /** A call started: the microphone is let go, first in line to listen again when the call ends. */
+  pause() {
+    this.gen++
+    this.cap?.stop()
+    this.cap = null
+    this.rec = null
+    this.preroll = []
+    this.above = 0
+    if (owner === this) owner = null
+    if (!this.closed && !waiting.includes(this)) waiting.unshift(this)
   }
 
   stop() {
     this.closed = true
     this.cap?.stop()
     this.cap = null
-    if (owner === this.id) owner = null
+    const i = waiting.indexOf(this)
+    if (i >= 0) waiting.splice(i, 1)
+    if (owner === this) {
+      owner = null
+      handOver()
+    }
+  }
+
+  /** A start after waiting failed: told like an error of the listener. */
+  fail(message: string) {
+    if (!this.closed) this.onError(message)
   }
 
   private frame(pcm: Int16Array, level: number) {
@@ -86,6 +145,8 @@ export class WakeListener {
 
   private async send(chunks: Int16Array[]) {
     this.busy = true
+    // a call started (pause) while the server listened: its answer is about a burst from before, it starts nothing
+    const mine = this.gen
     try {
       const fd = new FormData()
       fd.append('audio', toWav(chunks), 'wake.wav')
@@ -104,7 +165,7 @@ export class WakeListener {
         return
       }
       const j = (await r.json()) as { heard: boolean; rest?: string }
-      if (j.heard && !this.closed) this.onWake({ rest: j.rest || '' })
+      if (j.heard && !this.closed && !calls && mine === this.gen) this.onWake({ rest: j.rest || '' })
     } catch {
       /* offline a moment: the next burst tries again */
     } finally {

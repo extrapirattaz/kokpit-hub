@@ -169,8 +169,10 @@ def agent_path(project: str, topic: str, name: str) -> str:
 
 
 def parse(path: str | None) -> tuple[str, str, str] | None:
-    """(project, topic, agent) of an agent path, else None."""
-    m = PATH_RE.match((path or "").strip().strip("/"))
+    """(project, topic, agent) of an agent path, else None (also for a path that is not text: a damaged file)."""
+    if not isinstance(path, str):
+        return None
+    m = PATH_RE.match(path.strip().strip("/"))
     return (m.group(1), m.group(2), m.group(3)) if m else None
 
 
@@ -716,10 +718,11 @@ def load(path: str) -> dict:
 def _save(path: str, data: dict) -> None:
     from . import workspace
     f = folder(path) / AGENT_FILE
-    workspace._forget(f)
-    config.write_json(f, clean(data))
-    with _edit_state(path) as st:                       # the owner's change (page, CLI, its conversation's `set`):
-        st["owner_at"] = time.time()                    # never taken for a run's own edit (_changed_since)
+    with _lock:                                         # with its owner_at: a run's _put_back sees both or neither
+        workspace._forget(f)
+        config.write_json(f, clean(data))
+        with _edit_state(path) as st:                   # the owner's change (page, CLI, its conversation's `set`):
+            st["owner_at"] = time.time()                # never taken for a run's own edit (_changed_since)
 
 
 def exists(path: str) -> bool:
@@ -862,7 +865,8 @@ def _has_role(path: str) -> bool:
 
 def manager_turn(meta: dict | None) -> bool:
     """A turn of the owner's conversation with its agent (set by fire on the session it starts, never by the turn)."""
-    env = (meta or {}).get("env") or {}
+    env = (meta or {}).get("env")
+    env = env if isinstance(env, dict) else {}
     return env.get("MAXXING_AGENT_CHAT") == "1" and not env.get("MAXXING_AGENT_OUTSIDE") \
         and not env.get("MAXXING_AGENT_GROUP")
 
@@ -1886,6 +1890,10 @@ def remap(old_prefix: str, new_prefix: str) -> None:
     for f in d.iterdir():
         if f.name.startswith(old_k + "__"):
             f.rename(d / (new_k + f.name[len(old_k):]))
+    with _lock:                                  # a retry after the usage limit waits under the new path
+        for p in [p for p in _limit_waiting if p.startswith(old_prefix + "/")]:
+            _limit_waiting.discard(p)
+            _limit_waiting.add(new_prefix + p[len(old_prefix):])
     # what follows the moved agents: events waiting in the grouping delay (or busy), the "agent" triggers waiting for
     # them, their cron jobs (topic crons do not, yet), agent groups (members' paths, a project's room files), change
     # requests waiting for the owner
@@ -1950,7 +1958,7 @@ def post(path: str, kind: str, text: str, *, cap: int = TEXT_MAX, **extra: Any) 
             fh.write(_utf8(json.dumps(msg, ensure_ascii=False)) + "\n")   # a lone surrogate must not lose the result
         size = f.stat().st_size
         if size > max(THREAD_KEEP * 2 * 1024, _trimmed.get(str(f), 0) + THREAD_KEEP * 1024):
-            lines = _kept_lines(f.read_text(errors="replace").splitlines())
+            lines = _kept_lines([ln for ln in f.read_text(errors="replace").split("\n") if ln])
             tmp = f.with_suffix(".tmp")
             tmp.write_text("\n".join(lines) + "\n")
             tmp.replace(f)
@@ -2006,7 +2014,7 @@ def _thread_all(path: str) -> list[dict]:
         hit = _threads.get(str(f))
         if hit and hit[0] == sig:
             return hit[1]
-        lines = f.read_text(errors="replace").splitlines()
+        lines = f.read_text(errors="replace").split("\n")   # not splitlines: U+2028 stays inside a message
     except OSError:
         return []
     out = [m for _, m in _parsed(lines)]
@@ -2132,6 +2140,12 @@ def _pop_snapshot(path: str, sid: str) -> dict | None:
     return snap
 
 
+def _owner_since(path: str, snap: dict) -> bool:
+    """The owner saved the agent after the run started (checked again right before a put back: _save may come
+    between _pop_snapshot and it)."""
+    return float(_read_state(path).get("owner_at") or 0) >= float(snap.get("at") or 0)
+
+
 def _changed_since(path: str, snap: dict | None) -> list[str]:
     files = (snap or {}).get("files") or {}
     now = _fingerprint(path)
@@ -2141,64 +2155,70 @@ def _changed_since(path: str, snap: dict | None) -> list[str]:
 def _put_back(path: str, snap: dict) -> bool:
     """agent.json as it was when the run started: a run never gives itself a budget, a key or a right (its other
     files are the owner's to check). False: the snapshot did not keep it."""
-    from . import workspace
-    kept = snap.get("agent")
-    if not isinstance(kept, str) or not kept:
-        return False
-    f = folder(path) / AGENT_FILE
-    try:
-        tmp = f.with_name(f".{AGENT_FILE}.{_secrets.token_hex(4)}.tmp")
-        tmp.write_text(kept, encoding="utf-8")
-        os.replace(tmp, f)
-    except OSError:
-        log.exception("agent %s: %s not put back", path, AGENT_FILE)
-        return False
-    workspace._forget(f)
-    _invalidate()
-    return True
+    with _lock:                                         # owner_at checked and the file written at once
+        if _owner_since(path, snap):                    # the owner saved it meanwhile: theirs stays
+            return False
+        from . import workspace
+        kept = snap.get("agent")
+        if not isinstance(kept, str) or not kept:
+            return False
+        f = folder(path) / AGENT_FILE
+        try:
+            tmp = f.with_name(f".{AGENT_FILE}.{_secrets.token_hex(4)}.tmp")
+            tmp.write_text(kept, encoding="utf-8")
+            os.replace(tmp, f)
+        except OSError:
+            log.exception("agent %s: %s not put back", path, AGENT_FILE)
+            return False
+        workspace._forget(f)
+        _invalidate()
+        return True
 
 
 def _put_back_safety(path: str, snap: dict) -> list[str]:
     """The safety settings of agent.json as they were when the owner's conversation started its turn: the manager
     changes them with `maxxing agents set` (asked to the owner), never by writing the file. -> the names put back."""
-    from . import workspace
-    f = folder(path) / AGENT_FILE
-    try:
-        old = json.loads(snap["agent"]) if snap.get("agent") else snap.get("safety")   # a large file: its safety part
-        now = json.loads(f.read_text(encoding="utf-8"))
-        if not (isinstance(old, dict) and isinstance(now, dict)):
-            raise ValueError("not an object")
-    except (OSError, ValueError, TypeError):
-        return [AGENT_FILE] if _put_back(path, snap) else []
-    out, names = dict(now), []
-    for k in SECURITY_FIELDS:
-        if now.get(k) != old.get(k):
-            names.append(k)
-            out.pop(k, None)
-            if k in old:
-                out[k] = old[k]
-    lim_old = old.get("limits") if isinstance(old.get("limits"), dict) else {}
-    lim = dict(now["limits"]) if isinstance(now.get("limits"), dict) else {}
-    for k in SECURITY_LIMITS:
-        if lim.get(k) != lim_old.get(k):
-            names.append(f"limits.{k}")
-            lim.pop(k, None)
-            if k in lim_old:
-                lim[k] = lim_old[k]
-    if not names:
-        return []
-    if lim or "limits" in now:
-        out["limits"] = lim
-    try:
-        tmp = f.with_name(f".{AGENT_FILE}.{_secrets.token_hex(4)}.tmp")
-        tmp.write_text(json.dumps(out, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        os.replace(tmp, f)
-    except OSError:
-        log.exception("agent %s: safety settings not put back", path)
-        return []
-    workspace._forget(f)
-    _invalidate()
-    return names
+    with _lock:                                         # owner_at checked and the file written at once
+        if _owner_since(path, snap):                    # the owner saved it meanwhile: theirs stays
+            return []
+        from . import workspace
+        f = folder(path) / AGENT_FILE
+        try:
+            old = json.loads(snap["agent"]) if snap.get("agent") else snap.get("safety")   # a large file: its safety part
+            now = json.loads(f.read_text(encoding="utf-8"))
+            if not (isinstance(old, dict) and isinstance(now, dict)):
+                raise ValueError("not an object")
+        except (OSError, ValueError, TypeError):
+            return [AGENT_FILE] if _put_back(path, snap) else []
+        out, names = dict(now), []
+        for k in SECURITY_FIELDS:
+            if now.get(k) != old.get(k):
+                names.append(k)
+                out.pop(k, None)
+                if k in old:
+                    out[k] = old[k]
+        lim_old = old.get("limits") if isinstance(old.get("limits"), dict) else {}
+        lim = dict(now["limits"]) if isinstance(now.get("limits"), dict) else {}
+        for k in SECURITY_LIMITS:
+            if lim.get(k) != lim_old.get(k):
+                names.append(f"limits.{k}")
+                lim.pop(k, None)
+                if k in lim_old:
+                    lim[k] = lim_old[k]
+        if not names:
+            return []
+        if lim or "limits" in now:
+            out["limits"] = lim
+        try:
+            tmp = f.with_name(f".{AGENT_FILE}.{_secrets.token_hex(4)}.tmp")
+            tmp.write_text(json.dumps(out, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+            os.replace(tmp, f)
+        except OSError:
+            log.exception("agent %s: safety settings not put back", path)
+            return []
+        workspace._forget(f)
+        _invalidate()
+        return names
 
 
 # ---- budget and rate ----------------------------------------------------------------------------------
@@ -2257,7 +2277,11 @@ def _session_stats(by: dict[str, list[dict]]) -> dict[str, dict[str, int]]:
             if m.get("archived") and m.get("state") != "running":
                 st["archived"] += 1
                 continue
-            s = service.public(m, waiting)
+            try:
+                s = service.public(m, waiting)
+            except Exception:  # noqa: BLE001 - a damaged session file: left out, as in the session list
+                log.exception("session %s left out of the agent stats: unreadable metadata", m.get("id"))
+                continue
             st["archived" if s["archived"] else "sessions"] += 1
             st["running"] += s["state"] == "running"
             st["unread"] += bool(s["unread"]) and not s["archived"]
@@ -2524,7 +2548,8 @@ def _held(st: dict, but: str | None = None) -> float:
         if not store.is_valid_id(sid):
             continue
         m = store.read_cached(sid)
-        live = (m.get("state") == "running" or bool(m.get("queue"))) if m else \
+        # a session in error (its runner failed to start) keeps its queue but runs nothing until the owner acts
+        live = (m.get("state") == "running" or (bool(m.get("queue")) and m.get("state") != "error")) if m else \
             time.time() - float((h or {}).get("at") or 0) < HOLD_START_S
         if live:
             keep[sid] = h
@@ -2941,7 +2966,7 @@ def _set_msg(path: str, mid: str, **fields: Any) -> None:
     f = _state_file(path, "jsonl")
     with _lock:
         try:
-            lines = f.read_text(errors="replace").splitlines()
+            lines = [ln for ln in f.read_text(errors="replace").split("\n") if ln]   # only \n ends a line
         except OSError:
             return
         for i in range(len(lines) - 1, -1, -1):
@@ -3268,45 +3293,81 @@ def _drain_safe(path: str) -> int:
 # day); a run of the agent's own schedule is left to its cron job (retry_plan), never retried twice. The retry goes on
 # in the same session (its context, its outside mark) with LIMIT_RETRY_TEXT, when the agent's guards let it
 # (retry_limits, server loop): held budget = it waits; switched off, budget, rate = dropped (said in the thread).
+# One entry per stopped session (a list; an older state held one dict): a message sent to the agent while it waits
+# (a run in a new session, stopped too) gets its own retry instead of replacing the first one.
 LIMIT_RETRY_TRIGGER = "limit-retry"
 LIMIT_RETRY_TEXT = ("Claude's usage limit stopped your previous turn before it ended. The limit has reset: carry on "
                     "with the task above where you stopped.")
+LIMIT_RETRY_KEEP = 20             # stopped sessions kept per agent (the oldest dropped past it)
 _limit_waiting: set[str] = set()   # agents with a planned retry (seeded from their state at the first retry_limits)
 _limit_seeded = False
 
 
+def _limit_entries(st: dict) -> list[dict]:
+    """The planned retries of an agent's state, one per stopped session (an older state kept one dict)."""
+    e = st.get("limit_retry")
+    if isinstance(e, dict):
+        return [e]
+    return [x for x in e if isinstance(x, dict)] if isinstance(e, list) else []
+
+
+def _put_limit_entries(st: dict, entries: list[dict]) -> None:
+    over = len(entries) - LIMIT_RETRY_KEEP
+    if over > 0:                        # the oldest started ones go first, then the oldest waiting ones
+        drop = {id(e) for e in [e for e in entries if e.get("fired")][:over]}
+        entries = [e for e in entries if id(e) not in drop][-LIMIT_RETRY_KEEP:]
+    if entries:
+        st["limit_retry"] = entries
+    else:
+        st.pop("limit_retry", None)
+
+
 def _plan_limit_retry(path: str, sid: str, ok: bool, text: str, error: str, env: dict) -> None:
+    """Plans the retry of the session `sid` stopped by the usage limit. Each stopped session has its own entry: a
+    message the owner sent to the agent while it waited for the reset (a run in a new session) does not replace the
+    retry of the first one."""
     from . import crons
     with _lock:
         st = _read_state(path)
-        prev = st.get("limit_retry") if isinstance(st.get("limit_retry"), dict) else None
-        same = bool(prev and prev.get("session") == sid)
+        entries = _limit_entries(st)
+        prev = next((e for e in entries if e.get("session") == sid), None)
+        others = [e for e in entries if e.get("session") != sid]
+        same = prev is not None
         why = None if ok else crons.classify_failure(text, error)
         if why != "limit" or env.get("MAXXING_CRON_ID"):
-            if same and prev.get("fired"):            # the retry ended (done, or failed another way): over
-                st.pop("limit_retry", None)
+            if same:                                  # the retry ended, or the owner carried on by hand first: over
+                _put_limit_entries(st, others)
                 _write_state(path, st)
             return
         attempt = int(prev.get("attempt") or 1) + 1 if same and prev.get("fired") else 1
         now = time.time()
         at = crons.limit_retry_at(text, now) if attempt <= crons.MAX_RETRIES else None
         if not at:
-            if prev is not None and (same or prev.get("fired")):
-                st.pop("limit_retry", None)
+            if same:
+                _put_limit_entries(st, others)
                 _write_state(path, st)
             return
-        st["limit_retry"] = {"at": at, "session": sid, "attempt": attempt}
+        _put_limit_entries(st, others + [{"at": at, "session": sid, "attempt": attempt}])
         _write_state(path, st)
         _limit_waiting.add(path)
     post(path, "note", f"Claude's usage limit stopped this run: it starts again by itself at {_local(at)}.",
          status="limit_retry", session=sid, at_retry=at)
 
 
+def _due_at(e: dict) -> float:
+    try:
+        return float(e.get("at") or 0)
+    except (TypeError, ValueError):
+        return 0.0                                      # a damaged entry: dropped, not raised on every pass
+
+
 def retry_limits(now: float | None = None) -> int:
-    """Server loop: start the runs whose usage limit has reset (see _plan_limit_retry). Returns the runs started."""
+    """Server loop: start the runs whose usage limit has reset (see _plan_limit_retry). Returns the runs started.
+    An agent with several stopped sessions starts them one at a time (oldest reset first): the one started holds the
+    agent's budget, the next one starts at a later pass, once it is given back."""
     global _limit_seeded
     from . import crons
-    from .sessions import service
+    from .sessions import service, store
     if not _limit_seeded:
         _limit_seeded = True
         _seed("limit_retry", _limit_waiting)
@@ -3316,40 +3377,43 @@ def retry_limits(now: float | None = None) -> int:
             with _lock:
                 now_ = time.time() if now is None else now
                 st = _read_state(path)
-                e = st.get("limit_retry")
-                if not isinstance(e, dict) or e.get("fired"):
+                entries = _limit_entries(st)
+                waiting = sorted((e for e in entries if not e.get("fired")), key=_due_at)
+                if not waiting:
                     _limit_waiting.discard(path)
                     continue
-                try:
-                    at = float(e.get("at") or 0)
-                except (TypeError, ValueError):
-                    at = 0.0                            # a damaged entry: dropped below, not raised on every pass
-                if at > now_:
-                    continue
-                sid = str(e.get("session") or "")
-                reason = "gone" if not at or not crons.limit_retry_on() or now_ - at > crons.CATCH_UP_WINDOW_S \
-                    or not exists(path) or not service.session_exists(sid) else gate(path)
-                if reason == "busy":
-                    continue                            # a run holds the budget: tried again at the next pass
-                if reason:
-                    st.pop("limit_retry", None)
-                    _write_state(path, st)
+                for e in waiting:
+                    at = _due_at(e)
+                    if at > now_:
+                        break                           # sorted: the others are later
+                    sid = str(e.get("session") or "")
+                    reason = "gone" if not at or not crons.limit_retry_on() or now_ - at > crons.CATCH_UP_WINDOW_S \
+                        or not exists(path) or not service.session_exists(sid) \
+                        or (store.read(sid) or {"path": path}).get("path") != path else gate(path)   # moved away
+                    if reason == "busy":
+                        break                           # a run holds the budget: tried again at the next pass
+                    if reason:
+                        entries = [x for x in entries if x is not e]
+                        _put_limit_entries(st, entries)
+                        _write_state(path, st)
+                        if reason not in ("gone", "missing"):
+                            post(path, "skip", SKIP_TEXT.get(reason, reason), trigger=LIMIT_RETRY_TRIGGER,
+                                 reason=reason, source="usage limit", session=sid)
+                        continue
+                    mid = _secrets.token_hex(6)
+                    service.send_message(sid, LIMIT_RETRY_TEXT, source="agent", ref=f"agent-run:{mid}",
+                                         sender={"kind": "system"})
+                    with _edit_state(path) as st2:      # marked first: a failure below never sends it twice (paid)
+                        _put_limit_entries(st2, [{**x, "fired": True} if x.get("session") == sid else x
+                                                 for x in _limit_entries(st2)])
+                    _hold_left(path, load(path), sid)
+                    _snapshot(path, sid)
+                    post(path, "run", "Started again after the usage limit.", id=mid, trigger=LIMIT_RETRY_TRIGGER,
+                         source="usage limit", session=sid, attempt=int(e.get("attempt") or 1) + 1)
+                    n += 1
+                    break                               # one run at a time: it holds the agent's budget
+                if not any(not x.get("fired") for x in _limit_entries(_read_state(path))):
                     _limit_waiting.discard(path)
-                    if reason not in ("gone", "missing"):
-                        post(path, "skip", SKIP_TEXT.get(reason, reason), trigger=LIMIT_RETRY_TRIGGER,
-                             reason=reason, source="usage limit", session=sid)
-                    continue
-                mid = _secrets.token_hex(6)
-                service.send_message(sid, LIMIT_RETRY_TEXT, source="agent", ref=f"agent-run:{mid}",
-                                     sender={"kind": "system"})
-                with _edit_state(path) as st:           # marked first: a failure below never sends it twice (paid)
-                    st["limit_retry"] = {**e, "fired": True}
-                _limit_waiting.discard(path)
-                _hold_left(path, load(path), sid)
-                _snapshot(path, sid)
-                post(path, "run", "Started again after the usage limit.", id=mid, trigger=LIMIT_RETRY_TRIGGER,
-                     source="usage limit", session=sid, attempt=int(e.get("attempt") or 1) + 1)
-                n += 1
         except Exception:  # noqa: BLE001
             log.exception("agent %s: usage limit retry", path)
     return n

@@ -425,6 +425,60 @@ def chromium_bin(rev: str | None = None) -> Path | None:
     return None
 
 
+FM_NODE = (22,)                       # Frame Maxxing's engines.node
+
+
+def fm_dir() -> Path:
+    return expand(get("frame-maxxing")["path"])
+
+
+def commands_dir() -> Path:
+    """Commands Harness Maxxing puts on the PATH of its sessions only (sessions/spawn.py base_env): `fm`."""
+    return config.STATE / "tools" / "commands"
+
+
+def _git_head(d: Path) -> str | None:
+    if not (d / ".git").exists():
+        return None
+    code, out = _run(["git", "-C", str(d), "rev-parse", "HEAD"], timeout=20)
+    return out.strip() if code == 0 and re.fullmatch(r"[0-9a-f]{40}", out.strip()) else None
+
+
+def _git_dirty(d: Path) -> bool:
+    """Tracked files of the clone changed since the checkout (`git status`; untracked files are not counted)."""
+    code, out = _run(["git", "-C", str(d), "status", "--porcelain", "--untracked-files=no"], timeout=60)
+    return code != 0 or bool(out.strip())
+
+
+def fm_node_version() -> str | None:
+    n = node_bin()
+    return _cli_version([str(n), "--version"]) if n else None
+
+
+def fm_wrapper() -> Path | None:
+    """<state>/tools/commands/fm: Frame Maxxing with the server's Node.js and Chromium, and FM_ON_RENDER posting each
+    finished render to the feed (`maxxing video rendered`); an FM_CHROME or FM_ON_RENDER already set wins (empty: no
+    post). Written by every update of Frame Maxxing or Chromium, so it follows the browser in use."""
+    js = fm_dir() / "bin" / "fm.js"
+    if not js.is_file():
+        return None
+    from .crons import maxxing_bin
+    n, chrome = node_bin(), chromium_bin()
+    lines = ["#!/bin/bash", "# Harness Maxxing wrapper: Frame Maxxing (written by `maxxing deps update`)"]
+    if chrome:
+        lines.append(f"export FM_CHROME=${{FM_CHROME:-{shlex.quote(str(chrome))}}}")
+    hook = shlex.quote(f"{shlex.quote(maxxing_bin())} video rendered")
+    lines += [f'[ -n "${{FM_ON_RENDER+x}}" ] || export FM_ON_RENDER={hook}',
+              f'exec {shlex.quote(str(n) if n else "node")} {shlex.quote(str(js))} "$@"', ""]
+    dest = commands_dir() / "fm"
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_name(".fm.new")
+    tmp.write_text("\n".join(lines))
+    os.chmod(tmp, 0o755)
+    os.replace(tmp, dest)
+    return dest
+
+
 def installed(name: str) -> dict:
     """-> {"version": str|None, "where": str, "managed": bool, "detail": str}"""
     c = get(name)
@@ -478,6 +532,10 @@ def installed(name: str) -> dict:
             out.update(version=json.loads(f.read_text()).get("version"), where=str(f.parent.parent.parent))
         except (OSError, ValueError):
             pass
+    elif name == "frame-maxxing":
+        head = _git_head(expand(c["path"]))
+        if head:
+            out.update(version=head, where=str(expand(c["path"])))
     elif name == "whisper":
         d = expand(c["path"])
         models = sorted(p.name for p in d.iterdir() if (p / "model.bin").is_file()) if d.is_dir() else []
@@ -513,10 +571,22 @@ def expected(name: str) -> str | None:
     return c.get("version")
 
 
+def claude_needed() -> bool:
+    """Claude Code is needed when it is the active engine. With another engine it is optional: a server Anthropic
+    refuses (country, provider's addresses) runs Harness without it, and `maxxing deps update claude` adds it."""
+    try:
+        from . import engines
+        return engines.active(config.load_config()) == engines.DEFAULT
+    except Exception:  # noqa: BLE001 - engines not loadable: the reference engine
+        return True
+
+
 def wanted(name: str) -> bool:
     """Should this install have it? (the tools are part of every install; the rest only when used)"""
-    if name in ("uv", "python", "claude", "node", "scrapling", "chromium", "remotion"):
+    if name in ("uv", "python", "node", "scrapling", "chromium", "remotion", "frame-maxxing"):
         return True
+    if name == "claude":
+        return claude_needed()
     if name == "whisper":
         try:
             from . import voice
@@ -640,6 +710,8 @@ def verify(names: list[str] | None = None, versions: dict[str, str | None] | Non
                     problems.append(f"{path} changed since it was installed (sha256)")
             except (OSError, ValueError):              # ValueError: a damaged record (a NUL in the path)
                 problems.append(f"{path} is missing")
+        if name == "frame-maxxing" and _git_dirty(expand(c["path"])):
+            problems.append("files changed since the pinned commit was checked out (`maxxing deps update frame-maxxing`)")
         if name == "garage" and c.get("sha256"):
             try:
                 if _known_sha(expand(c["path"]), shas) != sha_of(c):
@@ -684,7 +756,7 @@ def keyring_fingerprint(path: Path) -> str | None:
 
 # ---- update ----------------------------------------------------------------------------------------------------
 PYTHON_FLOOR = (3, 11)       # requires-python of server/pyproject.toml
-UPDATE_ORDER = ("uv", "python", "node", "claude", "scrapling", "chromium", "remotion", "whisper", "garage")
+UPDATE_ORDER = ("uv", "python", "node", "claude", "scrapling", "chromium", "remotion", "frame-maxxing", "whisper", "garage")
 
 
 class Busy(DepError):
@@ -922,6 +994,8 @@ def _up_claude(c: dict, explicit: bool = False) -> tuple[str, str]:
     inst = installed("claude")
     if inst["version"]:
         return "ok", f"{inst['version']} (updates itself)"
+    if not explicit and not claude_needed():
+        return "skipped", "not used by the active engine (`maxxing deps update claude` installs it)"
     home = root_home()
     with work_dir() as w:
         b = fetch_verified(url_of(c), sha_of(c), w / "claude")
@@ -1028,6 +1102,7 @@ def _up_chromium(c: dict, explicit: bool = False) -> tuple[str, str]:
             raise DepError("Chromium misses system libraries: " + ", ".join(missing_libs(b)[:5]))
     if b:
         write_record("chromium", {"version": b.parent.parent.name, "files": {str(b): file_sha(b)}})
+    fm_wrapper()                                       # fm renders with this browser
     return ("installed" if done else "ok"), ", ".join(sorted(set(revs.values())))
 
 
@@ -1103,6 +1178,50 @@ def _up_remotion(c: dict, explicit: bool = False) -> tuple[str, str]:
     return ("updated" if have else "installed"), f"{have or '-'} -> {c['version']}"
 
 
+def _up_frame_maxxing(c: dict, explicit: bool = False) -> tuple[str, str]:
+    """A git clone at the pinned commit: fetched and checked out in place (a failed fetch keeps the one in use)."""
+    if not shutil.which("git"):
+        raise DepError("git is missing")
+    dest, want = expand(c["path"]), c["version"]
+    have = installed("frame-maxxing")["version"]
+    restored = False
+    if have == want and _git_dirty(dest):              # a changed file of the clone: back to the pinned commit
+        code, out = _run(["git", "-C", str(dest), "checkout", "--quiet", "--force", "--detach", want], timeout=120)
+        if code != 0 or _git_dirty(dest):
+            raise DepError(f"Frame Maxxing {want[:9]} has local changes that could not be undone: {_clip(out)}")
+        restored = True
+    if have != want:
+        if have is None:
+            new = dest.with_name(dest.name + ".new")
+            shutil.rmtree(new, ignore_errors=True)
+            code, out = _run(["git", "clone", "--quiet", "--no-checkout", c["repo"], str(new)], timeout=600)
+            if code == 0:
+                code, out = _run(["git", "-C", str(new), "checkout", "--quiet", "--detach", want], timeout=120)
+            if code != 0 or _git_head(new) != want:
+                shutil.rmtree(new, ignore_errors=True)
+                raise DepError(f"git clone of Frame Maxxing failed: {_clip(out)}")
+            shutil.rmtree(dest, ignore_errors=True)
+            os.replace(new, dest)
+        else:
+            code, out = _run(["git", "-C", str(dest), "fetch", "--quiet", "origin", want], timeout=600)
+            if code == 0:
+                code, out = _run(["git", "-C", str(dest), "checkout", "--quiet", "--force", "--detach", want], timeout=120)
+            if code != 0 or _git_head(dest) != want:
+                raise DepError(f"Frame Maxxing {want[:9]} could not be fetched (kept {have[:9]}): {_clip(out)}")
+        write_record("frame-maxxing", {"version": want})
+        with contextlib.suppress(Exception):           # its skill follows the commit (cmd_core.install_skills)
+            from . import cmd_core
+            cmd_core.install_skills()
+    fm_wrapper()
+    res = "updated" if restored else "ok" if have == want else ("updated" if have else "installed")
+    text = (f"{want[:9]} (local changes undone)" if restored else want[:9] if res == "ok"
+            else f"{(have or '-')[:9]} -> {want[:9]}")
+    v = fm_node_version()
+    if not v or vtuple(v)[:1] < FM_NODE:
+        text += f" - fm needs Node.js 22 or later (found {v or 'none'}: `maxxing deps update node`)"
+    return res, text
+
+
 def _up_whisper(c: dict, explicit: bool = False) -> tuple[str, str]:
     from . import voice
     s = voice.settings()
@@ -1162,6 +1281,7 @@ def _up_noop(c: dict, explicit: bool = False) -> tuple[str, str]:
 
 _UPDATERS = {"uv": _up_uv, "python": _up_python, "node": _up_node, "claude": _up_claude, "caddy": _up_noop,
              "scrapling": _up_scrapling, "chromium": _up_chromium, "remotion": _up_remotion, "whisper": _up_whisper,
+             "frame-maxxing": _up_frame_maxxing,
              "garage": _up_garage, "signal-cli": _up_messaging, "whatsapp-web": _up_messaging}
 
 
@@ -1231,7 +1351,10 @@ def _in_use(roots: list[Path]) -> set[Path]:
     seen: set[str] = set()
     if sys.platform == "darwin":
         from . import mac
-        seen = mac.process_paths()
+        got = mac.process_paths()
+        if got is None:                    # what runs is unknown: nothing is taken from under it
+            return set(roots)
+        seen = got
     for d in Path("/proc").glob("[0-9]*"):
         with contextlib.suppress(OSError):
             seen.update(x for x in (d / "cmdline").read_bytes().decode("utf-8", "replace").split("\0") if x.startswith("/"))

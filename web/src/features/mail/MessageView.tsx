@@ -13,7 +13,7 @@ import { errorMessage, isApiError } from '@/lib/api'
 import { toast } from '@/components/ui/toast'
 import { openFileViewer } from '@/features/files/viewerStore'
 import { fmtBytes, fmtDate } from '@/lib/format'
-import type { MailAction, MailComposeMode, MailFolder } from '@/lib/types'
+import type { MailAction, MailComposeMode, MailFolder, MailSummary } from '@/lib/types'
 import { mailAttachmentUrl, useMailMessage, viewMailAttachments } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 import { useLang, useT } from '@/i18n'
@@ -30,6 +30,26 @@ function srcdoc(html: string, images: boolean): string {
     + `</head><body>${html}</body></html>`
 }
 
+/** The HTML body: hidden until the frame has laid it out, then it fades in (no white flash of a half-drawn mail). */
+function MailFrame({ title, html }: { title: string; html: string }) {
+  const [ready, setReady] = React.useState(false)
+  React.useEffect(() => {
+    // a frame whose load event was missed still shows
+    const h = window.setTimeout(() => setReady(true), 800)
+    return () => window.clearTimeout(h)
+  }, [])
+  return (
+    <iframe
+      title={title}
+      sandbox="allow-popups allow-popups-to-escape-sandbox"
+      referrerPolicy="no-referrer"
+      srcDoc={html}
+      onLoad={() => setReady(true)}
+      className={cn('min-h-[24rem] w-full flex-1 transition-opacity duration-200 ease-out', !ready && 'opacity-0')}
+    />
+  )
+}
+
 function IconAction({ label, onClick, children, disabled }: { label: string; onClick: () => void; children: React.ReactNode; disabled?: boolean }) {
   return (
     <Tooltip content={label}>
@@ -40,23 +60,33 @@ function IconAction({ label, onClick, children, disabled }: { label: string; onC
   )
 }
 
-export function MessageView({ acc, folder, uid, folders, currentRole, onBack, onAction, onCompose }: {
+export function MessageView({ acc, folder, uid, row, folders, currentRole, onBack, onAction, onCompose, composing }: {
   acc: string
   folder: string
   uid: number
+  /** this message's row in the list shown, when it is there: its flags are fresher than the message loaded once
+   *  (kept, never loaded again: that would mark it read), e.g. flagged from another device or by an agent */
+  row?: MailSummary
   folders: MailFolder[]
   currentRole: string | null
   onBack?: () => void
   onAction: (action: MailAction, target?: string) => void
   onCompose: (mode: MailComposeMode) => void
+  /** a reply / forward / draft is being prepared (its text is fetched) */
+  composing?: boolean
 }) {
   const t = useT()
   const lang = useLang()
   const { data: m, isLoading, error } = useMailMessage(acc, folder, uid)
-  const [images, setImages] = React.useState(false)
+  // "Show images" is for this message only: kept with its address, so the next message never loads them, not even
+  // for one render
+  const here = `${acc}\n${folder}\n${uid}`
+  const [imagesFor, setImagesFor] = React.useState<string | null>(null)
+  const images = imagesFor === here
   const presenting = usePresentation()
+  // the frame's document is built once per message and image choice, not on every render of the page
+  const doc = React.useMemo(() => (m?.html ? srcdoc(m.html, images) : ''), [m?.html, images])
   const mask = useMask()
-  React.useEffect(() => setImages(false), [uid, folder, acc])
   const [opening, setOpening] = React.useState<number | null>(null)
   React.useEffect(() => setOpening(null), [uid, folder, acc])
   /** All the attachments of the mail copied where the viewer reads them (one IMAP fetch), opened at `index`, ← / →
@@ -88,14 +118,14 @@ export function MessageView({ acc, folder, uid, folders, currentRole, onBack, on
 
   if (isLoading) {
     return (
-      <div className="grid gap-3 p-5">
+      <div className="mx-fade grid gap-3 p-5">
         <Skeleton className="h-6 w-2/3" />
         <Skeleton className="h-4 w-1/3" />
         <Skeleton className="h-64" />
       </div>
     )
   }
-  if (error || !m) return <EmptyState compact tone="error" title={t('mail.msg.error')} description={error ? errorMessage(error) : undefined} />
+  if (error || !m) return <EmptyState className="mx-fade" compact tone="error" title={t('mail.msg.error')} description={error ? errorMessage(error) : undefined} />
 
   const inTrash = currentRole === 'trash'
   const inJunk = currentRole === 'junk'
@@ -103,8 +133,10 @@ export function MessageView({ acc, folder, uid, folders, currentRole, onBack, on
 
   const junkAction: MailAction = inTrash || inJunk ? 'inbox' : 'junk'
   const junkLabel = inTrash || inJunk ? t('mail.act.inbox') : t('mail.act.junk')
-  const flagAction: MailAction = m.flagged ? 'unflag' : 'flag'
-  const flagLabel = m.flagged ? t('mail.act.unflag') : t('mail.act.flag')
+  const flagged = row ? row.flagged : m.flagged
+  const seenBy = row ? row.seen_by : m.seen_by
+  const flagAction: MailAction = flagged ? 'unflag' : 'flag'
+  const flagLabel = flagged ? t('mail.act.unflag') : t('mail.act.flag')
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -117,20 +149,20 @@ export function MessageView({ acc, folder, uid, folders, currentRole, onBack, on
             </Button>
           )}
           {currentRole === 'drafts' ? (
-            <Button size="sm" variant="outline" className="mr-1" onClick={() => onCompose('draft')} data-testid="mail-edit-draft">
+            <Button size="sm" variant="outline" className="mr-1" onClick={() => onCompose('draft')} loading={composing} data-testid="mail-edit-draft">
               <Pencil /> {t('mail.compose.editDraft')}
             </Button>
           ) : (
             <>
-              <IconAction label={t('mail.compose.reply')} onClick={() => onCompose('reply')}>
+              <IconAction label={t('mail.compose.reply')} onClick={() => onCompose('reply')} disabled={composing}>
                 <Reply />
               </IconAction>
               {m.to.length + m.cc.length > 1 && (
-                <IconAction label={t('mail.compose.replyAll')} onClick={() => onCompose('replyall')}>
+                <IconAction label={t('mail.compose.replyAll')} onClick={() => onCompose('replyall')} disabled={composing}>
                   <ReplyAll />
                 </IconAction>
               )}
-              <IconAction label={t('mail.compose.forward')} onClick={() => onCompose('forward')}>
+              <IconAction label={t('mail.compose.forward')} onClick={() => onCompose('forward')} disabled={composing}>
                 <Forward />
               </IconAction>
             </>
@@ -153,7 +185,7 @@ export function MessageView({ acc, folder, uid, folders, currentRole, onBack, on
               <MailOpen />
             </IconAction>
             <IconAction label={flagLabel} onClick={() => onAction(flagAction)}>
-              <Flag className={cn(m.flagged && 'fill-amber-400 text-amber-500')} />
+              <Flag className={cn('transition-[color,fill,scale] duration-200', flagged && 'scale-110 fill-amber-400 text-amber-500')} />
             </IconAction>
             <DropdownMenu>
               <Tooltip content={t('mail.act.move')}>
@@ -205,7 +237,8 @@ export function MessageView({ acc, folder, uid, folders, currentRole, onBack, on
         </div>
       </div>
 
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+      {/* each message rises softly into place (a new key per message: its toolbar above stays still) */}
+      <div key={`${folder}/${uid}`} className="mx-rise flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div className="grid grid-cols-[minmax(0,1fr)] gap-3 px-5 pt-4 pb-3">
           <h2 className="text-lg leading-snug font-semibold break-words">
             <Sensitive length={14}>{m.subject ? <bdi>{clean(m.subject)}</bdi> : t('mail.noSubject')}</Sensitive>
@@ -237,10 +270,10 @@ export function MessageView({ acc, folder, uid, folders, currentRole, onBack, on
               )}
             </div>
           </div>
-          <SeenByLine list={m.seen_by} />
+          <SeenByLine list={seenBy} />
           {!!m.attachments.length && (
             <div className="flex flex-wrap gap-2">
-              {m.attachments.map((a) => {
+              {m.attachments.map((a, i) => {
                 const viewable = (a.content_type.startsWith('image/') && a.content_type !== 'image/svg+xml') || a.content_type === 'application/pdf'
                 return (
                   <a
@@ -258,7 +291,8 @@ export function MessageView({ acc, folder, uid, folders, currentRole, onBack, on
                     }}
                     aria-busy={opening === a.index || undefined}
                     data-testid="mail-attachment"
-                    className="flex max-w-64 items-center gap-2 rounded-lg border bg-card px-2.5 py-1.5 text-xs hover:bg-muted pointer-coarse:min-h-10"
+                    className="mx-rise flex max-w-64 items-center gap-2 rounded-lg border bg-card px-2.5 py-1.5 text-xs transition-colors hover:bg-muted pointer-coarse:min-h-10"
+                    style={{ '--i': Math.min(i + 3, 10) } as React.CSSProperties}
                   >
                     {opening === a.index ? <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" /> : <Paperclip className="size-3.5 shrink-0 text-muted-foreground" />}
                     <span className="min-w-0 truncate" title={presenting ? undefined : clean(a.filename)}>
@@ -272,10 +306,10 @@ export function MessageView({ acc, folder, uid, folders, currentRole, onBack, on
           )}
           {!!m.attachments_more && <p className="text-xs text-muted-foreground">{t('mail.msg.moreParts', { count: m.attachments_more })}</p>}
           {m.html && m.remote_images && !images && (
-            <div className="flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
+            <div className="mx-unfold flex items-center gap-2 rounded-lg bg-muted px-3 py-2 text-xs text-muted-foreground">
               <ImageOff className="size-4 shrink-0" />
               <span className="flex-1">{t('mail.msg.imagesBlocked')}</span>
-              <Button size="sm" variant="outline" onClick={() => setImages(true)}>
+              <Button size="sm" variant="outline" onClick={() => setImagesFor(here)}>
                 {t('mail.msg.showImages')}
               </Button>
             </div>
@@ -285,14 +319,7 @@ export function MessageView({ acc, folder, uid, folders, currentRole, onBack, on
           <Sensitive block className="mx-5 mb-6 min-h-40">{null}</Sensitive>
         ) : m.html ? (
           <div className="mx-3 mb-3 flex min-h-[24rem] flex-1 overflow-hidden rounded-lg border bg-white">
-            <iframe
-              key={`${uid}-${images}`}
-              title={clean(m.subject) || 'message'}
-              sandbox="allow-popups allow-popups-to-escape-sandbox"
-              referrerPolicy="no-referrer"
-              srcDoc={srcdoc(m.html, images)}
-              className="min-h-[24rem] w-full flex-1"
-            />
+            <MailFrame key={`${acc}/${folder}/${uid}-${images}`} title={clean(m.subject) || 'message'} html={doc} />
           </div>
         ) : (
           <pre className="px-5 pb-6 font-sans text-sm leading-relaxed break-words whitespace-pre-wrap">{m.text || t('mail.msg.empty')}</pre>

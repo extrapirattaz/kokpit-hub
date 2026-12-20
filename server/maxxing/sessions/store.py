@@ -208,6 +208,9 @@ def create(meta: dict) -> dict:
 TOKEN_KEYS = (("input", "input_tokens"), ("output", "output_tokens"),
               ("cache_read", "cache_read_input_tokens"), ("cache_write", "cache_creation_input_tokens"))
 DAYS_KEPT = 90
+# 2: every result of a turn counted (a turn steered by a new message has several; before, only its last one):
+# the counters of an older session are taken again from its log once (stats._tokens)
+TOKENS_V = 2
 
 
 def empty_tokens() -> dict:
@@ -252,10 +255,11 @@ def day_of(when: float) -> str:
     return datetime.fromtimestamp(when, zone).strftime("%Y-%m-%d")
 
 
-def add_usage(m: dict, usage: dict | None, cost: float, when: float, engine: str = "") -> None:
+def add_usage(m: dict, usage: dict | None, cost: float, when: float, engine: str = "", via: str = "") -> None:
     """Add one turn (its `result` usage {input, output, cache_read, cache_write} + cost) to the meta counters. `tokens` is only kept up to date
     once it exists (new sessions; older ones are backfilled from their log first, see stats.py). `engine_usage`
-    {engine: {tokens, cost}}: what each engine used in this session (Settings -> Usage, by engine)."""
+    {engine: {tokens, cost}}: what each engine used in this session (Settings -> Usage, by engine). `billing`
+    {via: {tokens, cost}}: who paid (`via` = providers.billing: a subscription or a key provider; "" = not known)."""
     if not engine:                                      # (a caller from before engines: the default one)
         from maxxing import engines
         engine = engines.DEFAULT
@@ -266,6 +270,11 @@ def add_usage(m: dict, usage: dict | None, cost: float, when: float, engine: str
     e = eu.get(engine) if isinstance(eu.get(engine), dict) else {}
     eu[engine] = {"tokens": int(e.get("tokens") or 0) + total, "cost": round(float(e.get("cost") or 0) + float(cost or 0), 6)}
     m["engine_usage"] = eu
+    if via:
+        bl = m.get("billing") if isinstance(m.get("billing"), dict) else {}
+        b = bl.get(via) if isinstance(bl.get(via), dict) else {}
+        bl[via] = {"tokens": int(b.get("tokens") or 0) + total, "cost": round(float(b.get("cost") or 0) + float(cost or 0), 6)}
+        m["billing"] = bl
     if isinstance(m.get("tokens"), dict):
         tk = m["tokens"]
         for k, src in TOKEN_KEYS:
@@ -281,7 +290,7 @@ def context_window_of(result: dict, real_model: str | None = None) -> int | None
     """Context window (tokens) of the main model of a turn's `result` event (its `windows` {model: tokens}, else its
     `context_window`)."""
     wins = result.get("windows") if isinstance(result.get("windows"), dict) else {}
-    return _window(wins.get(real_model or "")) or _window(result.get("context_window"))   # infinity, a bool: none
+    return _window(wins.get(real_model if isinstance(real_model, str) else "")) or _window(result.get("context_window"))   # infinity, a bool: none
 
 
 def windows_path() -> Path:
@@ -333,18 +342,19 @@ def record_windows(windows: dict | None) -> None:
 
 def new_meta(path: str, title: str, *, model: str = "", source: str = "web", notify: bool = False,
              cron: bool = False, env: dict | None = None, timeout_s: int | None = None,
-             plan_mode: bool = False, permission_mode: str = "") -> dict:
+             plan_mode: bool = False, permission_mode: str = "", engine: str = "") -> dict:
     now = time.time()
     sid = new_id()
     return {"id": sid, "title": title, "path": path, "state": "idle", "queue": [],
-            "created": now, "updated": now, "turns": 0, "cost_usd": 0.0, "cost_v": 2, "tokens": empty_tokens(), "days": {},
+            "created": now, "updated": now, "turns": 0, "cost_usd": 0.0, "cost_v": 2, "tokens": empty_tokens(), "tokens_v": TOKENS_V, "days": {},
             "model": model or "",
             "real_model": None, "context_tokens": None, "archived": False, "notify": bool(notify),
             "source": source, "cron": bool(cron), "last_text": "", "error": None,
             "csid": sid, "fresh": True, "pid": None, "unit": None, "spawned_at": None,
             "finished_at": None, "seen_at": None, "env": dict(env or {}), "timeout_s": timeout_s,
             "plan_mode": bool(plan_mode), "plan_ready": False,
-            "permission_mode": permission_mode or ""}
+            "permission_mode": permission_mode or "",
+            **({"engine_choice": engine} if engine else {})}   # its own engine (the chat's picker); none: Harness's
 
 
 # Session ids, kept in memory: the folder is listed again only when its mtime changed (a file added, removed or
@@ -537,9 +547,9 @@ def runner_alive(sid: str, meta: dict | None = None) -> bool:
     meta = meta if meta is not None else read(sid)
     try:
         spawned = float(meta["spawned_at"]) if meta and meta.get("spawned_at") else 0.0
-    except (TypeError, ValueError):                     # a hand-edited or damaged meta: no grace, look at the lock
+    except (TypeError, ValueError, OverflowError):      # a hand-edited or damaged meta: no grace, look at the lock
         spawned = 0.0
-    if spawned and time.time() - spawned < SPAWN_GRACE_S:
+    if spawned and math.isfinite(spawned) and abs(time.time() - spawned) < SPAWN_GRACE_S:   # inf: never alive
         return True
     try:
         fd = os.open(_path(sid, ".run"), os.O_RDWR)    # no file: nobody holds it (not created just to look)

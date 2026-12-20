@@ -36,13 +36,25 @@ DOCS_DIR = CODE / "docs" / "user"
 SKILLS_DIR = CODE / "skills"
 # A Claude model name as Claude Code takes it (alias, id, Bedrock / Vertex forms: `us.anthropic.…`, `…@20250929`,
 # `[1m]`): the one check of every model field (settings, agents).
-MODEL_RE = re.compile(r"[A-Za-z0-9._:\[\]/@-]{1,100}")
+MODEL_RE = re.compile(r"(?!.*(?:^|/)-)[A-Za-z0-9._:\[\]/@-]{1,100}")   # no part starts with "-" (an option)
 TEMPLATES_DIR = CODE / "templates"
 
 # Names tzdata ships that are not zones: `localtime` is a link to /etc/localtime, so `timedatectl set-timezone
 # localtime` makes /etc/localtime point at itself (the server falls back to UTC, cron fires an hour or more off).
 # `Factory` is a placeholder zone that browsers refuse (Intl.DateTimeFormat throws: the Crons page broke).
 PSEUDO_ZONES = ("localtime", "posixrules", "Factory")
+# Old names that browsers still report (Chrome/V8 use the CLDR names: Asia/Calcutta for India) but that a
+# system without tzdata-legacy no longer ships: the zone is stored, and handed to timedatectl, under its IANA name.
+LEGACY_ZONES = {
+    "Africa/Asmera": "Africa/Asmara", "America/Buenos_Aires": "America/Argentina/Buenos_Aires",
+    "America/Catamarca": "America/Argentina/Catamarca", "America/Cordoba": "America/Argentina/Cordoba",
+    "America/Godthab": "America/Nuuk", "America/Indianapolis": "America/Indiana/Indianapolis",
+    "America/Jujuy": "America/Argentina/Jujuy", "America/Louisville": "America/Kentucky/Louisville",
+    "America/Mendoza": "America/Argentina/Mendoza", "Asia/Calcutta": "Asia/Kolkata", "Asia/Katmandu": "Asia/Kathmandu",
+    "Asia/Rangoon": "Asia/Yangon", "Asia/Saigon": "Asia/Ho_Chi_Minh", "Atlantic/Faeroe": "Atlantic/Faroe",
+    "Europe/Kiev": "Europe/Kyiv", "Europe/Uzhgorod": "Europe/Kyiv", "Europe/Zaporozhye": "Europe/Kyiv",
+    "Pacific/Enderbury": "Pacific/Kanton", "Pacific/Ponape": "Pacific/Pohnpei", "Pacific/Truk": "Pacific/Chuuk",
+}
 PUBLIC_URL_RE = re.compile(r"^https?://[A-Za-z0-9.\-]+(:\d{1,5})?(/[^\s]*)?$")   # shared by PUT /api/settings and init
 
 DEFAULT_CONFIG: dict[str, Any] = {
@@ -127,6 +139,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "providers": {},                   # Settings -> Providers: {"openrouter": {"key": "<vault entry>"}}
     "auto_agent": False,               # Settings -> General: an automatic agent plans its own follow-ups
     "local_models_feature": False,     # Settings -> Features: Local models (Ollama & co. behind one address and API keys)
+    "accounts_feature": False,         # Settings -> Features: Accounts (the Hub: one container and one Harness per account, maxxing/hub)
     "local_models_backends": [],       # its OpenAI-compatible servers added by hand (base URLs, local_models.py)
     "jarvis_feature": False,           # Settings -> Features: Jarvis (one assistant who runs Harness: jarvis.py)
     "jarvis": {},                      # its settings (jarvis.DEFAULTS: model, root, ask_first, internals, daily, brief, dream)
@@ -259,10 +272,12 @@ _UMASK = os.umask(0o022)
 os.umask(_UMASK)
 
 
-def _atomic_write(path: Path, data: Any, mode: int | None = None, before_replace: Callable[[], None] | None = None) -> None:
+def _atomic_write(path: Path, data: Any, mode: int | None = None,
+                  before_replace: Callable[[], None] | None = None) -> os.stat_result:
     """Exclusive temp file (mkstemp: no predictable name to hijack), right permissions before any byte
     is written (`mode`, else the existing file's, else the umask default), then rename. `before_replace` runs right
-    before the rename, once the bytes are on disk: raising there leaves the file as it was."""
+    before the rename, once the bytes are on disk: raising there leaves the file as it was. -> the stat of the
+    file written, taken before the rename (a write by someone else right after it is not taken for ours)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     if mode is None and _in_state(path):
         mode = 0o600                                    # server state: only root reads it (Telegram ids, auth status...)
@@ -279,11 +294,13 @@ def _atomic_write(path: Path, data: Any, mode: int | None = None, before_replace
             json.dump(data, f, indent=2, ensure_ascii=False)
             f.flush()
             os.fsync(f.fileno())                        # on disk before the rename: a power cut never leaves it empty
+            st = os.fstat(f.fileno())
         if before_replace is not None:
             before_replace()
         os.replace(tmp, path)
     finally:
         tmp.unlink(missing_ok=True)
+    return st
 
 
 def _in_state(path: Path) -> bool:
@@ -312,29 +329,29 @@ def tighten_state() -> int:
     return n
 
 
-def write_json(path: Path, data: Any, mode: int | None = None, before_replace: Callable[[], None] | None = None) -> None:
-    """Atomic JSON write usable by every module (sessions, crons, tasks…); `before_replace`: see _atomic_write."""
+def write_json(path: Path, data: Any, mode: int | None = None,
+               before_replace: Callable[[], None] | None = None) -> os.stat_result | None:
+    """Atomic JSON write usable by every module (sessions, crons, tasks…); `before_replace` and what it returns: see
+    _atomic_write (None for the sealed secrets)."""
     if Path(path) == secrets_path():
         with _lock:
             if secrets_sealed():
                 load_secrets()                          # raises when the sealed store cannot be read: never overwritten
                 _write_sealed(data, before_replace)
-                return
+                return None
             _keep_damaged(Path(path))
             try:
-                _atomic_write(Path(path), data, 0o600 if mode is None else mode, before_replace)
+                return _atomic_write(Path(path), data, 0o600 if mode is None else mode, before_replace)
             finally:
                 _forget_secrets()
-        return
     if Path(path) == config_path():
         with _lock:
             _keep_damaged(Path(path))
             try:
-                _atomic_write(Path(path), data, mode, before_replace)
+                return _atomic_write(Path(path), data, mode, before_replace)
             finally:
                 _forget_secrets()
-        return
-    _atomic_write(Path(path), data, mode, before_replace)    # unique temp file + rename: no lock (never the machine-wide one)
+    return _atomic_write(Path(path), data, mode, before_replace)  # unique temp file + rename: no lock (never the machine-wide one)
 
 
 def read_json(path: Path, default: Any = None) -> Any:
@@ -345,15 +362,21 @@ def read_json(path: Path, default: Any = None) -> Any:
         return copy.deepcopy(default)
 
 
-def _document(path: Path) -> dict:
+def _document(path: Path, failed: list | None = None) -> dict:
     """config.json / secrets.json: {} when missing. When damaged: {} too (the server keeps running on
-    defaults) - and `_keep_damaged` saves a copy before anything overwrites it."""
+    defaults) - and `_keep_damaged` saves a copy before anything overwrites it. A read that fails (EIO, EACCES)
+    gives {} as well and appends the error to `failed`: that {} is not the file, never cache or save it."""
     try:
         with open(path, encoding="utf-8") as f:
             data = json.load(f)
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError, RecursionError) as e:              # RecursionError: nested too deep
+    except OSError as e:
+        log.error("%s cannot be read (%s): using defaults", path, e)
+        if failed is not None:
+            failed.append(e)
+        return {}
+    except (ValueError, RecursionError) as e:              # RecursionError: nested too deep
         log.error("%s is damaged (%s): using defaults, a copy is kept before the next save", path, e)
         return {}
     if not isinstance(data, dict):
@@ -433,7 +456,7 @@ def load_config() -> dict:
     return pickle.loads(blob) if blob is not None else cfg
 
 
-LANGUAGES = ("en", "fr", "es", "de", "zh", "ja")     # the interface languages; English is the fallback
+LANGUAGES = ("en", "fr", "es", "de", "it", "pt", "zh", "ja")     # the interface languages; English is the fallback
 
 
 def language(lang: Any = None) -> str:
@@ -682,6 +705,11 @@ def load_secrets() -> dict:
     drops it, and a save by another process is an atomic rename (new inode).
     When secrets.json.cred exists (`maxxing keys encrypt`) it is the store, decrypted by systemd-creds once per
     version of the file; a failure raises SecretsUnreadable, never an empty store."""
+    return _load_secrets(strict=False)
+
+
+def _load_secrets(strict: bool) -> dict:
+    """load_secrets; `strict`: a secrets.json that cannot be read raises SecretsUnreadable (before a write)."""
     for _ in range(3):                                  # encrypt / decrypt by another process swaps the two files
         sp = sealed_path()
         try:
@@ -700,7 +728,12 @@ def load_secrets() -> dict:
     with _sec_lock:
         if key is not None and _sec_cache["key"] == key and not _sec_cache["error"]:
             return pickle.loads(_sec_cache["blob"])
-    data = _document(p)
+    failed: list = []
+    data = _document(p, failed)
+    if failed:                                          # unreadable for now: {} is not the store, never cached
+        if strict:
+            raise SecretsUnreadable(f"{p} cannot be read ({failed[0]}): nothing is written over it")
+        return data
     if key is None:
         return data
     try:
@@ -723,7 +756,7 @@ def set_secret(name: str, value: Any) -> None:
 def set_secrets(values: dict[str, Any]) -> None:
     """Several secrets in one write: all of them change, or none (None or "" removes one)."""
     with _lock:
-        s = load_secrets()
+        s = _load_secrets(strict=True)
         for name, value in values.items():
             if value is None or value == "":
                 s.pop(name, None)

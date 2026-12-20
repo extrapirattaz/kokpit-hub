@@ -12,6 +12,7 @@ from __future__ import annotations
 import base64
 import codecs
 import contextlib
+import datetime
 import email
 import email.header
 import email.parser
@@ -34,8 +35,11 @@ TIMEOUT_S = 25          # each read or write on an open connection
 LOCK_WAIT_S = 30        # another call on the same account: longer than this -> mail_busy
 MAX_WAITING = 2         # callers waiting on one account's lock (more -> mail_busy at once)
 DOWN_S = 60             # a server that timed out is not tried again before this
+AUTH_BACKOFF_S = 1800   # a refused sign-in: the checks leave the account alone this long (doubled on each new refusal)
+AUTH_BACKOFF_MAX_S = 6 * 3600
 IDLE_S = 240            # a pooled connection older than this is closed instead of reused
 CHECK_S = 20            # NOOP before reusing a connection idle for longer than this
+QUICK_S = 5             # that NOOP, and the LOGOUT of a connection dropped: a healthy server answers at once
 MAX_FETCH = 50 * 1024 * 1024
 MAX_INLINE = 3 * 1024 * 1024
 PAGE = 50
@@ -173,6 +177,7 @@ class _Slot:
         self.waiting = 0
         self.stale = False                      # forget() could not get the lock: close before the next use
         self.down: tuple[float, str] | None = None   # (until, message): the server timed out a moment ago
+        self.auth: tuple[float, str, float] | None = None   # (until, message, delay): the sign-in was refused
 
 
 _slots: dict[str, _Slot] = {}
@@ -184,17 +189,28 @@ def _slot(acc_id: str) -> _Slot:
         return _slots.setdefault(acc_id, _Slot())
 
 
+def _shut(conn: imaplib.IMAP4) -> None:
+    """Close the socket, never an error (already closed by a LOGOUT that went through: nothing to do)."""
+    with contextlib.suppress(Exception):
+        conn.shutdown()
+
+
 def _close(slot: _Slot) -> None:
     if slot.conn is not None:
-        with contextlib.suppress(Exception):
+        try:
+            slot.conn.sock.settimeout(QUICK_S)
             slot.conn.logout()
+        except Exception:  # noqa: BLE001 - imaplib's logout() leaves the socket open when LOGOUT fails
+            pass
+        finally:
+            _shut(slot.conn)
     slot.conn = None
 
 
 def forget(acc_id: str) -> None:
     """Drop the pooled connection (account changed or deleted)."""
     s = _slot(acc_id)
-    s.down = None
+    s.down = s.auth = None
     if s.lock.acquire(timeout=LOCK_WAIT_S):
         try:
             _close(s)
@@ -203,6 +219,16 @@ def forget(acc_id: str) -> None:
             s.lock.release()
     else:                                       # a call is stuck on it: the next one starts afresh
         s.stale = True
+
+
+def auth_failed(acc_id: str) -> str | None:
+    """The message of a sign-in refused a moment ago (the checks of the mailboxes do not try again before its
+    backoff is over, so a wrong password is not sent every few minutes); None otherwise. A sign-in that works, or
+    forget() (the account changed), clears it."""
+    with _slots_lock:
+        s = _slots.get(acc_id)
+    a = s.auth if s else None
+    return a[1] if a and a[0] > time.time() else None
 
 
 def _busy(acc: dict) -> MailError:
@@ -234,12 +260,16 @@ def session(acc: dict) -> Iterator[imaplib.IMAP4]:
         if s.down and s.down[0] > now and s.conn is None:
             raise MailError("unreachable", s.down[1])
         if s.conn is not None and (s.stale or s.key != key or now - s.used > IDLE_S):
-            _close(s)
+            _shut(s.conn)                       # no LOGOUT round trip under the lock (an old one is often dead)
+            s.conn = None
         s.stale = False
         if s.conn is not None and now - s.used > CHECK_S:
             try:
+                s.conn.sock.settimeout(QUICK_S)  # a dead connection must not hold the account TIMEOUT_S
                 s.conn.noop()
+                s.conn.sock.settimeout(TIMEOUT_S)
             except Exception:  # noqa: BLE001 - dead connection: open a new one
+                _shut(s.conn)
                 s.conn = None
         if s.conn is None:
             try:
@@ -247,14 +277,16 @@ def session(acc: dict) -> Iterator[imaplib.IMAP4]:
             except MailError as e:
                 if e.timed_out:
                     s.down = (time.time() + DOWN_S, e.message)
+                if e.code == "auth":            # a wrong or expired password: the checks back off (auth_failed)
+                    delay = min(AUTH_BACKOFF_MAX_S, s.auth[2] * 2) if s.auth else AUTH_BACKOFF_S
+                    s.auth = (time.time() + delay, e.message, delay)
                 raise
             s.key = key
-            s.down = None
+            s.down = s.auth = None
         try:
             yield s.conn
         except (imaplib.IMAP4.abort, OSError) as e:
-            with contextlib.suppress(Exception):
-                s.conn.shutdown()
+            _shut(s.conn)
             s.conn = None
             if isinstance(e, TimeoutError):
                 s.down = (time.time() + DOWN_S, f"{acc['imap_host']} stopped answering (more than {TIMEOUT_S} s)")
@@ -262,6 +294,8 @@ def session(acc: dict) -> Iterator[imaplib.IMAP4]:
                 err.timed_out = True
                 raise err from None
             raise MailError("connection", f"connection to {acc['imap_host']} lost: {e}") from None
+        except imaplib.IMAP4.error as e:        # a tagged BAD (a command the server refused): the connection is fine
+            raise MailError("imap", f"{acc['imap_host']} refused a command: {_text(e)}") from None
         finally:
             s.used = time.time()
     finally:
@@ -308,7 +342,25 @@ def _unquote(b: bytes) -> str:
     return s
 
 
-def _list_raw(m: imaplib.IMAP4) -> list[dict]:
+LIST_TTL_S = 60         # the folder list of a connection is asked again after this (or when we change a folder)
+
+
+def _list_raw(m: imaplib.IMAP4, fresh: bool = False) -> list[dict]:
+    """The folders of the account: LIST once per LIST_TTL_S on a connection (role lookups, moves, appends ask for
+    it on every call); fresh=True asks the server (the folder list of the page)."""
+    got = getattr(m, "_mx_folders", None)
+    if not fresh and got and time.time() - got[0] < LIST_TTL_S:
+        return [dict(f) for f in got[1]]
+    folders = _list_server(m)
+    m._mx_folders = (time.time(), [dict(f) for f in folders])
+    return folders
+
+
+def _folders_changed(m: imaplib.IMAP4) -> None:
+    m._mx_folders = None
+
+
+def _list_server(m: imaplib.IMAP4) -> list[dict]:
     out = []
     for item in _ok(*m.list(), "LIST"):
         if isinstance(item, tuple):                  # name sent as a literal
@@ -362,7 +414,7 @@ def _roles(fs: list[dict]) -> dict[str, dict]:
 
 def folders(acc: dict, counts: bool = True) -> list[dict]:
     with session(acc) as m:
-        fs = _list_raw(m)
+        fs = _list_raw(m, fresh=True)
         by = {id(f): r for r, f in _roles(fs).items()}
         for f in fs:
             f["role"] = by.get(id(f))
@@ -421,6 +473,7 @@ def create_folder(acc: dict, name: str, parent: str | None = None) -> str:
     with session(acc) as m:
         prefix, delim = _prefix(m)
         full = (parent + delim + name) if parent else (prefix + name if not name.startswith(prefix) else name)
+        _folders_changed(m)
         _ok(*m.create(_q(full)), f"create {full}")
         m.subscribe(_q(full))
     return full
@@ -430,6 +483,7 @@ def delete_folder(acc: dict, name: str) -> None:
     if name.upper() == "INBOX":
         raise MailError("invalid", "INBOX cannot be deleted")
     with session(acc) as m:
+        _folders_changed(m)
         _ok(*m.delete(_q(name)), f"delete {name}")
 
 
@@ -443,13 +497,14 @@ def rename_folder(acc: dict, name: str, new: str) -> str:
         _, delim = _prefix(m)
         parent = name.rsplit(delim, 1)[0] + delim if delim and delim in name else ""
         full = new if (parent and new.startswith(parent)) else parent + new
+        _folders_changed(m)
         _ok(*m.rename(_q(name), _q(full)), f"rename {name}")
     return full
 
 
 # ---------------------------------------------------------------- messages
 
-HEADERS = "FROM TO CC SUBJECT DATE MESSAGE-ID CONTENT-TYPE AUTHENTICATION-RESULTS"
+HEADERS = "FROM TO CC SUBJECT DATE MESSAGE-ID CONTENT-TYPE AUTHENTICATION-RESULTS AUTO-SUBMITTED PRECEDENCE"
 _UID = re.compile(rb"UID (\d+)")
 _FLAGS = re.compile(rb"FLAGS \(([^)]*)\)")
 _SIZE = re.compile(rb"RFC822\.SIZE (\d+)")
@@ -457,7 +512,10 @@ _IDATE = re.compile(rb'INTERNALDATE "([^"]+)"')
 
 
 def _select(m: imaplib.IMAP4, folder: str, readonly: bool) -> int:
-    typ, data = m.select(_q(folder), readonly=readonly)
+    try:
+        typ, data = m.select(_q(folder), readonly=readonly)
+    except imaplib.IMAP4.readonly:      # a subclass of abort: caught here, so the healthy connection is kept
+        raise MailError("invalid", f"folder {folder} is read-only") from None
     if typ != "OK":
         raise MailError("no_folder", f"folder {folder}: {_text(data)}")
     try:
@@ -578,7 +636,8 @@ def _date(msg: Any, internal: bytes | None) -> float | None:
     try:
         d = email.utils.parsedate_to_datetime(_hdr(msg, "date"))
         if d is not None:
-            return d.timestamp()
+            # "-0000" (and a Date with no zone) parses naive: it means UTC (RFC 5322 3.3), not the server's zone
+            return (d if d.tzinfo else d.replace(tzinfo=datetime.timezone.utc)).timestamp()
     except Exception:  # noqa: BLE001
         pass
     return _idate(internal)
@@ -586,6 +645,27 @@ def _date(msg: Any, internal: bytes | None) -> float | None:
 
 def _flags(raw: bytes | None) -> list[str]:
     return [f.lower() for f in (raw or b"").decode().split()]
+
+
+_BULK = {"bulk", "junk", "list", "auto_reply"}
+
+
+def _automatic(msg: Any) -> bool:
+    """Sent by a program, not a person (RFC 3834): an out-of-office, a bounce, a newsletter, another agent. An
+    agent's turn never starts for it: two robots answering each other would never stop."""
+    a = _hdr(msg, "auto-submitted").split(";", 1)[0].strip().lower()
+    return bool(a and a != "no") or _hdr(msg, "precedence").strip().lower() in _BULK
+
+
+_NO_FILES = ("multipart/alternative", "multipart/related")    # texts, and the images shown inside an HTML text
+
+
+def _has_files(ctype: str) -> bool:
+    """Whether a message holds files, from its top Content-Type only (the list never downloads the body):
+    multipart/mixed, a lone file (application/pdf, image/png), a signed / encrypted / report message; not a text,
+    nor text + HTML, nor an HTML text with its images."""
+    t = ctype.split(";", 1)[0].strip().lower()
+    return bool(t) and not t.startswith("text/") and t not in _NO_FILES
 
 
 def _fetch_summaries(m: imaplib.IMAP4, uids: list[int]) -> list[dict]:
@@ -628,7 +708,8 @@ def _fetch_summaries(m: imaplib.IMAP4, uids: list[int]) -> list[dict]:
                 "to": _addrs(msg, "to"),
                 "subject": _hdr(msg, "subject"),
                 "date": _date(msg, internal),
-                "attachments": _hdr(msg, "content-type").lower().startswith("multipart/mixed"),
+                "attachments": _has_files(_hdr(msg, "content-type")),
+                "auto": _automatic(msg),
                 "message_id": _hdr(msg, "message-id").strip(),
                 "auth": access.top_result(msg),          # replaced by from_verified (with_trust)
             })
@@ -1148,10 +1229,42 @@ def excerpt(acc: dict, folder: str, uid: int, limit: int = EXCERPT_BYTES) -> dic
     raw = next((x[1] for x in data if isinstance(x, tuple)), None)
     if raw is None:
         raise MailError("not_found", f"message {uid} not found (moved or deleted)")
+    return _excerpt_of(raw)
+
+
+def _excerpt_of(raw: bytes) -> dict:
     msg = _parse(raw)
     plain, html = _body_of(msg, "plain"), _body_of(msg, "html")
     return {"text": _part_text(plain) if plain is not None else None,
             "html": strip_blocks(_part_text(html)) if html is not None else None}
+
+
+def excerpts(acc: dict, folder: str, uids: list[int], limit: int = EXCERPT_BYTES) -> dict[int, dict]:
+    """excerpt() of several messages of a folder in one SELECT and one FETCH -> {uid: {text, html}}; a message gone
+    or that cannot be read is left out (the others are not held back by it)."""
+    uids = sorted({int(u) for u in uids})
+    if not uids:
+        return {}
+    with session(acc) as m:
+        _select(m, folder, readonly=True)
+        typ, data = m.uid("FETCH", ",".join(map(str, uids)), f"(UID BODY.PEEK[]<0.{int(limit)}>)")
+        _ok(typ, data, "FETCH")
+    out: dict[int, dict] = {}
+    for i, item in enumerate(data):
+        if not isinstance(item, tuple):
+            continue
+        meta = item[0]
+        nxt = data[i + 1] if i + 1 < len(data) else None
+        if isinstance(nxt, bytes):
+            meta += nxt                                # the UID sometimes comes after the literal
+        u = _UID.search(meta)
+        if not u or int(u.group(1)) not in uids:
+            continue
+        try:
+            out[int(u.group(1))] = _excerpt_of(item[1] if isinstance(item[1], bytes) else b"")
+        except Exception:  # noqa: BLE001 - one mail the parser cannot read
+            pass
+    return out
 
 
 def attachment(acc: dict, folder: str, uid: int, index: int) -> tuple[str, str, bytes]:
@@ -1273,6 +1386,7 @@ def act(acc: dict, folder: str, uids: list[int], action: str, target: str | None
                         raise MailError("no_folder", f"this account has no {action} folder")
                     prefix, _ = _prefix(m)
                     moved_to = prefix + "Archive"
+                    _folders_changed(m)
                     _ok(*m.create(_q(moved_to)), f"create {moved_to}")
                     m.subscribe(_q(moved_to))
                     _select(m, folder, readonly=False)

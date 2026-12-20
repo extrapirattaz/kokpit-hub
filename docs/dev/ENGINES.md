@@ -18,9 +18,19 @@ What an engine is, the principle that governs everything below, the words used, 
 ```
 
 An **engine** is the coding agent CLI that runs Harness's turns. **One engine is active for the whole of Harness**
-(config `engine`, Settings -> Engine, `maxxing engines use <id>`): every session (archived ones too), agent, Jarvis,
-cron, Telegram message and short internal call runs on it. There is no per-session engine and no hidden fallback.
-Claude Code is the default.
+(config `engine`, Settings -> Engine, `maxxing engines use <id>`): every session without an engine of its own (below,
+archived ones too), agent, Jarvis, cron and short internal call runs on it. There is no hidden fallback. Claude Code is
+the default.
+
+**A session may choose its own engine** (meta `engine_choice`, API `engine` of `POST /api/sessions` and
+`PATCH /api/sessions/{id}`, `maxxing sessions new --engine`, the chat's model picker): `engines.of_session(meta, cfg)`
+is the engine of its next turns (its choice while `usable`, else `active(cfg)`). The runner, its `runner_caps` and the
+side question and Telegram's model list of a session read it; everything else (agents, crons, Jarvis,
+`engines.quick`, remote runs' check) reads `active(cfg)`; a switch's impact (`/api/engines/{id}/impact`) leaves out the
+sessions with their own engine. Changing it is a thread switch like any other (`Runner._switch_thread`: catch-up text,
+`engine_threads`); `update_session` drops a model the new engine does not run. The API refuses an engine that is not
+ready (`api/engines.check_switch`: 409 `not_ready`, 400 `bad_engine`); at turn time `engines.unsupported` and
+`providers.missing_for` still refuse with the reason. `Session.engine` stays the engine that answered last.
 
 **The principle: Harness sits on top of an existing engine. It does not force or patch an engine to behave like
 Claude Code.** Harness speaks its own language (a turn, what a turn may do, what an engine says) and a driver
@@ -964,7 +974,9 @@ agent's daily limit, `TurnSpec.budget_usd`) needs a cost: `engines.unsupported(b
 
 `engines/pricelist.py` is the same price list for any engine (`pricelist.cost(model, usage)`, the catalogue's model
 id, cached a day in `<state>/engines/prices.json`, `MAXXING_PRICES_URL` in tests): an engine that says tokens calls it
-at each model call and passes the running cost to `Turn.spend`. Codex still has its own copy.
+at each model call and passes the running cost to `Turn.spend`. A failed fetch is written in the same file (`failed`,
+also `direct.json`): the next helper process does not ask the network again for `RETRY_S` (10 min). Codex still has
+its own copy.
 
 ### 7.5 The installer
 
@@ -1015,7 +1027,7 @@ accounts" (`accounts.supported`), two more are optional:
 |---|---|
 | `account_capture() -> dict \| None` | the live subscription credential as an opaque dict, None when not signed in with a subscription (an API key is none). Read often: no network, no side effect |
 | `account_apply(cred) -> None` | make `cred` THE live credential and leave exactly one (write the file atomically, mode 0600 - `accounts.write_private`; set or clear the secrets that would win over it); forget what was seen with the other account (quota files, sign-in check) |
-| `account_same(a, b) -> bool` | optional: do they belong to the same person? Default: equal dicts. Give it when the engine refreshes its tokens IN PLACE in a file shared by all accounts (Codex): a turn of the previous account then rewrites the file after a switch, and `ensure` recognizes whose tokens it holds, keeps them in that account's copy and puts the active account back |
+| `account_same(a, b) -> bool` | optional: do they belong to the same person? Default: equal dicts. Give it when the engine refreshes its tokens IN PLACE in a file shared by all accounts (Codex, Claude Code): a turn of the previous account then rewrites the file after a switch, and `ensure` recognizes whose tokens it holds, keeps them in that account's copy and puts the active account back |
 | `account_clear() -> None` | optional: sign out (the last account was removed) |
 
 **The store.** secrets.json, key `engine_accounts` (0600, never in the config or a backup):
@@ -1066,8 +1078,11 @@ bubblewrap with `--cap-drop ALL` (no mount, no ptrace), new pid / ipc / uts / cg
 its own `/proc` (the server's processes and their environment are invisible), `/dev`, `/sys` read only and `/run`
 masked (no systemd, D-Bus or Docker socket). Then, in order: `--ro-bind / /` (`--bind / /` when only the network or MCP
 is walled); a private `/tmp`; the `write` folders read-write; `deny_read` hidden (tmpfs on a folder, `/dev/null` on a
-file; globs expanded); `allow_read` re-bound read only; `deny_write` re-bound read only; the engine's own folders
-writable (`<state>/engines/<id>`: sessions, sign-in) and its program read only.
+file; globs expanded); `allow_read` re-bound read only; `deny_write` re-bound read only; the engine's own folder
+(`<state>/engines/<id>`) read only but the folders it keeps its running data in (`sandbox.OWN_RW`: `codex-home`, `home`,
+`cache`, made by `setup` before the turn) and its thread's home (`homes/<thread>`, `helper.thread_home`); in those, what
+it loads at its next start stays read only or missing (`sandbox.OWN_RO`, A.3): its program, Harness's files and the
+other threads' homes are not written.
 
 ### A.3 What stays read only, and what is sealed
 
@@ -1082,6 +1097,16 @@ to load: a missing `~/` entry keeps its folder read only and its other entries w
 workspace entry (`sandbox.holes`, `Holes`) is bound over read only for the turn, and the empty mount points are
 removed when it ends. Their paths are written to a ledger (`<state>/engines/holes/<pid>-<n>.json`) before the turn
 starts; the next walled turn (`sweep_stale`) removes what a killed helper left, only while it is still empty.
+The engine's own folders follow the same idea (`sandbox.OWN_RO`, `own_ro`): what the engine loads at every start,
+also for a later turn outside the Sandbox, stays read only, and is kept missing (`Holes`) when it does not exist yet -
+Codex's `CODEX_HOME` `config.toml`, `*.config.toml` (only when there: Harness rewrites a thread's profile before each
+start), `managed_config.toml`, `requirements.toml`, `.env`, `AGENTS.md`, `AGENTS.override.md`, `hooks.json`, `hooks/`,
+`rules/`, `skills/`, `plugins/`, `memories/`, `prompts/`, and OpenCode's `home/config`. The rest of `CODEX_HOME` stays
+writable: Codex keeps its data next to those files (`sessions/`, its sqlite databases and their `-wal` / `-shm`
+files, `auth.json` refreshed by the sign-in, `history.jsonl`, `shell_snapshots/`, `.tmp/`); its own `skills/.system`
+is not refreshed during a walled turn. OpenCode's `home/data`, `home/state` and `home/cache` stay writable: no start
+file there, but the tools and packages OpenCode downloads into them (`data/opencode/bin`, `cache/opencode`) are not
+covered.
 Known limits: clones deeper than `topics/*/*` are not covered; with no writing wall `/tmp` is the server's; without
 capabilities, files of other system users become unreadable inside.
 
@@ -1104,8 +1129,9 @@ OpenRouter) + the hosts of remote MCP servers (`sandbox.mcp_hosts`); only CONNEC
 
 The `read(path)` deny rules ("Protect the secrets", `sandbox.protected`) become hidden files; the `edit(path)` /
 `write(path)` deny rules (`sandbox.unwritable`) become files re-bound read only. A file that does not exist yet cannot
-be mounted read only: `sandbox.Created` lists what exists before the turn and `sweep()` removes, after it, any file the
-turn created where the policy forbids writing, and the session says which. `sandbox.unreadable(path, policy)` answers
+be mounted read only: `sandbox.Created` lists what exists before the turn and `sweep()` takes away, after it, any file
+the turn created where the policy forbids writing - moved to `<state>/engines/swept/`, never deleted (nothing tells it
+from a file the owner created there meanwhile) - and the session says which, and where it went. `sandbox.unreadable(path, policy)` answers
 for what a helper reads itself, outside the walls. A rule no wall can express is never dropped: the turn is refused
 (`unenforceable`, 4.1).
 
