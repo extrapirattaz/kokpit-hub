@@ -3,12 +3,14 @@
 //! here for the import. Nothing is written; only fixed, known files are read.
 use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Map, Value};
+use windows::core::{w, HSTRING, PCWSTR};
+use windows::Win32::UI::Shell::ShellExecuteW;
+use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
 use std::{
     env, fs,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
     path::{Path, PathBuf},
-    process::Command,
     time::{Duration, Instant},
 };
 
@@ -23,7 +25,11 @@ pub fn open(url: &str) -> Result<Value, String> {
     if !url.starts_with("https://") || url.len() > 8192 || url.chars().any(|c| c.is_whitespace() || c == '"') {
         return Err("only an https:// address".into());
     }
-    Command::new("explorer").arg(url).spawn().map_err(|e| e.to_string())?;
+    // ShellExecute "open" on the address: the default browser (explorer.exe opened the user's folder instead)
+    let code = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(url), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
+    if (code.0 as isize) <= 32 {
+        return Err("no browser could be opened".into());
+    }
     Ok(json!({}))
 }
 
