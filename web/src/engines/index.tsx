@@ -19,13 +19,11 @@ export type EngineUi = {
   ownOnboarding?: boolean
 }
 
-const ClaudeAccount = React.lazy(() => import('./claudeCards').then((m) => ({ default: m.ClaudeAccount })))
 const ClaudeSettings = React.lazy(() => import('./claudeCards').then((m) => ({ default: m.ClaudeSettings })))
 
-const ClaudeAddAccount = React.lazy(() => import('./claudeCards').then((m) => ({ default: m.ClaudeAddAccount })))
-
 export const ENGINE_UI: Record<string, EngineUi> = {
-  'claude-code': { account: ClaudeAccount, addAccount: ClaudeAddAccount, settings: ClaudeSettings, ownOnboarding: true },
+  // Kokpit Hub is 100 % local: no Claude account nor sign-in, only its settings
+  'claude-code': { settings: ClaudeSettings, ownOnboarding: true },
 }
 
 /** The kind of a tool known only by its name: a step stored before Harness kept kinds (those names are Claude Code's). */
@@ -42,12 +40,8 @@ export function authServer(use: { name: string; kind?: ToolKind; server?: string
 
 /** Why no message can be answered now (the active engine is not signed in, has no key): shown on the composer.
  *  `claude`: Claude Code's own status, which also knows a sign-in that expired. */
-export function engineAuthReason(t: TFn, e: Engine | null, claude?: ClaudeStatus | null, model?: string): string | null {
-  if (!e || model?.startsWith('ollama/')) return null   // Kokpit: a local model needs no account
-  if (ENGINE_UI[e.id]?.ownOnboarding && claude) {
-    return claude.auth.ok ? null : t(claude.auth.method ? 'sessions.composer.authExpired' : 'sessions.composer.noAuth')
-  }
-  return e.needs.some((n) => n === 'signin' || n === 'key' || n === 'install') ? t('engoff.notReady', { engine: e.label }) : null
+export function engineAuthReason(_t: TFn, _e: Engine | null, _claude?: ClaudeStatus | null, _model?: string): string | null {
+  return null   // Kokpit Hub: every turn runs on a local model (server: engines.local_only), which needs no account
 }
 
 /** The cost of this engine's turns is explained by texts of its own (Claude Code: billed with an API key, an estimate

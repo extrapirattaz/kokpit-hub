@@ -6,6 +6,7 @@ import type { McpServer } from '@/lib/types'
 import { useT } from '@/i18n'
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Input, Spinner, toast } from '@/components/ui'
 import { Callout } from '@/features/common'
+import { inApp, signInHere } from '@/features/kokpit/connectorsApi'
 
 // Outside ConnectDialog: a component defined during render would remount (and blur) the field on each key.
 const Step = ({ n, title, children }: { n: number; title: React.ReactNode; children?: React.ReactNode }) => (
@@ -74,6 +75,23 @@ export function ConnectDialog({ server, onClose }: { server: McpServer | null; o
       setBusy(false)
     }
   }
+  // Kokpit, in the Windows app: the sign-in page opens in the browser and its return is caught by the app itself
+  const here = async () => {
+    if (!login) return
+    setBusy(true)
+    setError(null)
+    try {
+      const back = await signInHere(login.url, new URL(login.url).searchParams.get('redirect_uri') || '')
+      await mcpLoginFinish(login.login, back)
+      current.current = null
+      toast.success(t('mcp.connected', { name: server?.name || '' }))
+      onClose()
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
   // The service sends the browser back to Claude Code's local callback (redirect_uri): shown as is in the picture.
   const callback = React.useMemo(() => {
     try {
@@ -108,7 +126,11 @@ export function ConnectDialog({ server, onClose }: { server: McpServer | null; o
         <form onSubmit={finish} className="grid gap-4" noValidate>
           <ol className="grid gap-4">
             <Step n={1} title={t('mcp.step1')}>
-              {login ? (
+              {login && inApp() ? (
+                <Button className="w-fit" onClick={here} loading={busy} data-testid="mcp-signin-here">
+                  <ExternalLink /> {t('mcp.openLogin')}
+                </Button>
+              ) : login ? (
                 <Button asChild variant="outline" className="w-fit">
                   <a href={login.url} target="_blank" rel="noreferrer">
                     <ExternalLink /> {t('mcp.openLogin')}

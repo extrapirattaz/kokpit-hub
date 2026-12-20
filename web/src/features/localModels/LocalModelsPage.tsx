@@ -16,6 +16,7 @@ import { Page } from '@/components/shell/Page'
 import { PageList } from '@/components/shell/PageList'
 import { Access, AskSession, Engines, Example, Keys, Models, Suggestions } from './parts'
 import { Usage } from './Usage'
+import { TryPanel } from './TryPanel'
 
 /** The tabs of a use, and the kind of model each one lists (server: local_models.KINDS). */
 const KIND = { text: 'text', vision: 'vision', search: 'embeddings', images: 'image', dictation: 'transcript', voice: 'tts', video: 'video', '3d': '3d' } as const satisfies Record<string, LocalKind>
@@ -148,11 +149,14 @@ function HarnessUses({ st, tab }: { st: LocalModelsStatus; tab: KindTab }) {
 function KindPanel({ st, tab }: { st: LocalModelsStatus; tab: KindTab }) {
   const t = useT()
   const list = ofKind(st, tab)
+  const [picked, setPicked] = React.useState<string | null>(null)
   return (
     <div className="grid grid-cols-1 gap-4">
       {(tab === 'dictation' || tab === 'voice') && <HarnessUses st={st} tab={tab} />}
       {['text', 'vision', 'images', 'video', '3d'].includes(tab) && <NoGpu st={st} images={tab === 'images' || tab === 'video' || tab === '3d'} />}
-      <Models st={st} models={list} title={t('local.models.title')} empty={t('local.models.none')} codeFilter={tab === 'text'} />
+      <Models st={st} models={list} title={t('local.models.title')} empty={t('local.models.none')} codeFilter={tab === 'text'} onTry={setPicked} />
+      {/* Kokpit: talk to one model at once, ephemeral (TryPanel) */}
+      <TryPanel kind={KIND[tab]} models={list} picked={picked} />
       <Suggestions st={st} kinds={[KIND[tab]]} />
       <AskSession st={st} title={t('local.ask.title')} description={t('local.ask.desc')} testid={`local-ask-${tab}`}
         asks={Array.from({ length: ASKS[tab] }, (_, i) => t(`local.ask.${tab}${i + 1}` as 'local.ask.text1'))} />

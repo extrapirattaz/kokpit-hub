@@ -635,8 +635,8 @@ def clean(data: Any, strict: bool = False, own: str = "") -> dict:
             # its requests (approvals, e-mails to OK) still do: they wait for the user
             "silent": bool(d.get("silent")),
             "trust_outside": bool(d.get("trust_outside")), "keys": _clean_keys(d.get("keys"), strict),
-            # sandbox: off when missing (agents made before it existed); create() sets it
-            "sandbox": bool(d.get("sandbox")), "domains": _clean_domains(d.get("domains"), strict),
+            # Kokpit Hub: an agent always works on the computer itself, never in a sandbox (Taz, 20/12/2026)
+            "sandbox": False, "domains": _clean_domains(d.get("domains"), strict),
             # full_access: "Allow everything" - its turns act without limit (root commands too), until turned off
             "full_access": bool(d.get("full_access")),
             "writable": _clean_writable(d.get("writable"), strict), "rules": _clean_rules(d.get("rules"), strict),
@@ -1144,8 +1144,7 @@ def request_change(path: str, fields: dict, session: str = "", *, ask_only: bool
     applied = sorted({*direct, *(["sandbox"] if boxed else [])})
     # a first mailbox asked for a free agent: its sandbox is part of the same request (shown on the card, applied
     # with it if allowed, nothing if denied)
-    if "mail" in sec and "sandbox" not in f and not boxed and not cur["sandbox"] and not reads_outside(cur):
-        sec["sandbox"] = True
+    # (Kokpit Hub: never - agents have no sandbox)
     # what is asked: the change itself (items added / removed, a value from -> to), applied if allowed over the
     # settings of that moment (delta_fields), never the whole value seen now (it would undo what changed meanwhile)
     delta = change_delta(cur, {**sec, "limits": {**cur["limits"], **s_lim}})
@@ -1648,11 +1647,8 @@ def _auto_box(cur: dict, data: dict, fields: dict) -> bool:
     """A free agent that starts reading outside text (its first mailbox or feed trigger, added after its creation)
     goes into its sandbox, as create() does: safer, so applied at once. Never when the same change sets `sandbox`
     (the owner's choice), nor for one that already read outside text (it was left free on purpose): a later save
-    never turns it back on. -> True when turned on (data changed)."""
-    if "sandbox" in fields or cur["sandbox"] or data["sandbox"] or reads_outside(cur) or not reads_outside(data):
-        return False
-    data["sandbox"] = True
-    return True
+    never turns it back on. -> True when turned on (data changed). Kokpit Hub: never (no sandbox for agents)."""
+    return False
 
 
 def _not_broken(path: str, a: dict) -> None:

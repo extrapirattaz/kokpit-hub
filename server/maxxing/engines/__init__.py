@@ -327,7 +327,31 @@ def settings_changes(cfg: dict, engine: str, patch: dict) -> dict:
     return out
 
 
+LOCAL_FALLBACK = "ollama/qwen3:8b"   # shortcut: no local model chosen anywhere; Ollama then says it is missing
+
+
+def is_local(model: str) -> bool:
+    """A model served on this network (this server's Ollama): Kokpit Hub never sends a turn anywhere else."""
+    return provider_of(model or "") == "ollama"
+
+
+def local_only(engine: str, model: str, cfg: dict) -> str:
+    """Kokpit Hub is 100 % local: a cloud model (Anthropic, OpenAI, a provider of keys) or the engine's own default
+    ("") becomes the local model of the settings - the engine's, else `default_model` - never a cloud call."""
+    if is_local(model):
+        return model
+    st = settings_of(cfg, engine)
+    for m in (st["model"], st["small_model"], str(cfg.get("default_model") or "")):
+        if is_local(m) and model_fits(engine, m):
+            return m
+    return LOCAL_FALLBACK
+
+
 def resolve_model(engine: str, ref: str, cfg: dict, *, small: bool = False) -> str:
+    return local_only(engine, _resolve_model(engine, ref, cfg, small=small), cfg)
+
+
+def _resolve_model(engine: str, ref: str, cfg: dict, *, small: bool = False) -> str:
     """The model a turn of `engine` really gets for `ref` (a session's, an agent's, a cron's choice): `ref` when it is
     one of the engine's, else the engine's small model for a "small" alias (`haiku` of a template) or when `small`,
     else its default model ("" = the engine's own default)."""

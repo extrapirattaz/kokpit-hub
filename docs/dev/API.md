@@ -1545,7 +1545,7 @@ described in [../kokpit/MEMBERS.md](../kokpit/MEMBERS.md).
 | POST | `/api/kokpit/talk-tools` | `{text, sid?}` | `{sid}`: Chat with tools and Internet. The first message opens a temporary environment (a Work session with `temp_box`, `chat_tools`: not in `GET /api/sessions`); the next ones go on in it. Leaving the sandbox is refused at once (no one answers its approvals) · `409 no_sandbox` · `422` |
 | GET | `/api/kokpit/talk-tools/{sid}` | – | `{state, answer, error}`: `answer` is the last turn's text once it ended (`""` while `running`) · `404` for any other session |
 | DELETE | `/api/kokpit/talk-tools/{sid}` | – | `{ok}`: the sandbox and the conversation go for good (not into the trash); one left open goes after 12 h idle |
-| GET | `/api/kokpit/sync/shared` | – | `{path, exists}`: the folder shared by every computer (`kokpit_shared`, default `~/Kokpit-Partage`) |
+| GET | `/api/kokpit/sync/shared` | – | `{path, exists}`: the folder shared by every computer (`kokpit_shared`, default `<workspace>/projects`, where the agents work; a computer keeps one shared folder: choosing another replaces it) |
 | PUT | `/api/kokpit/sync/shared` | `{path}` (absolute, no `..`) | `{path, exists}`; the folder is made · `422` |
 | DELETE | `/api/kokpit/machines/{key}` | – | `{ok}`: takes a declared machine off the list (nothing is done on the machine) · owner only |
 | GET | `/api/kokpit/news?since=` | – | `{now, items:[{key, at, title, body, url}]}` oldest first, at most 20: the unread notifications and the answers of the agents (not silent) newer than `since`, the `now` of the last look; `since` absent or 0 gives only `now`. `url` is always a page of the Hub (kokpit_news.py). The apps turn them into system notifications |
@@ -1569,3 +1569,25 @@ described in [../kokpit/MEMBERS.md](../kokpit/MEMBERS.md).
 | PUT | `/api/kokpit/sync/{pid}/file` | `{path, data, pc, srv (expected, null = none)}` | `{srv}` · `409 changed` |
 | POST | `/api/kokpit/sync/{pid}/done` | `{path, pc, srv}` (both null: dropped) | `{ok}` |
 | POST | `/api/kokpit/sync/{pid}/trash` | `{path, to (.kokpit-corbeille/…), srv}` | `{ok}` · `409 changed` |
+
+### Kokpit: Connectors (api/kokpit_connectors.py) and Talk to it (api/kokpit_try.py)
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/kokpit/connectors` | – | `{connectors: [{id, name, cat, kind, auth?, fields?, en, fr, installed, state, server_id}], google: {client, account, tools, redirect}}` (kokpit_connectors.json) |
+| POST | `/api/kokpit/connectors/item/{cid}` | `{values?, where?}` | adds the connector to the MCP store (a secret value goes to the vault, `${NAME}` in the configuration) → `{id, exposed, auth}`; a Google service: `{google}` · `409` already added |
+| DELETE | `/api/kokpit/connectors/item/{cid}` | – | `{ok}` or `{google}` |
+| PUT | `/api/kokpit/connectors/google/client` | `{client}` (the JSON of a Google "Desktop app" OAuth client, or `id secret`) | `{client, account, tools, redirect}` |
+| POST | `/api/kokpit/connectors/google/login` | `{tools?}` | `{url, key, redirect}`: Google's sign-in page (PKCE, offline access) |
+| POST | `/api/kokpit/connectors/google/finish` | `{key, redirect}` (the address the browser came back to) | the Google state; the tokens are written for workspace-mcp (0600) and the `google` server serves the services on |
+| DELETE | `/api/kokpit/connectors/google` | – | the Google state; the token file and the `google` server go |
+| GET | `/api/kokpit/connectors/plugins` | – | `{installed, available, marketplaces}` (Claude Code's `claude plugin list --json --available`, without Anthropic's account directory) |
+| POST | `/api/kokpit/connectors/plugins/install` | `{id}` (`name@marketplace`) | `{ok}` |
+| POST | `/api/kokpit/connectors/plugins/uninstall` | `{id}` | `{ok}` |
+| POST | `/api/kokpit/connectors/plugins/enable` | `{id, on}` | `{ok}` |
+| POST | `/api/kokpit/connectors/plugins/marketplaces` | `{source}` (`owner/repo` or https) | `{ok}` |
+| DELETE | `/api/kokpit/connectors/plugins/marketplaces/{name}` | – | `{ok}` |
+| GET | `/api/kokpit/connectors/skills` | – | `{skills}` (as `/api/skills`) |
+| POST | `/api/kokpit/connectors/import/preview` | `{bundle?}` (the Windows app's files; none: this server's own Claude Code) | `{from, mcp, skills, marketplaces, plugins}`: each item with `exists`, `works_here` |
+| POST | `/api/kokpit/connectors/import/apply` | `{bundle?, pick: {mcp, skills, marketplaces, plugins}}` | what was imported per group, and `errors` |
+| POST | `/api/kokpit/try/comfy` | `{model, prompt}` (`comfyui/checkpoints/...`) | `{image, size}`: a data URL; ComfyUI keeps it in its temp folder only · `429` one at a time |

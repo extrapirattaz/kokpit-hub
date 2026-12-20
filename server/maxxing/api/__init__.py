@@ -44,6 +44,8 @@ ROUTERS = [
     "hooks",
     "kokpit",
     "kokpit_sync",
+    "kokpit_connectors",
+    "kokpit_try",
     "packs",
     "skills",
     "git",

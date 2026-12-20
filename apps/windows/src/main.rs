@@ -13,6 +13,7 @@ use tao::{
 use wry::{WebContext, WebViewBuilder};
 
 mod files;
+mod hub;
 mod notify;
 mod pc;
 mod runner;

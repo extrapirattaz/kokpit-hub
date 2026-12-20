@@ -144,3 +144,17 @@ def test_every_computer_shares_one_folder(mx, monkeypatch):
     own = sync.add("pc-a", "C:/Users/a/Partage")                  # the same folder, not shared: a pair of its own
     assert a["folder"] == b["folder"] == str(shared) and a["shared"] and b["shared"]
     assert own["id"] != a["id"] and own["folder"] != str(shared) and not own["shared"]
+
+
+def test_the_shared_folder_is_where_the_agents_work_unless_chosen(mx):
+    from maxxing import config
+    assert sync.shared_root() == config.workspace() / "projects"
+
+
+def test_a_computer_keeps_one_shared_folder(mx, monkeypatch):
+    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
+    first = sync.add("pc-a", "C:/Dev", shared=True)
+    second = sync.add("pc-a", "D:/Agents", shared=True)             # chosen again: replaces, never two copies
+    other = sync.add("pc-b", "E:/Agents", shared=True)              # another computer keeps its own side
+    assert [p["id"] for p in sync.pairs("pc-a")] == [second["id"]] and first["id"] != second["id"]
+    assert [p["id"] for p in sync.pairs("pc-b")] == [other["id"]]

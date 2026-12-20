@@ -164,3 +164,33 @@ def all_events(client: TestClient, sid: str) -> list[dict]:
             return out
         frm = r["next"]
 
+
+
+# Kokpit Hub is 100 % local (engines.local_only): these upstream tests check turns on cloud models (OpenRouter, an
+# OpenAI key, Claude's own models) that Kokpit replaces by the local model on purpose.
+KOKPIT_CLOUD_ONLY = {
+    "test_an_opencode_session_runs_through_its_helper_and_resumes_its_thread",
+    "test_memory_imports_and_the_levels_above_are_given_as_instructions",
+    "test_a_model_belongs_to_its_engine",
+    "test_claude_code_on_an_openrouter_model_uses_the_selected_key",
+    "test_engines_api_and_cli",
+    "test_nothing_calls_claude_code_behind_the_active_engine",
+    "test_codex_runs_through_its_helper_with_the_openai_key",
+    "test_codex_without_a_model_is_priced_at_its_default",
+    "test_quick_calls_of_claude_code_on_openrouter_go_through_openrouter",
+    "test_impact_says_what_the_turns_refuse",
+    # voice calls through OpenAI / Gemini realtime (voicecall.MODES is local only)
+    "test_keys_are_detected_and_chosen",
+    "test_gemini_token_locks_the_setup",
+    "test_openai_token",
+    "test_provider_error_is_explained",
+    "test_a_provider_that_answers_badly_gives_a_clear_error",
+    "test_a_provider_error_that_echoes_the_key_never_shows_it",
+}
+
+
+def pytest_collection_modifyitems(config, items):
+    skip = pytest.mark.skip(reason="Kokpit Hub: cloud models are replaced by local ones (engines.local_only)")
+    for item in items:
+        if item.originalname in KOKPIT_CLOUD_ONLY:
+            item.add_marker(skip)

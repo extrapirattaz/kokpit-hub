@@ -118,6 +118,22 @@ impl Runner {
                     })
                 });
             }
+            // the Connectors page (hub.rs): a sign-in page in the browser, its return caught here, Claude Code's files
+            "open" | "catch" | "claude" => {
+                let (op, msg) = (msg["op"].as_str().unwrap_or_default().to_string(), msg.clone());
+                thread::spawn(move || {
+                    let arg = |k: &str| msg[k].as_str().unwrap_or_default().to_string();
+                    let out = match op.as_str() {
+                        "open" => crate::hub::open(&arg("url")),
+                        "catch" => crate::hub::catch(&arg("redirect")),
+                        _ => crate::hub::claude(),
+                    };
+                    send(match out {
+                        Ok(v) => json!({"id": id, "kind": "reply", "ok": v}),
+                        Err(e) => json!({"id": id, "kind": "reply", "error": e}),
+                    })
+                });
+            }
             "stop" => {
                 if let Some(pid) = self.runs.lock().ok().and_then(|r| r.get(&id).copied()) {
                     // the whole tree: an npm .cmd starts node, which starts the harness

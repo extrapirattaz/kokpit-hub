@@ -32,6 +32,7 @@ ROUTES: tuple[tuple[str, re.Pattern[str], int], ...] = (
     ("POST", re.compile(r"^/api/sessions/[^/]+/(messages|steer|ask)$"), 8 * MB),
     ("POST", re.compile(r"^/api/kokpit/sync/[0-9a-f]{16}/plan$"), 8 * MB),   # kokpit_sync.FILES_MAX paths, sizes
     ("PUT", re.compile(r"^/api/kokpit/sync/[0-9a-f]{16}/file$"), 48 * MB),   # one file <= kokpit_sync.FILE_MAX, base64
+    ("POST", re.compile(r"^/api/kokpit/connectors/import/(preview|apply)$"), 90 * MB),   # Claude Code files of a PC
     ("*", re.compile(r"^/api/ext/"), 5 * MB),                 # extension routes (api/extensions.py MAX_BODY)
     ("POST", re.compile(r"^/api/settings/feedback$"), 2 * MB),  # one screenshot <= 1 MB (feedback.MAX_IMAGE), base64
 )

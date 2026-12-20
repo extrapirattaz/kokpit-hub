@@ -9,7 +9,7 @@ import { Link, useNavigate } from 'react-router'
 import { Bot, Dices, Plus, Sparkles } from 'lucide-react'
 import { useLang, useT } from '@/i18n'
 import { errorMessage, isApiError } from '@/lib/api'
-import { agentRoute, useAgents, useAgentSandbox, useCreateAgent, useCreateProject, useCreateTopic, useRunAgent, useSaveSettings, useSettings, useWorkspace } from '@/lib/queries'
+import { agentRoute, useAgents, useCreateAgent, useCreateProject, useCreateTopic, useRunAgent, useSaveSettings, useSettings, useWorkspace } from '@/lib/queries'
 import type { Agent, AgentAvatar, AgentInput } from '@/lib/types'
 import { SLUG_RE, slugify } from '@/lib/utils'
 import { fmtRelative } from '@/lib/format'
@@ -26,11 +26,11 @@ const WEB_TOOLS = ['WebFetch', 'WebSearch']
 // a workspace with no topic yet (a new server): the agents get a project of their own, made when the owner clicks
 const NEW_HOME = { project: 'agents', topic: 'general', path: 'projects/agents/topics/general' }
 
-type Access = { internet: boolean; readOnly: boolean; browser: boolean; ask: boolean; devices: string[] }
+type Access = { internet: boolean; browser: boolean; ask: boolean; devices: string[] }
 
 /** The body of POST /api/agents for these choices (exported for its test). */
 export function agentBody(o: { where: string; display: string; avatar: AgentAvatar; brain: string; access: Access }): AgentInput {
-  const { internet, readOnly, browser, ask, devices } = o.access
+  const { internet, browser, ask, devices } = o.access
   return {
     topic_path: o.where,
     name: slugify(o.display).slice(0, 48),
@@ -38,10 +38,8 @@ export function agentBody(o: { where: string; display: string; avatar: AgentAvat
     description: '',
     avatar: o.avatar,
     model: o.brain ? `ollama/${o.brain}` : '',
-    // read only: its runs write only in its own folder (reports, skills) and see no secret; their commands reach
-    // only the sites the owner grants (agent_guard.policy). Its conversation with the owner is never walled, so it
-    // still writes its role, schedules and skills there.
-    sandbox: readOnly || !internet,
+    // Kokpit: an agent always works on the computer itself, never in a sandbox (Taz, 20/12/2026)
+    sandbox: false,
     disallowed_tools: internet ? [] : WEB_TOOLS,
     ...(browser ? { browser: { enabled: true } } : {}),
     devices,
@@ -87,7 +85,7 @@ export function AgentMaker({ open, onOpenChange }: { open: boolean; onOpenChange
   const [where, setWhere] = React.useState('')
   const [brain, setBrain] = React.useState('')
   const [mission, setMission] = React.useState('')
-  const [access, setAccess] = React.useState<Access>({ internet: true, readOnly: false, browser: false, ask: false, devices: [] })
+  const [access, setAccess] = React.useState<Access>({ internet: true, browser: false, ask: false, devices: [] })
   const [error, setError] = React.useState('')
   React.useEffect(() => {
     if (!where && topics.length) setWhere((topics.find((x) => x.value === 'projects/general/topics/inbox') || topics[0]).value)
@@ -96,9 +94,6 @@ export function AgentMaker({ open, onOpenChange }: { open: boolean; onOpenChange
     if (!brain && brains.length) setBrain(AGENT_BRAINS.find((b) => brains.includes(b)) || brains[0])
   }, [brain, brains])
   const set = (k: keyof Access) => (v: boolean) => setAccess((a) => ({ ...a, [k]: v }))
-  // read only or no Internet puts its runs in the server's sandbox: say at once when this server cannot run it
-  const boxed = access.readOnly || !access.internet
-  const { data: box } = useAgentSandbox(open && boxed)
   const slug = slugify(display).slice(0, 48)
   const ok = !!where && !!display.trim() && SLUG_RE.test(slug) && !!brain
   const busy = create.isPending || run.isPending || saveSettings.isPending || newProject.isPending || newTopic.isPending
@@ -153,8 +148,7 @@ export function AgentMaker({ open, onOpenChange }: { open: boolean; onOpenChange
             <fieldset className="grid">
               <legend className="mb-1 text-sm font-medium">{t('kok.agents.access')}</legend>
               <div className="divide-y rounded-lg border px-3">
-                <Row id="kok-acc-internet" title={t('kok.agents.internet')} hint={t(access.readOnly && access.internet ? 'kok.agents.internetAsk' : 'kok.agents.internetHint')} checked={access.internet} onChange={set('internet')} />
-                <Row id="kok-acc-readonly" title={t('kok.agents.readOnly')} hint={t('kok.agents.readOnlyHint')} checked={access.readOnly} onChange={set('readOnly')} />
+                <Row id="kok-acc-internet" title={t('kok.agents.internet')} hint={t('kok.agents.internetHint')} checked={access.internet} onChange={set('internet')} />
                 {settings?.browser_feature && <Row id="kok-acc-browser" title={t('kok.agents.browser')} hint={t('kok.agents.browserHint')} checked={access.browser} onChange={set('browser')} />}
                 <Row id="kok-acc-ask" title={t('kok.agents.ask')} hint={t('kok.agents.askHint')} checked={access.ask} onChange={set('ask')} />
                 {devices.map((d) => (
@@ -170,7 +164,6 @@ export function AgentMaker({ open, onOpenChange }: { open: boolean; onOpenChange
               </div>
             </fieldset>
             <p className="text-xs text-muted-foreground">{kno?.connected ? t('kok.agents.knoOn') : t('kok.agents.knoOff')}</p>
-            {boxed && box && !box.ok && <Callout tone="warning">{t('agents.sandbox.missingTitle')} {t('agents.sandbox.missingDesc')}</Callout>}
             {!brains.length && <Callout tone="warning">{t('kok.agents.noModels')}</Callout>}
             {error && <Callout tone="error">{error}</Callout>}
             <div>

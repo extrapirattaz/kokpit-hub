@@ -594,6 +594,7 @@ class Runner:
             model = local
         # an unattended turn that took over from an engine that stopped (fallback.py): the engine of its chain
         eng, model = fallback.pick(item, eng, model, own, (agent.get("model") or "").strip(), cfg)
+        model = engines.local_only(eng, model, cfg)   # Kokpit Hub: 100 % local, never a cloud model
         if agent.get("manager") and not hold:           # the owner's conversation with an agent: like a session of
             # its topic, not the mode of its runs (the agent folder's path would give the agent's own mode back)
             mode = effective_mode({**meta, "permission_mode": "", "path": agents.topic_of(meta.get("path") or "")}, cfg)
@@ -602,6 +603,8 @@ class Runner:
             mode = "bypass"                             # "Allow everything": no wall around the topic either
         approval = ""                                   # the agent asks before risky tools: Allow / Deny in the UI
                                                         # (the MCP config of Harness's approval tool)
+        if mode == "sandbox" and not meta.get("temp_box"):
+            mode = "bypass"                             # Kokpit: work happens on the computer itself, never in a sandbox
         ask = mode == "ask"                             # the topic's mode `ask`: the same, for any session
         if ask:
             mode = "default"

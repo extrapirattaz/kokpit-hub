@@ -50,6 +50,7 @@ const routes: RouteObject[] = [
           { path: 'advisers', lazy: page(() => import('./features/kokpit/AdvisersPage'), ['kokpit', 'composer']) },
           { path: 'people', lazy: page(() => import('./features/kokpit/PeoplePage'), ['kokpit']) },
           { path: 'machines', lazy: page(() => import('./features/kokpit/MachinesPage'), ['kokpit']) },
+          { path: 'connectors', lazy: page(() => import('./features/kokpit/ConnectorsPage'), ['kokpit', 'settings']) },
           { path: 'local-models', lazy: page(() => import('./features/localModels/LocalModelsPage'), ['local']) },
           { path: 'files/*', lazy: page(() => import('./pages/files'), ['files', 'media', 'ctext']) },
           { path: 'git', lazy: page(() => import('./features/git/GitPage'), ['git']) },

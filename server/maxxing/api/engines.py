@@ -38,6 +38,7 @@ from ..security import require_auth
 router = APIRouter(prefix="/api/engines", tags=["engines"], dependencies=[Depends(require_auth)])
 _installing: set[str] = set()
 _lock = threading.Lock()
+KOKPIT_HARNESSES = ("claude-code", "codex", "opencode")
 
 
 def _keys() -> set[str]:
@@ -48,6 +49,8 @@ def _keys() -> set[str]:
 def _providers_of(eid: str, cfg: dict) -> list[dict]:
     out = []
     for p in providers.for_engine(eid):
+        if not p.get("local"):                         # Kokpit Hub is 100 % local: no subscription nor cloud key shown
+            continue
         on = providers.connected(cfg, p["id"]) if p["kind"] == "key" else None   # subscriptions: the engine says
         out.append({"id": p["id"], "label": p["label"], "kind": p["kind"], "connected": on})
     return out
@@ -85,7 +88,8 @@ def _state() -> dict:
     cfg = config.load_config()
     keys = _keys()
     return {"active": engines.active(cfg), "default": engines.DEFAULT,
-            "engines": [_engine(e, cfg, keys) for e in engines.ORDER],
+            # Kokpit Hub: only the harnesses that run on local models (Settings -> Engine, the session's engine)
+            "engines": [_engine(e, cfg, keys) for e in engines.ORDER if e in KOKPIT_HARNESSES],
             "problems": engines.problems(),                # engine modules that could not be loaded, with the reason
             "fallback": fallback.clean(cfg.get("engine_fallback"))}   # unattended turns carry on there (fallback.py)
 

@@ -39,8 +39,8 @@ from .voice import VoiceError
 
 log = logging.getLogger("maxxing.voicecall")
 
-MODES = ("local", "cloud")
-PROVIDERS = ("openai", "gemini")
+MODES = ("local",)          # Kokpit Hub is 100 % local: no OpenAI / Gemini realtime voice
+PROVIDERS: tuple[str, ...] = ()
 TALKER_MODELS = ("haiku", "sonnet")
 OPENAI_VOICES = ("cedar", "marin", "alloy", "ash", "ballad", "coral", "echo", "sage", "shimmer", "verse")
 GEMINI_VOICES = ("Charon", "Puck", "Fenrir", "Orus", "Kore", "Aoede", "Leda", "Zephyr")

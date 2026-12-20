@@ -233,7 +233,8 @@ export function AgentSettings({ agent: a, section }: { agent: AgentDetail; secti
         <AppearanceDialog agent={a} open={look} onOpenChange={setLook} />
 
         <Section id="protection" title={titles.protection} description={t('agents.settings.sec.protectionDesc')}>
-          <SandboxFields agent={a} />
+          {/* Kokpit: agents have no sandbox; shown only for an old agent.json that still says so */}
+          {a.sandbox && <SandboxFields agent={a} />}
           <div className="divide-y border-t">
             <SettingRow label={t('agents.settings.approvals')} description={t('agents.settings.approvalsDesc')} htmlFor="ag-approvals">
               <Switch id="ag-approvals" checked={a.approvals} onCheckedChange={(v) => patch.mutate({ path: a.path, approvals: v })} data-testid="agent-approvals" />

@@ -37,7 +37,7 @@ from . import config, pkg
 
 log = logging.getLogger("maxxing.voice")
 
-ENGINES = ("off", "local", "groq", "openai")
+ENGINES = ("off", "local")    # Kokpit Hub is 100 % local: Groq and OpenAI dictation removed
 MODELS = ("tiny", "base", "small", "medium")
 # Approximate download size (MB) of the CTranslate2 int8/float16 checkpoints (Systran/faster-whisper-*).
 MODEL_SIZE_MB = {"tiny": 75, "base": 145, "small": 485, "medium": 1530}
@@ -71,7 +71,7 @@ def settings() -> dict:
     v = v if isinstance(v, dict) else {}            # a hand-edited "voice": true is no setting at all
     out = {**DEFAULTS, **{k: v[k] for k in DEFAULTS if k in v}}
     if out["engine"] not in ENGINES:
-        out["engine"] = "off"
+        out["engine"] = "local" if out["engine"] in ("groq", "openai") else "off"   # a cloud engine of before
     raw = config.read_json(config.config_path(), {})
     raw = raw.get("voice") if isinstance(raw, dict) else None
     raw = raw if isinstance(raw, dict) else {}

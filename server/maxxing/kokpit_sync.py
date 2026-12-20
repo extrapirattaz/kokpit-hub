@@ -44,8 +44,9 @@ def root() -> Path:
 
 
 def shared_root() -> Path:
-    """The folder every computer keeps the same as this one (chosen at the first start; config `kokpit_shared`)."""
-    return Path(str(config.load_config().get("kokpit_shared") or Path.home() / "Kokpit-Partage"))
+    """The folder every computer keeps the same as this one (chosen at the first start; config `kokpit_shared`).
+    By default the folder where the agents make their projects, so what they create comes back to each computer."""
+    return Path(str(config.load_config().get("kokpit_shared") or config.workspace() / "projects"))
 
 
 def set_shared(path: str) -> Path:
@@ -136,7 +137,11 @@ def add(device: str, folder_there: str, shared: bool = False) -> dict:
     with _lock:
         if _state(pid).exists():
             return _public(_load(pid))
-        base = root() / _label(device) / _label(re.split(r"[\\/]", folder_there.rstrip("\\/"))[-1])
+        if shared:       # one shared folder per computer: choosing another one replaces it (both folders stay as they are)
+            for old in pairs(device):
+                if old["shared"]:
+                    _state(old["id"]).unlink(missing_ok=True)
+        base =root() / _label(device) / _label(re.split(r"[\\/]", folder_there.rstrip("\\/"))[-1])
         taken = {p["folder"] for p in pairs(device)}
         here, n = (shared_root(), 0) if shared else (base, 2)
         while not shared and str(here) in taken:

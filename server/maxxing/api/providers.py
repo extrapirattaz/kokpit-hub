@@ -24,6 +24,8 @@ def _state(with_usage: bool = False) -> dict:
     names = [s["name"] for s in vault.list_secrets() if s.get("name")]
     out = []
     for p in providers.PROVIDERS:
+        if not p.get("local"):                         # Kokpit Hub is 100 % local: only this network's models
+            continue
         row = {k: p.get(k) for k in ("id", "label", "kind", "engines", "env", "url")}
         row["plan"] = bool(p.get("plan"))
         if p["kind"] == "key":

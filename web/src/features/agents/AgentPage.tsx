@@ -1249,6 +1249,7 @@ function Profile({ agent: a }: { agent: AgentDetail }) {
           {lim.runs_per_hour > 0 && (a.runs_last_hour || 0) >= lim.runs_per_hour && (
             <span className="text-warning tabular-nums">{t('agents.runsHour', { count: a.runs_last_hour || 0, max: lim.runs_per_hour })}</span>
           )}
+          {a.sandbox && (
           <button
             type="button"
             onClick={() => setAdvanced('protection')}
@@ -1264,6 +1265,7 @@ function Profile({ agent: a }: { agent: AgentDetail }) {
                 : t(readsOutside(a) ? 'agents.panel.sandboxAdvise' : 'agents.panel.sandboxOff')}
             </span>
           </button>
+          )}
           {a.approvals && (
             <span className="flex items-center gap-1.5 text-muted-foreground">
               <ShieldCheck className="size-3.5 shrink-0" /> {t('agents.panel.mode.approvals')}

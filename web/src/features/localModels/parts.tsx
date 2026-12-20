@@ -3,7 +3,7 @@
 // opens in system/harness with the machine and what the scan found).
 import * as React from 'react'
 import { Link, useNavigate } from 'react-router'
-import { Copy, Eye, EyeOff, KeyRound, MessageSquarePlus, Plus, RefreshCw, Trash2 } from 'lucide-react'
+import { Copy, Eye, EyeOff, KeyRound, MessageSquarePlus, Plus, RefreshCw, Trash2, MessageCircle } from 'lucide-react'
 import { useLang, useT } from '@/i18n'
 import { fetchLocalKey, useLocalBackends, useNewDefaultLocalKey, useNewLocalKey, useRevokeLocalKey } from '@/lib/queries'
 import type { LocalKind, LocalModel, LocalModelsStatus } from '@/lib/types'
@@ -203,7 +203,7 @@ export function Suggestions({ st, kinds }: { st: LocalModelsStatus; kinds: strin
 }
 
 /** The models of one kind; removing one goes through a session too. `codeFilter`: the "All / Code" switch (text). */
-export function Models({ st, models, title, empty, codeFilter }: { st: LocalModelsStatus; models: LocalModel[]; title: string; empty: string; codeFilter?: boolean }) {
+export function Models({ st, models, title, empty, codeFilter, onTry }: { st: LocalModelsStatus; models: LocalModel[]; title: string; empty: string; codeFilter?: boolean; onTry?: (id: string) => void }) {
   const t = useT()
   const navigate = useNavigate()
   const topic = useHarnessTopic()
@@ -236,6 +236,11 @@ export function Models({ st, models, title, empty, codeFilter }: { st: LocalMode
               <span className="flex-1 text-[12px] text-muted-foreground">
                 {[m.params, m.quant, m.size ? fmtBytes(m.size) : '', m.voices ? t('local.models.voices', { count: m.voices.length }) : ''].filter(Boolean).join(' · ')}
               </span>
+              {onTry && (m.server !== 'disk' || m.id.startsWith('comfyui/checkpoints/')) && (
+                <Button size="sm" variant="outline" onClick={() => onTry(m.id)} data-testid="local-try-model">
+                  <MessageCircle /> {t('kok.try.title')}
+                </Button>
+              )}
               <Button size="sm" variant="ghost" aria-label={t('local.models.remove')} title={t('local.models.remove')}
                 onClick={() => navigate(draftUrl(topic, sessionPrompt(st, t('local.ask.remove', { name: m.id, source: m.source }))))}>
                 <Trash2 />

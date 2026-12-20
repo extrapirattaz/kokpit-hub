@@ -1,7 +1,7 @@
 // Settings sub-navigation (route /settings/:section). Lightweight on purpose: also used by the palette.
 // Sections are grouped under headings in the left column (and in the phone tabs, in the same order).
 // Old ids keep working: SECTION_MOVED sends them to the section that took their content.
-import { UserRound, BarChart3, Cpu, Wallet, Globe, Bell, FileInput, History, Info, ToggleRight, Brain, Clock, DatabaseBackup, KeyRound, Mic, MonitorSmartphone, Paintbrush, Palette, Plug, Rss, Server, Shield, SlidersHorizontal, Sparkles, Trash2, type LucideIcon } from 'lucide-react'
+import { UserRound, Cpu, Globe, Bell, FileInput, History, Info, ToggleRight, Brain, Clock, DatabaseBackup, KeyRound, Mic, MonitorSmartphone, Paintbrush, Palette, Plug, Rss, Server, Shield, SlidersHorizontal, Sparkles, Trash2, type LucideIcon } from 'lucide-react'
 import type { TKey } from '@/i18n'
 
 export type SettingsSectionId =
@@ -31,14 +31,12 @@ export const SETTINGS_SECTIONS: { id: SettingsSectionId; group: SettingsGroupId;
   { id: 'features', group: 'general', label: 'settings.features', description: 'settings.features.desc', icon: ToggleRight, keywords: 'features pages options agents tasks team mail email infra git devices tabs maxxing result line cost enable' },
   { id: 'voice', group: 'general', label: 'settings.voice', description: 'settings.voice.desc', icon: Mic, keywords: 'microphone speech transcription whisper dictation audio' },
   { id: 'engine', group: 'ai', label: 'settings.engine', description: 'settings.engine.desc', icon: Cpu, keywords: 'engine engines claude claude code opencode codex model models favourites favorites small model switch token sign in coding agent cli moteur moteurs' },
-  { id: 'providers', group: 'ai', label: 'settings.providers', description: 'settings.providers.desc', icon: Wallet, keywords: 'providers provider openrouter anthropic openai chatgpt claude subscription api key credits models fournisseurs' },
   { id: 'memory', group: 'ai', label: 'settings.memory', description: 'settings.memory.desc', icon: Brain, keywords: 'second brain memory.md clean compaction lines context compact idle smart resume' },
   { id: 'skills', group: 'ai', label: 'settings.skills', description: 'settings.skills.desc', icon: Sparkles, keywords: 'skills skill.md recipes commands slash abilities' },
   { id: 'mcp', group: 'ai', label: 'settings.mcp', description: 'settings.mcp.desc', icon: Plug, keywords: 'mcp servers tools connectors oauth model context protocol' },
   { id: 'keys', group: 'ai', label: 'settings.keys', description: 'settings.keys.desc', icon: KeyRound, keywords: 'secrets vault env api keys' },
   { id: 'browser', group: 'ai', label: 'nav.browser', description: 'browser.settingsDesc', icon: Globe, keywords: 'browser chromium harness browser web pages sign in login captcha profiles connections proxy tailscale phone exit navigateur' },
   { id: 'devices', group: 'ai', label: 'nav.devices', description: 'devices.settingsDesc', icon: MonitorSmartphone, keywords: 'devices computer phone android mac windows linux harness link computer use screen remote control take over appareils' },
-  { id: 'usage', group: 'ai', label: 'settings.usage', description: 'settings.usage.desc', icon: BarChart3, keywords: 'stats usage quota tokens statistics plan limit cost' },
   { id: 'crons', group: 'automate', label: 'nav.crons', description: 'crons.description', icon: Clock, keywords: 'cron jobs schedule scheduled tasks timer recurring once history run' },
   { id: 'alerts', group: 'notify', label: 'settings.alerts', description: 'settings.alerts.desc', icon: Bell, keywords: 'notifications alert sound badge pulse finished done browser phone push mobile team' },
   { id: 'feed', group: 'notify', label: 'settings.feed', description: 'settings.feed.desc', icon: Rss, keywords: 'notifications feed sources rules telegram silent loud muted server health problems stripe shopify github' },
@@ -53,7 +51,10 @@ export const SETTINGS_SECTIONS: { id: SettingsSectionId; group: SettingsGroupId;
 
 /** Sections that moved (old links, bookmarks, notifications): old id -> where its content is now. */
 export const SECTION_MOVED: Record<string, string> = {
-  stats: '/settings/usage',
+  // Kokpit Hub is 100 % local: no cloud providers nor Claude plan usage to show
+  providers: '/settings/engine',
+  usage: '/local-models?tab=usage',
+  stats: '/local-models?tab=usage',
   claude: '/settings/engine?engine=claude-code',
   engines: '/settings/engine',
   license: '/settings/about',
