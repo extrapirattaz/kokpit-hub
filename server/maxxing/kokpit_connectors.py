@@ -298,7 +298,9 @@ def google_finish(key: str, redirect: str) -> dict:
              "scopes": str(tok.get("scope") or " ".join(_scopes(login["tools"]))).split(), "expiry": expiry}
     d = _creds_dir()
     d.mkdir(parents=True, exist_ok=True, mode=0o700)
+    d.chmod(0o700)
     fd = os.open(d / f"{urllib.parse.quote(email, safe='@._-')}.json", os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    os.fchmod(fd, 0o600)                                 # a file of before keeps no looser mode
     with os.fdopen(fd, "w") as fh:
         json.dump(creds, fh, indent=2)
     tools = list(_google_cfg().get("tools") or []) or [t for t in _all_tools() if t in login["tools"]]

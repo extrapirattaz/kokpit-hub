@@ -123,7 +123,8 @@ def test_a_pc_bundle_keeps_only_known_files_and_reads_its_servers():
         "claude.json": {"mcpServers": {
             "ctx": {"type": "http", "url": "https://mcp.context7.com/mcp"},
             "pw": {"command": "cmd", "args": ["/c", "npx", "@playwright/mcp"]},
-            "win": {"command": "C:\\Python\\python.exe", "args": ["x.py"]}}},
+            "win": {"command": "C:\\Python\\python.exe", "args": ["x.py"]},
+            "half": {"command": "cmd", "args": ["/c"]}}},
         "skills/hello/SKILL.md": b"---\nname: hello\ndescription: Says hello\n---\nHi",
         "../../etc/passwd": b"x", "skills/../secret": b"x", "settings.json": b"{}"}))
     assert set(b["files"]) == {"claude.json", "skills/hello/SKILL.md"}
@@ -159,8 +160,9 @@ def test_plugin_ids_and_sources_are_checked(mx, monkeypatch):
     for bad in ("--help", "a b", "x;rm"):
         with pytest.raises(kp.PluginError):
             kp.install(bad)
-    with pytest.raises(kp.PluginError):
-        kp.add_marketplace("file:///etc")
+    for bad in ("file:///etc", "--x/y", "-u/evil"):
+        with pytest.raises(kp.PluginError):
+            kp.add_marketplace(bad)
 
 
 def test_the_skills_of_enabled_plugins_reach_the_other_harnesses(mx):

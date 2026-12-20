@@ -338,7 +338,7 @@ def is_local(model: str) -> bool:
 def local_only(engine: str, model: str, cfg: dict) -> str:
     """Kokpit Hub is 100 % local: a cloud model (Anthropic, OpenAI, a provider of keys) or the engine's own default
     ("") becomes the local model of the settings - the engine's, else `default_model` - never a cloud call."""
-    if is_local(model):
+    if is_local(model) and model_fits(engine, model):
         return model
     st = settings_of(cfg, engine)
     for m in (st["model"], st["small_model"], str(cfg.get("default_model") or "")):

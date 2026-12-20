@@ -14,7 +14,7 @@ use std::{
 
 const CATCH_FOR: Duration = Duration::from_secs(15 * 60);
 const FILE_MAX: u64 = 2 * 1024 * 1024;
-const SKILL_FILES_MAX: usize = 400;
+const SKILL_FILES_MAX: usize = 4000;
 const DONE_PAGE: &str = "<!doctype html><meta charset=utf-8><title>Kokpit Hub</title><body style=\"font:16px system-ui;\
 margin:3em;background:#1a1714;color:#eee\"><h2>Connexion re\u{e7}ue</h2><p>Vous pouvez fermer cet onglet et revenir \u{e0} Kokpit Hub.</p>";
 

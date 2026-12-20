@@ -186,11 +186,30 @@ KOKPIT_CLOUD_ONLY = {
     "test_provider_error_is_explained",
     "test_a_provider_that_answers_badly_gives_a_clear_error",
     "test_a_provider_error_that_echoes_the_key_never_shows_it",
+    # cloud key providers (api/providers.py lists the local ones only)
+    "test_providers_api_lists_the_vault_and_selects_a_key",
+    "test_a_key_limited_to_some_topics_is_not_suggested",
+    "test_a_providers_entry_edited_into_a_string_is_no_key_and_no_error",
+    # agent sandboxes (Kokpit: an agent works on the computer, agents.clean sets sandbox False)
+    "test_new_agents_are_free_unless_they_read_outside_text",
+    "test_sandboxed_agents_never_bypass",
+    "test_agents_made_before_the_sandbox_stay_without",
+    "test_sandbox_missing_stops_the_turn",
+    "test_maxxing_cli_in_a_sandboxed_turn",
+    "test_an_agent_never_changes_its_own_settings",
+    "test_writable_topic_never_opens_the_agents_or_the_topic_files",
+    "test_writable_topic_never_opens_the_topics_permission_file",
+    "test_writable_dot_keeps_other_engines_instruction_files_locked",
+    "test_topic_mcp_json_write_is_denied_even_when_the_file_does_not_exist",
+    "test_sandbox_hides_transcripts_logins_and_the_rest_of_the_workspace",
+    "test_the_apparmor_profile_waits_for_a_sandboxed_agent",
+    "test_an_agent_without_its_sandbox_runs_in_its_sandboxed_topics_one",
+    "test_check_cli_reads_the_turn_session_once",
 }
 
 
 def pytest_collection_modifyitems(config, items):
-    skip = pytest.mark.skip(reason="Kokpit Hub: cloud models are replaced by local ones (engines.local_only)")
+    skip = pytest.mark.skip(reason="Kokpit Hub: 100 % local, and agents without a sandbox (KOKPIT_CLOUD_ONLY)")
     for item in items:
         if item.originalname in KOKPIT_CLOUD_ONLY:
             item.add_marker(skip)

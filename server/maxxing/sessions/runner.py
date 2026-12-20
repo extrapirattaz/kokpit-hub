@@ -768,7 +768,8 @@ class Runner:
                 tools_free=free, tools_off=list(agent.get("tools_off") or []), budget_usd=budget,
                 add_dirs=list(agent.get("add_dirs") or []),
                 subagent_model=subagent_model(agent, cfg, model), compact_window=max(config.int_setting(cfg, "auto_compact_tokens"), 0) or None,
-                stream=STREAM_INPUT, policy=policy, env=env, keys=agent.get("keys") if agent else None,
+                stream=STREAM_INPUT, policy=policy, env=env, keys=agent.get("keys") if agent
+                else [] if meta.get("temp_box") or meta.get("chat_member") else None,   # a sandbox: no owner key
                 agent=bool(agent))
         if self.remote:                                 # nothing of this server's MCP or folders goes there
             here = spec_of

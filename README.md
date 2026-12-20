@@ -1,19 +1,19 @@
 # Kokpit Hub
 
 One self-hosted app for your AI work, on your own server, with local models first. A modified fork of
-[Harness Maxxing](https://github.com/makushingu/harness-maxxing), merged with Kokpit and Auto IA.
+[Harness Maxxing](https://github.com/makushingu/harness-maxxing) (2.3.0), merged with Kokpit and Auto IA.
 
 ## Download
 
-**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.14.1
+**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.15.0
 
 | File | For |
 |---|---|
-| `Kokpit-Hub-0.14.1-complet.apk` | Android 11+, the whole app (owner and administrators) |
-| `Kokpit-Hub-0.14.1-membre.apk` | Android 11+, the member app (sign in with the account an administrator made) |
-| `Kokpit-Hub-0.14.1-complet.exe` | Windows 10/11, owner and administrators |
-| `Kokpit-Hub-0.14.1-membre.exe` | Windows 10/11, member |
-| `Kokpit-Hub-0.14.1-linux.sh` | Linux |
+| `Kokpit-Hub-0.15.0-complet.apk` | Android 11+, the whole app (owner and administrators) |
+| `Kokpit-Hub-0.15.0-membre.apk` | Android 11+, the member app (sign in with the account an administrator made) |
+| `Kokpit-Hub-0.15.0-complet.exe` | Windows 10/11, owner and administrators |
+| `Kokpit-Hub-0.15.0-membre.exe` | Windows 10/11, member |
+| `Kokpit-Hub-0.15.0-linux.sh` | Linux |
 | `SHA256SUMS.txt` | Checksums |
 
 iPhone and iPad: open the server's address in Safari, then Share -> **Add to Home Screen**.
@@ -46,11 +46,24 @@ the Internet behind HTTPS.
 
 ## What it does
 
-- One menu: Home, Chat, Work, Mixte, Agents, Advisers, People, Machines, Local models, Files, Git.
+- One menu: Home, Chat, Work, Mixte, Agents, Advisers, People, Machines, Local models, Connectors, Files, Git.
 - Chat is a plain chat with a local model. **Tools & Internet**, under the message box, turns it into an ephemeral
   chat: the model searches the web, runs commands and makes files in a sandbox (every right inside, read only
   everywhere else); a new chat, another page or closing the app deletes the sandbox and the conversation, not even
   kept in the trash. Nothing stays on the computer.
+- **Connectors**, in the menu: a catalogue of MCP connectors added in one click (Notion, Linear, GitHub, Slack,
+  Figma, Stripe, Playwright, databases...; a service with its own sign-in opens its page, a key goes to the server's
+  vault), and **one Google account** for Gmail, Drive, Calendar, Docs, Sheets, Slides, Forms, Tasks, Contacts and Chat:
+  its OAuth client pasted once, one sign-in, then a switch per service. **Plugins**: Claude Code's own marketplaces
+  (the official catalogue, Anthropic's skills, any GitHub repository such as Ponytail), install, turn on or off.
+  **Skills**: every skill the harnesses see, those of the plugins included. In the Windows app a sign-in opens in the
+  browser and its return is caught by the app: nothing to paste.
+- **Import from Claude Code**: the MCP servers, skills, marketplaces and plugins of Claude Code (CLI or desktop) on
+  the server (Ubuntu) or, in the Windows app, on the PC; tick all of them, only the skills, or one by one.
+- Local models -> each kind (text, vision, images, voice, dictation) has **Talk to it**: click a model and talk to it
+  at once. Ephemeral: nothing is kept on the server; closing the page forgets it, Download keeps an image or a sound.
+- **100 % local**: every turn of Work, the agents, titles and summaries runs on a model of your network (Ollama);
+  a cloud model is never called, no Anthropic, OpenAI or other account is asked, dictation and voice are local.
 - Advisers has its own menu: create, change and delete advisers, tick who may talk to each one (everyone, nobody or
   person by person), and talk to them.
 - Accounts: the first start creates the administrator account (a name, an e-mail kept on your server only, nothing is
@@ -61,9 +74,8 @@ the Internet behind HTTPS.
 - First start: after the account, choose the folder shared by every computer (the PC's own folder too, in the Windows
   app) and connect KNO, so the models write their notes there, signed with the model, the conversation, the mode and
   the goal.
-- Work, under the message box, next to the model: **On the computer** (the session works on the server itself, in its
-  project) or, with one click, **Sandbox**: a folder of its own with every right in it, everything else read only,
-  deleted with the session (the way a chatbot's work mode does it). **Allow everything** lifts every
+- Work happens **on the computer** itself, in its project: no sandbox, for Work or for agents (the Chat's ephemeral
+  Tools & Internet and a person's Work with tools keep their own sandbox). **Allow everything** lifts every
   limit until you turn it off: no permission asked, no wall around the project, and root commands (which a one-time
   `sudo` line, shown by the app, makes possible). Off, the model judges its commands itself and `sudo` is refused.
 - Automatic agent (Settings -> General): the model may schedule its own checks and write to you later, when it finds an
@@ -73,7 +85,7 @@ the Internet behind HTTPS.
 - Local models finds every model on the server: Ollama and other servers, but also the image, video and 3D models of
   ComfyUI, the Hugging Face cache and the voice models (Whisper, Piper, Coqui) found on the disk.
 - Agents you make in one click: Home -> **Create an agent**, pick its brain (a local model), where it lives and what it
-  may reach (the Internet, read only, the browser, asking before acting, each paired device). It starts with no goal:
+  may reach (the Internet, the browser, asking before acting, each paired device); it works on the computer, never in a sandbox. It starts with no goal:
   give it its mission ("every day at 1 pm, check my machines and send me a security report") and it writes its own
   role, its schedule and its skills, then improves a skill each time a detail changes. Home shows each agent, whether
   it is working, its next run and its skills; make as many as you want. Its memory is KNO, as for every conversation.

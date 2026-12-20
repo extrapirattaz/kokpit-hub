@@ -31,8 +31,8 @@ DEFAULT_MARKETS = {"claude-plugins-official": "anthropics/claude-plugins-officia
                    "anthropic-agent-skills": "anthropics/skills",
                    "knowledge-work-plugins": "anthropics/knowledge-work-plugins"}
 ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,99}(@[A-Za-z0-9][A-Za-z0-9._-]{0,99})?\Z")
-SOURCE_RE = re.compile(r"\A(?:[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}|https://\S{1,400})\Z")
-SKILL_FILES_MAX, SKILL_BYTES_MAX = 400, 20 * 1024 * 1024
+SOURCE_RE = re.compile(r"\A(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_.-]{1,100}|https://\S{1,400})\Z")
+SKILL_FILES_MAX, SKILL_BYTES_MAX = 4000, 20 * 1024 * 1024
 _defaults_once = threading.Lock()
 _defaults_done = False
 
@@ -214,7 +214,8 @@ def _mcp_items(bundle: dict) -> dict[str, dict]:
                 continue
             cfg = dict(cfg)
             # `cmd /c npx ...` (Windows): the command itself
-            if str(cfg.get("command", "")).lower() in ("cmd", "cmd.exe") and [str(a).lower() for a in cfg.get("args", [])[:1]] == ["/c"]:
+            if str(cfg.get("command", "")).lower() in ("cmd", "cmd.exe") and len(cfg.get("args") or []) >= 2 \
+                    and str(cfg["args"][0]).lower() == "/c":
                 cfg["command"], cfg["args"] = cfg["args"][1], cfg["args"][2:]
             target = cfg.get("url") or " ".join([str(cfg.get("command") or ""), *map(str, cfg.get("args") or [])])
             local_only = bool(cfg.get("command")) and bool(WINDOWS_PATH.search(" ".join([str(cfg.get("command")), *map(str, cfg.get("args") or [])])))
@@ -302,14 +303,18 @@ def _write_skill(bundle: dict, name: str) -> str:
     total = 0
     for rel, raw in (bundle.get("files") or {}).items():
         parts = PurePosixPath(rel).parts
-        if len(parts) < 3 or parts[0] != "skills" or parts[1] != name or ".." in parts or any(p.startswith("/") for p in parts):
+        if len(parts) < 3 or parts[0] != "skills" or parts[1] != name or ".." in parts \
+                or any(p.startswith("/") or "\\" in p or ":" in p for p in parts):
             continue
-        data = base64.b64decode(raw)
+        try:
+            data = base64.b64decode(raw, validate=True)
+        except ValueError:
+            continue
         total += len(data)
         if total > SKILL_BYTES_MAX:
             break
         f = dest.joinpath(*parts[2:])
-        if dest not in f.parents:
+        if not f.resolve().is_relative_to(dest.resolve()):
             continue
         f.parent.mkdir(parents=True, exist_ok=True)
         f.write_bytes(data)
