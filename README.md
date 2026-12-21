@@ -64,6 +64,10 @@ the Internet behind HTTPS.
   at once. Ephemeral: nothing is kept on the server; closing the page forgets it, Download keeps an image or a sound.
 - **100 % local**: every turn of Work, the agents, titles and summaries runs on a model of your network (Ollama);
   a cloud model is never called, no Anthropic, OpenAI or other account is asked, dictation and voice are local.
+- **Harness, engine, model**: pick the harness (Claude Code, Codex, OpenCode, GitHub Copilot CLI, Mistral Vibe),
+  then the inference engine (Ollama, the Delta router, llama.cpp, SGLang, vLLM, DwarfStar), then the model. A model
+  of the Delta router is offered only to the harnesses whose protocol it passed in a real tool-call test, with the
+  context the server really runs; a harness without a model of its own takes the server's local default model.
 - Advisers has its own menu: create, change and delete advisers, tick who may talk to each one (everyone, nobody or
   person by person), and talk to them.
 - Accounts: the first start creates the administrator account (a name, an e-mail kept on your server only, nothing is
