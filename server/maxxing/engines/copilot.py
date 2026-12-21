@@ -74,6 +74,19 @@ TOOLS: dict[str, tuple[str, dict[str, str]]] = {
 }
 
 
+def binary() -> str | None:
+    explicit = os.environ.get(BIN_ENV)
+    if explicit:
+        return explicit
+    system, arch = helper.machine()
+    if system == "linux":
+        native = home() / "npm/node_modules" / f"@github/copilot-{system}-{arch}" / "copilot"
+        if native.is_file():
+            return str(native)
+    launcher = home() / BIN_PATH
+    return str(launcher) if launcher.exists() else None
+
+
 def install(version: str = PIN) -> tuple[bool, str]:
     """Install the pinned Copilot CLI (npm, no install scripts: its native program is an optional package)."""
     have = helper.node_version(helper.node())
