@@ -49,7 +49,7 @@ PACKAGE = "mistral-vibe"
 PYTHON_MIN = (3, 12)                         # what that version asks of Python (a GIL build)
 ADAPTER_VERSION = "1"
 COST_KIND = "estimated"
-DEFAULT_MODEL = "ollama/qwen3:8b"
+DEFAULT_MODEL = "openrouter/mistralai/devstral-2512"   # Kokpit: every turn gets a local model anyway (engines.local_only)
 VENDOR_MODELS = "openrouter/mistralai/"      # its vendor's models in the catalogue (the chat's list)
 WINDOW = 262_144
 API_DOMAINS = ["openrouter.ai", "api.mistral.ai"]
@@ -180,11 +180,6 @@ def setup(run: "helper.Run") -> dict[str, str]:
         env["VIBE_DEFAULT_APPROVAL_POLICY"] = "ask"
     env.update(model_env(run.model, env))
     return env
-
-
-def model_setting(cfg: dict) -> str:
-    from maxxing import engines
-    return engines.local_only(ID, engines.settings_of(cfg, ID)["model"], cfg)
 
 
 def cleanup(run: "helper.Run") -> None:

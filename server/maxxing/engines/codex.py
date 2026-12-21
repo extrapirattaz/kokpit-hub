@@ -250,11 +250,12 @@ def profile(run: "helper.Run", model: str) -> tuple[str, dict[str, str]]:
                   'model_providers.openrouter.wire_api = "responses"']
     elif model.partition("/")[0] in ("ollama", "delta"):
         from maxxing import providers
-        provider = providers.get(model.partition("/")[0])
-        base = provider["openai"]
-        lines += ['model_provider = "kokpit-local"', 'model_providers.kokpit-local.name = "Kokpit local"',
-                  f'model_providers.kokpit-local.base_url = {_toml(base)}',
-                  'model_providers.kokpit-local.wire_api = "responses"',
+        pid = model.partition("/")[0]
+        provider = providers.get(pid)
+        base, key = provider["openai"], f"kokpit-{pid}"
+        lines += [f'model_provider = "{key}"', f'model_providers.{key}.name = {_toml(provider["label"])}',
+                  f'model_providers.{key}.base_url = {_toml(base)}',
+                  f'model_providers.{key}.wire_api = "responses"',
                   # Kokpit: local means local - no usage statistics or update check to OpenAI either
                   'analytics.enabled = false', 'feedback.enabled = false', 'check_for_update_on_startup = false']
     secrets: dict[str, str] = {}

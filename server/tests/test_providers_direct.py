@@ -28,7 +28,8 @@ def fresh(mx, monkeypatch):
 
 def test_each_vendor_engine_accepts_its_own_api_and_opencode_accepts_them_all(fresh):
     for engine, pid in OWN.items():
-        ids = [p["id"] for p in providers.for_engine(engine)]
+        all_ids = [p["id"] for p in providers.for_engine(engine)]
+        ids = [i for i in all_ids if not providers.is_local_provider(i)]    # Kokpit: plus the local engines
         assert ids == ["openrouter", pid] + ([PLANS[engine]] if engine in PLANS else []), (engine, ids)
         p = providers.get(pid)
         assert p["kind"] == "key" and p["openai"].startswith("https://") and p["env"] in providers.credentials()

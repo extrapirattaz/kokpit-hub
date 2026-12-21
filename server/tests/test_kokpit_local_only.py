@@ -23,3 +23,14 @@ def test_an_agent_is_never_sandboxed(mx):
     from maxxing import agents
     a = agents.clean({"name": "watch", "sandbox": True}, strict=False)
     assert a["sandbox"] is False
+
+
+def test_an_engine_without_its_own_model_takes_the_servers_local_default_and_needs_no_key(mx):
+    from maxxing.engines import copilot, opencode, vibe
+    cfg = config.load_config()
+    assert vibe.model_setting(cfg) == vibe.DEFAULT_MODEL          # no local default: the engine's own
+    config.update_config(default_model="ollama/qwen3-coder:30b")
+    cfg = config.load_config()
+    for mod in (copilot, opencode, vibe):
+        assert mod.model_setting(cfg) == "ollama/qwen3-coder:30b"
+        assert "key" not in mod.info(cfg, set())["needs"]          # ready without any cloud key

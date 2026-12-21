@@ -288,7 +288,8 @@ def _claude_id(model: str) -> bool:
 def settings_of(cfg: dict, engine: str) -> dict:
     """{model, small_model, favorites} of an engine. Claude Code's model is `default_model` (read in many places)."""
     own = (cfg.get("engines") or {}).get(engine) or {}
-    out = {"model": str(own.get("model") or getattr(module(engine), "DEFAULT_MODEL", "") or ""),
+    out = {"model": str(own.get("model") or server_default(engine, cfg)
+                        or getattr(module(engine), "DEFAULT_MODEL", "") or ""),
            "small_model": str(own.get("small_model") or ""),
            "favorites": [str(f) for f in own.get("favorites") or [] if isinstance(f, str) and f.strip()]}
     if engine == DEFAULT:
@@ -339,6 +340,12 @@ def is_local(model: str) -> bool:
     """A model served on this network (this server's Ollama): Kokpit Hub never sends a turn anywhere else."""
     from maxxing import providers
     return providers.is_local_provider(provider_of(model or ""))
+
+
+def server_default(engine: str, cfg: dict) -> str:
+    """Kokpit: the server's default model when it is local and fits `engine`, else "" (then the engine's own)."""
+    m = str(cfg.get("default_model") or "")
+    return m if is_local(m) and model_fits(engine, m) else ""
 
 
 def local_only(engine: str, model: str, cfg: dict) -> str:
