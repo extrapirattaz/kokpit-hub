@@ -123,7 +123,10 @@ def model_protocol(model: str, protocol: str) -> bool:
     from pathlib import Path
     try:
         path = Path.home() / ".local/share/kokpit/inference/model-protocols.json"
-        return bool(json.loads(path.read_text()).get(model.removeprefix("delta/"), {}).get(protocol))
+        name = model.removeprefix("delta/")
+        if name.startswith("llamacpp/mistral5-nano-") and name.endswith("-1m"):
+            name = name.removesuffix("-1m")
+        return bool(json.loads(path.read_text()).get(name, {}).get(protocol))
     except (OSError, ValueError):
         return False
 
