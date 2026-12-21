@@ -1,5 +1,7 @@
 // Small column widgets: model picker (shows the model that ACTUALLY answered), compaction gauge, state badge.
+import { useState } from 'react'
 import { Check, ChevronDown, Cpu } from 'lucide-react'
+import { inferenceOf, inferenceLabel } from '@/engines/inference'
 import { cn } from '@/lib/utils'
 import { useT } from '@/i18n'
 import { useChatModels, useClaudeStatus, useEngines, useSessionEngine } from '@/lib/queries'
@@ -131,6 +133,9 @@ export function ModelPicker({
   }
   const all = data?.models || []
   const models = all.map((m) => ({ ...m, label: m.label || shortModel(m.id) }))
+  const backends = [...new Set(models.map((m) => m.inference || inferenceOf(m.id)).filter(Boolean))]
+  const [pickedBackend, setPickedBackend] = useState('')
+  const backend = backends.includes(pickedBackend) ? pickedBackend : ''
   const def = defaultModel || data?.default || ''
   const next = chosen || def
   const moved = !!real && !!lastEngine && !!eng.id && lastEngine !== eng.id   // the next turn changes engine
@@ -159,6 +164,7 @@ export function ModelPicker({
   const known = models.some((m) => m.id === chosen) || !chosen
   const own = known ? models.filter((m) => m.base) : [...models.filter((m) => m.base), { id: chosen, label: shortModel(chosen), provider: '', base: true, missing: '', free: false }]
   const favs = models.filter((m) => !m.base)
+  const filter = (m: (typeof models)[number]) => !backend || (m.inference || inferenceOf(m.id)) === backend
   const item = (m: (typeof models)[number]) => (
     <DropdownMenuItem key={m.id} disabled={!!m.missing} onSelect={() => void pick(m.id)}>
       <span className="flex size-4 items-center justify-center">{chosen === m.id && <Check className="!text-foreground" />}</span>
@@ -169,7 +175,7 @@ export function ModelPicker({
       {m.missing ? (
         <span className="shrink-0 text-[10px] text-warning">{t('engoff.noKey', { provider: m.provider || '?' })}</span>
       ) : (
-        m.provider && <span className="shrink-0 text-[10px] text-muted-foreground">{m.provider}</span>
+        m.provider && <span className="shrink-0 text-[10px] text-muted-foreground">{inferenceLabel(m.inference || inferenceOf(m.id))}</span>
       )}
     </DropdownMenuItem>
   )
@@ -225,9 +231,15 @@ export function ModelPicker({
           <span className="flex-1">{t('sessions.model.default')}</span>
           {def && <span className="text-xs text-muted-foreground">{modelLabel(def, models)}</span>}
         </DropdownMenuItem>
-        {own.map(item)}
-        {favs.length > 0 && <DropdownMenuSeparator />}
-        {favs.map(item)}
+        {backends.length > 1 && <div role="group" aria-label={t('inference.label')} className="px-2 py-1" data-testid="inference-choice">
+          <div className="mb-1 text-[11px] font-medium text-muted-foreground">{t('inference.label')}</div>
+          <div className="flex flex-wrap gap-1">
+            {['', ...backends].map((id) => <button key={id || 'all'} type="button" className={cn('rounded border px-2 py-1 text-xs', backend === id ? 'border-primary text-primary' : 'border-border text-muted-foreground')} onClick={(event) => { event.stopPropagation(); setPickedBackend(id) }} data-testid={`inference-${id || 'all'}`}>{id ? inferenceLabel(id) : t('inference.all')}</button>)}
+          </div>
+        </div>}
+        {own.filter(filter).map(item)}
+        {favs.some(filter) && <DropdownMenuSeparator />}
+        {favs.filter(filter).map(item)}
         {canEffort && <EffortRow effort={effort || ''} onEffort={onEffort!} levels={caps?.effort || []} />}
       </DropdownMenuContent>
     </DropdownMenu>

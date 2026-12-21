@@ -41,7 +41,7 @@ from maxxing.engines import contract, helper, mcp_bridge, skills
 
 ID, LABEL = "codex", "Codex"
 SUBSCRIPTION = {"id": "chatgpt", "label": "ChatGPT subscription", "quota": "chatgpt", "url": "https://chatgpt.com"}
-PROVIDERS = ("openrouter", "openai", "ollama")                  # key providers it accepts (providers.KEY_PROVIDERS)
+PROVIDERS = ("openrouter", "openai", "ollama", "delta")                  # key providers it accepts (providers.KEY_PROVIDERS)
 CREDENTIAL_ENV = ("CODEX_API_KEY",)                   # its own sign-in variable: no other engine gets it
 # What Harness supports with this engine today (the keys: engines/__init__.py; docs/dev/ENGINES.md section 3)
 CAPS: dict = {
@@ -49,7 +49,7 @@ CAPS: dict = {
     "inject": False, "aside": False, "plan_mode": False, "approvals": False, "modes": ["bypass", "sandbox"],
     "sandbox": "harness", "memory": "injected", "skills": True, "mcp": True, "cost": "estimated", "quotas":
     False, "effort": ["low", "medium", "high", "xhigh"], "models": "default", "images": False, "thinking": True,
-    "agents": True, "oneshot": True, "via": ["openrouter", "ollama"],
+    "agents": True, "oneshot": True, "via": ["openrouter", "ollama", "delta"],
     "subagents": False, "ask_user": False, "voice": True,
 }
 FORWARDED_ENV = ("MAXXING_CODEX_BIN", "FAKE_CODEX_DIR")   # what the runner unit receives (the binary, the test double)
@@ -229,7 +229,9 @@ _VAR = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 def _own_id(model: str) -> str:
     """The id Codex is given: without the provider it goes through."""
-    return model.removeprefix("openrouter/").removeprefix("ollama/")
+    from maxxing import providers
+    pid, sep, name = model.partition("/")
+    return name if sep and (pid == "openrouter" or providers.is_local_provider(pid)) else model
 
 
 def profile(run: "helper.Run", model: str) -> tuple[str, dict[str, str]]:
@@ -246,12 +248,13 @@ def profile(run: "helper.Run", model: str) -> tuple[str, dict[str, str]]:
                   'model_providers.openrouter.base_url = "https://openrouter.ai/api/v1"',
                   'model_providers.openrouter.env_key = "OPENROUTER_API_KEY"',
                   'model_providers.openrouter.wire_api = "responses"']
-    elif model.startswith("ollama/"):                       # this server's Ollama: nothing leaves the machine, no key
+    elif model.partition("/")[0] in ("ollama", "delta"):
         from maxxing import providers
-        base = providers.get("ollama")["openai"]
-        lines += ['model_provider = "kokpit-ollama"', 'model_providers.kokpit-ollama.name = "Ollama"',
-                  f'model_providers.kokpit-ollama.base_url = {_toml(base)}',
-                  'model_providers.kokpit-ollama.wire_api = "responses"',
+        provider = providers.get(model.partition("/")[0])
+        base = provider["openai"]
+        lines += ['model_provider = "kokpit-local"', 'model_providers.kokpit-local.name = "Kokpit local"',
+                  f'model_providers.kokpit-local.base_url = {_toml(base)}',
+                  'model_providers.kokpit-local.wire_api = "responses"',
                   # Kokpit: local means local - no usage statistics or update check to OpenAI either
                   'analytics.enabled = false', 'feedback.enabled = false', 'check_for_update_on_startup = false']
     secrets: dict[str, str] = {}

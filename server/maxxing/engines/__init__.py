@@ -265,6 +265,11 @@ def model_fits(engine: str, model: str) -> bool:
     if not model:
         return True
     p = provider_of(model)
+    if p == "delta":
+        from maxxing import providers
+        protocol = {"claude-code": "messages", "codex": "responses"}.get(engine, "chat")
+        if not providers.model_protocol(model, protocol):
+            return False
     if caps(engine)["models"] == "provider":
         own = getattr(module(engine), "PROVIDERS", None)
         return bool(p) and (own is None or p in own)
@@ -349,6 +354,8 @@ def local_only(engine: str, model: str, cfg: dict) -> str:
 
 
 def resolve_model(engine: str, ref: str, cfg: dict, *, small: bool = False) -> str:
+    if ref and ref.startswith("delta/") and not model_fits(engine, ref):
+        raise ValueError(f"{ref} has not passed the required protocol test for {engine}")
     return local_only(engine, _resolve_model(engine, ref, cfg, small=small), cfg)
 
 

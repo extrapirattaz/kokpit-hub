@@ -38,7 +38,7 @@ from ..security import require_auth
 router = APIRouter(prefix="/api/engines", tags=["engines"], dependencies=[Depends(require_auth)])
 _installing: set[str] = set()
 _lock = threading.Lock()
-KOKPIT_HARNESSES = ("claude-code", "codex", "opencode", "vibe")
+KOKPIT_HARNESSES = ("claude-code", "codex", "opencode", "vibe", "copilot")
 
 
 def _keys() -> set[str]:
@@ -246,7 +246,8 @@ def chat_models(eid: str) -> dict:
     st = engines.settings_of(cfg, eid)
     out, seen = [], set()
     # Kokpit: the local models (Ollama) are always offered to an engine that can run them, no favourite needed
-    local = [{"id": m["id"], "provider": p["id"], "base": False}
+    local = [{"id": m["id"], "provider": p["id"], "base": False,
+              "label": m.get("name") or m["id"], "inference": m.get("inference", p["id"])}
              for p in providers.for_engine(eid) if p.get("local")
              for m in providers.catalog(p["id"])]
     for m in _base_models(eid, cfg) + [{"id": f, "provider": engines.provider_of(f) or "", "base": False}
@@ -256,6 +257,7 @@ def chat_models(eid: str) -> dict:
         seen.add(m["id"])
         m["missing"] = providers.missing_for(cfg, eid, m["id"])   # a provider without its key: shown, not usable
         m["free"] = m["id"].endswith(":free") or m["id"].endswith("/free")
+        m["inference"] = m.get("inference") or (m["id"].split("/")[1] if m["provider"] == "delta" and "/" in m["id"] else m["provider"])
         out.append(m)
     return {"engine": eid, "label": engines.caps(eid)["label"], "default": st["model"], "models": out}
 
@@ -275,12 +277,12 @@ def catalog(eid: str) -> dict:
     groups: list[dict] = []
     if engines.caps(eid)["models"] == "provider":
         return {"engine": eid, "groups": [
-            {"provider": p["id"], "label": p["label"], "models": providers.catalog(p["id"]),
+            {"provider": p["id"], "label": p["label"], "models": [m for m in providers.catalog(p["id"]) if engines.model_fits(eid, m["id"])],
              "connected": providers.connected(cfg, p["id"])}
             for p in providers.for_engine(eid) if p.get("local")]}
     for p in providers.for_engine(eid):
         if p.get("local"):
-            groups.append({"provider": p["id"], "label": p["label"], "models": providers.catalog(p["id"]),
+            groups.append({"provider": p["id"], "label": p["label"], "models": [m for m in providers.catalog(p["id"]) if engines.model_fits(eid, m["id"])],
                            "connected": providers.connected(cfg, p["id"])})
     return {"engine": eid, "groups": groups}
 

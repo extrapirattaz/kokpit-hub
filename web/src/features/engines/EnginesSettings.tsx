@@ -17,6 +17,7 @@ import { Callout, SettingRow } from '@/features/common'
 import { ENGINE_UI } from '@/engines'
 import { SectionStack, SettingsCard } from '@/pages/settings/sections/ui'
 import { EngineLogo } from '@/engines/EngineLogo'
+import { inferenceOf, inferenceLabel } from '@/engines/inference'
 import { FallbackCard } from './FallbackCard'
 import { ProvidersSettingsSection } from './ProvidersSettings'
 import { isBeta, WhatChanges } from './WhatChanges'
@@ -256,12 +257,16 @@ function ModelsCard({ e }: { e: Engine }) {
   const save = useSaveEngines()
   const [wanted, setWanted] = React.useState(false)
   const { data: cat, isFetching } = useEngineCatalog(e.id, wanted)
+  const [inference, setInference] = React.useState('')
+  const backends = [...new Set((cat?.groups || []).flatMap((g) => g.models.map((m) => m.inference || inferenceOf(m.id))).filter(Boolean))]
   const patch = (p: { model?: string; small_model?: string; favorites?: string[] }) => save.mutate({ settings: { [e.id]: p } })
   const options = (withDefault: boolean) => () => {
     const out: { value: string; label: string; hint?: string }[] = withDefault ? [{ value: '', label: t('engines.models.own') }] : []
     for (const g of cat?.groups || []) {
       for (const m of g.models) {
-        out.push({ value: m.id, label: m.id, hint: [g.label, m.free ? t('engines.model.free') : '', g.connected === false ? t('engines.providers.off') : ''].filter(Boolean).join(' · ') })
+        const backend = m.inference || inferenceOf(m.id)
+        if (inference && inference !== backend) continue
+        out.push({ value: m.id, label: m.name || m.id, hint: [inferenceLabel(backend), m.free ? t('engines.model.free') : '', g.connected === false ? t('engines.providers.off') : ''].filter(Boolean).join(' · ') })
       }
     }
     if (!cat && isFetching) out.push({ value: '__loading__', label: t('engines.models.loading') })
@@ -285,6 +290,11 @@ function ModelsCard({ e }: { e: Engine }) {
   return (
     <SettingsCard title={t('engines.models.title')} description={t('engines.models.desc')}>
       <div className="grid gap-5" data-testid={`engine-models-${e.id}`}>
+        <div className="grid gap-1.5" onPointerDown={() => setWanted(true)} onFocus={() => setWanted(true)}>
+          <span className="text-sm font-medium">{t('inference.reference')}</span>
+          <Combobox value={inference} onChange={setInference} options={() => [{ value: '', label: t('inference.all') }, ...backends.map((id) => ({value: id, label: inferenceLabel(id)}))]} labelOf={(v) => v ? inferenceLabel(v) : t('inference.all')} aria-label={t('inference.reference')} data-testid="reference-inference" />
+          <p className="text-xs text-muted-foreground">{t('inference.referenceHint')}</p>
+        </div>
         <div className="grid gap-1.5">
           <span className="text-sm font-medium">{t('engines.models.default')}</span>
           {picker(e.settings.model, (v) => patch({ model: v }), t('engines.models.default'), 'engine-model-default')}

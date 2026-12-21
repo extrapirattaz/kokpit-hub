@@ -57,7 +57,7 @@ PIN = "2.4.2"                       # the OpenCode version Harness was tested wi
 NPM_SCOPE = "@opencode"
 ADAPTER_VERSION = "2"
 COST_KIND = "reported"              # OpenCode says the dollars of each step
-DEFAULT_MODEL = "openrouter/openrouter/free"
+DEFAULT_MODEL = "ollama/qwen3.8:27b"
 WINDOW = 128_000                    # context window reported when OpenCode does not say (most models: more)
 
 # OpenCode tool -> (kind, input field map to the canonical names of contract.INPUT_FIELDS). The tool keeps its own name.

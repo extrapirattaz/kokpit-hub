@@ -100,7 +100,7 @@ def _set_size(fd: int, cols: int, rows: int) -> None:
     fcntl.ioctl(fd, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
 
 
-def open_term(cwd: str, cols: int = 100, rows: int = 30) -> Term:
+def open_term(cwd: str, cols: int = 100, rows: int = 30, native_harness: str = "", native_model: str = "") -> Term:
     """A new terminal in `cwd` (a folder under files_root). 403 term_off, 400 bad_cwd, 409 too_many."""
     if not enabled():
         raise TermError(403, "term_off", "the terminal is off: Settings -> Features -> Terminal")
@@ -111,6 +111,13 @@ def open_term(cwd: str, cols: int = 100, rows: int = 30) -> Term:
         raise TermError(400, "bad_cwd", "no such folder") from None
     if not p.is_dir() or not _inside_root(p):
         raise TermError(400, "bad_cwd", "the folder must be inside the files root")
+    if native_harness:
+        from . import engines
+        if native_harness not in ("copilot", "opencode", "vibe", "hermes", "claude-code", "codex") or not engines.is_local(native_model):
+            raise TermError(400, "bad_native_harness", "Choose an installed native harness and a local model")
+        launcher = Path.home() / ".local/bin/kokpit-native-harness"
+        if not launcher.is_file():
+            raise TermError(409, "native_launcher_missing", "Native harness launcher is not installed")
     global _opening
     with _lock:                                   # the place is taken before the shell starts: opens at once
         live = [t for t in _terms.values() if t.exit is None]
@@ -118,19 +125,20 @@ def open_term(cwd: str, cols: int = 100, rows: int = 30) -> Term:
             raise TermError(409, "too_many", f"{MAX_TERMS} terminals are open: close one first")
         _opening += 1
     try:
-        return _start(p, cols, rows)
+        return _start(p, cols, rows, native_harness, native_model)
     finally:
         with _lock:
             _opening -= 1
 
 
-def _start(p: Path, cols: int, rows: int) -> Term:
+def _start(p: Path, cols: int, rows: int, native_harness: str = "", native_model: str = "") -> Term:
     # A login shell, leader of its own session with the pty as its controlling terminal (job control, Ctrl+C):
     # `setsid -c` (util-linux). subprocess forks in C: no Python code runs in the child of this threaded server.
     fd, slave = pty.openpty()
     try:
         sh = _shell()
-        proc = subprocess.Popen([shutil.which("setsid") or "setsid", "-c", sh, "-l"], stdin=slave, stdout=slave,
+        command = [str(Path.home() / ".local/bin/kokpit-native-harness"), native_harness, native_model] if native_harness else [sh, "-l"]
+        proc = subprocess.Popen([shutil.which("setsid") or "setsid", "-c", *command], stdin=slave, stdout=slave,
                                 stderr=slave, cwd=p, env=_env(), close_fds=True)
     except OSError as e:
         os.close(fd)
@@ -140,7 +148,7 @@ def _start(p: Path, cols: int, rows: int) -> Term:
     pid = proc.pid
     _set_size(fd, cols, rows)
     os.set_blocking(fd, False)
-    t = Term(id=secrets.token_hex(6), cwd=str(p), pid=pid, fd=fd, started=time.time(), title=p.name or "/", proc=proc)
+    t = Term(id=secrets.token_hex(6), cwd=str(p), pid=pid, fd=fd, started=time.time(), title=f"{native_harness} · {native_model}" if native_harness else p.name or "/", proc=proc)
     with _lock:
         _terms[t.id] = t
     if _loop is not None:

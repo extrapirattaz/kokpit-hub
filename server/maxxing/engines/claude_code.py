@@ -118,7 +118,7 @@ from maxxing.engines import contract as C   # noqa: E402
 
 ID, LABEL = "claude-code", "Claude Code"
 SUBSCRIPTION = {"id": "claude", "label": "Claude subscription", "quota": "claude", "url": "https://claude.ai"}
-PROVIDERS = ("openrouter", "ollama")        # key providers it accepts (providers.KEY_PROVIDERS)
+PROVIDERS = ("openrouter", "ollama", "delta")        # key providers it accepts (providers.KEY_PROVIDERS)
 FALLBACK_MODELS = (("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5"),
                    ("claude-haiku-5-5", "Haiku 5.5"))   # offered when its list of models cannot be read
 REVIEW_MODELS = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5"}   # memory review: an alias -> a pinned id
@@ -175,7 +175,7 @@ CAPS: dict = {
     "acceptEdits", "default", "plan", "sandbox", "ask"], "sandbox": "native", "memory": "native", "skills":
     True, "mcp": True, "cost": "reported", "quotas": True, "effort": ["low", "medium", "high", "xhigh", "max"],
     "models": "default", "images": True, "thinking": True, "agents": True, "oneshot": True,
-    "via": ["openrouter", "ollama"],
+    "via": ["openrouter", "ollama", "delta"],
     "subagents": True, "ask_user": True, "voice": True,
 }
 

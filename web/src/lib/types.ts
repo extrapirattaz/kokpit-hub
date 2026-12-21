@@ -2172,10 +2172,10 @@ export type EnginesState = { active: string; default: string; engines: Engine[];
 /** GET /api/engines/{id}/impact: what a switch to it would refuse. */
 export type EngineImpact = { engine: string; plan_sessions: number; agents: number; agents_boxed: number; modes: string[]; aside: boolean }
 /** GET /api/engines/models: the chat's list for the active engine (its own models, then the favourites). */
-export type ChatModel = { id: string; label?: string; provider: string; base: boolean; missing: string; free: boolean; context_window?: number | null }
+export type ChatModel = { id: string; label?: string; provider: string; base: boolean; missing: string; free: boolean; context_window?: number | null; inference?: string }
 export type ChatModels = { engine: string; label: string; default: string; models: ChatModel[] }
 /** GET /api/engines/{id}/catalog: every model it could run, by provider (favourites). */
-export type EngineCatalog = { engine: string; groups: { provider: string; label: string; connected: boolean | null; models: { id: string; name: string; free: boolean }[] }[] }
+export type EngineCatalog = { engine: string; groups: { provider: string; label: string; connected: boolean | null; models: { id: string; name: string; free: boolean; inference?: string }[] }[] }
 /** GET /api/providers (Settings -> Providers). */
 export type Provider = {
   id: string

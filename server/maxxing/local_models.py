@@ -45,7 +45,7 @@ MAX_KEYS = 50
 MAX_BACKENDS = 20
 GATEWAY = "/api/local-models/v1"
 # OpenAI-compatible servers looked for on this machine (127.0.0.1 only): port -> name shown
-PROBE_PORTS = {8080: "LocalAI / llama.cpp", 1234: "LM Studio", 9931: "llama.cpp", 8000: "vLLM / Speaches", 8090: "LocalAI"}
+PROBE_PORTS = {9940: "Delta - moteurs locaux", 8080: "LocalAI / llama.cpp", 1234: "LM Studio", 9931: "llama.cpp", 8000: "vLLM / Speaches", 8090: "LocalAI"}
 # What a model does (`kind`), from the capabilities a server reports (LocalAI's /v1/models/capabilities, Ollama's
 # /api/show): the first match wins, a model with capabilities but none of these is a text model.
 KINDS = ("text", "vision", "embeddings", "image", "transcript", "tts", "video", "3d")

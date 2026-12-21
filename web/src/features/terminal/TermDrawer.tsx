@@ -24,7 +24,7 @@ const MIN_H = 140
 
 type ViewApi = { selection: () => string; focus: () => void; send: (s: string) => void }
 
-export default function TermDrawer({ sid, places, onQuote, onHide }: { sid: string; places: TermPlace[]; onQuote: (text: string) => void; onHide: () => void }) {
+export default function TermDrawer({ sid, places, onQuote, onHide, nativeModel }: { sid: string; places: TermPlace[]; onQuote: (text: string) => void; onHide: () => void; nativeModel?: string }) {
   const t = useT()
   const qc = useQueryClient()
   const mobile = useIsMobile()
@@ -47,11 +47,11 @@ export default function TermDrawer({ sid, places, onQuote, onHide }: { sid: stri
   }, [data, ui])
 
   const open = React.useCallback(
-    async (cwd: string) => {
+    async (cwd: string, nativeHarness?: string) => {
       if (opening.current) return
       opening.current = true
       try {
-        const r = await termApi.open(cwd, 100, 24)
+        const r = await termApi.open(cwd, 100, 24, nativeHarness && nativeModel ? { harness: nativeHarness, model: nativeModel } : undefined)
         fresh.set(r.id, r.token)
         ui().add(sid, r.id)
         void qc.invalidateQueries({ queryKey: termKey })
@@ -61,7 +61,7 @@ export default function TermDrawer({ sid, places, onQuote, onHide }: { sid: stri
         opening.current = false
       }
     },
-    [sid, qc, t, ui],
+    [sid, qc, t, ui, nativeModel],
   )
 
   // opened with no terminal: one in the first place (the session's repository, else its topic folder)
@@ -152,6 +152,8 @@ export default function TermDrawer({ sid, places, onQuote, onHide }: { sid: stri
                   <Sensitive>{p.label || t('term.topicFolder')}</Sensitive>
                 </DropdownMenuItem>
               ))}
+              {nativeModel && places[0] && <><div className="px-2 py-1.5 text-xs text-muted-foreground">{t('inference.native')}</div>
+                {['copilot', 'vibe', 'opencode', 'hermes', 'claude-code', 'codex'].map((h) => <DropdownMenuItem key={h} onSelect={() => void open(places[0].path, h)} data-testid={`native-${h}`}>{h}</DropdownMenuItem>)}</>}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>

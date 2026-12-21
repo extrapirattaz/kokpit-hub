@@ -37,7 +37,7 @@ export function agentBody(o: { where: string; display: string; avatar: AgentAvat
     display_name: o.display.trim(),
     description: '',
     avatar: o.avatar,
-    model: o.brain ? (/^(ollama|llamacpp|sglang|vllm|dwarfstar)\//.test(o.brain) ? o.brain : `ollama/${o.brain}`) : '',
+    model: o.brain ? (/^(ollama|delta|llamacpp|sglang|vllm|dwarfstar)\//.test(o.brain) ? o.brain : `ollama/${o.brain}`) : '',
     // Kokpit: an agent always works on the computer itself, never in a sandbox (Taz, 20/12/2026)
     sandbox: false,
     disallowed_tools: internet ? [] : WEB_TOOLS,

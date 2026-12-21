@@ -15,7 +15,7 @@ export function useTermState(enabled = true) {
 export const termApi = {
   enable: (password: string) => api.post<{ enabled: boolean }>('/api/term/enable', { password }),
   disable: () => api.post<{ enabled: boolean; closed: number }>('/api/term/disable', {}),
-  open: (cwd: string, cols: number, rows: number) => api.post<TermInfo & { token: string }>('/api/term', { cwd, cols, rows }),
+  open: (cwd: string, cols: number, rows: number, native?: { harness: string; model: string }) => api.post<TermInfo & { token: string }>('/api/term', { cwd, cols, rows, ...(native ? { native_harness: native.harness, native_model: native.model } : {}) }),
   token: (id: string) => api.post<{ token: string }>(`/api/term/${id}/token`, {}),
   close: (id: string) => api.del<{ ok: boolean }>(`/api/term/${id}`),
 }

@@ -944,6 +944,7 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
             <TermDrawer
               sid={sid}
               places={termPlaces}
+              nativeModel={session?.model || eng.caps?.settings?.model || undefined}
               onHide={() => {
                 toggleTerm(false)
                 composer.current?.focus()

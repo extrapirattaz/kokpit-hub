@@ -70,12 +70,14 @@ class OpenIn(BaseModel):
     cwd: str
     cols: int = 100
     rows: int = 30
+    native_harness: str = ""
+    native_model: str = ""
 
 
 @router.post("", dependencies=AUTH)
 async def open_term(body: OpenIn):
     try:
-        t = await asyncio.to_thread(terminal.open_term, body.cwd, body.cols, body.rows)
+        t = await asyncio.to_thread(terminal.open_term, body.cwd, body.cols, body.rows, body.native_harness, body.native_model)
         return {**t.info(), "token": terminal.token(t.id)}
     except TermError as e:
         _raise(e)

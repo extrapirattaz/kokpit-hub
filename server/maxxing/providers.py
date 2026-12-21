@@ -97,6 +97,7 @@ KEY_PROVIDERS: list[dict] = [
 # Loopback servers started by Kokpit. Each provider ID denotes a specific inference
 # engine, so selecting a model cannot silently send it to another backend.
 LOCAL_ENGINE_ENDPOINTS = {
+    "delta": ("Delta (moteurs locaux)", "http://127.0.0.1:9940"),
     "llamacpp": ("llama.cpp", "http://127.0.0.1:9931"),
     "sglang": ("SGLang", "http://127.0.0.1:30000"),
     "vllm": ("vLLM", "http://127.0.0.1:8000"),
@@ -115,6 +116,18 @@ def is_local_provider(pid: str) -> bool:
     return pid in LOCAL_PROVIDER_IDS
 
 
+def model_protocol(model: str, protocol: str) -> bool:
+    """The selected model must have passed the actual protocol's tool-call test."""
+    if not model.startswith("delta/"):
+        return True
+    from pathlib import Path
+    try:
+        path = Path.home() / ".local/share/kokpit/inference/model-protocols.json"
+        return bool(json.loads(path.read_text()).get(model.removeprefix("delta/"), {}).get(protocol))
+    except (OSError, ValueError):
+        return False
+
+
 def _local(p: dict) -> dict:
     """A local provider with the address of this server's Ollama (Anthropic- and OpenAI-compatible APIs)."""
     if not p.get("local"):
@@ -122,7 +135,7 @@ def _local(p: dict) -> dict:
     from maxxing import local_models
     if p["id"] in LOCAL_ENGINE_ENDPOINTS:
         _, base = LOCAL_ENGINE_ENDPOINTS[p["id"]]
-        return {**p, "openai": base + "/v1"}
+        return {**p, "openai": base + "/v1", **({"anthropic": base} if p["id"] in ("delta", "llamacpp", "dwarfstar") else {})}
     base = local_models.ollama_url()
     return {**p, "anthropic": base, "openai": base + "/v1"}
 
@@ -397,6 +410,14 @@ def local_context_window(pid: str, name: str) -> int | None:
                         return value
                 except (IndexError, ValueError, TypeError):
                     pass
+        if pid == "delta":
+            import re
+            match = re.search(r"(\d+) token context", str(m.get("description", "")))
+            if match:
+                return int(match.group(1))
+        meta = m.get("meta") or {}
+        if isinstance(meta.get("n_ctx"), int) and meta["n_ctx"] > 0:
+            return meta["n_ctx"]
         for field in ("max_model_len", "max_context_length", "context_length"):
             value = m.get(field)
             if isinstance(value, int) and value > 0:
@@ -410,7 +431,8 @@ def _local_openai_catalog(pid: str, p: dict) -> list[dict]:
             data = (json.loads(r.read()) or {}).get("data") or []
     except Exception:
         return []
-    return [{"id": f"{pid}/{m['id']}", "name": m["id"], "free": True}
+    return [{"id": f"{pid}/{m['id']}", "name": m.get("name") or m["id"], "free": True,
+             "inference": m["id"].split("/", 1)[0] if pid == "delta" else pid}
             for m in data if isinstance(m, dict) and isinstance(m.get("id"), str)
             and "embed" not in m["id"].lower()]
 

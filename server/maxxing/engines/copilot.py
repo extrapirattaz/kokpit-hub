@@ -26,29 +26,31 @@ carry no message id (the model's own text always has one). Stdlib only.
 """
 from __future__ import annotations
 
+import json
 import os
 import sys
 
+from maxxing import providers
 from maxxing.engines import acp, contract, helper, pricelist
 
 ID, LABEL = "copilot", "GitHub Copilot CLI"
 PROTOCOL = 2
-PROVIDERS = ("openrouter", "github-copilot")                 # key providers it accepts (providers.KEY_PROVIDERS)
+PROVIDERS = ("openrouter", "github-copilot", *providers.LOCAL_PROVIDER_IDS)                 # key providers it accepts (providers.KEY_PROVIDERS)
 CAPS: dict = {
     "vendor": "GitHub", "status": "beta", "rules": "sandbox", "auth": ["api_key"], "resume": True,
     "steer": True, "inject": False, "aside": False, "plan_mode": False, "approvals": False,
     "modes": ["bypass", "sandbox"], "sandbox": "harness", "memory": "native", "skills": True, "mcp": True,
     "cost": "estimated", "quotas": False, "effort": [], "models": "provider", "images": False, "thinking": True,
-    "agents": True, "oneshot": True, "via": [], "subagents": False, "ask_user": False, "voice": True,
+    "agents": True, "oneshot": True, "via": list(providers.LOCAL_PROVIDER_IDS), "subagents": False, "ask_user": False, "voice": True,
 }
 BIN_ENV, BIN_PATH = "MAXXING_COPILOT_BIN", "npm/node_modules/.bin/copilot"
 FORWARDED_ENV = (BIN_ENV, "FAKE_COPILOT_DIR")    # what the runner unit receives (the binary, the test double)
-PIN = "1.0.118"                              # the Copilot CLI version Harness was tested with
+PIN = "1.0.129"                              # the Copilot CLI version Harness was tested with
 PACKAGE = "@github/copilot"
 NODE_MIN = (18, 0, 0)                        # its npm package is a small Node.js launcher of a native program
 ADAPTER_VERSION = "1"
 COST_KIND = "estimated"
-DEFAULT_MODEL = "openrouter/openai/gpt-4.1-mini"
+DEFAULT_MODEL = "ollama/qwen3.8:27b"
 VENDOR_MODELS = "openrouter/openai/"         # the models of the vendor of its default model (the chat's list)
 WINDOW = 128_000                             # what it assumes for a model it does not know
 API_DOMAINS = ["openrouter.ai", "api.githubcopilot.com", "api.github.com", "github.com"]
@@ -113,6 +115,21 @@ def setup(run: "helper.Run") -> dict[str, str]:
     env.update(COPILOT_HOME=str(cfg), COPILOT_CACHE_HOME=str(cache), COPILOT_OFFLINE="true",
                COPILOT_AUTO_UPDATE="false", COPILOT_TELEMETRY_DISABLED="true")
     got = model_env(run.model, dict(os.environ))
+    pid, _, name = run.model.partition("/")
+    if providers.is_local_provider(pid) and name:
+        p = providers.get(pid)
+        ctx = providers.local_context_window(pid, name) or WINDOW
+        output = min(16384, ctx // 4)
+        file = cfg / "providers.json"
+        file.write_text(json.dumps({
+            "providers": [{"name": "kokpit", "type": "openai", "baseUrl": p["openai"],
+                           "wireApi": "completions"}],
+            "models": [{"provider": "kokpit", "id": "selected", "wireModel": name,
+                        "name": name, "maxPromptTokens": ctx-output,
+                        "maxOutputTokens": output, "maxContextWindowTokens": ctx}],
+        }))
+        file.chmod(0o600)
+        got = {"COPILOT_PROVIDERS_CONFIG": str(file), "COPILOT_MODEL": "kokpit/selected"}
     env.update(got)
     for k in [k for k, v in got.items() if v == ""]:
         env.pop(k, None)
@@ -137,6 +154,8 @@ class Turn(acp.Turn):
     def argv(self, binary: str) -> list[str]:
         out = [binary, "--acp", "--no-auto-update", "--disable-client-telemetry", "--disable-builtin-mcps",
                "--no-ask-user", "--secret-env-vars", f"COPILOT_PROVIDER_API_KEY,{TOKEN}"]
+        if providers.is_local_provider(self.run.model.partition("/")[0]):
+            out += ["--model", "kokpit/selected"]
         return out
 
     def _open(self) -> None:
