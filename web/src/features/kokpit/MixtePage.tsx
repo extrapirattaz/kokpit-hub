@@ -6,12 +6,11 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Play, Plus, Save, Sparkles, Trash2 } from 'lucide-react'
 import { useT, type TFn } from '@/i18n'
 import { errorMessage } from '@/lib/api'
-import { useWorkspace } from '@/lib/queries'
+import { useChatModels, useWorkspace } from '@/lib/queries'
 import { Button, Card, Checkbox, Input, Select, Textarea, confirm, toast } from '@/components/ui'
 import { Page } from '@/components/shell/Page'
 import { mixteApi, mixteKey, useMixte, type Plan, type PlanNode } from './api'
 
-const CLAUDE = ['opus', 'sonnet', 'haiku']
 const BOX_W = 176
 const BOX_H = 50
 const GAP_X = 56
@@ -20,7 +19,7 @@ const GAP_Y = 18
 /** The plan shown first: local models when the server has some (the review by another model than the work). */
 function starter(t: TFn, models: string[] = []): Plan {
   const local = models.filter((m) => !/rerank|embed|ocr/i.test(m))   // they cannot write nor review
-  const [a, b] = local.length ? [`ollama/${local[0]}`, `ollama/${local[1] ?? local[0]}`] : ['sonnet', 'opus']
+  const [a, b] = local.length ? [local[0], local[1] ?? local[0]] : ['ollama/qwen3:8b', 'ollama/gpt-oss:20b']
   return {
     name: t('kok.mixte.newPlan'),
     ultra: false,
@@ -37,6 +36,8 @@ export default function MixtePage() {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const { data } = useMixte()
+  const { data: chatModels } = useChatModels()
+  const models = React.useMemo(() => (chatModels?.models || []).filter((m) => !m.missing).map((m) => m.id), [chatModels])
   const { data: ws } = useWorkspace()
   const [plan, setRaw] = React.useState<Plan>(() => starter(t))
   const [touched, setTouched] = React.useState(false)
@@ -46,8 +47,8 @@ export default function MixtePage() {
   }
   // the local models arrive after the first paint: the untouched starter plan takes them
   React.useEffect(() => {
-    if (!touched && data?.models?.length) setRaw(starter(t, data.models))
-  }, [data?.models, touched, t])
+    if (!touched && models.length) setRaw(starter(t, models))
+  }, [models, touched, t])
   const [preset, setPreset] = React.useState('')
   const [project, setProject] = React.useState('')
   const [checked, setChecked] = React.useState<{ graph: Plan; waves: string[][] } | null>(null)
@@ -116,7 +117,7 @@ export default function MixtePage() {
             size="sm"
             variant="outline"
             onClick={() => {
-              setPlan(starter(t, data?.models))
+              setPlan(starter(t, models))
               setPreset('')
             }}
           >
@@ -223,7 +224,7 @@ export default function MixtePage() {
             {t('kok.mixte.addStep')}
           </Button>
           <datalist id="mixte-models">
-            {[...CLAUDE, ...(data?.models || [])].map((m) => (
+            {models.map((m) => (
               <option key={m} value={m} />
             ))}
           </datalist>

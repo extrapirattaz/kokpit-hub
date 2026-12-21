@@ -9,7 +9,7 @@ import { Link, useNavigate } from 'react-router'
 import { Bot, Dices, Plus, Sparkles } from 'lucide-react'
 import { useLang, useT } from '@/i18n'
 import { errorMessage, isApiError } from '@/lib/api'
-import { agentRoute, useAgents, useCreateAgent, useCreateProject, useCreateTopic, useRunAgent, useSaveSettings, useSettings, useWorkspace } from '@/lib/queries'
+import { agentRoute, useAgents, useCreateAgent, useCreateProject, useCreateTopic, useRunAgent, useSaveSettings, useSettings, useWorkspace, useChatModels } from '@/lib/queries'
 import type { Agent, AgentAvatar, AgentInput } from '@/lib/types'
 import { SLUG_RE, slugify } from '@/lib/utils'
 import { fmtRelative } from '@/lib/format'
@@ -17,11 +17,11 @@ import { Button, Card, FormField, Input, Select, Sheet, SheetBody, SheetContent,
 import { Callout } from '@/features/common'
 import { AgentAvatarIcon, randomAvatar } from '@/features/agents/Avatar'
 import { statusOf } from '@/features/agents/parts'
-import { useKno, useMachines, usePeople } from './api'
+import { useKno, useMachines } from './api'
 
 // shortcut: measured on 16/12/2026 with Claude Code on Ollama 0.40 (gpt-oss calls its tools, qwen3-coder:30b writes
 // them as text); the first one installed is picked, the owner can take any other. Update when another model is tried.
-const AGENT_BRAINS = ['gpt-oss:120b', 'gpt-oss:20b']
+const AGENT_BRAINS = ['ollama/gpt-oss:120b', 'ollama/gpt-oss:20b']
 const WEB_TOOLS = ['WebFetch', 'WebSearch']
 // a workspace with no topic yet (a new server): the agents get a project of their own, made when the owner clicks
 const NEW_HOME = { project: 'agents', topic: 'general', path: 'projects/agents/topics/general' }
@@ -37,7 +37,7 @@ export function agentBody(o: { where: string; display: string; avatar: AgentAvat
     display_name: o.display.trim(),
     description: '',
     avatar: o.avatar,
-    model: o.brain ? `ollama/${o.brain}` : '',
+    model: o.brain ? (/^(ollama|llamacpp|sglang|vllm|dwarfstar)\//.test(o.brain) ? o.brain : `ollama/${o.brain}`) : '',
     // Kokpit: an agent always works on the computer itself, never in a sandbox (Taz, 20/12/2026)
     sandbox: false,
     disallowed_tools: internet ? [] : WEB_TOOLS,
@@ -64,7 +64,7 @@ export function AgentMaker({ open, onOpenChange }: { open: boolean; onOpenChange
   const t = useT()
   const navigate = useNavigate()
   const { data: ws } = useWorkspace()
-  const { data: people } = usePeople()
+  const { data: chatModels } = useChatModels()
   const { data: machines } = useMachines()
   const { data: kno } = useKno()
   const { data: settings } = useSettings()
@@ -77,8 +77,8 @@ export function AgentMaker({ open, onOpenChange }: { open: boolean; onOpenChange
   }, [ws, t])
   const newProject = useCreateProject()
   const newTopic = useCreateTopic()
-  // this server's models: one on another machine is not reached by the agent's engine (ollama/ = this server)
-  const brains = React.useMemo(() => (people?.models || []).filter((m) => !people?.added.includes(m)), [people])
+  // The model includes its serving backend and is compatible with the selected harness.
+  const brains = React.useMemo(() => (chatModels?.models || []).filter((m) => !m.missing && !/embed|rerank|ocr/i.test(m.id)).map((m) => m.id), [chatModels])
   const devices = (machines?.machines || []).filter((m) => m.kind === 'device')
   const [display, setDisplay] = React.useState('')
   const [avatar, setAvatar] = React.useState<AgentAvatar>(() => randomAvatar())

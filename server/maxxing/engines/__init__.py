@@ -332,7 +332,8 @@ LOCAL_FALLBACK = "ollama/qwen3:8b"   # shortcut: no local model chosen anywhere;
 
 def is_local(model: str) -> bool:
     """A model served on this network (this server's Ollama): Kokpit Hub never sends a turn anywhere else."""
-    return provider_of(model or "") == "ollama"
+    from maxxing import providers
+    return providers.is_local_provider(provider_of(model or ""))
 
 
 def local_only(engine: str, model: str, cfg: dict) -> str:

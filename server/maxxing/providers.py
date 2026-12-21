@@ -94,7 +94,25 @@ KEY_PROVIDERS: list[dict] = [
     {"id": "ollama", "label": "Ollama (local)", "kind": "key", "local": True, "env": "OLLAMA_API_KEY", "quota": "",
      "catalog": "local", "url": ""},
 ]
-LOCAL_KEY = "ollama"                     # Ollama asks for no key; Claude Code needs a non-empty token
+# Loopback servers started by Kokpit. Each provider ID denotes a specific inference
+# engine, so selecting a model cannot silently send it to another backend.
+LOCAL_ENGINE_ENDPOINTS = {
+    "llamacpp": ("llama.cpp", "http://127.0.0.1:9931"),
+    "sglang": ("SGLang", "http://127.0.0.1:30000"),
+    "vllm": ("vLLM", "http://127.0.0.1:8000"),
+    "dwarfstar": ("DwarfStar", "http://127.0.0.1:9932"),
+}
+LOCAL_PROVIDER_IDS = ("ollama", *LOCAL_ENGINE_ENDPOINTS)
+KEY_PROVIDERS.extend(
+    {"id": pid, "label": label, "kind": "key", "local": True,
+     "env": f"KOKPIT_{pid.upper()}_KEY", "quota": "", "catalog": "local-openai", "url": ""}
+    for pid, (label, _) in LOCAL_ENGINE_ENDPOINTS.items()
+)
+LOCAL_KEY = "ollama"  # non-empty placeholder for loopback servers without a key
+
+
+def is_local_provider(pid: str) -> bool:
+    return pid in LOCAL_PROVIDER_IDS
 
 
 def _local(p: dict) -> dict:
@@ -102,6 +120,9 @@ def _local(p: dict) -> dict:
     if not p.get("local"):
         return p
     from maxxing import local_models
+    if p["id"] in LOCAL_ENGINE_ENDPOINTS:
+        _, base = LOCAL_ENGINE_ENDPOINTS[p["id"]]
+        return {**p, "openai": base + "/v1"}
     base = local_models.ollama_url()
     return {**p, "anthropic": base, "openai": base + "/v1"}
 
@@ -313,8 +334,10 @@ def catalog(pid: str, max_age_s: float = 3600) -> list[dict]:
     url = (p or {}).get("catalog")
     if not url:
         return []
-    if url == "local":                       # the text models installed in this server's Ollama
+    if url == "local":
         return _local_catalog(pid, p)
+    if url == "local-openai":
+        return _local_openai_catalog(pid, p)
     if url == "models.dev":                  # a vendor's own API: its models that write text and call tools
         from maxxing.engines import pricelist
         return [{"id": f"{pid}/{mid}", "name": m.get("name") or mid, "free": False}
@@ -346,6 +369,50 @@ def catalog(pid: str, max_age_s: float = 3600) -> list[dict]:
         return old
     _cache["catalog:" + pid] = (time.time(), {"list": got})
     return got
+
+
+def local_context_window(pid: str, name: str) -> int | None:
+    """Return the server's declared per-model context when available.
+
+    llama.cpp's router reports both trained context and launch options. Its
+    loaded worker's actual --ctx-size takes precedence over the trained limit.
+    """
+    if pid not in LOCAL_ENGINE_ENDPOINTS:
+        return None
+    provider = get(pid)
+    try:
+        with urllib.request.urlopen(provider["openai"] + "/models", timeout=2) as r:
+            models = (json.loads(r.read()) or {}).get("data") or []
+    except Exception:
+        return None
+    for m in models:
+        if not isinstance(m, dict) or (m.get("id") != name and name not in (m.get("aliases") or [])):
+            continue
+        args = (m.get("status") or {}).get("args") or []
+        for option in ("--ctx-size", "-c"):
+            if option in args:
+                try:
+                    value = int(args[args.index(option) + 1])
+                    if value > 0:
+                        return value
+                except (IndexError, ValueError, TypeError):
+                    pass
+        for field in ("max_model_len", "max_context_length", "context_length"):
+            value = m.get(field)
+            if isinstance(value, int) and value > 0:
+                return value
+    return None
+
+
+def _local_openai_catalog(pid: str, p: dict) -> list[dict]:
+    try:
+        with urllib.request.urlopen(p["openai"] + "/models", timeout=1.5) as r:
+            data = (json.loads(r.read()) or {}).get("data") or []
+    except Exception:
+        return []
+    return [{"id": f"{pid}/{m['id']}", "name": m["id"], "free": True}
+            for m in data if isinstance(m, dict) and isinstance(m.get("id"), str)
+            and "embed" not in m["id"].lower()]
 
 
 def _local_catalog(pid: str, p: dict) -> list[dict]:

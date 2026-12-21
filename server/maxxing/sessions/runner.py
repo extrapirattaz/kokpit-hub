@@ -590,7 +590,7 @@ class Runner:
             engines.resolve_model(eng, (agent.get("model") or "").strip(), cfg)
         # another harness than the product's: a local default stays local, never that harness's cloud model
         local = str(cfg.get("default_model") or "")
-        if not (own and model == own) and eng != engines.active(cfg) and local.startswith("ollama/") and engines.model_fits(eng, local):
+        if not (own and model == own) and eng != engines.active(cfg) and engines.is_local(local) and engines.model_fits(eng, local):
             model = local
         # an unattended turn that took over from an engine that stopped (fallback.py): the engine of its chain
         eng, model = fallback.pick(item, eng, model, own, (agent.get("model") or "").strip(), cfg)
@@ -752,7 +752,7 @@ class Runner:
                                                  else "work"),
                                              kokpit_projects.note_of(str(meta.get("path") or "")),
                                              # a local model only: the owner's contacts never leave the network
-                                             kokpit_memory.about_note(cfg) if str(model).startswith("ollama/")
+                                             kokpit_memory.about_note(cfg) if engines.is_local(str(model))
                                              else "",
                                              BOX_NOTE.format(box=meta["temp_box"]) if meta.get("temp_box") else "",
                                              agent.get("system_note"), hint,

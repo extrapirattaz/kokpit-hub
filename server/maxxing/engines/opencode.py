@@ -36,19 +36,20 @@ import sys
 import time
 from pathlib import Path
 
+from maxxing import providers
 from maxxing.engines import contract, helper, mcp_bridge, skills
 
 ID, LABEL = "opencode", "OpenCode"
 # key providers it accepts (providers.KEY_PROVIDERS): their ids are the ones OpenCode knows them by
 PROVIDERS = ("openrouter", "anthropic", "openai", "mistral", "xai", "alibaba", "moonshotai", "deepseek",
-             "kimi-code-plan-global", "alibaba-coding-plan", "ollama")
+             "kimi-code-plan-global", "alibaba-coding-plan", *providers.LOCAL_PROVIDER_IDS)
 CREDENTIAL_ENV = ("OPENCODE_API_KEY",)                # its own sign-in variable: no other engine gets it
 # What Harness supports with this engine today (the keys: engines/__init__.py; docs/dev/ENGINES.md section 3)
 CAPS: dict = {
     "vendor": "open source (MIT)", "status": "beta", "rules": "sandbox", "auth": ["api_key"], "resume": True, "steer": True,
     "inject": False, "aside": False, "plan_mode": False, "approvals": False, "modes": ["bypass", "sandbox"],
     "sandbox": "harness", "memory": "injected", "skills": True, "mcp": True, "cost": "reported", "quotas":
-    False, "effort": [], "models": "provider", "images": False, "thinking": True, "agents": True, "oneshot": True, "via": ["ollama"],
+    False, "effort": [], "models": "provider", "images": False, "thinking": True, "agents": True, "oneshot": True, "via": list(providers.LOCAL_PROVIDER_IDS),
     "subagents": False, "ask_user": False, "voice": True,
 }
 FORWARDED_ENV = ("MAXXING_OPENCODE_BIN", "FAKE_OPENCODE_DIR")   # what the runner unit receives (the binary, the test double)
@@ -200,12 +201,12 @@ def config_for(run: "helper.Run") -> dict:
     if servers:
         cfg["mcp"] = {"servers": servers}
     model = getattr(run, "model", "") or model_of(spec)
-    if model.startswith("ollama/"):                      # this server's Ollama: nothing leaves the machine, no key
-        from maxxing import providers
-        name = model.removeprefix("ollama/")
-        cfg["provider"] = {"ollama": {"npm": "@ai-sdk/openai-compatible", "name": "Ollama",
-                                      "options": {"baseURL": providers.get("ollama")["openai"]},
-                                      "models": {name: {"name": name, "tool_call": True}}}}
+    pid, _, name = model.partition("/")
+    if name and providers.is_local_provider(pid):
+        provider = providers.get(pid)
+        cfg["provider"] = {pid: {"npm": "@ai-sdk/openai-compatible", "name": provider["label"],
+                                 "options": {"baseURL": provider["openai"]},
+                                 "models": {name: {"name": name, "tool_call": True}}}}
         cfg["share"] = "disabled"                        # Kokpit: local means local, no shared links
         cfg["autoupdate"] = False
     return cfg

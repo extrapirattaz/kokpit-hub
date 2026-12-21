@@ -29,26 +29,27 @@ import subprocess
 import sys
 from pathlib import Path
 
+from maxxing import providers
 from maxxing.engines import acp, contract, helper, pricelist
 
 ID, LABEL = "vibe", "Mistral Vibe"
 PROTOCOL = 2
-PROVIDERS = ("openrouter", "mistral")                 # key providers it accepts (providers.KEY_PROVIDERS)
+PROVIDERS = ("openrouter", "mistral", *providers.LOCAL_PROVIDER_IDS)
 CAPS: dict = {
     "vendor": "Mistral AI", "status": "beta", "rules": "sandbox", "auth": ["api_key"], "resume": True,
     "steer": True, "inject": False, "aside": False, "plan_mode": False, "approvals": False,
     "modes": ["bypass", "sandbox"], "sandbox": "harness", "memory": "injected", "skills": True, "mcp": True,
-    "cost": "estimated", "quotas": False, "effort": [], "models": "provider", "images": False, "thinking": False,
-    "agents": True, "oneshot": True, "via": [], "subagents": False, "ask_user": False, "voice": True,
+    "cost": "estimated", "quotas": False, "effort": [], "models": "provider", "images": False, "thinking": True,
+    "agents": True, "oneshot": True, "via": list(providers.LOCAL_PROVIDER_IDS), "subagents": False, "ask_user": False, "voice": True,
 }
 BIN_ENV, BIN_PATH = "MAXXING_VIBE_BIN", "venv/bin/vibe-acp"
 FORWARDED_ENV = (BIN_ENV, "FAKE_VIBE_DIR")   # what the runner unit receives (the binary, the test double)
-PIN = "3.2.0"                                # the Mistral Vibe version Harness was tested with
+PIN = "3.2.7"                                # the Mistral Vibe version Harness was tested with
 PACKAGE = "mistral-vibe"
 PYTHON_MIN = (3, 12)                         # what that version asks of Python (a GIL build)
 ADAPTER_VERSION = "1"
 COST_KIND = "estimated"
-DEFAULT_MODEL = "openrouter/mistralai/devstral-2512"
+DEFAULT_MODEL = "ollama/qwen3:8b"
 VENDOR_MODELS = "openrouter/mistralai/"      # its vendor's models in the catalogue (the chat's list)
 WINDOW = 262_144
 API_DOMAINS = ["openrouter.ai", "api.mistral.ai"]
@@ -151,14 +152,15 @@ def model_env(model: str, env: dict[str, str]) -> dict[str, str]:
     p = providers.get(pid) or {}
     if not name or not p.get("openai") or not p.get("env"):
         return {}                            # not a model of a provider it accepts: Vibe says so itself
-    price = pricelist.price_of(model)
-    entry = {"name": name, "provider": pid, "alias": ALIAS, "max_context_length": WINDOW,
+    price = {} if p.get("local") else pricelist.price_of(model)
+    window = providers.local_context_window(pid, name) if p.get("local") else None
+    entry = {"name": name, "provider": pid, "alias": ALIAS, "max_context_length": window or WINDOW,
              "input_price": round(price.get("prompt", 0.0) * 1e6, 6),
              "output_price": round(price.get("completion", 0.0) * 1e6, 6)}
     if price.get("cache_read"):
         entry["cached_input_price"] = round(price["cache_read"] * 1e6, 6)
     provider = {"name": pid, "api_base": p["openai"], "api_key_env_var": p["env"], "backend": "generic",
-                "reasoning_field_name": "reasoning"}          # without it a model's thoughts are not read
+                "reasoning_field_name": "reasoning_content" if p.get("local") else "reasoning"}
     return {"VIBE_PROVIDERS": json.dumps([provider]), "VIBE_MODELS": json.dumps([entry]), "VIBE_ACTIVE_MODEL": ALIAS}
 
 
@@ -178,6 +180,11 @@ def setup(run: "helper.Run") -> dict[str, str]:
         env["VIBE_DEFAULT_APPROVAL_POLICY"] = "ask"
     env.update(model_env(run.model, env))
     return env
+
+
+def model_setting(cfg: dict) -> str:
+    from maxxing import engines
+    return engines.local_only(ID, engines.settings_of(cfg, ID)["model"], cfg)
 
 
 def cleanup(run: "helper.Run") -> None:
