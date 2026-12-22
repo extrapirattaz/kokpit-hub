@@ -130,3 +130,13 @@ def test_a_person_never_opens_a_project(client, ollama, project):
     m = _add(client, models=[MODEL], daily_tokens=0)
     made = _device(client, m["id"]).post("/kokpit/api/chats", json={"mode": "chat", "project": project["name"]}).json()
     assert access.chat(m["id"], made["id"])["project"] == ""
+
+
+def test_a_project_without_a_linked_folder_shows_its_notes_and_every_topic(mx):
+    from maxxing import kokpit_project_tools as tools, kokpit_projects, workspace
+    workspace.create_project("carnet")
+    folder = mx["ws"] / "projects" / "carnet"
+    (folder / "notes").mkdir(exist_ok=True)
+    (folder / "notes" / "choix.md").write_text("On garde le tourniquet.", encoding="utf-8")
+    assert kokpit_projects.place("carnet") == folder.resolve()
+    assert "notes/choix.md" in tools.run("search_files", {"words": "tourniquet"}, "carnet")[0]

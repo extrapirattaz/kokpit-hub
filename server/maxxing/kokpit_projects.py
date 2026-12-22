@@ -168,14 +168,11 @@ def folder_of(path: str) -> str:
 
 
 def place(project: str) -> Path:
-    """The folder a project's conversations work in: its own, else the one it has in the workspace."""
+    """The folder of a project: its own, else the one it has in the workspace (hub, notes and every topic)."""
     d = workspace.project_dir(workspace.check_slug(project))
     if not d.is_dir():
         raise ProjectError(404, "not_found", "No such project")
-    path = f"projects/{project}/topics/{MAIN}"
-    own = folder_of(path) or str(workspace.root() / path)
-    Path(own).mkdir(parents=True, exist_ok=True)
-    return Path(own).resolve()
+    return Path(folder_of(f"projects/{project}/topics/{MAIN}") or d).resolve()
 
 
 def overview(project: str) -> dict:

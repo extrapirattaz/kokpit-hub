@@ -23,8 +23,7 @@ export function useTopicOf() {
 export function useProjectFolder(): string {
   const focus = useFocusProject()
   const { data: ws } = useWorkspace()
-  const topicOf = useTopicOf()
-  return focus && ws ? ws.projects.find((p) => p.name === focus)?.folder || `${ws.root.replace(/\/$/, '')}/${topicOf(focus)}` : ''
+  return focus && ws ? ws.projects.find((p) => p.name === focus)?.folder || `${ws.root.replace(/\/$/, '')}/projects/${focus}` : ''
 }
 
 /** Opens a project where it was left, or at `to`. */
