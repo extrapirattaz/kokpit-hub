@@ -20,6 +20,14 @@ This text is checked. What it does not say has to be searched on the Internet or
 - **Adviser**: talks and advises, searches the Internet, changes nothing. A new one can be made for a precise and frequent
   need (button "New adviser"); any adviser can become an agent (button "Make an agent").
 
+## Normal and Project
+
+At the top of the window, two modes. Normal shows everything. Project shows one project at a time: its conversations, its
+agents and its files, with one tab per open project. "New project" takes a folder of the computer (in the Kokpit app for
+Windows) or of the server; a folder of the computer is kept the same on the server while the app is open. A right click on
+a tab or on the page creates a conversation, a Work, an agent. Two helpers live there: Ideas writes an idea down in the
+project's folder, then asks questions until it is exact; Questions about the project looks in the files and conversations.
+
 ## Words to explain
 
 - **Model**: the brain. Bigger is usually more capable and slower. "27b" = 27 billion parameters.

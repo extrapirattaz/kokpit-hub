@@ -3,12 +3,13 @@
 // page still opens that page's list. Hidden while the on-screen keyboard is up (globals.css .mx-tabbar).
 import * as React from 'react'
 import { useLocation, useNavigate } from 'react-router'
-import { FolderKanban, LayoutDashboard, Menu, MessageCircle, UsersRound } from 'lucide-react'
+import { Bot, FolderKanban, LayoutDashboard, Menu, MessageCircle, UsersRound } from 'lucide-react'
 import { useHealth } from '@/lib/queries'
 import { cn } from '@/lib/utils'
 import { useT, type TKey } from '@/i18n'
 import { CountBadge, CountDot } from '@/components/ui'
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer'
+import { useInProjectMode } from '@/features/kokpit/projectMode'
 import { useNav, useSessionBadge } from './nav'
 import { pageListId } from './PageList'
 import { healthTone, StatusBlock } from './HealthIndicator'
@@ -23,6 +24,8 @@ const TABS: { to: string; label: TKey; icon: React.ElementType; testid: string }
   { to: '/sessions', label: 'nav.sessions', icon: FolderKanban, testid: 'tab-sessions' },
   { to: '/people', label: 'nav.people', icon: UsersRound, testid: 'tab-people' },
 ]
+/** Project mode: the first tab opens the project's page (ModeBar sends `/` there), the agents take the place of People. */
+const PROJECT_TABS: typeof TABS = [{ ...TABS[0], label: 'shell.mode.project' }, TABS[1], TABS[2], { to: '/agents', label: 'nav.agents', icon: Bot, testid: 'tab-agents' }]
 
 const tabClass =
   'relative flex h-12 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 pt-2 pb-0.5 text-[11px] font-medium text-muted-foreground outline-none transition-colors active:text-foreground focus-visible:text-foreground [&>svg]:size-[22px] [&>svg]:[stroke-width:1.7]'
@@ -43,6 +46,7 @@ export function TouchTabBar({ shell }: { shell?: boolean }) {
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const pages = useNav()
+  const inProject = useInProjectMode()
   const [menu, setMenu] = React.useState(false)
   const { unread, running, errors } = useSessionBadge()
   React.useEffect(() => setMenu(false), [pathname])   // Android's Back changes the page: the menu closes with it
@@ -61,8 +65,8 @@ export function TouchTabBar({ shell }: { shell?: boolean }) {
   const sessionsBadge = unread > 0 ? <CountBadge count={unread} tone={errors ? 'error' : 'unread'} className="ring-2 ring-background" /> : running > 0 ? <CountDot tone="running" /> : null
   return (
     <nav aria-label={t('shell.navigation')} data-testid="touch-tabbar" data-tour="touch-tabbar" data-shell={shell || undefined} className="mx-tabbar flex shrink-0 items-stretch border-t border-border bg-background/95 pr-[var(--safe-right)] pb-[var(--mx-tabbar-pb)] pl-[var(--safe-left)]">
-      {TABS.map((tab) => (
-        <Tab key={tab.to} testid={tab.testid} label={tab.label} icon={tab.icon} active={!menu && under(pathname, tab.to)} onClick={go(tab.to)} badge={tab.to === '/sessions' ? sessionsBadge : null} />
+      {(inProject ? PROJECT_TABS : TABS).map((tab) => (
+        <Tab key={tab.to} testid={tab.testid} label={tab.label} icon={tab.icon} active={!menu && (under(pathname, tab.to) || (tab.to === '/' && under(pathname, '/project')))} onClick={go(tab.to)} badge={tab.to === '/sessions' ? sessionsBadge : null} />
       ))}
       <Tab testid="tab-menu" label="nav.menu" icon={Menu} active={menu} onClick={() => setMenu(true)} badge={alert ? <span aria-hidden className={cn('block size-2 rounded-full ring-2 ring-background', alert)} /> : null} />
       <Drawer open={menu} onOpenChange={setMenu}>

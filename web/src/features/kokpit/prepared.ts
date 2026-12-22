@@ -4,7 +4,7 @@ import { draftUrl } from '@/features/agents/EditWithClaude'
 
 export type TalkAction =
   | { do: 'screen'; screen: string }
-  | { do: 'conversation'; mode: 'chat' | 'sandbox' | 'work'; model: string; harness: string; message: string }
+  | { do: 'conversation'; mode: 'chat' | 'sandbox' | 'work'; model: string; harness: string; message: string; /** the topic it works in ('' = none) */ topic?: string }
   | { do: 'adviser' | 'agent'; name: string; text: string }
 
 type Prepared = Extract<TalkAction, { do: 'conversation' }>
@@ -23,5 +23,5 @@ export function prepareConversation(a: Prepared): string {
   prepared = a
   if (a.mode !== 'work') return '/chat'
   localStorage.setItem(HARNESS_KEY, a.harness)
-  return draftUrl('', a.message)
+  return draftUrl(a.topic || '', a.message)
 }

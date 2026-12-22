@@ -141,9 +141,9 @@ def test_every_computer_shares_one_folder(mx, monkeypatch):
     assert shared.is_dir() and sync.shared_root() == shared
     a = sync.add("pc-a", "C:/Users/a/Partage", shared=True)
     b = sync.add("pc-b", "D:/Partage", shared=True)
-    own = sync.add("pc-a", "C:/Users/a/Partage")                  # the same folder, not shared: a pair of its own
+    again = sync.add("pc-a", "C:/Users/a/Partage")                # already kept: never carried twice
     assert a["folder"] == b["folder"] == str(shared) and a["shared"] and b["shared"]
-    assert own["id"] != a["id"] and own["folder"] != str(shared) and not own["shared"]
+    assert again["id"] == a["id"] and again["folder"] == str(shared) and len(sync.pairs("pc-a")) == 1
 
 
 def test_the_shared_folder_is_where_the_agents_work_unless_chosen(mx):
@@ -158,3 +158,45 @@ def test_a_computer_keeps_one_shared_folder(mx, monkeypatch):
     other = sync.add("pc-b", "E:/Agents", shared=True)              # another computer keeps its own side
     assert [p["id"] for p in sync.pairs("pc-a")] == [second["id"]] and first["id"] != second["id"]
     assert [p["id"] for p in sync.pairs("pc-b")] == [other["id"]]
+
+
+def test_a_python_environment_is_left_alone_on_both_sides(client, mx, monkeypatch):
+    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
+    pair = client.post("/api/kokpit/sync", json={"device": "PC-1", "dir": "C:\\work"}).json()
+    base, folder = f"/api/kokpit/sync/{pair['id']}", mx["tmp"] / "Kokpit-PC" / "PC-1" / "work"
+    for rel in ("srv-env/pyvenv.cfg", "srv-env/lib/a.py", "keep.txt"):
+        (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+        (folder / rel).write_text("x")
+    there = {"pc-env/pyvenv.cfg": [1, 1], "pc-env/lib/b.py": [1, 1], "srv-env/old.py": [1, 1], "mine.txt": [1, 1]}
+    acts = client.post(f"{base}/plan", json={"files": there}).json()["actions"]
+    assert _ops(acts) == {"keep.txt": "down", "mine.txt": "up"}
+    # files known from before the environment was recognised are forgotten, not removed
+    state = sync._load(pair["id"])
+    known = {"srv-env/lib/a.py": {"pc": [1, 1], "srv": sync.scan(folder / "srv-env")["lib/a.py"]}}
+    sync._save({**state, "files": {**state["files"], **known}})
+    acts = client.post(f"{base}/plan", json={"files": {}}).json()["actions"]
+    assert "srv-env/lib/a.py" not in _ops(acts) and (folder / "srv-env/lib/a.py").exists()
+
+
+def test_a_folder_inside_a_synced_one_uses_its_place(mx, monkeypatch):
+    import pytest
+    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
+    outer = sync.add("pc-a", "D:\\Dev")
+    inner = sync.add("pc-a", "d:\\dev\\Jeu")
+    assert inner["id"] == outer["id"] and inner["folder"] == outer["folder"] + "/Jeu" and len(sync.pairs("pc-a")) == 1
+    assert sync.add("pc-a", "D:\\Development")["id"] != outer["id"]        # a name that only starts the same
+    with pytest.raises(sync.SyncError):
+        sync.add("pc-a", "D:\\")                                          # around it: carried twice
+
+
+def test_a_project_folder_on_two_computers(client, mx, monkeypatch):
+    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
+    first = client.post("/api/kokpit/sync", json={"device": "PC-1", "dir": "C:\\Jeu"}).json()
+    name = client.post("/api/kokpit/projects", json={"name": "Jeu", "folder": first["folder"]}).json()["name"]
+    second = client.post("/api/kokpit/sync", json={"device": "PC-2", "dir": "E:\\Mes jeux", "project": name})
+    assert second.status_code == 200 and second.json()["folder"] == first["folder"]
+    page = client.get(f"/api/kokpit/projects/{name}").json()
+    assert {(c["device"], c["dir"]) for c in page["computers"]} == {("PC-1", "C:\\Jeu"), ("PC-2", "E:\\Mes jeux")}
+    again = client.post("/api/kokpit/sync", json={"device": "PC-2", "dir": "F:\\Autre", "project": name})
+    assert again.status_code == 409
+    assert client.post("/api/kokpit/sync", json={"device": "PC-3", "dir": "C:\\x", "project": "nope"}).status_code == 404

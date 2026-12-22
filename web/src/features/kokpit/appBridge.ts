@@ -1,6 +1,6 @@
 // The Windows app's channel (wry's window.ipc; apps/windows/src/runner.rs answers through window.__kokpitRun). Only the
 // Hub's own pages reach it and only the complete edition answers. It also keeps the folders picked in the app's dialog.
-import { useSyncExternalStore } from 'react'
+import { useEffect, useRef, useSyncExternalStore } from 'react'
 
 export type AppMsg = { id: string; kind: string; folders?: string[]; path?: string | null; ok?: unknown; error?: string; [k: string]: unknown }
 declare global {
@@ -15,6 +15,7 @@ const listeners = new Set<(m: AppMsg) => void>()
 const waiting = new Map<string, (m: AppMsg) => void>()
 let folders: { list: string[]; picked?: string } = { list: [] }
 const folderSubs = new Set<() => void>()
+const picks = new Set<(m: AppMsg) => void>()
 
 export const newId = () => `r${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`
 export const ask = (m: Record<string, unknown>) => window.ipc?.postMessage(JSON.stringify(m))
@@ -52,11 +53,32 @@ export function useAppFolders() {
   )
 }
 
+/** Opens the app's own folder dialog; `then` gets the folder picked, nothing when it was closed. */
+export function usePickFolder(then: (dir: string) => void) {
+  const latest = useRef(then)
+  latest.current = then
+  const asked = useRef('')
+  useEffect(() => {
+    const picked = (m: AppMsg) => {
+      if (m.id !== asked.current) return
+      asked.current = ''
+      if (m.path) latest.current(m.path)
+    }
+    picks.add(picked)
+    return () => void picks.delete(picked)
+  }, [])
+  return () => {
+    asked.current = newId()
+    ask({ op: 'pick', id: asked.current })
+  }
+}
+
 if (typeof window !== 'undefined' && window.ipc)
   window.__kokpitRun = (m) => {
     if (m.kind === 'folders') {
       folders = { list: m.folders || [], picked: m.path || folders.picked }
       folderSubs.forEach((f) => f())
+      picks.forEach((f) => f(m))
       return
     }
     const answer = waiting.get(m.id)

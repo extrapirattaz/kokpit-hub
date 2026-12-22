@@ -2,12 +2,15 @@
 // A KNO project brings its own folder. "Connect KNO" registers the vault for every conversation, in one click.
 import * as React from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, Folder, Link2 } from 'lucide-react'
+import { ArrowUp, Folder, FolderOpen, Link2 } from 'lucide-react'
 import { useT } from '@/i18n'
 import { api, errorMessage } from '@/lib/api'
 import { qk } from '@/lib/queries/keys'
+import { useWorkspace } from '@/lib/queries'
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, Input, Select } from '@/components/ui'
 import type { Project } from '@/lib/types'
+import { usePickFolder } from './appBridge'
+import { canSync, keepFolder } from './FolderSync'
 import { useFolders, useKno, useKnoConnect, useProjectLink } from './api'
 
 export function NewProjectDialog({ onClose, onCreated, name: startName = '', folder: startFolder = '' }: { onClose: () => void; onCreated: (topicPath: string) => void; name?: string; folder?: string }) {
@@ -19,6 +22,14 @@ export function NewProjectDialog({ onClose, onCreated, name: startName = '', fol
   const [knoId, setKnoId] = React.useState('')
   const [folder, setFolder] = React.useState(startFolder)
   const [browse, setBrowse] = React.useState(false)
+  const { data: ws } = useWorkspace()
+  // a folder of this computer: kept the same as the server's once the project is made (nothing before)
+  const [dir, setDir] = React.useState('')
+  const pick = usePickFolder((d) => {
+    setDir(d)
+    setErr('')
+    if (!name.trim()) setName(d.split(/[\\/]/).filter(Boolean).pop() || '')
+  })
   const [busy, setBusy] = React.useState(false)
   const [err, setErr] = React.useState('')
   const linked = kno?.projects.find((p) => p.id === knoId)
@@ -28,7 +39,13 @@ export function NewProjectDialog({ onClose, onCreated, name: startName = '', fol
     if (!name.trim()) return setErr(t('kok.proj.nameNeeded'))
     setBusy(true)
     try {
-      const made = await api.post<{ name: string }>('/api/kokpit/projects', { name: name.trim(), folder, kno: knoId })
+      const at = dir ? (await keepFolder(dir)).folder : folder
+      const already = at && ws?.projects.find((p) => p.folder === at)
+      if (already) {
+        onClose()
+        return onCreated(already.topics[0]?.path ?? `projects/${already.name}/topics/main`)
+      }
+      const made = await api.post<{ name: string }>('/api/kokpit/projects', { name: name.trim(), folder: at, kno: knoId })
       await qc.invalidateQueries({ queryKey: qk.workspace })
       onClose()
       onCreated(`projects/${made.name}/topics/main`)
@@ -76,7 +93,17 @@ export function NewProjectDialog({ onClose, onCreated, name: startName = '', fol
               )}
             </div>
           </FormField>
-          <FormField label={t('kok.proj.folder')} hint={linked ? t('kok.proj.folderKno') : t('kok.proj.folderHint')}>
+          {canSync() && (
+            <FormField label={t('kok.proj.here')} hint={t('kok.proj.hereHint')}>
+              <div className="flex items-center gap-2">
+                <Button type="button" variant="outline" onClick={pick} data-testid="project-pick-here">
+                  <FolderOpen /> {t('kok.proj.herePick')}
+                </Button>
+                <span className="min-w-0 truncate font-mono text-[13px]" title={dir}>{dir}</span>
+              </div>
+            </FormField>
+          )}
+          {!dir && <FormField label={t('kok.proj.folder')} hint={linked ? t('kok.proj.folderKno') : t('kok.proj.folderHint')}>
             <div className="flex gap-2">
               <Input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="/home/…" className="font-mono text-[13px]" autoComplete="off" />
               <Button type="button" variant="outline" onClick={() => setBrowse((b) => !b)} aria-expanded={browse}>
@@ -84,8 +111,8 @@ export function NewProjectDialog({ onClose, onCreated, name: startName = '', fol
                 {t('kok.proj.browse')}
               </Button>
             </div>
-          </FormField>
-          {browse && <FolderBrowser start={folder} onPick={(p) => setFolder(p)} />}
+          </FormField>}
+          {!dir && browse && <FolderBrowser start={folder} onPick={(p) => setFolder(p)} />}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose}>
               {t('common.cancel')}

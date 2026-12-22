@@ -21,6 +21,7 @@ serves the shipped build.
 | 12 | People menu (nickname, priority queue, hours, minutes a day) and member editions of the apps | `kokpit_access.py`, `kokpit_chat.py`, `apps/` | done |
 | 13 | One app: a single menu (Home, Talk, Projects, Mixte, Agents, People, Machines, Local models, Files); guides, tours, starter packs, topics, newsletters, Telegram and extension widgets removed; onboarding in 3 steps | `web/src/components/shell/`, `web/src/features/kokpit/`, `web/src/pages/` | done |
 | 14 | Projects = a server folder linked to a KNO project (one-click KNO connection), local models in every conversation and in Mixte, owner's name, e-mail and phone kept on the server and told to local models only | `kokpit_projects.py`, `api/kokpit.py`, `sessions/runner.py`, `api/engines.py` | done |
+| 15 | Project mode: one tab per project, its folder kept the same on every computer, two helpers (ideas, questions about the project) | `web/src/features/kokpit/projectMode.ts`, `ModeBar.tsx`, `ProjectPage.tsx`, `kokpit_project_tools.py` | done |
 
 Members are kept outside the control room on purpose (own cookie, own routes) instead of filtering the owner's routes:
 a route added upstream cannot open by mistake. If members ever need agent sessions, they need a session confined to

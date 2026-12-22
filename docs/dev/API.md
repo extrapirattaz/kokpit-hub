@@ -1542,6 +1542,9 @@ described in [../kokpit/MEMBERS.md](../kokpit/MEMBERS.md).
 | POST | `/kokpit/api/login` | `{name, password, device?}` | `{ok}` and the member cookie (`kk_device`), as a pairing would · `401` · `429` after too many wrong passwords |
 | PUT | `/api/kokpit/advisers/{aid}` | `{name, prompt}` | the adviser · `422` |
 | DELETE | `/api/kokpit/advisers/{aid}` | – | `{ok}`: a built-in one is hidden, not deleted |
+| GET | `/api/kokpit/talk` | – | `{chats:[{id, mode, adviser, title, updated, project}], advisers:[{id, name}], helpers:[{id, name}], models, tools}`: `project` is the project a conversation was opened in (`""` = none); `helpers` are the advisers that exist in a project only (`idea`, `project`) |
+| POST | `/api/kokpit/talk` | `{mode, adviser?, project?}` | the new conversation. With `project` the model can read that project's files and conversations (kokpit_project_tools.py) · `404` unknown project · `422` a helper without a project |
+| GET | `/api/kokpit/projects/{name}` | – | `{name, kno, folder, computers:[{device, dir, at}], ideas:[{title, path, at}]}`: the page of a project · `404` |
 | POST | `/api/kokpit/talk/{cid}/messages` | `{text, model, documents?, control?}` | JSON lines as the model writes: `{delta}`, `{queued: place}`, `{converting: [read, of]}` (a long conversation read again), `{tool, about}` (what it looks up), `{action}` (`control` and an adviser only: `{do: screen, conversation, adviser or agent, ...}`, done by the page after the answer, never sent nor saved by the server; kokpit_tools.py), then `{done, tokens}` or `{error, message}`. Older messages that do not fit in the model's context are replaced by notes it can complete by searching the full conversation (kokpit_context.py). Members: `/kokpit/api/chats/{cid}/messages`, without `control` |
 | POST | `/api/kokpit/talk/{cid}/prepare` | `{model}` | the same lines: another model reads a long conversation now, not at the next question; nothing is added to the conversation. Members: `/kokpit/api/chats/{cid}/prepare` |
 | POST | `/api/kokpit/talk-tools` | `{text, sid?, model?, harness?}` | `{sid}`: Chat with tools and Internet. `model`, `harness`: for the first message, owner only. The first message opens a temporary environment (a Work session with `temp_box`, `chat_tools`: not in `GET /api/sessions`); the next ones go on in it. Leaving the sandbox is refused at once (no one answers its approvals) · `409 no_sandbox` · `422` |
@@ -1565,7 +1568,7 @@ described in [../kokpit/MEMBERS.md](../kokpit/MEMBERS.md).
 | DELETE | `/api/kokpit/devices/{did}` | – | `{ok}` |
 | PUT | `/api/kokpit/pause` | `{paused}` | `{ok}` (every member) |
 | GET | `/api/kokpit/sync?device=` | – | `[{id, dir, folder, skip, files, at}]`: the folders of that computer kept the same as a server folder (kokpit_sync.py) |
-| POST | `/api/kokpit/sync` | `{device, dir, shared?}` | the pair; its server folder `~/Kokpit-PC/<device>/<name>` is made, or the shared folder when `shared` |
+| POST | `/api/kokpit/sync` | `{device, dir, shared?, project?}` | the pair; its server folder `~/Kokpit-PC/<device>/<name>` is made, or the shared folder when `shared`, or the folder of `project`. A folder already kept, or inside one, gives that pair with its place there · `409` around a kept folder, or a project already kept elsewhere on this computer · `404` unknown project |
 | DELETE | `/api/kokpit/sync/{pid}` | – | `{ok}`; both folders stay |
 | POST | `/api/kokpit/sync/{pid}/plan` | `{files:{path:[size, ms]}}` | the pair and `actions:[{op: up·down·conflict·trash-pc·trash-srv·big, path, pc, srv, to?, as?}]` |
 | GET | `/api/kokpit/sync/{pid}/file?path=` | – | `{data (base64), srv:[size, ms]}` |

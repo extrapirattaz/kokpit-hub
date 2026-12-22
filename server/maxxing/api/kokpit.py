@@ -537,6 +537,11 @@ async def project_edit(name: str, request: Request):
     return await _project(projects.update, name, None if folder is None else str(folder), kno)
 
 
+@router.get("/api/kokpit/projects/{name}", dependencies=OWNER)
+async def project_page(name: str):
+    return await _project(projects.overview, name)
+
+
 @router.get("/api/kokpit/folders", dependencies=OWNER)
 async def folders(path: str = ""):
     """The sub-folders of `path` (default: the home folder), to pick a project's folder."""
@@ -574,6 +579,7 @@ async def talk_overview():
         await asyncio.to_thread(_tools_sweep)
     me = await _owner()
     return {"chats": await _run(access.chats, OWNER_ID), "advisers": chat.adviser_list(),
+            "helpers": [{"id": k, "name": v[0]} for k, v in chat.HELPERS.items()],
             "models": [{"id": m["id"], "name": m["name"], "loaded": m["loaded"], "machine": m["machine"]}
                        for m in chat.one_per_model(await chat.text_models())],
             "features": me["features"], "tools": (await _run(_sandbox_ok))}
@@ -582,11 +588,14 @@ async def talk_overview():
 @router.post("/api/kokpit/talk", dependencies=OWNER)
 async def talk_new(request: Request):
     body = await _body(request, 4096)
-    mode, adviser = body.get("mode") or "chat", body.get("adviser") or ""
+    mode, adviser, project = body.get("mode") or "chat", body.get("adviser") or "", body.get("project") or ""
+    known = {**chat.all_advisers(), **(chat.HELPERS if project else {})}
     if mode not in access.CHAT_MODES or not isinstance(adviser, str) \
-            or (adviser not in chat.all_advisers() if mode == "advisers" else adviser != ""):
+            or (adviser not in known if mode == "advisers" else adviser != ""):
         raise HTTPException(422, detail={"error": "invalid", "message": "Unknown mode or adviser"})
-    return await _run(access.new_chat, OWNER_ID, mode, adviser)
+    if project:
+        await _project(projects.place, project)
+    return await _run(access.new_chat, OWNER_ID, mode, adviser, project)
 
 
 @router.get("/api/kokpit/talk/{cid}", dependencies=OWNER)

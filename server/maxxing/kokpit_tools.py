@@ -1,7 +1,8 @@
-"""Kokpit: what a model may do inside a conversation (kokpit_chat.answer). Three groups, each given only when it applies:
+"""Kokpit: what a model may do inside a conversation (kokpit_chat.answer). Four groups, each given only when it applies:
 
 - the thread: find and read the older messages of this very conversation, when they no longer fit in the context;
 - the Internet: search and read public pages, for the advisers (kokpit_internet.py);
+- the project it was opened in: its files, its conversations, its ideas (kokpit_project_tools.py);
 - Kokpit itself, for the owner when he allows it under the conversation: go to a screen, prepare a conversation, an
   adviser or an agent. The page does it (features/kokpit/actions.ts); nothing is sent or created before he presses the
   button, because a page read on the Internet may have written the text.
@@ -19,7 +20,7 @@ RESULT_CHARS = 14_000
 FOUND_MOST = 12
 EXCERPT = 300
 MODES = ("chat", "sandbox", "work")
-SCREENS = ("home", "chat", "sessions", "agents", "advisers", "local-models", "machines", "files", "connectors", "people",
+SCREENS = ("home", "project", "chat", "sessions", "agents", "advisers", "local-models", "machines", "files", "connectors", "people",
            "settings")
 
 
@@ -132,9 +133,12 @@ async def _control(name: str, args: dict, chat_ids: list[str]) -> tuple[str, dic
     raise ValueError("Unknown tool")
 
 
-async def run(name: str, raw: object, allowed: set[str], messages: list[dict], chat_ids: list[str]) -> tuple[str, dict | None]:
+async def run(name: str, raw: object, allowed: set[str], messages: list[dict], chat_ids: list[str],
+              project: str = "") -> tuple[str, dict | None]:
     """(what the model reads, what the page must do). A refusal is told to the model, never raised."""
     from . import kokpit_internet as net
+    from . import kokpit_project_tools as inside
+    from .kokpit_projects import ProjectError
     try:
         args = json.loads(raw) if isinstance(raw, str) and raw.strip() else raw or {}
         if name not in allowed or not isinstance(args, dict):
@@ -146,6 +150,8 @@ async def run(name: str, raw: object, allowed: set[str], messages: list[dict], c
             first = max(_number(args.get("first")), 1)
             last = min(_number(args.get("last") or first), first + 9)
             out = written([m for m in messages if first <= m["n"] <= last]) or "No such message.", None
+        elif name in inside.NAMES:
+            out = await asyncio.to_thread(inside.run, name, args, project)
         elif name == "web_search":
             out = await asyncio.to_thread(net.search, str(args.get("query") or "")), None
         elif name == "open_page":
@@ -153,5 +159,5 @@ async def run(name: str, raw: object, allowed: set[str], messages: list[dict], c
         else:
             out = await _control(name, args, chat_ids)
         return out[0][:RESULT_CHARS], out[1]
-    except net.FAILURES as e:
+    except (*net.FAILURES, ProjectError) as e:
         return f"Failed: {str(e)[:1500] or type(e).__name__}", None

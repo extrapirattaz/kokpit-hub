@@ -4,7 +4,7 @@ import { ErrorBoundary } from '@/components/ui/error-boundary'
 import { loadFileViewer, warmFileViewer } from '@/features/files/viewerLoad'
 import { FILE_HREF, useFileViewer } from '@/features/files/viewerStore'
 import { useMyBrowserOpen } from '@/features/browser/open'
-import { Outlet, useLocation, useNavigate } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
 import { useThemeSync } from '@/features/themes/useThemeSync'
 import { useGlobalBus } from '@/lib/sse'
@@ -28,6 +28,7 @@ import { useScreenshotTool, useShortcutsDialog } from './dialog-stores'
 import { useNav } from './nav'
 import { RouteProgress } from './RouteProgress'
 import { useBootReadyWhenIdle } from '@/lib/bootLoader'
+import { ModeBar, ProjectOutlet } from '@/features/kokpit/ModeBar'
 import { useDesktopOn } from '@/features/desktop/on'
 import { setFocusProject } from '@/features/desktop/focus'
 import { useDesktop } from '@/features/desktop/store'
@@ -251,14 +252,16 @@ export function AppShell() {
       ) : (
       // touch: the page above the tab bar (TouchTabBar), which takes the bottom safe area in place of the page
       <div className="flex min-w-0 flex-1 flex-col">
+      <ModeBar />
       <main
-        style={touch ? ({ '--safe-bottom-ui': '0px' } as React.CSSProperties) : undefined}
+        // the bar above takes the top safe area
+        style={{ '--safe-top': '0px', ...(touch && { '--safe-bottom-ui': '0px' }) } as React.CSSProperties}
         id="main"
         ref={main}
         tabIndex={-1}
         className="mx-content relative flex min-w-0 flex-1 flex-col overflow-y-auto pr-[var(--safe-right)] outline-none [scrollbar-gutter:stable] max-md:pb-[var(--safe-bottom-ui)] max-md:pl-[var(--safe-left)]"
       >
-        <Outlet />
+        <ProjectOutlet />
       </main>
       {touch && <TouchTabBar shell />}
       </div>

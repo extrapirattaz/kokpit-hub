@@ -36,6 +36,7 @@ COLUMNS = {"priority": "INTEGER NOT NULL DEFAULT 3", "hours": "TEXT NOT NULL DEF
            "daily_minutes": "INTEGER NOT NULL DEFAULT 0",   # added after the first release: older databases get them
            "role": "TEXT NOT NULL DEFAULT 'user'", "password": "TEXT NOT NULL DEFAULT ''",
            "advisers": "TEXT", "voice_models": "TEXT"}     # NULL: every adviser / every dictation model
+CHAT_COLUMNS = {"project": "TEXT NOT NULL DEFAULT ''"}      # the project it was opened in ("" = none), same reason
 ROLES = ("admin", "user")       # an admin signs in to the whole app like the owner; a user gets the member page
 MIN_PASSWORD = {"admin": 12, "user": 8}
 ADVISER_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
@@ -82,14 +83,15 @@ def db() -> Iterator[sqlite3.Connection]:
     c.row_factory = sqlite3.Row
     try:
         c.executescript(SCHEMA)
-        have = {r[1] for r in c.execute("PRAGMA table_info(members)")}
-        for key, kind in COLUMNS.items():         # fixed names, never the client's
-            if key not in have:
-                try:
-                    c.execute(f"ALTER TABLE members ADD COLUMN {key} {kind}")
-                except sqlite3.OperationalError as e:     # another request added it a moment ago
-                    if "duplicate column" not in str(e):
-                        raise
+        for table, columns in (("members", COLUMNS), ("chats", CHAT_COLUMNS)):
+            have = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+            for key, kind in columns.items():     # fixed names, never the client's
+                if key not in have:
+                    try:
+                        c.execute(f"ALTER TABLE {table} ADD COLUMN {key} {kind}")
+                    except sqlite3.OperationalError as e:     # another request added it a moment ago
+                        if "duplicate column" not in str(e):
+                            raise
         with c:
             yield c
     finally:
@@ -479,23 +481,30 @@ def add_usage(mid: str, tokens: int) -> None:
 def chats(mid: str) -> list[dict]:
     with db() as c:
         return [dict(r) for r in c.execute(
-            "SELECT id, mode, adviser, title, updated FROM chats WHERE member=? AND hidden=0 "
+            "SELECT id, mode, adviser, title, updated, project FROM chats WHERE member=? AND hidden=0 "
             "ORDER BY updated DESC, id LIMIT 100", (mid,))]
 
 
-def new_chat(mid: str, mode: str, adviser: str = "") -> dict:
+def project_chats(project: str) -> list[dict]:
+    """The conversations of a project, for its tools (kokpit_project_tools.py): only the owner opens some in a project."""
+    with db() as c:
+        return [dict(r) for r in c.execute(
+            "SELECT id, title FROM chats WHERE project=? AND hidden=0 ORDER BY updated DESC", (project,))]
+
+
+def new_chat(mid: str, mode: str, adviser: str = "", project: str = "") -> dict:
     cid = secrets.token_hex(8)
     with db() as c:
         if c.execute("SELECT COUNT(*) FROM chats WHERE member=?", (mid,)).fetchone()[0] >= MAX_CHATS:
             raise Refused(409, "too_many", "Too many conversations: ask the owner")
-        c.execute("INSERT INTO chats(id, member, mode, adviser, title, updated) VALUES(?,?,?,?,?,?)",
-                  (cid, mid, mode, adviser, "New conversation", int(time.time())))
-    return {"id": cid, "mode": mode, "adviser": adviser, "title": "New conversation"}
+        c.execute("INSERT INTO chats(id, member, mode, adviser, title, updated, project) VALUES(?,?,?,?,?,?,?)",
+                  (cid, mid, mode, adviser, "New conversation", int(time.time()), project))
+    return {"id": cid, "mode": mode, "adviser": adviser, "title": "New conversation", "project": project}
 
 
 def chat(mid: str, cid: str) -> dict:
     with db() as c:
-        row = c.execute("SELECT id, mode, adviser, title FROM chats WHERE id=? AND member=? AND hidden=0",
+        row = c.execute("SELECT id, mode, adviser, title, project FROM chats WHERE id=? AND member=? AND hidden=0",
                         (cid, mid)).fetchone()
         if row is None:
             raise Refused(404, "not_found", "No such conversation")

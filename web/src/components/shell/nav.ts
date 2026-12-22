@@ -1,10 +1,11 @@
 // Primary navigation — single source for the sidebar, the mobile tab bar, the palette and shortcuts.
-import { Bot, Boxes, Cable, FolderKanban, FolderOpen, GitBranch, LayoutDashboard, MessageCircle, Server, Settings, Sparkles, UsersRound, Workflow, type LucideIcon } from 'lucide-react'
+import { Bot, Boxes, Cable, Folder, FolderKanban, FolderOpen, GitBranch, LayoutDashboard, MessageCircle, Server, Settings, Sparkles, UsersRound, Workflow, type LucideIcon } from 'lucide-react'
 import type { TKey } from '@/i18n'
 import * as React from 'react'
 import { NamedIcon } from '@/components/ui/icon'
 import { useExtensions, useSettings, useWorkspace } from '@/lib/queries'
 import { cn } from '@/lib/utils'
+import { useInProjectMode, useProjectMode } from '@/features/kokpit/projectMode'
 
 /** A sidebar row (pages, extensions, Help / Feedback / Settings): one look everywhere; `collapsed` = the folded icon bar. */
 export const navRow = (collapsed: boolean, active?: boolean) =>
@@ -74,6 +75,13 @@ export const NAV: NavItem[] = [
   { to: '/settings', label: 'nav.settings', icon: Settings, key: ',', group: 'end' },
 ]
 
+/** Project mode: the project's own page, then the pages that show one project only. */
+const PROJECT_PAGES = ['/chat', '/sessions', '/agents', '/advisers', '/files']
+const projectNav = (project: string): NavItem[] => [
+  { to: project ? `/project/${encodeURIComponent(project)}` : '/project', label: 'shell.mode.project', icon: Folder, key: 'd', group: 'main' },
+  ...NAV.filter((n) => n.group === 'end' || (project && PROJECT_PAGES.includes(n.to))).map((n) => (n.to === '/advisers' ? { ...n, label: 'nav.helpers' as const } : n)),
+]
+
 /** A pinned extension page: a row of the sidebar's Extensions folder (and of the palette); `extensions.pinned` says which. */
 export type PinnedPage = { to: string; id: string; name: string; icon: string }
 
@@ -126,8 +134,10 @@ function usePinnedPages(): PinnedPage[] {
 function usePages(): { pages: NavItem[]; order: string[] | undefined; hidden: string[]; added: string[] } {
   const { data: s } = useSettings()
   const icons = s?.app_icons || {}
-  const pages = NAV.filter((n) => !n.setting || (s ? !!s[n.setting] : !!n.defaultOn)).map((n) => (icons[n.to] ? { ...n, icon: iconComponent(icons[n.to]) } : n))
-  return { pages, order: s?.sidebar_order, hidden: s?.sidebar_hidden || [], added: s?.sidebar_added || [] }
+  const inProject = useInProjectMode()
+  const project = useProjectMode((x) => x.active)
+  const pages = (inProject ? projectNav(project) : NAV).filter((n) => !n.setting || (s ? !!s[n.setting] : !!n.defaultOn)).map((n) => (icons[n.to] ? { ...n, icon: iconComponent(icons[n.to]) } : n))
+  return { pages, order: s?.sidebar_order, hidden: (!inProject && s?.sidebar_hidden) || [], added: s?.sidebar_added || [] }
 }
 
 /** The pages shown on this install, in the user's order, Settings last (touch menu, palette, shortcuts). */

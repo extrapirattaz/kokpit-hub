@@ -63,7 +63,7 @@ function Row({ title, hint, checked, onChange, id }: { title: string; hint: stri
 export type AgentDraft = { display: string; mission: string }
 
 /** `initial`: what an adviser, or its card, already knows of the agent. */
-export function AgentMaker({ open, onOpenChange, initial }: { open: boolean; onOpenChange: (o: boolean) => void; initial?: AgentDraft | null }) {
+export function AgentMaker({ open, onOpenChange, initial, project }: { open: boolean; onOpenChange: (o: boolean) => void; initial?: AgentDraft | null; /** made in this project */ project?: string | null }) {
   const t = useT()
   const navigate = useNavigate()
   const { data: ws } = useWorkspace()
@@ -75,9 +75,9 @@ export function AgentMaker({ open, onOpenChange, initial }: { open: boolean; onO
   const create = useCreateAgent()
   const run = useRunAgent()
   const topics = React.useMemo(() => {
-    const all = (ws?.projects || []).filter((p) => p.name !== 'system').flatMap((p) => p.topics.map((x) => ({ value: `projects/${p.name}/topics/${x.name}`, label: `${p.name} / ${x.name}` })))
+    const all = (ws?.projects || []).filter((p) => p.name !== 'system' && (!project || p.name === project)).flatMap((p) => p.topics.map((x) => ({ value: `projects/${p.name}/topics/${x.name}`, label: `${p.name} / ${x.name}` })))
     return all.length || !ws ? all : [{ value: NEW_HOME.path, label: t('kok.agents.newHome') }]
-  }, [ws, t])
+  }, [ws, t, project])
   const newProject = useCreateProject()
   const newTopic = useCreateTopic()
   // The model includes its serving backend and is compatible with the selected harness.
@@ -96,7 +96,7 @@ export function AgentMaker({ open, onOpenChange, initial }: { open: boolean; onO
     setMission(initial.mission)
   }, [open, initial])
   React.useEffect(() => {
-    if (!where && topics.length) setWhere((topics.find((x) => x.value === 'projects/general/topics/inbox') || topics[0]).value)
+    if (!topics.some((x) => x.value === where) && topics.length) setWhere((topics.find((x) => x.value === 'projects/general/topics/inbox') || topics[0]).value)
   }, [where, topics])
   React.useEffect(() => {
     if (!brain && brains.length) setBrain(AGENT_BRAINS.find((b) => brains.includes(b)) || brains[0])

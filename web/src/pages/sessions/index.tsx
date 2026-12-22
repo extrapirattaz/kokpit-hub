@@ -5,6 +5,7 @@
 //   path alone → reveal the topic in the tree · open → other open columns (shareable layout).
 // /sessions/solo/<id> → one full-screen column (detached window) · /sessions/<id> → redirect.
 import { useFocusProject } from '@/features/desktop/focus'
+import { useTopicOf } from '@/features/kokpit/ModeBar'
 import { useInFront } from '@/features/desktop/on'
 import * as React from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
@@ -97,6 +98,7 @@ function Workspace() {
   // The project filter of the Windows layout: the open sessions of other projects are kept off the screen, still
   // open (store `showOnly`); they come back with every project. One whose project is not known yet stays.
   const focusProject = useFocusProject()
+  const topicOf = useTopicOf()
   const inFront = useInFront()
   const hiddenCols = useSessionsUI((s) => s.hidden)
   React.useEffect(() => {
@@ -221,7 +223,7 @@ function Workspace() {
     const keep = show ? `&show=${show}` : ''
     // a project or topic asked (path=, e.g. the Sessions button of a task project): what is shown is in it, its most
     // recent session first
-    const want = params.get('path')
+    const want = params.get('path') || (focusProject && `projects/${focusProject}`)
     const within = (p: string) => !want || p === want || p.startsWith(`${want}/`)
     if (f?.kind === 'new' && within(f.path)) {
       navigate(`/sessions?path=${encodeURIComponent(f.path)}&new=1${keep}`, { replace: true })
@@ -233,8 +235,9 @@ function Workspace() {
       pick(f?.kind === 'session' && sessions.find((s) => s.id === f.id)) ||
       pick(shared?.front ? sessions.find((s) => s.id === shared.front) : undefined) ||
       recent.find((s) => within(s.path)) ||
-      recent[0]
+      (focusProject ? undefined : recent[0])
     if (last) navigate(`/sessions?path=${encodeURIComponent(last.path)}&session=${last.id}${keep}`, { replace: true })
+    else if (focusProject) navigate(`/sessions?path=${encodeURIComponent(topicOf(focusProject))}&new=1`, { replace: true })
   }, [mobile, location.search, !!sessions, sharedPending]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const openSession = React.useCallback(
@@ -320,7 +323,7 @@ function Workspace() {
     [mobile, navigate],
   )
 
-  const defaultTopic = currentTopic ?? ''     // "": a conversation without a project
+  const defaultTopic = currentTopic ?? (focusProject ? topicOf(focusProject) : '')     // "": a conversation without a project
   const newInCurrent = () => defaultTopic !== null && newSession(defaultTopic)
 
   // shared=<id>: another app shared a text, a link or files to the installed one (service worker -> pwa/share.ts). A new

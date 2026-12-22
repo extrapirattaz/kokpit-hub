@@ -10,6 +10,7 @@ import type { Project, Session } from '@/lib/types'
 import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input } from '@/components/ui'
 import { LinkProjectDialog, NewProjectDialog } from './ProjectDialog'
 import { HARNESS_KEY } from './prepared'
+import { useFocusProject } from '@/features/desktop/focus'
 
 const SHOWN = 8
 const CLOSED_KEY = 'kokpit-closed-projects'
@@ -36,6 +37,7 @@ export function ProjectList({
   const t = useT()
   const { data: ws } = useWorkspace()
   const { data: sessions } = useSessions(undefined, false)
+  const focus = useFocusProject()          // Project mode: this project only
   const [showArchived, setShowArchived] = React.useState(false)
   const { data: archived } = useSessions(undefined, true, showArchived)
   const [closed, setClosed] = React.useState<string[]>(() => JSON.parse(localStorage.getItem(CLOSED_KEY) || '[]'))
@@ -47,12 +49,12 @@ export function ProjectList({
   const [find, setFind] = React.useState('')
   const q = (query ?? find).trim().toLowerCase()
   const mine = React.useMemo(
-    () => (sessions || []).filter((s) => !s.path.startsWith('agents/') && (!q || s.title.toLowerCase().includes(q) || s.path.toLowerCase().includes(q))).sort((a, b) => b.updated - a.updated),
-    [sessions, q],
+    () => (sessions || []).filter((s) => !s.path.startsWith('agents/') && (!focus || projectOf(s.path) === focus) && (!q || s.title.toLowerCase().includes(q) || s.path.toLowerCase().includes(q))).sort((a, b) => b.updated - a.updated),
+    [sessions, q, focus],
   )
   // the ones being worked on first (`mine` is newest first); the others keep the server's order
   const latest = (name: string) => mine.find((s) => projectOf(s.path) === name)?.updated ?? 0
-  const projects = [...(ws?.projects || [])].sort((a, b) => latest(b.name) - latest(a.name))
+  const projects = (ws?.projects || []).filter((p) => !focus || p.name === focus).sort((a, b) => latest(b.name) - latest(a.name))
   const loose = mine.filter((s) => !projects.some((p) => p.name === projectOf(s.path)))
 
   const toggle = (name: string) => {
@@ -100,12 +102,14 @@ export function ProjectList({
     <div className={cn('flex min-h-0 flex-col', className)}>
       {head?.(null)}
       <div className="grid gap-1.5 p-2">
-        <Button className="justify-start" onClick={() => onNewSession('')} data-testid="new-conversation">
+        <Button className="justify-start" onClick={() => onNewSession(focus && projects[0] ? topicOf(projects[0]) : '')} data-testid="new-conversation">
           <MessageSquarePlus /> {t('sessions.list.newChat')}
         </Button>
-        <Button variant="outline" className="justify-start" onClick={() => setCreating(true)} data-testid="new-project">
-          <Plus /> {t('sessions.list.newProject')}
-        </Button>
+        {!focus && (
+          <Button variant="outline" className="justify-start" onClick={() => setCreating(true)} data-testid="new-project">
+            <Plus /> {t('sessions.list.newProject')}
+          </Button>
+        )}
         {query === undefined && projects.length > SHOWN && (
           <Input type="search" value={find} onChange={(e) => setFind(e.target.value)} placeholder={t('common.search')} aria-label={t('common.search')} />
         )}
@@ -159,7 +163,7 @@ export function ProjectList({
         <Button variant="ghost" size="sm" className="mt-3 text-muted-foreground" aria-expanded={showArchived} onClick={() => setShowArchived((v) => !v)}>
           <Archive /> {t('sessions.list.archivedList')}
         </Button>
-        {showArchived && <ul>{(archived || []).filter((s) => !s.path.startsWith('agents/')).map((s) => row(s, true))}</ul>}
+        {showArchived && <ul>{(archived || []).filter((s) => !s.path.startsWith('agents/') && (!focus || projectOf(s.path) === focus)).map((s) => row(s, true))}</ul>}
       </div>
       {creating && <NewProjectDialog onClose={() => setCreating(false)} onCreated={onNewSession} />}
       {linking && <LinkProjectDialog project={linking} onClose={() => setLinking(null)} />}

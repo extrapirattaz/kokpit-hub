@@ -167,6 +167,25 @@ def folder_of(path: str) -> str:
     return folder if folder and Path(folder).is_dir() else ""
 
 
+def place(project: str) -> Path:
+    """The folder a project's conversations work in: its own, else the one it has in the workspace."""
+    d = workspace.project_dir(workspace.check_slug(project))
+    if not d.is_dir():
+        raise ProjectError(404, "not_found", "No such project")
+    path = f"projects/{project}/topics/{MAIN}"
+    own = folder_of(path) or str(workspace.root() / path)
+    Path(own).mkdir(parents=True, exist_ok=True)
+    return Path(own).resolve()
+
+
+def overview(project: str) -> dict:
+    """What the project's page shows: its folder, the computers that keep it too, the ideas written in it."""
+    from . import kokpit_project_tools, kokpit_sync
+    folder = place(project)
+    return {"name": project, "kno": info(project)["kno"], "folder": str(folder),
+            "computers": kokpit_sync.computers(folder), "ideas": kokpit_project_tools.ideas(project)}
+
+
 def note_of(path: str) -> str:
     """What the agents of a KNO project are told: its id and name, to read its hub first."""
     parts = (path or "").split("/")

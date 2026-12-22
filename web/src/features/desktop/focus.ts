@@ -3,22 +3,24 @@
 // folder) and the desktop shows its topics as folders. It is a filter, never another setup: the open sessions are
 // the one list of every layout and device, the ones of other projects are only kept off the screen
 // (pages/sessions/store.ts `showOnly`) and come back with « All ». The windows stay where they are and show the
-// project (paths.ts `addressIn`). '' / null = every project. It is one shared value read by the pages (`useFocusProject`), so another layout can offer the same
-// focus later with a button of its own; today only the desktop sets it, and it is off outside the Windows layout.
+// project (paths.ts `addressIn`). '' / null = every project. It is one shared value read by the pages (`useFocusProject`), in the other
+// layouts it is the project of Project mode (features/kokpit/projectMode.ts).
 import { useQuery } from '@tanstack/react-query'
 import { workspaceQuery } from '@/lib/queries/workspace'
 import type { WorkspaceTree } from '@/lib/types'
 import { useSessionsUI } from '@/pages/sessions/store'
+import { useProjectMode } from '@/features/kokpit/projectMode'
 import { useDesktopOn } from './on'
 import { useDesktop } from './store'
 
-/** The project the app is focused on, or null (every project; always null outside the Windows layout, and for a
- *  project that no longer exists). */
+/** The project the app is focused on, or null (every project; also for a project that no longer exists). */
 export function useFocusProject(): string | null {
   const on = useDesktopOn()
-  const space = useDesktop((s) => s.space)
-  const { data: gone } = useQuery({ ...workspaceQuery(), enabled: on && !!space, select: (d) => !d.projects.some((p) => p.name === space) })
-  return on && space && !gone ? space : null
+  const desk = useDesktop((s) => s.space)
+  const tab = useProjectMode((s) => (s.on ? s.active : ''))
+  const space = on ? desk : tab
+  const { data: gone } = useQuery({ ...workspaceQuery(), enabled: !!space, select: (d) => !d.projects.some((p) => p.name === space) })
+  return space && !gone ? space : null
 }
 
 /** Filter on a project (null / '' = every project): the windows stay and show it (`ws`, the workspace when the

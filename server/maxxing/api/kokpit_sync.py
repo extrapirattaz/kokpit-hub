@@ -7,7 +7,9 @@ from typing import Any, Callable
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
+from .. import kokpit_projects as projects
 from .. import kokpit_sync as sync
+from .. import workspace
 from ..security import require_auth
 
 router = APIRouter(prefix="/api/kokpit/sync", dependencies=[Depends(require_auth)])
@@ -17,6 +19,7 @@ class PairIn(BaseModel):
     device: str
     dir: str
     shared: bool = False             # the shared folder of every computer, not a folder of its own
+    project: str = ""                # the folder of this project: it is then kept on this computer too
 
 
 class SharedIn(BaseModel):
@@ -49,7 +52,7 @@ class TrashIn(BaseModel):
 async def _call(fn: Callable[..., Any], *args: Any) -> Any:
     try:
         return await asyncio.to_thread(fn, *args)
-    except sync.SyncError as e:
+    except (sync.SyncError, projects.ProjectError, workspace.WorkspaceError) as e:
         raise HTTPException(e.status, detail={"error": e.code, "message": e.message}) from None
 
 
@@ -60,7 +63,8 @@ async def pairs(device: str):
 
 @router.post("")
 async def add(body: PairIn):
-    return await _call(sync.add, body.device, body.dir, body.shared)
+    folder = str(await _call(projects.place, body.project)) if body.project else ""
+    return await _call(sync.add, body.device, body.dir, body.shared and not folder, folder)
 
 
 @router.get("/shared")

@@ -9,7 +9,7 @@ import { useAgentsAttention, useFeed, useSaveSettings, useSettings, useTeam } fr
 import { cn } from '@/lib/utils'
 import { useT } from '@/i18n'
 import { openPalette } from '@/commands/registry'
-import { Button, CountBadge, CountDot, KeepTooltipShape, Kbd, MOD, Tooltip } from '@/components/ui'
+import { Button, CountBadge, CountDot, KeepTooltipShape, Kbd, MOD, Tooltip, WithContextMenu } from '@/components/ui'
 import { iconBtn, navRow, navTourId, useBadgeOn, useNavEntries, useSessionBadge, type NavItem } from './nav'
 import { armEntryPeek, entryPeek, SecondBar, useClosedList } from './PageList'
 import { Logo } from './Logo'
@@ -19,6 +19,8 @@ import { StatusBlock } from './HealthIndicator'
 import { UpdateIndicator } from './UpdateIndicator'
 import { useDragOrder } from './dragOrder'
 import { reslot, subGroups } from './appsLayout'
+import { useInProjectMode, useProjectMode } from '@/features/kokpit/projectMode'
+import { CreateItems } from '@/features/kokpit/ModeBar'
 import { useShowSessions } from '@/features/notify/showSessions'
 import { usePrefetchLink } from '@/pages/pageData'
 
@@ -123,6 +125,8 @@ export const Sidebar = React.memo(function Sidebar() {
   const barW = pinned ? width : FOLDED_W
   const slot = React.useRef<HTMLDivElement>(null)
   const saveSettings = useSaveSettings()
+  const inProject = useInProjectMode()
+  const project = useProjectMode((s) => s.active)
   const { data: settings } = useSettings()
   const groups = React.useMemo(() => subGroups(settings?.apps_layout), [settings?.apps_layout])
 
@@ -187,7 +191,8 @@ export const Sidebar = React.memo(function Sidebar() {
   // Dragging saves the order of the pages in `sidebar_order` (the extension pages keep theirs, in their folder).
   const drag = useDragOrder(
     pages.map((p) => p.to),
-    (order) => saveSettings.mutate({ sidebar_order: order, ...(settings?.apps_layout?.length ? { apps_layout: reslot(settings.apps_layout, order) } : {}) }),
+    // Project mode shows a part of the pages: their order is the one of Normal mode
+    (order) => !inProject && saveSettings.mutate({ sidebar_order: order, ...(settings?.apps_layout?.length ? { apps_layout: reslot(settings.apps_layout, order) } : {}) }),
     'nav',
   )
   // rows hidden above or below in a short window: the list fades on that edge, so it shows it scrolls
@@ -254,6 +259,7 @@ export const Sidebar = React.memo(function Sidebar() {
 
             {/* The pages, then the Extensions folder (drag to reorder; one scroll when the window is short). */}
             <div ref={navScroll} data-tour="nav" data-more={more || undefined} className="mx-nav-scroll min-h-[76px] overflow-y-auto overscroll-contain [scrollbar-width:none]">
+              <WithContextMenu links items={inProject && project && <CreateItems project={project} />}>
               <nav aria-label={t('shell.navigation')} className={block()}>
                 {drag.order.map((to, idx) => {
                   const page = pages.find((x) => x.to === to)
@@ -269,6 +275,7 @@ export const Sidebar = React.memo(function Sidebar() {
                   )
                 })}
               </nav>
+              </WithContextMenu>
             </div>
 
             <div className="flex-1" />

@@ -21,6 +21,8 @@ const PERIOD_MS = 15_000
 const ERRORS_SHOWN = 5
 // a member or a signed-out page has no synced folder: no sign-in redirect from here
 const quiet = { noAuthRedirect: true }
+/** The name of this computer, '' outside the Windows app. */
+export const thisDevice = () => device()
 const device = () => (window.__KOKPIT_DEVICE__?.sync && window.__KOKPIT_DEVICE__.name) || ''
 const base = (id: string) => `/api/kokpit/sync/${id}`
 
@@ -119,13 +121,15 @@ export function startSync() {
 /** This page runs in the Windows app of a computer that may keep folders the same as the server's. */
 export const canSync = () => !!window.ipc && !!device()
 
-/** Keep `dir` of this computer the same as the folder shared by every computer. */
-export async function shareFolder(dir: string) {
-  const made = await api.post<Pair>('/api/kokpit/sync', { device: device(), dir, shared: true })
-  set({ pairs: [...store.pairs.filter((p) => p.id !== made.id), made] })
+/** Keep `dir` of this computer the same as a folder of the server: one of its own, the one of `project`, or the folder
+ *  shared by every computer. A folder inside one already kept keeps its place there (`folder`), with no second pair. */
+export async function keepFolder(dir: string, into: { project?: string; shared?: boolean } = {}) {
+  const made = await api.post<Pair>('/api/kokpit/sync', { device: device(), dir, ...into })
+  if (!store.pairs.some((p) => p.id === made.id)) set({ pairs: [...store.pairs, made] })
   void syncNow()
   return made
 }
+export const shareFolder = (dir: string) => keepFolder(dir, { shared: true })
 
 export function FolderSync() {
   const t = useT()
@@ -145,8 +149,7 @@ export function FolderSync() {
     try {
       const pair = pairs.find((p) => p.dir === dir)
       if (on) {
-        const made = await api.post<Pair>('/api/kokpit/sync', { device: device(), dir })
-        set({ pairs: [...store.pairs.filter((p) => p.id !== made.id), made] })
+        await keepFolder(dir)
       } else if (pair) {
         await api.del(base(pair.id))
         set({ pairs: store.pairs.filter((p) => p.id !== pair.id) })

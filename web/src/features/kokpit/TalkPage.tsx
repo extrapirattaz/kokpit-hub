@@ -3,15 +3,17 @@
 // Advisers (/advisers, `advisers`): the same page, the conversations with an adviser and the advisers themselves. An
 // adviser reads the Internet; allowed to (the switch under the conversation), it prepares screens for the owner
 // (prepared.ts). Any of them can become an agent.
+// In a project (projectMode.ts) both show its conversations only, and the advisers are its helpers: one takes care of the
+// ideas and asks questions shown as cards (QuestionCard.tsx), one answers about the project.
 // The conversations stay on this server (kokpit.db); dictation goes to the local Whisper.
 import * as React from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, Bot, Download, Globe, MessageCirclePlus, MousePointerClick, Square, Trash2 } from 'lucide-react'
+import { ArrowUp, Bot, CircleHelp, Download, Globe, Lightbulb, MessageCirclePlus, MousePointerClick, Square, Trash2 } from 'lucide-react'
 import { useLang, useT, type TKey } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { fmtBytes, fmtRelative } from '@/lib/format'
-import { Button, EmptyState, Select, Spinner, Textarea, Tooltip, confirm, toast } from '@/components/ui'
+import { Button, Card, EmptyState, Select, Spinner, Textarea, Tooltip, confirm, toast } from '@/components/ui'
 import { Markdown } from '@/components/ui/markdown'
 import { api } from '@/lib/api'
 import { PageHeader } from '@/components/shell/Page'
@@ -20,6 +22,10 @@ import { VoiceButton } from '@/features/voice/VoiceButton'
 import { prepareTalk, sendTalk, talkKey, toolsChat, useAdvisers, useHideTalk, useMachines, useNewTalk, useTalk, useTalkChat, type BoxFile, type ChatMessage, type TalkLine } from './api'
 import { AdvisersManager, useAdviserName } from './AdvisersManager'
 import { AgentMaker, type AgentDraft } from './AgentMaker'
+import { QuestionCard } from './QuestionCard'
+import { questionsIn } from './projectRules'
+import { useTopicOf } from './ModeBar'
+import { useFocusProject } from '@/features/desktop/focus'
 import { clearPrepared, prepareConversation, preparedFor, type TalkAction } from './prepared'
 
 const MODEL_KEY = 'kokpit-talk-model'
@@ -39,7 +45,18 @@ function lookedUp(about = ''): string {
   }
 }
 
-export default function TalkPage({ advisers = false }: { advisers?: boolean }) {
+/** What is being typed in a new conversation, per project: changing tab or page does not lose it. */
+const drafts = new Map<string, string>()
+
+/** Asked anew from a menu (`fresh`, ModeBar.tsx), the page starts over even when it is the one on screen. */
+export default function TalkPage(props: { advisers?: boolean }) {
+  const fresh = (useLocation().state as { fresh?: number } | null)?.fresh
+  const last = React.useRef(fresh)
+  if (fresh) last.current = fresh                // the page's own addresses do not carry it: they change nothing
+  return <Talk key={last.current} {...props} />
+}
+
+function Talk({ advisers = false }: { advisers?: boolean }) {
   const t = useT()
   const lang = useLang()
   const qc = useQueryClient()
@@ -62,7 +79,17 @@ export default function TalkPage({ advisers = false }: { advisers?: boolean }) {
   const [eph, setEph] = React.useState<{ sid: string; messages: ChatMessage[]; files: BoxFile[] } | null>(null)
   const ephSid = React.useRef('')
   const ephGen = React.useRef(0)            // a chat closed while its first message is on the way
-  const [text, setText] = React.useState(prepared?.message || '')
+  const project = useFocusProject() || ''
+  const topicOf = useTopicOf()
+  const draftKey = `${project}:${advisers}`
+  const [text, setText] = React.useState(prepared?.message || drafts.get(draftKey) || '')
+  React.useEffect(() => void drafts.set(draftKey, text), [draftKey, text])
+  // an answer that ends after the page was left moves nothing on the screen
+  const here = React.useRef(true)
+  React.useEffect(() => {
+    here.current = true
+    return () => void (here.current = false)
+  }, [])
   const [control, setControl] = React.useState(() => localStorage.getItem(CONTROL_KEY) === '1')
   const [converting, setConverting] = React.useState<[number, number] | null>(null)
   const [looking, setLooking] = React.useState('')
@@ -79,10 +106,10 @@ export default function TalkPage({ advisers = false }: { advisers?: boolean }) {
   const { data: machines } = useMachines()
   const several = new Set(models.map((m) => m.machine || 'here')).size > 1
   const where = (key = 'here') => machines?.machines.find((x) => x.key === key)?.label || key
-  const list = (talk?.advisers || []).filter(Boolean)
+  const list = [...(project ? talk?.helpers || [] : []), ...(talk?.advisers || [])]
   const pickedAdviser = advisers ? (list.some((a) => a.id === adviser) ? adviser : '') : ''
   const ready = tools ? !!talk?.tools : !!chosen && (!advisers || !!id || !!pickedAdviser)
-  const chats = (talk?.chats || []).filter((c) => (c.mode === 'advisers') === advisers)
+  const chats = (talk?.chats || []).filter((c) => (c.mode === 'advisers') === advisers && (c.project || '') === project)
   const talkingTo = chat && advisers ? roles?.advisers.find((a) => a.id === chat.adviser) : undefined
   const toAgent = (a: { id: string; name: string; prompt: string; builtin?: boolean }) =>
     setAgent({ display: nameOf(a), mission: t('kok.advisers.agentMission', { name: nameOf(a), role: a.prompt }) })
@@ -173,13 +200,14 @@ export default function TalkPage({ advisers = false }: { advisers?: boolean }) {
 
   /** What the adviser prepared, once its answer is complete. Nothing is sent: the owner presses the button. */
   function run(a: TalkAction) {
+    if (a.do === 'screen' && a.screen === 'project') return void navigate(project ? `/project/${project}` : '/project')
     if (a.do === 'screen') return void (SCREENS[a.screen] && navigate(SCREENS[a.screen]))
     toast.info(t('kok.talk.prepared'))
     if (a.do === 'agent') setAgent({ display: a.name, mission: a.text })
     else if (a.do === 'adviser') {
       open(null)
       setNewAdviser({ name: a.name, text: a.text })
-    } else if (a.do === 'conversation') navigate(prepareConversation(a))
+    } else if (a.do === 'conversation') navigate(prepareConversation({ ...a, topic: project && topicOf(project) }))
   }
 
   /** Another model in this conversation: it reads a long one again now, and the page says so. */
@@ -202,20 +230,20 @@ export default function TalkPage({ advisers = false }: { advisers?: boolean }) {
     }
   }
 
-  async function send() {
-    const body = text.trim()
+  async function send(said = text) {
+    const body = said.trim()
     if (!body || !ready || busy) return
     if (tools) return sendTools(body)
     let cid = id
     if (!cid) {
       try {
-        cid = (await create.mutateAsync({ mode: advisers ? 'advisers' : 'chat', adviser: pickedAdviser })).id
+        cid = (await create.mutateAsync({ mode: advisers ? 'advisers' : 'chat', adviser: pickedAdviser, project })).id
       } catch {
         return                                   // already shown by the mutation
       }
       open(cid)
     }
-    setText('')
+    if (said === text) setText('')               // an answer pressed on a card leaves what is being typed
     setBusy(true)
     setLive([
       { role: 'user', content: body, model: '', created: Date.now() / 1000 },
@@ -244,16 +272,17 @@ export default function TalkPage({ advisers = false }: { advisers?: boolean }) {
       setConverting(null)
       setLooking('')
       stop.current = null
+      await qc.cancelQueries({ queryKey: talkKey })     // a first load still on its way would show the chat without this answer
       await qc.invalidateQueries({ queryKey: talkKey })
       setLive([])
     }
     const last = todo.at(-1)                     // one screen at a time: the last one it asked for
-    if (last && !abort.signal.aborted) run(last)
+    if (last && here.current && !abort.signal.aborted) run(last)
   }
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PageList id={advisers ? 'advisers' : 'chat'} label={t(advisers ? 'nav.advisers' : 'nav.chat')}>
+      <PageList id={advisers ? 'advisers' : 'chat'} label={t(advisers ? (project ? 'nav.helpers' : 'nav.advisers') : 'nav.chat')}>
         <div className="p-2">
           <Button variant="outline" className="w-full justify-start" onClick={() => open(null)}>
             <MessageCirclePlus />
@@ -291,8 +320,8 @@ export default function TalkPage({ advisers = false }: { advisers?: boolean }) {
         </ul>
       </PageList>
       <PageHeader
-        title={chat && !tools ? (chat.title === 'New conversation' ? t('kok.talk.untitled') : chat.title) : t(advisers ? 'nav.advisers' : 'nav.chat')}
-        description={t(tools ? 'kok.talk.toolsDesc' : advisers ? 'kok.advisers.pageDesc' : 'kok.talk.desc')}
+        title={chat && !tools ? (chat.title === 'New conversation' ? t('kok.talk.untitled') : chat.title) : t(advisers ? (project ? 'nav.helpers' : 'nav.advisers') : 'nav.chat')}
+        description={t(tools ? 'kok.talk.toolsDesc' : advisers ? (project ? 'kok.helper.pageDesc' : 'kok.advisers.pageDesc') : project ? 'kok.helper.chatDesc' : 'kok.talk.desc')}
         actions={talkingTo && (
           <Button size="sm" variant="outline" title={t('kok.advisers.agentTip')} onClick={() => toAgent(talkingTo)}>
             <Bot /> <span className="max-sm:hidden">{t('kok.advisers.agent')}</span>
@@ -301,7 +330,21 @@ export default function TalkPage({ advisers = false }: { advisers?: boolean }) {
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto grid w-full max-w-3xl gap-5 px-4 py-6">
-          {messages.length === 0 && advisers && !id ? (
+          {messages.length === 0 && advisers && !id && project ? (
+            <div className="grid gap-3 sm:grid-cols-2" data-testid="kok-helpers">
+              {(talk?.helpers || []).map((h) => (
+                <button key={h.id} type="button" aria-pressed={pickedAdviser === h.id} onClick={() => setAdviser(h.id)} className="rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  <Card className={cn('flex h-full items-start gap-3 p-4 hover:bg-fill-1', pickedAdviser === h.id && 'border-primary')}>
+                    {h.id === 'idea' ? <Lightbulb className="mt-0.5 size-5 shrink-0 text-primary" /> : <CircleHelp className="mt-0.5 size-5 shrink-0 text-primary" />}
+                    <span className="grid gap-1">
+                      <span className="font-semibold">{nameOf(h)}</span>
+                      <span className="text-sm text-muted-foreground">{t(`kok.helper.${h.id}Desc` as TKey)}</span>
+                    </span>
+                  </Card>
+                </button>
+              ))}
+            </div>
+          ) : messages.length === 0 && advisers && !id ? (
             <AdvisersManager key={newAdviser?.name || ''} draft={newAdviser} onAgent={toAgent} onTalk={(a) => (setAdviser(a), setParams({ a }))} />
           ) : messages.length === 0 ? (
             <EmptyState title={t(tools ? 'kok.talk.toolsEmpty' : 'kok.talk.empty')}
@@ -314,7 +357,9 @@ export default function TalkPage({ advisers = false }: { advisers?: boolean }) {
                 </div>
               ) : (
                 <div key={i} className="grid gap-1">
-                  {m.content ? <Markdown>{m.content}</Markdown> : <Spinner />}
+                  {m.content ? questionsIn(m.content).map((part, n) =>
+                    typeof part === 'string' ? <Markdown key={n}>{part}</Markdown>
+                      : <QuestionCard key={n} q={part} onAnswer={i === messages.length - 1 && !busy ? (answer) => void send(answer) : undefined} />) : <Spinner />}
                   <span className="text-xs text-muted-foreground">{m.model}</span>
                 </div>
               ),
@@ -355,7 +400,7 @@ export default function TalkPage({ advisers = false }: { advisers?: boolean }) {
             onChange={(e) => setText(e.target.value)}
             minRows={2}
             maxRows={12}
-            placeholder={t('kok.talk.placeholder')}
+            placeholder={t(pickedAdviser === 'idea' && project && !id ? 'kok.helper.ideaPlaceholder' : 'kok.talk.placeholder')}
             aria-label={t('kok.talk.placeholder')}
             className="border-0 bg-transparent shadow-none focus-visible:ring-0"
             onKeyDown={(e) => {
@@ -387,7 +432,7 @@ export default function TalkPage({ advisers = false }: { advisers?: boolean }) {
                 </button>
               </Tooltip>
             )}
-            {!advisers && (
+            {!advisers && (!project || tools) && (
               <Tooltip content={t(talk?.tools ? 'kok.talk.toolsTip' : 'kok.talk.toolsOff')}>
                 <button
                   type="button"
@@ -431,7 +476,7 @@ export default function TalkPage({ advisers = false }: { advisers?: boolean }) {
           </div>
         </div>
       </div>
-      <AgentMaker open={!!agent} onOpenChange={(o) => !o && setAgent(null)} initial={agent} />
+      <AgentMaker open={!!agent} onOpenChange={(o) => !o && setAgent(null)} initial={agent} project={project} />
     </div>
   )
 }

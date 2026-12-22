@@ -18,6 +18,7 @@ import stat
 import threading
 import time
 from pathlib import Path
+from typing import Iterable
 
 from . import config
 
@@ -27,7 +28,9 @@ TMP = ".kokpit-tmp"
 SKIP = (".git", "node_modules", ".venv", "venv", "__pycache__", "target", TRASH)
 # shortcut: a file crosses the page as base64 in one piece; bigger ones stay on their side (reported as "big")
 FILE_MAX = 32 * 1024 * 1024
-FILES_MAX = 20_000
+FILES_MAX = 50_000                       # what the app lists at most (apps/windows/src/files.rs)
+VENV = "pyvenv.cfg"                      # its folder is a Python environment, whatever its name: tens of thousands of
+                                         # files that only work on the machine that made them
 _ID = re.compile(r"[0-9a-f]{16}")
 _BAD = re.compile(r'[\x00-\x1f\\/:*?"<>|]')
 _lock = threading.Lock()
@@ -83,6 +86,10 @@ def _skipped(rel: str) -> bool:
     return any(p in SKIP for p in rel.split("/")[:-1])
 
 
+def _environments(files: Iterable[str]) -> set[str]:
+    return {rel[:-len(VENV)] for rel in files if rel.endswith("/" + VENV)}
+
+
 def _stat_in(v: object) -> list[int]:
     if not (isinstance(v, list) and len(v) == 2 and all(type(n) is int and n >= 0 for n in v)):
         raise SyncError(422, "invalid", "A size and a time are needed")
@@ -115,36 +122,83 @@ def _public(pair: dict) -> dict:
             "files": len(pair["files"]), "at": pair["at"], "shared": bool(pair.get("shared"))}
 
 
-def pairs(device: str) -> list[dict]:
+def _all() -> list[dict]:
     out = []
     for f in sorted(config.state_dir("kokpit-sync").glob("*.json")):
         try:
-            pair = json.loads(f.read_text())
+            out.append(json.loads(f.read_text()))
         except (OSError, ValueError):
             continue
-        if pair.get("device") == device:
-            out.append(_public(pair))
     return out
 
 
-def add(device: str, folder_there: str, shared: bool = False) -> dict:
-    """Start keeping `folder_there` (a folder of the computer `device`) the same as a new folder of this server, or
-    as the shared folder (`shared`: the same one for every computer)."""
+def pairs(device: str) -> list[dict]:
+    return [_public(p) for p in _all() if p.get("device") == device]
+
+
+def _under(folder: str, path: str) -> str | None:
+    """`path` seen from `folder` ("" = the same one), None when it is not in it. Windows does not mind the case."""
+    a, b = (re.sub(r"[\\/]+", "/", p).rstrip("/") for p in (folder, path))
+    x, y = (a.casefold(), b.casefold()) if re.match(r"[A-Za-z]:", a) else (a, b)
+    return b[len(a):].strip("/") if y == x or y.startswith(x + "/") else None
+
+
+def computers(folder: Path) -> list[dict]:
+    """The computers that keep `folder` too, by a pair of its own or one that holds it: [{device, dir, at}]."""
+    out: dict[str, dict] = {}
+    for p in _all():
+        rel = _under(p["folder"], str(folder))
+        if rel is not None:
+            sep = "\\" if "\\" in p["dir"] else "/"
+            there = sep.join([p["dir"].rstrip("\\/"), *(x for x in rel.split("/") if x)])
+            if p["device"] not in out or p["at"] > out[p["device"]]["at"]:
+                out[p["device"]] = {"device": p["device"], "dir": there, "at": p["at"]}
+    return list(out.values())
+
+
+def _overlap(device: str, folder_there: str) -> dict | None:
+    """A folder already kept, or inside one that is: its place on the server, no second pair. Around one: refused, the
+    same files would be carried twice."""
+    for old in pairs(device):
+        rel = _under(old["dir"], folder_there)
+        if rel is not None and not (rel and _skipped(f"{rel}/x")):
+            here = Path(old["folder"]) / (_rel(rel) if rel else "")
+            here.mkdir(parents=True, exist_ok=True)
+            return {**old, "dir": folder_there, "folder": str(here)}
+        if _under(folder_there, old["dir"]):
+            raise SyncError(409, "nested", f"This folder holds {old['dir']}, which is already synced: pick a folder inside it")
+    return None
+
+
+def add(device: str, folder_there: str, shared: bool = False, folder: str = "") -> dict:
+    """Start keeping `folder_there` (a folder of the computer `device`) the same as a new folder of this server, as
+    `folder` (the one of a project, api/kokpit_sync.py) or as the shared folder (`shared`: the same one for every
+    computer)."""
     device, folder_there = (device or "").strip(), (folder_there or "").strip()
     if not device or len(device) > 64 or not folder_there or len(folder_there) > 400:
         raise SyncError(422, "invalid", "A computer and a folder are needed")
     pid = hashlib.sha256(f"{device}\n{folder_there}{chr(10) + 'shared' if shared else ''}".encode()).hexdigest()[:16]
     with _lock:
         if _state(pid).exists():
-            return _public(_load(pid))
+            known = _public(_load(pid))
+            if folder and known["folder"] != folder:
+                raise SyncError(409, "taken", f"This folder is already synced with {known['folder']}")
+            return known
+        if folder and any(c["device"] == device for c in computers(Path(folder))):
+            raise SyncError(409, "taken", "This computer already keeps this project")
+        kept = None if shared else _overlap(device, folder_there)
+        if kept and folder:
+            raise SyncError(409, "nested", f"This folder is already synced with {kept['folder']}")
+        if kept:
+            return kept
         if shared:       # one shared folder per computer: choosing another one replaces it (both folders stay as they are)
             for old in pairs(device):
                 if old["shared"]:
                     _state(old["id"]).unlink(missing_ok=True)
-        base =root() / _label(device) / _label(re.split(r"[\\/]", folder_there.rstrip("\\/"))[-1])
+        base = root() / _label(device) / _label(re.split(r"[\\/]", folder_there.rstrip("\\/"))[-1])
         taken = {p["folder"] for p in pairs(device)}
-        here, n = (shared_root(), 0) if shared else (base, 2)
-        while not shared and str(here) in taken:
+        here, n = (shared_root(), 0) if shared else (Path(folder), 0) if folder else (base, 2)
+        while n and str(here) in taken:
             here, n = base.with_name(f"{base.name}-{n}"), n + 1
         try:
             here.mkdir(parents=True, exist_ok=True)
@@ -164,10 +218,16 @@ def remove(pid: str) -> None:
 
 
 # ---- what to carry -----------------------------------------------------------------------------------------------
-def scan(folder: Path) -> dict[str, list[int]]:
-    """path -> [size, time in ms] of every file of `folder` (links and skipped folders left out)."""
+def scan(folder: Path, environments: set[str] | None = None) -> dict[str, list[int]]:
+    """path -> [size, time in ms] of every file of `folder` (links, skipped folders and Python environments left out;
+    these are added to `environments`)."""
     out: dict[str, list[int]] = {}
     for top, dirs, names in os.walk(folder):
+        if VENV in names and Path(top) != folder:
+            dirs[:] = []
+            if environments is not None:
+                environments.add(Path(top).relative_to(folder).as_posix() + "/")
+            continue
         dirs[:] = [d for d in dirs if d not in SKIP]
         for name in names:
             p = Path(top, name)
@@ -226,11 +286,16 @@ def check(pid: str, files: object) -> dict:
     if not isinstance(files, dict) or len(files) > FILES_MAX:
         raise SyncError(422, "invalid", f"At most {FILES_MAX} files")
     pc = {rel: _stat_in(v) for rel, v in files.items() if _ok(rel) and not _skipped(rel)}
+    alone = _environments(pc)
     with _lock:
         pair = _load(pid)
         folder = Path(pair["folder"])
         folder.mkdir(parents=True, exist_ok=True)
-        acts, pair["files"] = plan(pc, scan(folder), pair["files"], time.strftime("%Y%m%d-%H%M%S"))
+        srv = scan(folder, alone)
+        # an environment is left out on both sides, wherever it was found: not listed must never read as removed
+        out = tuple(alone | _environments(pair["files"]))
+        pc, srv, last = ({r: v for r, v in x.items() if not r.startswith(out)} for x in (pc, srv, pair["files"]))
+        acts, pair["files"] = plan(pc, srv, last, time.strftime("%Y%m%d-%H%M%S"))
         pair["at"] = time.time()
         _save(pair)
     return {**_public(pair), "actions": acts}

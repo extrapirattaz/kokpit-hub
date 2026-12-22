@@ -54,10 +54,10 @@ export type MachinesOverview = { machines: Machine[]; sync: { unit: string; stat
 export type PlanNode = { id: string; title: string; model: string; kind: 'session' | 'local'; brief: string; readonly: boolean; review: boolean; after: string[] }
 export type Plan = { name: string; ultra: boolean; nodes: PlanNode[] }
 
-export type ChatSummary = { id: string; mode: string; adviser: string; title: string; updated: number }
+export type ChatSummary = { id: string; mode: string; adviser: string; title: string; updated: number; /** opened in this project ('' = none) */ project?: string }
 export type ChatMessage = { role: 'user' | 'assistant'; content: string; model: string; created: number }
-export type Chat = { id: string; mode: string; adviser: string; title: string; messages: ChatMessage[] }
-export type TalkOverview = { chats: ChatSummary[]; advisers: { id: string; name: string }[]; models: { id: string; /** The model without its engine: the server picks the engine. */ name?: string; loaded: boolean; machine?: string }[]; features: string[]; /** The server can run a sandbox: Chat with tools and Internet. */ tools?: boolean }
+export type Chat = { id: string; mode: string; adviser: string; title: string; project?: string; messages: ChatMessage[] }
+export type TalkOverview = { chats: ChatSummary[]; advisers: { id: string; name: string }[]; /** the advisers that exist in a project only */ helpers?: { id: string; name: string }[]; models: { id: string; /** The model without its engine: the server picks the engine. */ name?: string; loaded: boolean; machine?: string }[]; features: string[]; /** The server can run a sandbox: Chat with tools and Internet. */ tools?: boolean }
 
 const keys = { people: ['kokpit', 'people'] as const, machines: ['kokpit', 'machines'] as const, mixte: ['kokpit', 'mixte'] as const, talk: ['kokpit', 'talk'] as const }
 
@@ -146,7 +146,7 @@ export function useTalkChat(id: string | null) {
 }
 
 export function useNewTalk() {
-  return useMut((v: { mode: string; adviser?: string }) => api.post<ChatSummary>('/api/kokpit/talk', v), { invalidate: [keys.talk] })
+  return useMut((v: { mode: string; adviser?: string; project?: string }) => api.post<ChatSummary>('/api/kokpit/talk', v), { invalidate: [keys.talk] })
 }
 
 export function useHideTalk() {
@@ -254,6 +254,11 @@ export function useProjectLink() {
     ({ name, ...changes }: { name: string; folder?: string; kno?: string }) => api.patch(`/api/kokpit/projects/${seg(name)}`, changes),
     { invalidate: [['workspace', 'tree']] },
   )
+}
+
+export type ProjectOverview = { name: string; folder: string; computers: { device: string; dir: string; at: number }[]; ideas: { title: string; path: string; at: number }[] }
+export function useProjectPage(name: string) {
+  return useQuery({ queryKey: ['kokpit', 'project', name], queryFn: () => api.get<ProjectOverview>(`/api/kokpit/projects/${seg(name)}`), refetchInterval: 15_000 })
 }
 
 export function useFolders(path: string) {
