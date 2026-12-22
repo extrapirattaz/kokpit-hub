@@ -42,12 +42,12 @@ const routes: RouteObject[] = [
           currentUrl.pathname !== nextUrl.pathname || (nextUrl.pathname === '/files' && currentUrl.search !== nextUrl.search),
         children: [
           { index: true, lazy: page(() => import('./pages/dashboard')) },
-          { path: 'chat', lazy: page(() => import('./features/kokpit/TalkPage'), ['kokpit', 'composer']) },
+          { path: 'chat', lazy: page(() => import('./features/kokpit/TalkPage'), ['kokpit', 'composer', 'agents']) },
           { path: 'sessions/*', lazy: page(() => import('./pages/sessions'), ['files', 'engoff', 'pcolor', 'kokpit']) },
           { path: 'mixte', lazy: page(() => import('./features/kokpit/MixtePage'), ['kokpit']) },
           // the list of agents + the selected agent / one of its runs (the session column needs the files texts)
           { path: 'agents/*', lazy: page(() => import('./features/agents/AgentsLayout'), ['agents', 'tasks', 'files']) },
-          { path: 'advisers', lazy: page(() => import('./features/kokpit/AdvisersPage'), ['kokpit', 'composer']) },
+          { path: 'advisers', lazy: page(() => import('./features/kokpit/AdvisersPage'), ['kokpit', 'composer', 'agents']) },
           { path: 'people', lazy: page(() => import('./features/kokpit/PeoplePage'), ['kokpit']) },
           { path: 'machines', lazy: page(() => import('./features/kokpit/MachinesPage'), ['kokpit']) },
           { path: 'connectors', lazy: page(() => import('./features/kokpit/ConnectorsPage'), ['kokpit', 'settings']) },

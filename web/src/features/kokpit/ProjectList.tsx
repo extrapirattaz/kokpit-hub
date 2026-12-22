@@ -9,6 +9,7 @@ import { useEngines, usePatchSession, useSessions, useWorkspace } from '@/lib/qu
 import type { Project, Session } from '@/lib/types'
 import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input } from '@/components/ui'
 import { LinkProjectDialog, NewProjectDialog } from './ProjectDialog'
+import { HARNESS_KEY } from './prepared'
 
 const SHOWN = 8
 const CLOSED_KEY = 'kokpit-closed-projects'
@@ -188,8 +189,6 @@ export function ProjectList({
     </div>
   )
 }
-
-const HARNESS_KEY = 'kokpit-harness'
 
 /** The harness of the next conversation: kept on this device, "" = the product's own. */
 export function useHarness() {

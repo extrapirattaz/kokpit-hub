@@ -110,7 +110,17 @@ def test_a_chat_with_tools_is_a_sandbox_that_leaves_nothing(client, mx, monkeypa
     assert meta["chat_tools"] and meta["permission_mode"] == "sandbox" and box.is_dir()
     assert sid not in [s["id"] for s in client.get("/api/sessions").json()]       # not in the Work list
     r = client.get(f"/api/kokpit/talk-tools/{sid}").json()
-    assert set(r) == {"state", "answer", "error"}
+    assert set(r) == {"state", "answer", "error", "files"} and r["files"] == []
+    (box / "out").mkdir()
+    (box / "out" / "exposé.docx").write_bytes(b"DOC")
+    (box / "secret").symlink_to("/etc/passwd")
+    (box / "up").symlink_to("/etc")
+    from maxxing.api import kokpit                                            # listed once the turn has ended
+    assert kokpit._box_files(box) == [{"path": "out/exposé.docx", "size": 3}]
+    got = client.get(f"/api/kokpit/talk-tools/{sid}/files/out/exposé.docx")
+    assert got.content == b"DOC" and got.headers["content-disposition"].startswith("attachment;")
+    for bad in ("secret", "up/passwd", "out", "none", "%2e%2e/%2e%2e/x", "%2fetc%2fpasswd"):          # never outside its folder
+        assert client.get(f"/api/kokpit/talk-tools/{sid}/files/{bad}").status_code == 404, bad
     work = client.post("/api/sessions", json={"path": ""}).json()["id"]         # a Work conversation is not one
     assert client.get(f"/api/kokpit/talk-tools/{work}").status_code == 404
     before = len(trash.list_items(purge=False))
@@ -146,9 +156,10 @@ def test_a_member_works_with_tools_only_in_a_sandbox_of_their_own(client, mx, mo
     meta = store.read(sid)
     assert meta["chat_member"] == ann_id and meta["chat_tools"] and meta["permission_mode"] == "sandbox"
     bob = _device(client, _add(client, "Bob", features=["tools"])["id"])
+    assert bob.get(f"/kokpit/api/tools/{sid}/files/x").status_code == 404
     assert bob.get(f"/kokpit/api/tools/{sid}").status_code == 404                      # another member's
     assert client.get(f"/api/kokpit/talk-tools/{sid}").status_code == 404             # not the owner's either
-    assert set(ann.get(f"/kokpit/api/tools/{sid}").json()) == {"state", "answer", "error"}
+    assert set(ann.get(f"/kokpit/api/tools/{sid}").json()) == {"state", "answer", "error", "files"}
     assert ann.delete(f"/kokpit/api/tools/{sid}").json() == {"ok": True} and store.read(sid) is None
     assert client.post("/api/kokpit/talk", json={"mode": "tools"}).status_code == 422   # never a kept chat
 

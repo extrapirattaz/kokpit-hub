@@ -40,6 +40,7 @@ ROLES = ("admin", "user")       # an admin signs in to the whole app like the ow
 MIN_PASSWORD = {"admin": 12, "user": 8}
 ADVISER_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,39}$")
 MAX_ADVISERS = 50
+MAX_DRAFT = 20_000                                   # a message an adviser prepares (kokpit_tools.py)
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS members(id TEXT PRIMARY KEY, name TEXT NOT NULL, paused INTEGER NOT NULL DEFAULT 0,
@@ -58,6 +59,8 @@ CREATE INDEX IF NOT EXISTS messages_chat ON messages(chat, id);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS minutes(member TEXT NOT NULL, day TEXT NOT NULL, minute INTEGER NOT NULL,
     PRIMARY KEY(member, day, minute));
+CREATE TABLE IF NOT EXISTS notes(chat TEXT PRIMARY KEY, upto INTEGER NOT NULL, text TEXT NOT NULL, model TEXT NOT NULL,
+    created INTEGER NOT NULL);
 """
 
 
@@ -524,3 +527,45 @@ def add_message(cid: str, role: str, content: str, model: str, title: str = "") 
                   (cid, role, content, model, now))
         c.execute("UPDATE chats SET updated=?, title=CASE WHEN title='New conversation' AND ?!='' THEN ? "
                   "ELSE title END WHERE id=?", (now, title, title, cid))
+
+
+# ---- long conversations (kokpit_context.py) -----------------------------------------------------
+def thread(cid: str) -> list[dict]:
+    """Every message of a conversation the caller already checked, numbered from 1."""
+    with db() as c:
+        rows = c.execute("SELECT id, role, content, model, created FROM messages WHERE chat=? ORDER BY id", (cid,))
+        return [{"n": n, **dict(r)} for n, r in enumerate(rows, 1)]
+
+
+def head(cid: str) -> dict | None:
+    with db() as c:
+        row = c.execute("SELECT id, mode, adviser, title FROM chats WHERE id=?", (cid,)).fetchone()
+    return dict(row) if row else None
+
+
+def notes(cid: str) -> dict | None:
+    """{upto: id of the last message they cover, text, model}."""
+    with db() as c:
+        row = c.execute("SELECT upto, text, model FROM notes WHERE chat=?", (cid,)).fetchone()
+    return dict(row) if row else None
+
+
+def save_notes(cid: str, upto: int, text: str, model: str) -> None:
+    with db() as c:
+        c.execute("INSERT INTO notes(chat, upto, text, model, created) VALUES(?,?,?,?,?) ON CONFLICT(chat) DO UPDATE SET "
+                  "upto=excluded.upto, text=excluded.text, model=excluded.model, created=excluded.created",
+                  (cid, upto, text, model, int(time.time())))
+
+
+def folder_of(mid: str) -> str:
+    """Where this person's conversations are also kept as files ("" = nowhere)."""
+    with db() as c:
+        folders = _setting(c, "folders", {})
+    return str(folders.get(mid) or "") if isinstance(folders, dict) else ""
+
+
+def set_folder(mid: str, path: str) -> None:
+    """Set on the server only (docs/kokpit/MEMBERS.md): no route takes a path from a page."""
+    with db() as c:
+        folders = _setting(c, "folders", {})
+        _put(c, "folders", {**(folders if isinstance(folders, dict) else {}), mid: path})

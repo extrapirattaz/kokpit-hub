@@ -50,7 +50,16 @@ conversation with **+**, one rounded box to write in with its buttons inside (do
 - **Advisers**: ideas, reading, planning (always ends with a review), writing critic, model guide, and those the
   administrators add.
 
-These are conversations with a model. A member gets **no agent, no tool, no terminal, no file of the server, no memory
+In Chat each model is listed once, without its engine: the server picks the engine and the widest context. A person may
+change the model of a conversation at any time: the new model first reads all of it again, and the page says so. When a
+conversation is longer than what the model can hold, the older part becomes notes and the model searches the full text
+when it needs a detail. Nothing is deleted.
+
+Advisers search the Internet (public pages only) and answer from what they read, with their sources. The model guide also
+knows how Kokpit works (`server/maxxing/kokpit_guide.md`) and what you measured on your server: write it in
+`kokpit_guide.md` in the server's state folder.
+
+These are conversations with a model. A member gets **no agent, no terminal, no file of the server, no memory
 of the owner, no cloud model**. Real agent sessions for members are deliberately not offered: a session loads the
 owner's memory and connectors and holds the owner's keys.
 
@@ -63,6 +72,15 @@ owner's memory and connectors and holds the owner's keys.
   most 20 million characters of conversations.
 - Data is in `kokpit.db` in the server's state folder, readable by its account only. **The owner of the server can
   read members' conversations** in that file: tell the people you invite.
+
+## A folder for one person
+
+The conversations of a person can also be kept as files (one `.md` to read, one `.json` with everything, and the notes of
+the long ones), written again after each answer. Set on the server only, no page can choose a path:
+
+```
+python -c "from maxxing import kokpit_access as a; a.set_folder('<member id>', '/home/you/chat sam')"
+```
 
 ## Outside your home network
 

@@ -1,0 +1,27 @@
+// What an adviser prepares when the owner allows it (server kokpit_tools.py): a screen to show, a conversation, an
+// adviser or an agent already filled in. Nothing is sent nor created here: the owner reads it and presses the button.
+import { draftUrl } from '@/features/agents/EditWithClaude'
+
+export type TalkAction =
+  | { do: 'screen'; screen: string }
+  | { do: 'conversation'; mode: 'chat' | 'sandbox' | 'work'; model: string; harness: string; message: string }
+  | { do: 'adviser' | 'agent'; name: string; text: string }
+
+type Prepared = Extract<TalkAction, { do: 'conversation' }>
+let prepared: Prepared | null = null
+
+/** The conversation prepared for this page, if any. Read at the page's first render, then cleared by its effect. */
+export const preparedFor = (page: 'chat' | 'work') => (prepared && (prepared.mode === 'work') === (page === 'work') ? prepared : null)
+export const clearPrepared = () => {
+  prepared = null
+}
+
+export const HARNESS_KEY = 'kokpit-harness'
+
+/** Keeps the conversation for the page it opens in, and says where to go. */
+export function prepareConversation(a: Prepared): string {
+  prepared = a
+  if (a.mode !== 'work') return '/chat'
+  localStorage.setItem(HARNESS_KEY, a.harness)
+  return draftUrl('', a.message)
+}

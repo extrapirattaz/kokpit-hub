@@ -1,7 +1,7 @@
 // The advisers (Advisers page, /advisers): the built-in ones and the owner's own. Each card says who may ask it:
 // everyone, or the people ticked here (the same list as each person's card in People).
 import * as React from 'react'
-import { MessageCircle, Pencil, Plus, Sparkles, Trash2, UsersRound } from 'lucide-react'
+import { Bot, MessageCircle, Pencil, Plus, Sparkles, Trash2, UsersRound } from 'lucide-react'
 import { useT, type TKey } from '@/i18n'
 import { Badge, Button, Card, Checkbox, Input, Textarea, confirm } from '@/components/ui'
 import { usePatchMember, usePeople, useRemoveAdviser, useSaveAdviser, type Adviser, type Member } from './api'
@@ -26,14 +26,16 @@ export function useAdviserName() {
   }
 }
 
-export function AdvisersManager({ onTalk }: { onTalk: (id: string) => void }) {
+/** `draft`: a new adviser another one filled in; the owner saves it. */
+export function AdvisersManager({ onTalk, onAgent, draft }: { onTalk: (id: string) => void; onAgent: (a: Adviser) => void; draft?: { name: string; text: string } | null }) {
   const t = useT()
   const nameOf = useAdviserName()
   const { data } = usePeople()
   const save = useSaveAdviser()
   const remove = useRemoveAdviser()
   const patch = usePatchMember()
-  const [editing, setEditing] = React.useState<{ id: string; name: string; prompt: string; isNew: boolean } | null>(null)
+  const [editing, setEditing] = React.useState<{ id: string; name: string; prompt: string; isNew: boolean } | null>(() =>
+    draft ? { id: slug(draft.name), name: draft.name, prompt: draft.text, isNew: true } : null)
   const list: Adviser[] = data?.advisers || []
   const people = (data?.members || []).filter((m) => m.role !== 'admin')     // administrators have every adviser
   const all = list.map((a) => a.id)
@@ -52,7 +54,7 @@ export function AdvisersManager({ onTalk }: { onTalk: (id: string) => void }) {
       </div>
       {editing && (
         <Card className="grid gap-3 p-4">
-          <Input value={editing.name} maxLength={40} placeholder={t('kok.advisers.name')} aria-label={t('kok.advisers.name')}
+          <Input autoFocus value={editing.name} maxLength={40} placeholder={t('kok.advisers.name')} aria-label={t('kok.advisers.name')}
             onChange={(e) => setEditing({ ...editing, name: e.target.value, id: editing.isNew ? slug(e.target.value) : editing.id })} />
           <Textarea value={editing.prompt} maxLength={4000} rows={4} placeholder={t('kok.advisers.prompt')} aria-label={t('kok.advisers.prompt')}
             onChange={(e) => setEditing({ ...editing, prompt: e.target.value })} />
@@ -111,10 +113,16 @@ export function AdvisersManager({ onTalk }: { onTalk: (id: string) => void }) {
                   </div>
                 )}
               </div>
-              <Button size="sm" variant="outline" className="justify-self-start" onClick={() => onTalk(a.id)}>
-                <MessageCircle />
-                {t('kok.advisers.talk')}
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button size="sm" variant="outline" onClick={() => onTalk(a.id)}>
+                  <MessageCircle />
+                  {t('kok.advisers.talk')}
+                </Button>
+                <Button size="sm" variant="ghost" title={t('kok.advisers.agentTip')} onClick={() => onAgent(a)} data-testid={`adviser-agent-${a.id}`}>
+                  <Bot />
+                  {t('kok.advisers.agent')}
+                </Button>
+              </div>
             </Card>
           )
         })}

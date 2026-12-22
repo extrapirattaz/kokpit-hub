@@ -29,6 +29,12 @@ const T = {
   toolsNote: ["Work with tools in a sandbox: it can search the web, run commands and make files there. Everything is deleted when you start a new conversation or leave.",
     "Travail avec outils dans un bac à sable : il peut chercher sur Internet, lancer des commandes et créer des fichiers dedans. Tout est effacé à la nouvelle conversation ou quand tu pars."],
   working: ["Working in its sandbox…", "Travaille dans son bac à sable…"],
+  converting: ["Converting the conversation: the model reads all of it again. A long one can take a few minutes; nothing is lost.",
+    "Conversion de la conversation : le modèle la relit en entier. Si elle est longue, cela peut prendre quelques minutes ; rien n’est perdu."],
+  web_search: ["Searching the Internet:", "Cherche sur Internet :"], open_page: ["Reading a page:", "Lit une page :"],
+  search_conversation: ["Searching the conversation:", "Cherche dans la conversation :"],
+  read_conversation: ["Reading the conversation again", "Relit la conversation"],
+  files: ["Files to download before you leave:", "Fichiers à télécharger avant de partir :"],
 };
 const CS = {
   pairHelp: "Požádej správce serveru o párovací kód.", code: "Párovací kód", deviceName: "Název zařízení",
@@ -47,6 +53,9 @@ const CS = {
   loginButton: "Přihlásit se", hello: "Jak ti mohu pomoci?", tools: "Pískoviště",
   toolsNote: "Práce s nástroji v pískovišti: může hledat na internetu, spouštět příkazy a vytvářet soubory. Vše se smaže s novou konverzací nebo po odchodu.",
   working: "Pracuje ve svém pískovišti…",
+  converting: "Převádím konverzaci: model ji celou znovu čte. U dlouhé to může trvat několik minut; nic se neztratí.",
+  web_search: "Hledám na internetu:", open_page: "Čtu stránku:", search_conversation: "Hledám v konverzaci:",
+  read_conversation: "Znovu čtu konverzaci", files: "Soubory ke stažení, než odejdeš:",
 };
 const t = (k) => (LANG === "cs" && CS[k]) || (T[k] || [k, k])[LANG === "fr" ? 1 : 0];
 const $ = (id) => document.getElementById(id);
@@ -95,8 +104,25 @@ function rich(node, text) {
   node.textContent = "";
   text.split(/^```[^\n]*$/m).forEach((part, i) => {
     if (i % 2) node.append(el("pre", { textContent: part.replace(/^\n|\n$/g, "") }));
-    else if (part) node.append(part);
+    else if (part) node.append(...inline(part));
   });
+}
+
+// headings, bold, inline code, links and bullets, built as nodes (never HTML); the rest stays as written
+function inline(text) {
+  const out = [];
+  let from = 0;
+  const marks = /^#{1,6} +(.+)$|\*\*(\S(?:[^\n]*?\S)?)\*\*|`([^`\n]+)`|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>")\]]*[^\s<>")\].,;:!?*])|^( *)[-*] (?=\S)/gm;
+  for (const m of text.matchAll(marks)) {
+    out.push(text.slice(from, m.index));
+    from = m.index + m[0].length;
+    if (m[1] || m[2]) out.push(el("strong", {}, ...(m[1] ? inline(m[1].replace(/\*\*/g, "")) : inline(m[2]))));
+    else if (m[3]) out.push(el("code", { textContent: m[3] }));
+    else if (m[5] || m[6]) out.push(el("a", { href: m[5] || m[6], textContent: m[4] || m[6], target: "_blank", rel: "noopener noreferrer" }));
+    else out.push(`${m[7]}• `);
+  }
+  out.push(text.slice(from));
+  return out.filter(Boolean);
 }
 
 function bubble(role, content) {
@@ -137,7 +163,7 @@ async function refreshMe() {
   })));
   [...$("tabs").children].forEach((b, i) => { b.dataset.mode = me.features[i]; });
   const chosen = $("model").value || localStorage.getItem("kokpit-model");
-  $("model").replaceChildren(...me.models.map((m) => el("option", { value: m.id, textContent: m.id })));
+  $("model").replaceChildren(...me.models.map((m) => el("option", { value: m.id, textContent: m.name || m.id })));
   if (me.models.some((m) => m.id === chosen)) $("model").value = chosen;
   $("adviser").replaceChildren(...me.advisers.map((a) => el("option", { value: a.id, textContent: T[a.id] ? t(a.id) : a.name })));     // an adviser an administrator wrote keeps its name
 }
@@ -206,8 +232,67 @@ async function sendTools(text) {
     const got = await api("GET", "tools/" + r.sid);
     if (got.state === "running") continue;
     rich(node, got.answer || got.error || "");
+    if (got.files && got.files.length) node.append(el("div", { className: "muted", textContent: t("files") }),
+      ...got.files.map((f) => el("div", {}, el("a", { textContent: f.path, download: "",
+        href: `/kokpit/api/tools/${r.sid}/files/${f.path.split("/").map(encodeURIComponent).join("/")}` }))));
     node.scrollIntoView({ block: "end" });
     return;
+  }
+}
+
+// reads the lines of an answer as they come; a line that is not JSON (a proxy's keep-alive) is skipped
+async function readLines(r, onLine) {
+  let buffer = "";
+  const take = (line) => { let data; try { data = JSON.parse(line); } catch { return; } onLine(data); };
+  const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) break;
+    buffer += value;
+    const lines = buffer.split("\n");
+    buffer = lines.pop();
+    lines.filter(Boolean).forEach(take);
+  }
+  if (buffer.trim()) take(buffer);
+}
+
+// what the wait is about, in the bubble until the first word
+function progress(node, data) {
+  if (data.error) $("error").textContent = data.message;
+  if (data.queued) node.textContent = `${t("queued")} ${data.queued}…`;
+  if (data.converting) node.textContent = t("converting") + (data.converting[1] > 1 ? ` (${Math.min(data.converting[0] + 1, data.converting[1])}/${data.converting[1]})` : "");
+  if (data.tool) {
+    let about = "";
+    try { about = Object.values(JSON.parse(data.about))[0]; } catch { /* cut short: the name is enough */ }
+    node.textContent = `${t(data.tool)} ${typeof about === "string" ? about : ""}…`;
+  }
+}
+
+// another model picked in a conversation: it reads a long one again now, and the page says so
+async function prepare() {
+  if (!state.chat || state.mode === "tools" || state.abort || !$("model").value) return;
+  localStorage.setItem("kokpit-model", $("model").value);
+  $("error").textContent = "";
+  state.abort = new AbortController();
+  $("sendButton").disabled = $("model").disabled = true;
+  $("stop").hidden = false;
+  const node = bubble("assistant", "");
+  node.hidden = true;                          // a short conversation is ready at once: nothing to show
+  try {
+    const r = await fetch(`/kokpit/api/chats/${state.chat.id}/prepare`, {
+      method: "POST", signal: state.abort.signal, headers: { "X-Kokpit": "1", "Content-Type": "application/json" },
+      body: JSON.stringify({ model: $("model").value }),
+    });
+    if (!r.ok) throw new Error((await r.json().catch(() => ({}))).message || r.statusText);
+    await readLines(r, (data) => {
+      progress(node, data);
+      if (!data.done && !data.error && node.hidden) { node.hidden = false; node.scrollIntoView({ block: "end" }); }
+    });
+  } catch (e) { if (e.name !== "AbortError") fail(e); } finally {
+    node.remove();
+    state.abort = null;
+    $("sendButton").disabled = $("model").disabled = false;
+    $("stop").hidden = true;
   }
 }
 
@@ -251,21 +336,11 @@ async function send(event) {
     $("text").value = ""; $("text").style.height = "";
     $("files").value = ""; $("attach").dataset.n = "";
     const node = bubble("assistant", "");
-    let buffer = "", answer = "";
-    const reader = r.body.pipeThrough(new TextDecoderStream()).getReader();
-    for (;;) {
-      const { value, done } = await reader.read();
-      if (done) break;
-      buffer += value;
-      const lines = buffer.split("\n");
-      buffer = lines.pop();
-      for (const line of lines.filter(Boolean)) {
-        const data = JSON.parse(line);
-        if (data.error) $("error").textContent = data.message;
-        if (data.queued) node.textContent = `${t("queued")} ${data.queued}…`;
-        if (data.delta) { answer += data.delta; rich(node, answer); node.scrollIntoView({ block: "end" }); }
-      }
-    }
+    let answer = "";
+    await readLines(r, (data) => {
+      progress(node, data);
+      if (data.delta) { answer += data.delta; rich(node, answer); node.scrollIntoView({ block: "end" }); }
+    });
   } catch (e) {
     if (e.name !== "AbortError") fail(e);
   } finally {
@@ -328,6 +403,7 @@ $("loginForm").onsubmit = async (e) => {
   } catch (err) { $("loginError").textContent = err.message; }
 };
 $("composer").onsubmit = send;
+$("model").onchange = () => prepare();
 $("text").onkeydown = (e) => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) $("composer").requestSubmit(); };
 $("stop").onclick = () => state.abort?.abort();
 // Dictation: recorded here, transcribed by the server's local Whisper, added to the message (two minutes at most).

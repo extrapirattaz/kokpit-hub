@@ -60,7 +60,10 @@ function Row({ title, hint, checked, onChange, id }: { title: string; hint: stri
   )
 }
 
-export function AgentMaker({ open, onOpenChange }: { open: boolean; onOpenChange: (o: boolean) => void }) {
+export type AgentDraft = { display: string; mission: string }
+
+/** `initial`: what an adviser, or its card, already knows of the agent. */
+export function AgentMaker({ open, onOpenChange, initial }: { open: boolean; onOpenChange: (o: boolean) => void; initial?: AgentDraft | null }) {
   const t = useT()
   const navigate = useNavigate()
   const { data: ws } = useWorkspace()
@@ -87,6 +90,11 @@ export function AgentMaker({ open, onOpenChange }: { open: boolean; onOpenChange
   const [mission, setMission] = React.useState('')
   const [access, setAccess] = React.useState<Access>({ internet: true, browser: false, ask: false, devices: [] })
   const [error, setError] = React.useState('')
+  React.useEffect(() => {
+    if (!open || !initial) return
+    setDisplay(initial.display)
+    setMission(initial.mission)
+  }, [open, initial])
   React.useEffect(() => {
     if (!where && topics.length) setWhere((topics.find((x) => x.value === 'projects/general/topics/inbox') || topics[0]).value)
   }, [where, topics])

@@ -10,7 +10,9 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
+import stat
 import time
 from pathlib import Path
 
@@ -336,7 +338,8 @@ async def forget(request: Request):
 
 @router.get("/kokpit/api/me")
 async def me(member: dict = Depends(_member)):
-    models = [{"id": m["id"], "loaded": m["loaded"]} for m in await chat.models_of(member)]
+    models = [{"id": m["id"], "name": m["name"], "loaded": m["loaded"]}
+              for m in chat.one_per_model(await chat.models_of(member))]
     return {"name": member["name"], "features": member["features"], "models": models,
             "advisers": chat.adviser_list(member), "voice_models": _voice_models(member),
             "used_today": member["used_today"],
@@ -444,9 +447,30 @@ async def send(cid: str, request: Request, member: dict = Depends(_member)):
     content = await _run(chat.compose, body.get("text"), body.get("documents") or [])
     token = request.cookies.get(COOKIE)
     title = " ".join(body["text"].split())[:60]
-    return StreamingResponse(
-        chat.answer(member["id"], cid, content, title, model, lambda: access.member_of(token)),
-        media_type="application/x-ndjson", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+    return _lines(chat.answer(member["id"], cid, content, title, model, lambda: access.member_of(token)))
+
+
+@router.post("/kokpit/api/chats/{cid}/prepare")
+async def member_prepare(cid: str, request: Request, member: dict = Depends(_member)):
+    """A model was picked in a conversation: it reads the whole thread now, not at the next question."""
+    model = await _picked(request)
+    found = await _run(access.chat, member["id"], cid)
+    await _run(access.check, member, found["mode"], model)
+    await _run(access.tokens_left, member)
+    token = request.cookies.get(COOKIE)
+    return _lines(chat.answer(member["id"], cid, None, "", model, lambda: access.member_of(token)))
+
+
+async def _picked(request: Request) -> str:
+    model = (await _body(request, 4096)).get("model")
+    if not isinstance(model, str) or not model:
+        raise HTTPException(422, detail={"error": "invalid", "message": "A model is needed"})
+    return model
+
+
+def _lines(stream) -> StreamingResponse:
+    return StreamingResponse(stream, media_type="application/x-ndjson",
+                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
 
 
 # ---- projects: a folder, a KNO project ---------------------------------------------------------
@@ -550,7 +574,8 @@ async def talk_overview():
         await asyncio.to_thread(_tools_sweep)
     me = await _owner()
     return {"chats": await _run(access.chats, OWNER_ID), "advisers": chat.adviser_list(),
-            "models": [{"id": m["id"], "loaded": m["loaded"], "machine": m["machine"]} for m in await chat.text_models()],
+            "models": [{"id": m["id"], "name": m["name"], "loaded": m["loaded"], "machine": m["machine"]}
+                       for m in chat.one_per_model(await chat.text_models())],
             "features": me["features"], "tools": (await _run(_sandbox_ok))}
 
 
@@ -587,10 +612,16 @@ async def talk_send(cid: str, request: Request):
     content = await _run(chat.compose, body.get("text"), body.get("documents") or [])
     me = await _owner()
     title = " ".join(body["text"].split())[:60]
-    return StreamingResponse(chat.hermes(cid, content, title) if harness else
-                             chat.answer(OWNER_ID, cid, content, title, model, lambda: me),
-                             media_type="application/x-ndjson",
-                             headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+    return _lines(chat.hermes(cid, content, title) if harness else
+                  chat.answer(OWNER_ID, cid, content, title, model, lambda: me, body.get("control") is True))
+
+
+@router.post("/api/kokpit/talk/{cid}/prepare", dependencies=OWNER)
+async def talk_prepare(cid: str, request: Request):
+    model = await _picked(request)
+    await _run(access.chat, OWNER_ID, cid)
+    me = await _owner()
+    return _lines(chat.answer(OWNER_ID, cid, None, "", model, lambda: me))
 
 
 def _sandbox_ok() -> bool:
@@ -630,8 +661,9 @@ def _tools_sweep() -> None:
 
 
 async def _tools_send(request: Request, who: str = "") -> dict:
-    """{text, sid?}: the first message opens a temporary environment (sandbox with every right inside, any public
-    site, nothing written outside); the next ones go on in it. Answers: {sid}; read them with GET."""
+    """{text, sid?, model?, harness?}: the first message opens a temporary environment (sandbox with every right
+    inside, any public site, nothing written outside); the next ones go on in it. `model` and `harness`: the owner's
+    choice (a member gets the server's Work model). Answers: {sid}; read them with GET."""
     from ..sessions import service
     body = await _body(request, 64 * 1024)
     text, sid = body.get("text"), body.get("sid") or ""
@@ -645,22 +677,65 @@ async def _tools_send(request: Request, who: str = "") -> dict:
             await asyncio.to_thread(service.send_message, sid, text, [], "web")
             return {"sid": sid}
         await asyncio.to_thread(_tools_sweep)
+        chosen = {} if who else {k: body[k] for k in ("model", "harness") if isinstance(body.get(k), str) and body[k]}
         s = await asyncio.to_thread(lambda: service.create_session(
             "", message=text, title=" ".join(text.split())[:60], source="web", push=False, temp_box=True,
-            chat_tools=True, chat_member=who))
+            chat_tools=True, chat_member=who, **chosen))
         return {"sid": s["id"]}
     except service.SessionError as e:
         raise _tools_error(e) from None
 
 
 async def _tools_read(sid: str, who: str = "") -> dict:
-    """{state, answer}: the answer of the last turn once it ended ("" while it runs)."""
+    """{state, answer, files}: the answer of the last turn once it ended ("" while it runs), and what it made."""
     from ..sessions import service
     s = await asyncio.to_thread(_tools_session, sid, who)
     running = s.get("state") == "running" or bool(s.get("queue"))
     answer = "" if running else (await asyncio.to_thread(service.ended_turn_text, sid) or s.get("last_text") or "")
+    files = [] if running else await asyncio.to_thread(_box_files, await asyncio.to_thread(_box_of, sid))
     return {"state": "running" if running else s.get("state") or "idle", "answer": answer,
-            "error": s.get("error")}
+            "error": s.get("error"), "files": files}
+
+
+BOX_FILES = 50
+BOX_SKIPPED = {"inbox", "node_modules", "__pycache__", "venv"}
+
+
+def _box_of(sid: str) -> Path:
+    from ..sessions import store
+    return Path(str((store.read(sid) or {}).get("temp_box") or "/nonexistent"))
+
+
+def _box_files(box: Path) -> list[dict]:
+    """The files made in a temporary environment, newest first; hidden ones, links and installed packages left out."""
+    found = []
+    for folder, dirs, names in os.walk(box):
+        dirs[:] = [d for d in dirs if d not in BOX_SKIPPED and not d.startswith(".")]
+        for name in names:
+            f = Path(folder) / name
+            if name.startswith(".") or f.is_symlink() or not f.is_file():
+                continue
+            st = f.stat()
+            found.append((st.st_mtime, {"path": f.relative_to(box).as_posix(), "size": st.st_size}))
+    return [x for _, x in sorted(found, key=lambda x: -x[0])[:BOX_FILES]]
+
+
+async def _tools_file(sid: str, path: str, who: str = "") -> StreamingResponse:
+    """Downloads a file of the environment. Checked on the file once open: a link swapped in meanwhile leads nowhere."""
+    from urllib.parse import quote
+    await asyncio.to_thread(_tools_session, sid, who)
+    box = await asyncio.to_thread(_box_of, sid)
+    try:
+        fd = os.open(box / path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except (OSError, ValueError):
+        raise HTTPException(404, detail={"error": "not_found", "message": "File not found"}) from None
+    real, info = Path(os.readlink(f"/proc/self/fd/{fd}")), os.fstat(fd)
+    if not real.is_relative_to(box.resolve()) or not stat.S_ISREG(info.st_mode):
+        os.close(fd)
+        raise HTTPException(404, detail={"error": "not_found", "message": "File not found"})
+    return StreamingResponse(os.fdopen(fd, "rb"), media_type="application/octet-stream", headers={
+        "Content-Length": str(info.st_size), "Content-Disposition": f"attachment; filename*=UTF-8''{quote(real.name)}",
+        "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
 
 
 async def _tools_close(sid: str, who: str = "") -> dict:
@@ -681,6 +756,11 @@ async def talk_tools_read(sid: str):
     return await _tools_read(sid)
 
 
+@router.get("/api/kokpit/talk-tools/{sid}/files/{path:path}", dependencies=OWNER)
+async def talk_tools_file(sid: str, path: str):
+    return await _tools_file(sid, path)
+
+
 @router.delete("/api/kokpit/talk-tools/{sid}", dependencies=OWNER)
 async def talk_tools_close(sid: str):
     return await _tools_close(sid)
@@ -697,6 +777,12 @@ async def member_tools_send(request: Request, member: dict = Depends(_member)):
 async def member_tools_read(sid: str, member: dict = Depends(_member)):
     await _run(access.check, member, "tools")
     return await _tools_read(sid, member["id"])
+
+
+@router.get("/kokpit/api/tools/{sid}/files/{path:path}")
+async def member_tools_file(sid: str, path: str, member: dict = Depends(_member)):
+    await _run(access.check, member, "tools")
+    return await _tools_file(sid, path, member["id"])
 
 
 @router.delete("/kokpit/api/tools/{sid}")

@@ -1,0 +1,157 @@
+"""Kokpit: what a model may do inside a conversation (kokpit_chat.answer). Three groups, each given only when it applies:
+
+- the thread: find and read the older messages of this very conversation, when they no longer fit in the context;
+- the Internet: search and read public pages, for the advisers (kokpit_internet.py);
+- Kokpit itself, for the owner when he allows it under the conversation: go to a screen, prepare a conversation, an
+  adviser or an agent. The page does it (features/kokpit/actions.ts); nothing is sent or created before he presses the
+  button, because a page read on the Internet may have written the text.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import unicodedata
+
+from . import kokpit_access as access
+
+RESULT_CHARS = 14_000
+FOUND_MOST = 12
+EXCERPT = 300
+MODES = ("chat", "sandbox", "work")
+SCREENS = ("home", "chat", "sessions", "agents", "advisers", "local-models", "machines", "files", "connectors", "people",
+           "settings")
+
+
+def _tool(name: str, description: str, /, required: tuple[str, ...] = (), **fields: str | dict) -> dict:
+    return {"type": "function", "function": {"name": name, "description": description, "parameters": {
+        "type": "object", "required": list(required),
+        "properties": {k: v if isinstance(v, dict) else {"type": "string", "description": v} for k, v in fields.items()}}}}
+
+
+THREAD = [
+    _tool("search_conversation", "Finds messages of this conversation, from its first day, by words. Returns their number, "
+          "date and an extract.", ("words",), words="A few words likely to be in the message"),
+    _tool("read_conversation", "Reads messages of this conversation word for word.", ("first",),
+          first={"type": "integer", "description": "Number of the first message"},
+          last={"type": "integer", "description": "Number of the last message (10 at most)"}),
+]
+INTERNET = [
+    _tool("web_search", "Searches the Internet. Returns titles, addresses and extracts.", ("query",), query="Precise words"),
+    _tool("open_page", "Reads the text of a public web page.", ("url",), url="Full https address"),
+]
+
+
+def control_tools() -> list[dict]:
+    from .api.engines import KOKPIT_HARNESSES
+    harness = {"type": "string", "enum": list(KOKPIT_HARNESSES), "description": "Needed for sandbox and work"}
+    mode = {"type": "string", "enum": list(MODES), "description": "chat: answers only, no file. sandbox: a harness works in "
+            "a temporary place, the files it makes can be downloaded, then all is deleted. work: a harness works on the "
+            "computer, in a project"}
+    return [
+        _tool("open_screen", "Shows a screen of Kokpit to the person.", ("screen",),
+              screen={"type": "string", "enum": list(SCREENS)}),
+        _tool("list_models", "The exact model names that can be used: in chat, or with a harness (sandbox, work).",
+              ("mode",), mode=mode, harness=harness),
+        _tool("prepare_conversation", "Opens a new conversation with the right mode, model and harness, its first message "
+              "written. The person reads it and presses Send.", ("mode", "model", "message"),
+              mode=mode, model="Exact name, from list_models", harness=harness,
+              message="The complete request, written for the model that will do the work"),
+        _tool("prepare_adviser", "Opens the form of a new adviser, filled in. The person saves it.", ("name", "instructions"),
+              name="Short name", instructions="Its role in a few sentences: what it knows, how it answers"),
+        _tool("prepare_agent", "Opens the form of a new agent, filled in. An agent works alone, on a schedule, day and "
+              "night. The person creates it.", ("name", "mission"), name="Short name",
+              mission="What it does, when, and what it reports"),
+    ]
+
+
+def _fold(text: str) -> str:
+    return "".join(c for c in unicodedata.normalize("NFKD", text.lower()) if not unicodedata.combining(c))
+
+
+def find(messages: list[dict], words: str) -> str:
+    """The messages holding the most of these words, oldest first."""
+    wanted = {w for w in re.findall(r"\w+", _fold(words)) if len(w) > 2}
+    if not wanted:
+        raise ValueError("Give at least one word of three letters")
+    scored = []
+    for m in messages:
+        text = _fold(m["content"])
+        hits = [w for w in wanted if w in text]
+        if hits:
+            scored.append((len(hits), m, min(text.index(w) for w in hits)))
+    best = sorted(sorted(scored, key=lambda s: -s[0])[:FOUND_MOST], key=lambda s: s[1]["n"])
+    if not best:
+        return "No message holds these words. Try others."
+    from .kokpit_context import _day
+    return "\n".join(f"[{m['n']} · {_day(m['created'])} · {'person' if m['role'] == 'user' else 'assistant'}] …"
+                     f"{' '.join(m['content'][max(at - EXCERPT // 3, 0):at + EXCERPT].split())}…" for _, m, at in best)
+
+
+def _number(value: object) -> int:
+    try:
+        return int(value)                            # some models write "12"
+    except (TypeError, ValueError):
+        raise ValueError("A message number is needed") from None
+
+
+async def _models(mode: str, harness: str, chat_ids: list[str]) -> list[str]:
+    if mode == "chat":
+        return chat_ids
+    from .api import engines as api
+    if harness not in api.KOKPIT_HARNESSES:
+        raise ValueError(f"harness: among {', '.join(api.KOKPIT_HARNESSES)}")
+    return [m["id"] for m in (await asyncio.to_thread(api.chat_models, harness))["models"] if not m["missing"]]
+
+
+async def _control(name: str, args: dict, chat_ids: list[str]) -> tuple[str, dict | None]:
+    text = {k: str(v or "").strip() for k, v in args.items()}
+    if name == "open_screen":
+        if text.get("screen") not in SCREENS:
+            raise ValueError(f"screen: among {', '.join(SCREENS)}")
+        return "The screen opens when your answer ends.", {"do": "screen", "screen": text["screen"]}
+    if name == "list_models":
+        return "\n".join(await _models(text.get("mode", "chat"), text.get("harness", ""), chat_ids)) or "No model.", None
+    if name == "prepare_conversation":
+        mode, harness, model = text.get("mode", ""), text.get("harness", ""), text.get("model", "")
+        if mode not in MODES or not text.get("message"):
+            raise ValueError(f"mode ({', '.join(MODES)}) and message are needed")
+        have = await _models(mode, harness, chat_ids)
+        if model not in have:
+            raise ValueError(f"Unknown model here. Use one of: {', '.join(have)}")
+        return ("The conversation is ready and opens when your answer ends. The person only has to press Send: tell them.",
+                {"do": "conversation", "mode": mode, "model": model, "harness": "" if mode == "chat" else harness,
+                 "message": text["message"][:access.MAX_DRAFT]})
+    if name in ("prepare_adviser", "prepare_agent"):
+        body = text.get("instructions") or text.get("mission") or ""
+        if not text.get("name") or not body:
+            raise ValueError("A name and a text are needed")
+        kind = name.removeprefix("prepare_")
+        return ("The form is filled in and opens when your answer ends. The person checks it and saves: tell them.",
+                {"do": kind, "name": text["name"][:40], "text": body[:4000]})
+    raise ValueError("Unknown tool")
+
+
+async def run(name: str, raw: object, allowed: set[str], messages: list[dict], chat_ids: list[str]) -> tuple[str, dict | None]:
+    """(what the model reads, what the page must do). A refusal is told to the model, never raised."""
+    from . import kokpit_internet as net
+    try:
+        args = json.loads(raw) if isinstance(raw, str) and raw.strip() else raw or {}
+        if name not in allowed or not isinstance(args, dict):
+            raise ValueError("Unknown tool")
+        if name == "search_conversation":
+            out: tuple[str, dict | None] = find(messages, str(args.get("words") or "")), None
+        elif name == "read_conversation":
+            from .kokpit_context import written
+            first = max(_number(args.get("first")), 1)
+            last = min(_number(args.get("last") or first), first + 9)
+            out = written([m for m in messages if first <= m["n"] <= last]) or "No such message.", None
+        elif name == "web_search":
+            out = await asyncio.to_thread(net.search, str(args.get("query") or "")), None
+        elif name == "open_page":
+            out = await asyncio.to_thread(net.read, str(args.get("url") or "")), None
+        else:
+            out = await _control(name, args, chat_ids)
+        return out[0][:RESULT_CHARS], out[1]
+    except net.FAILURES as e:
+        return f"Failed: {str(e)[:1500] or type(e).__name__}", None

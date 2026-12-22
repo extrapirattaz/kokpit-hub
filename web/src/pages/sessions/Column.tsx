@@ -104,6 +104,7 @@ import type { TermPlace } from '@/features/terminal/TermDrawer'
 import { absTopicDir, fileQuote, findAgent, fmtCost, placeOptions, topicLabel, topicPathOf } from './util'
 import { AgentAvatarIcon } from '@/features/agents/Avatar'
 import { FullAccessToggle, TempBoxToggle } from '@/features/kokpit/WorkToggles'
+import { clearPrepared, preparedFor } from '@/features/kokpit/prepared'
 import { CONTENT_MIME, contentDragLeave, contentDragOver, contentDrop, useContentDrag, type Dropped } from './contentDrag'
 
 export type ColumnVariant = 'column' | 'solo' | 'mobile'
@@ -1367,7 +1368,8 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
   const send = useSendMessage()
   const title = ''                                  // named from the first message
   const harness = useHarness()
-  const [model, setModel] = React.useState('')
+  const [model, setModel] = React.useState(() => preparedFor('work')?.model || '')      // picked by an adviser
+  React.useEffect(clearPrepared, [])
   const [effort, setEffort] = React.useState<Effort | ''>('')
   const [planMode, setPlanMode] = React.useState(false)
   const [fullAccess, setFullAccess] = React.useState(false)
