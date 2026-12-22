@@ -57,6 +57,19 @@ def test_allow_everything_is_a_switch_of_the_conversation(client, topic):
     assert first["full_access"] is True                   # on from the first message, before any PATCH
 
 
+def test_every_harness_works_in_a_temporary_environment(mx):
+    runner, service, store = _sessions()
+    from maxxing import engines
+    secrets = agent_guard.temp_policy(str(mx["tmp"] / "box")).deny
+    walled = [e for e in engines.registry() if engines.caps(e)["sandbox"] == "harness"]
+    assert {"copilot", "codex", "opencode", "vibe"} <= set(walled)
+    for e in walled:
+        deny = secrets + runner.root_rules(e, True)
+        assert engines.unsupported(e, mode="sandbox", sandbox=True, tools=([], deny)) == "", e
+        assert len(runner.root_rules(e, False)) == len(runner.ROOT_COMMANDS)        # outside the walls: the rules stay
+    assert len(runner.root_rules("claude-code", True)) == len(runner.ROOT_COMMANDS)  # it applies them itself
+
+
 def test_an_automatic_agent_plans_its_follow_up_in_its_conversation(client, topic, mx, monkeypatch, capsys):
     runner, service, store = _sessions()
     monkeypatch.setenv("MAXXING_CRONTAB_FILE", str(mx["tmp"] / "crontab"))

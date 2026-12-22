@@ -127,6 +127,12 @@ BOX_NOTE = ("You work in a sandbox: your folder is {box} (the current directory)
 ROOT_COMMANDS = ("sudo", "su", "pkexec", "doas", "runas")
 
 
+def root_rules(eng: str, walled: bool) -> list[str]:
+    """The deny rules of ROOT_COMMANDS. None inside Harness's own walls: bubblewrap sets no_new_privs, so root is out of
+    reach there, and the engines they enclose cannot hold a rule on one command (the turn would be refused)."""
+    return [] if walled and engines.caps(eng)["sandbox"] == "harness" else [rules.shell(f"{c}:*") for c in ROOT_COMMANDS]
+
+
 @dataclass
 class Attempt:
     """Outcome of one `claude` process."""
@@ -614,7 +620,7 @@ class Runner:
             mode = "acceptEdits"
         policy = spawn.base_policy(cfg).merged(agent.get("policy"))
         if not full:                                    # "Allow everything" off: the model judges, but never as root
-            policy = policy.merged(C.Policy(deny=[rules.shell(f"{c}:*") for c in ROOT_COMMANDS]))
+            policy = policy.merged(C.Policy(deny=root_rules(eng, box or bool(agent.get("sandbox")))))
         if box:                                         # the topic's sandbox: what leaves it is asked to the owner
             from maxxing import agent_guard
             if not agent_guard.available()["ok"]:
