@@ -460,9 +460,9 @@ async def answer(mid: str, cid: str, content: str | None, title: str, model: str
 
             thread = access.thread(cid)
             lookups = chars // context.LOOKUPS       # characters the tools may add
-            notes, older, kept = context.split(thread, access.notes(cid),
-                                               chars - lookups if chat["mode"] == "advisers" or reads else chars)
-            if older:
+            given = chars - lookups if chat["mode"] == "advisers" or reads else chars
+            notes, older, kept = context.split(thread, access.notes(cid), given)
+            if older or len(notes) + sum(len(x["content"]) for x in kept) > given:
                 async for step in context.convert(cid, ask, model, notes, older, chars):
                     yield _line(converting=step)
                 notes = (access.notes(cid) or {}).get("text", "")

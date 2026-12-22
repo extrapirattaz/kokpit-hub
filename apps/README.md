@@ -4,7 +4,7 @@ Each app is a window on **your** server: it asks for the address once, then show
 
 | Platform | Build | Choose another server |
 |---|---|---|
-| Android 11+ | `python apps/android/build.py` (needs `ANDROID_HOME` and a JDK 11+); add `--member` for the member edition | Back button |
+| Android 11+ | `python apps/android/build.py` (needs `ANDROID_HOME` and a JDK 11+); add `--member` for the member edition, and `--person` for a build that already knows your server (see `build.py`) | Back button |
 | Windows 10/11 | `cargo build --release --manifest-path apps/windows/Cargo.toml` (needs Rust; uses the WebView2 runtime); add `--features member` for the member edition | start with `--change` |
 | Linux | nothing to build: `bash apps/linux/kokpit.sh` (`--install` adds it to the menu) | `--change` |
 | iPhone, iPad | open the page in Safari, then **Add to Home Screen** | |

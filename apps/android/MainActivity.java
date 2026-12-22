@@ -80,7 +80,7 @@ public class MainActivity extends Activity {
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                 String print = fingerprint(error.getCertificate());
                 boolean ours = print != null && sameServer(Uri.parse(error.getUrl()));
-                String pinned = getPreferences(MODE_PRIVATE).getString("pin", "");
+                String pinned = getPreferences(MODE_PRIVATE).getString("pin", saved().equals(built("server")) ? built("pin") : "");
                 if (ours && print.equals(pinned)) { handler.proceed(); return; }
                 handler.cancel();
                 if (ours) trust(print, !pinned.isEmpty());
@@ -177,7 +177,17 @@ public class MainActivity extends Activity {
     }
 
     private String saved() {
-        return getPreferences(MODE_PRIVATE).getString("server", "");
+        return getPreferences(MODE_PRIVATE).getString("server", built("server"));
+    }
+
+    /** What a build for one person already knows (build.py --person): the server, and its certificate's fingerprint. */
+    private String built(String key) {
+        try {
+            Bundle data = getPackageManager().getApplicationInfo(getPackageName(), PackageManager.GET_META_DATA).metaData;
+            return data == null ? "" : data.getString("kokpit." + key, "");
+        } catch (PackageManager.NameNotFoundException e) {
+            return "";
+        }
     }
 
     private boolean sameServer(Uri url) {

@@ -9,8 +9,8 @@ One self-hosted app for your AI work, on your own server, with local models firs
 
 | File | For |
 |---|---|
-| `Kokpit-Hub-0.15.1-complet.apk` | Android 11+, the whole app (owner and administrators) |
-| `Kokpit-Hub-0.15.1-membre.apk` | Android 11+, the member app (sign in with the account an administrator made) |
+| `Kokpit-Hub-0.17.0-complet.apk` | Android 11+, the whole app (owner and administrators) |
+| `Kokpit-Hub-0.17.0-membre.apk` | Android 11+, the member app (sign in with the account an administrator made) |
 | `Kokpit-Hub-0.17.0-complet.exe` | Windows 10/11, owner and administrators |
 | `Kokpit-Hub-0.17.0-membre.exe` | Windows 10/11, member |
 | `Kokpit-Hub-0.15.1-linux.sh` | Linux |

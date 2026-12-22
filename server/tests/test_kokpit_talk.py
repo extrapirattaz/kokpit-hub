@@ -93,6 +93,24 @@ def test_a_long_thread_is_noted_once_and_nothing_is_lost(client, mx, ollama, mod
     assert len(model.asked) == before + 1                                   # the notes are used again
 
 
+def test_notes_of_a_large_model_are_shortened_for_a_smaller_one(client, mx, ollama, model, monkeypatch):
+    monkeypatch.setattr(context, "UNKNOWN_CHARS", 20_000)
+    m = _add(client, models=[MODEL], daily_tokens=0)
+    c = _device(client, m["id"])
+    cid = c.post("/kokpit/api/chats", json={"mode": "chat"}).json()["id"]
+    _fill(cid, 20, 1000)
+    ids = [x["id"] for x in access.thread(cid)]
+    access.save_notes(cid, ids[-3], "OLDEST " + "n" * 30_000 + " LATEST", "a-large-model")
+    model.answers = [[_say(f"PART-{n} " + "s" * 5000)] for n in range(4)]
+    assert _ask(c, cid)[-1]["done"]
+    system = model.asked[-1]["messages"][0]["content"]
+    read = json.dumps([a["messages"][1]["content"] for a in model.asked[:-1]])
+    assert "OLDEST" in read and "LATEST" in read and "PART-0" in system and "PART-3" in system
+    assert sum(len(x["content"]) for x in model.asked[-1]["messages"]) < 20_000
+    kept = access.notes(cid)
+    assert kept["upto"] == ids[-3] and len(kept["text"]) <= 5_000
+
+
 def test_picking_a_model_prepares_a_long_thread_only(client, mx, ollama, model, monkeypatch):
     m = _add(client, models=[MODEL], daily_tokens=0)
     c = _device(client, m["id"])

@@ -4,11 +4,15 @@
 Needs ANDROID_HOME (platform + build-tools) and a JDK 11 or later (JAVA_HOME or PATH).
 With --member it builds the member edition (Kokpit-Membre.apk, app.kokpithub.member): it opens only the
 member page, and installs beside the complete one.
+A build for one person of the house (app.kokpithub.<name>.member, installs beside the others) already knows the server:
+  build.py --member --person papa --label "Kokpit Papa" --server https://<server> --pin <SHA-256 of its certificate> OUT
 The APK is signed with a key created on first use in ~/.kokpit-hub/ : keep it, updates must use the same one.
 """
 from __future__ import annotations
 
+import argparse
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -16,6 +20,7 @@ import sys
 import tempfile
 import zipfile
 from pathlib import Path
+from xml.sax.saxutils import quoteattr
 
 HERE = Path(__file__).resolve().parent
 WINDOWS = os.name == "nt"
@@ -49,9 +54,20 @@ def main() -> None:
     def tool(name: str, script: bool = False) -> Path:
         return tools / (name + ((".bat" if script else ".exe") if WINDOWS else ""))
 
-    member = "--member" in sys.argv
-    paths = [a for a in sys.argv[1:] if a != "--member"]
-    out = Path(paths[0] if paths else HERE / "dist" / ("Kokpit-Membre.apk" if member else "Kokpit.apk")).resolve()
+    ask = argparse.ArgumentParser()
+    ask.add_argument("--member", action="store_true")
+    ask.add_argument("--person", default="")
+    ask.add_argument("--label", default="Kokpit")
+    ask.add_argument("--server", default="")
+    ask.add_argument("--pin", default="")
+    ask.add_argument("out", nargs="?")
+    args = ask.parse_args()
+    member = args.member
+    if (args.person or args.server or args.pin) and not (member and re.fullmatch(r"[a-z][a-z0-9]{0,20}", args.person)
+                                                         and re.fullmatch(r"https://[\w.:-]+", args.server)
+                                                         and re.fullmatch(r"([0-9A-F]{2}:){31}[0-9A-F]{2}", args.pin)):
+        sys.exit("--person NAME needs --member, --server https://... and --pin AA:BB:... (32 bytes)")
+    out = Path(args.out if args.out else HERE / "dist" / ("Kokpit-Membre.apk" if member else "Kokpit.apk")).resolve()
     out.parent.mkdir(parents=True, exist_ok=True)
     keys = Path.home() / ".kokpit-hub"
     store, password = keys / "android.p12", keys / "android.pass"
@@ -73,9 +89,14 @@ def main() -> None:
         run(tool("aapt2"), "compile", "--dir", HERE / "res", "-o", build / "res.zip")
         manifest = build / "AndroidManifest.xml"
         text = (HERE / "AndroidManifest.xml").read_text(encoding="utf-8")
-        manifest.write_text(text if not member else text.replace('android:label="Kokpit Hub"', 'android:label="Kokpit"'),
-                            encoding="utf-8")
-        rename = ["--rename-manifest-package", "app.kokpithub.member"] if member else []
+        if member:
+            known = "".join(f'<meta-data android:name="kokpit.{k}" android:value={quoteattr(v)}/>'
+                            for k, v in (("server", args.server), ("pin", args.pin)) if v)
+            text = text.replace('android:label="Kokpit Hub"', f"android:label={quoteattr(args.label)}")
+            text = text.replace("    </application>", f"        {known}\n    </application>")
+        manifest.write_text(text, encoding="utf-8")
+        package = f"app.kokpithub.{args.person}.member" if args.person else "app.kokpithub.member"
+        rename = ["--rename-manifest-package", package] if member else []
         run(tool("aapt2"), "link", "--manifest", manifest, *rename, "-I", jar, "-o", raw, build / "res.zip")
         run(jdk("javac"), "--release", "11", "-encoding", "UTF-8", "-classpath", jar, "-d", classes,
             HERE / "MainActivity.java")

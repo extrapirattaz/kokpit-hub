@@ -93,11 +93,25 @@ def _pieces(messages: list[dict], chars: int) -> list[list[dict]]:
     return out
 
 
+async def _shorter(ask: Ask, text: str, most: int, chars: int) -> str:
+    """Notes brought down to `most` characters, read in parts this model can take; each part keeps its share, so that
+    the latest facts are never the ones cut off."""
+    size = max(chars // 2, 1)
+    parts = [text[i:i + size] for i in range(0, len(text), size)]
+    share = most // len(parts) - 2
+    return "\n\n".join([((await ask(f"{CONDENSE} At most {share} characters.", p)).strip() or p)[:share] for p in parts])
+
+
 async def convert(cid: str, ask: Ask, model: str, text: str, older: list[dict], chars: int) -> AsyncIterator[tuple[int, int]]:
     """Reads `older` piece by piece and adds to the notes; yields (pieces read, pieces). Kept after each piece: a
     conversion cut short goes on from there."""
     most = chars // 4
-    pieces = _pieces(older, min(CHUNK_CHARS, chars // 2))
+    pieces = _pieces(older, min(CHUNK_CHARS, chars // 2)) if older else []
+    last = access.notes(cid)
+    if last and len(text) > most:                # written for a model with a larger context
+        yield 0, max(len(pieces), 1)
+        text = await _shorter(ask, text, most, chars)
+        access.save_notes(cid, last["upto"], text, model)
     for i, piece in enumerate(pieces):
         yield i, len(pieces)
         # one message longer than a piece is cut: its full text can still be searched
@@ -106,9 +120,9 @@ async def convert(cid: str, ask: Ask, model: str, text: str, older: list[dict], 
             raise access.Refused(502, "convert_failed", "The model wrote no notes: try again or pick another model")
         text = f"{text}\n\n{got}".strip()
         if len(text) > most:
-            text = ((await ask(CONDENSE, text)).strip() or text)[:most]
+            text = await _shorter(ask, text, most, chars)
         access.save_notes(cid, piece[-1]["id"], text, model)
-    yield len(pieces), len(pieces)
+    yield max(len(pieces), 1), max(len(pieces), 1)
 
 
 def note(text: str, messages: list[dict], kept: list[dict]) -> str:
