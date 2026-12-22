@@ -269,6 +269,9 @@ class Turn(helper.Turn):
         super().__init__(*a, **kw)
         self.servers = set(helper.servers_of(self.run))
         self.step: list[dict] = []                       # the content of the model step running: after its `usage`
+        pid, _, name = self.model.partition("/")         # OpenCode does not say its window: a local server does
+        if name and providers.is_local_provider(pid):
+            self.window = providers.local_context_window(pid, name) or 0
 
     def argv(self, binary: str) -> list[str]:
         b = [binary, "run", "--standalone", "--format", "json", "--thinking", "--auto", "-m", self.model]

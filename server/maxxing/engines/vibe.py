@@ -157,6 +157,8 @@ def model_env(model: str, env: dict[str, str]) -> dict[str, str]:
     entry = {"name": name, "provider": pid, "alias": ALIAS, "max_context_length": window or WINDOW,
              "input_price": round(price.get("prompt", 0.0) * 1e6, 6),
              "output_price": round(price.get("completion", 0.0) * 1e6, 6)}
+    if window:          # without it Vibe summarizes a long conversation at its own default, under the window
+        entry["auto_compact_threshold"] = window - min(16384, window // 4)
     if price.get("cache_read"):
         entry["cached_input_price"] = round(price["cache_read"] * 1e6, 6)
     provider = {"name": pid, "api_base": p["openai"], "api_key_env_var": p["env"], "backend": "generic",
