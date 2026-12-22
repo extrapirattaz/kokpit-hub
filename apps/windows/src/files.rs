@@ -38,6 +38,11 @@ pub fn inside(dir: &str, rel: &str) -> Option<PathBuf> {
     (rel.len() <= 1024 && !rel.split('/').any(bad)).then(|| rel.split('/').fold(PathBuf::from(dir), |p, part| p.join(part)))
 }
 
+/// True when a folder between `dir` and `p` is a link or a junction: a write through it would land somewhere else.
+fn through_link(dir: &Path, p: &Path) -> bool {
+    p.ancestors().skip(1).take_while(|a| *a != dir).any(|a| fs::symlink_metadata(a).is_ok_and(|m| m.file_type().is_symlink()))
+}
+
 fn same(p: &Path, expect: &Value) -> Result<(), String> {
     let now = stat(p)?.map_or(Value::Null, |s| json!(s));
     if now == *expect { Ok(()) } else { Err("changed".into()) }
@@ -104,7 +109,10 @@ fn move_to(p: &Path, to: &Path, expect: &Value) -> Result<Value, String> {
 
 /// One file request of the page on `dir`, a folder the person picked here.
 pub fn handle(op: &str, dir: &str, msg: &Value) -> Result<Value, String> {
-    let at = |key: &str| inside(dir, msg[key].as_str().unwrap_or_default()).ok_or_else(|| format!("bad path: {key}"));
+    let at = |key: &str| {
+        let p = inside(dir, msg[key].as_str().unwrap_or_default()).ok_or_else(|| format!("bad path: {key}"))?;
+        if through_link(Path::new(dir), &p) { Err(format!("inside a link: {key}")) } else { Ok(p) }
+    };
     match op {
         "scan" => {
             let skip: Vec<&str> = msg["skip"].as_array().map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
@@ -129,6 +137,22 @@ mod tests {
         for bad in ["", "..", "a/../b", "/x", "a//b", "C:/x", "a\\b", "a:b", "x.", "x ", "a\u{1}"] {
             assert!(inside("C:\\w", bad).is_none(), "{bad}");
         }
+    }
+
+    #[test]
+    fn nothing_is_written_through_a_junction() {
+        let base = std::env::temp_dir().join(format!("kokpit-junction-{}", std::process::id()));
+        let (dir, outside) = (base.join("in"), base.join("out"));
+        fs::create_dir_all(dir.join("real")).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let made = std::process::Command::new("cmd").args(["/c", "mklink", "/J"]).arg(dir.join("link")).arg(&outside).output().unwrap();
+        assert!(made.status.success());
+        let write = |path: &str| handle("write", dir.to_str().unwrap(), &json!({"path": path, "data": "", "expect": null}));
+        assert_eq!(write("link/x.txt"), Err("inside a link: path".into()));
+        assert_eq!(write("link/deep/x.txt"), Err("inside a link: path".into()));
+        assert!(write("real/x.txt").is_ok() && !outside.join("x.txt").exists());
+        let _ = fs::remove_dir(dir.join("link")); // the junction itself, before the folders
+        let _ = fs::remove_dir_all(&base);
     }
 
     #[test]

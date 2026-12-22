@@ -6,11 +6,11 @@ use std::{env, fs, path::PathBuf};
 use tao::{
     dpi::LogicalSize,
     event::{Event, WindowEvent},
-    event_loop::{ControlFlow, EventLoopBuilder},
+    event_loop::{ControlFlow, EventLoopBuilder, EventLoopWindowTarget},
     platform::windows::WindowExtWindows,
-    window::{Icon, UserAttentionType, WindowBuilder},
+    window::{Icon, UserAttentionType, Window, WindowBuilder},
 };
-use wry::{WebContext, WebViewBuilder};
+use wry::{WebContext, WebView, WebViewBuilder};
 
 mod files;
 mod hub;
@@ -18,6 +18,7 @@ mod notify;
 mod pc;
 mod runner;
 
+const BACKGROUND: (u8, u8, u8, u8) = (26, 23, 20, 255);
 const SETUP: &str = include_str!("setup.html");
 /// The harnesses the home page lists for this computer: (program on the PATH, name shown).
 const HARNESSES: [(&str, &str); 4] = [("claude", "Claude Code"), ("codex", "Codex"), ("opencode", "OpenCode"), ("hermes", "Hermès")];
@@ -37,9 +38,10 @@ fn device_script() -> String {
     let runners: Vec<String> = runner::HARNESSES.iter().filter(|(p, _)| !MEMBER_ONLY && runner::program(p).is_some())
         .map(|(p, label)| format!("{{id:{},name:{}}}", quote(p), quote(label))).collect();
     // sync: this app can keep a folder here the same as a server folder (files.rs); not the member edition
+    // windows: this app can open a page of the Hub in a second window (op "window")
     // admin: this app runs with the administrator's rights ("Allow everything" on this computer, pc.rs)
-    format!("window.__KOKPIT_DEVICE__={{name:{},os:\"Windows\",harnesses:[{}],runners:[{}],sync:{},admin:{}}};", quote(&name),
-            found.join(","), runners.join(","), !MEMBER_ONLY, !MEMBER_ONLY && pc::is_admin())
+    format!("window.__KOKPIT_DEVICE__={{name:{},os:\"Windows\",harnesses:[{}],runners:[{}],sync:{},windows:{},admin:{}}};", quote(&name),
+            found.join(","), runners.join(","), !MEMBER_ONLY, !MEMBER_ONLY, !MEMBER_ONLY && pc::is_admin())
 }
 /// Built with `--features member`: the limited edition for the people the owner adds.
 const MEMBER_ONLY: bool = cfg!(feature = "member");
@@ -86,6 +88,40 @@ enum Ev {
     Clicked,
 }
 
+/// The server the windows may show, shared by all of them.
+type Allowed = std::sync::Arc<std::sync::Mutex<Option<String>>>;
+
+/// The chosen server is the only place a window may go.
+fn may_go(allowed: &Allowed, url: &str) -> bool {
+    url.starts_with("about:") || url.starts_with("data:") || allowed.lock().is_ok_and(|g| g.is_some() && origin(url) == *g)
+}
+
+fn window(title: &str, width: f64, height: f64) -> WindowBuilder {
+    WindowBuilder::new()
+        .with_title(title)
+        .with_inner_size(LogicalSize::new(width, height))
+        .with_min_inner_size(LogicalSize::new(360.0, 480.0))
+        // the same icon as the .exe, in the title bar and the taskbar (64x64 RGBA from make_icon.py)
+        .with_window_icon(Icon::from_rgba(include_bytes!("../icon.rgba").to_vec(), 64, 64).ok())
+}
+
+/// A second window on `path` of the Hub, signed in like the first one. It is a plain page: this computer's functions
+/// (sync, runs, notifications) stay with the first window, so nothing is done twice.
+fn second(target: &EventLoopWindowTarget<Ev>, context: &mut WebContext, allowed: &Allowed, path: &str) -> Option<(Window, WebView)> {
+    let server = allowed.lock().ok()?.clone()?;
+    let url = path.starts_with('/').then(|| server + path)?;
+    let window = window("Kokpit Hub", 1100.0, 860.0).build(target).ok()?;
+    let gate = allowed.clone();
+    let view = WebViewBuilder::new_with_web_context(context)
+        .with_background_color(BACKGROUND)
+        .with_navigation_handler(move |url| may_go(&gate, &url))
+        .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
+        .with_url(&url)
+        .build(&window)
+        .ok()?;
+    Some((window, view))
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let saved = folder("APPDATA").join("address.txt");
     let address = fs::read_to_string(&saved)
@@ -97,29 +133,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let proxy = events.create_proxy();
     let back = events.create_proxy();
     let mut runner = runner::Runner::new(folder("APPDATA").join("folders.txt"));
-    let window = WindowBuilder::new()
-        .with_title(if MEMBER_ONLY { "Kokpit" } else { "Kokpit Hub" })
-        .with_inner_size(LogicalSize::new(1100.0, 780.0))
-        .with_min_inner_size(LogicalSize::new(360.0, 480.0))
-        // the same icon as the .exe, in the title bar and the taskbar (64x64 RGBA from make_icon.py)
-        .with_window_icon(Icon::from_rgba(include_bytes!("../icon.rgba").to_vec(), 64, 64).ok())
-        .build(&events)?;
+    let window = window(if MEMBER_ONLY { "Kokpit" } else { "Kokpit Hub" }, 1100.0, 780.0).build(&events)?;
 
-    // the chosen server is the only place the window may go
-    let allowed = std::sync::Arc::new(std::sync::Mutex::new(address.as_deref().and_then(origin)));
+    let allowed = Allowed::new(std::sync::Mutex::new(address.as_deref().and_then(origin)));
     let gate = allowed.clone();
     let hub = allowed.clone();
     // WebView2 cannot share its folder between an administrator's process and a normal one: each has its own
     let mut context = WebContext::new(Some(folder("LOCALAPPDATA").join(if pc::is_admin() { "webview-admin" } else { "webview" })));
     let builder = WebViewBuilder::new_with_web_context(&mut context)
-        .with_background_color((26, 23, 20, 255))
-        .with_initialization_script(&device_script())
-        .with_navigation_handler(move |url| {
-            if url.starts_with("about:") || url.starts_with("data:") {
-                return true;
-            }
-            gate.lock().map(|g| g.is_some() && origin(&url) == *g).unwrap_or(false)
-        })
+        .with_background_color(BACKGROUND)
+        .with_initialization_script(device_script())
+        .with_navigation_handler(move |url| may_go(&gate, &url))
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_ipc_handler(move |message| {
             if message.uri().scheme_str().is_some_and(|s| s.starts_with("http")) {
@@ -153,7 +177,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
 
-    events.run(move |event, _, flow| {
+    let mut others: Vec<(Window, WebView)> = Vec::new();
+    events.run(move |event, target, flow| {
         *flow = ControlFlow::Wait;
         match event {
             Event::UserEvent(Ev::Script(script)) => {
@@ -176,6 +201,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 window.set_focus();
                 let open = serde_json::json!({"kind": "open", "path": notified});
                 let _ = webview.evaluate_script(&format!("window.__kokpitRun&&window.__kokpitRun({open})"));
+            }
+            Event::UserEvent(Ev::Ask(message)) if message["op"] == "window" => {
+                others.extend(second(target, &mut context, &allowed, message["path"].as_str().unwrap_or_default()));
             }
             // "Allow everything" on this computer: this app starts again as administrator, or back as the user
             Event::UserEvent(Ev::Ask(message)) if message["op"] == "elevate" || message["op"] == "normal" => {
@@ -208,6 +236,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 let _ = webview.load_url(&url);
             }
+            Event::WindowEvent { window_id, event: WindowEvent::CloseRequested, .. } if window_id != window.id() => {
+                others.retain(|(w, _)| w.id() != window_id);
+            }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
                 notify::remove(window.hwnd());
                 *flow = ControlFlow::Exit
@@ -220,6 +251,16 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_window_stays_on_the_chosen_server() {
+        let allowed = Allowed::new(std::sync::Mutex::new(origin("https://192.168.1.5:18445")));
+        assert!(may_go(&allowed, "https://192.168.1.5:18445/sessions?new=1") && may_go(&allowed, "about:blank"));
+        for bad in ["https://192.168.1.5/x", "https://192.168.1.5:18445@evil.example/", "https://evil.example/", "file:///C:/x"] {
+            assert!(!may_go(&allowed, bad), "{bad}");
+        }
+        assert!(!may_go(&Allowed::default(), "https://192.168.1.5:18445/"));
+    }
 
     #[test]
     fn only_http_addresses() {

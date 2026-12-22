@@ -8,6 +8,7 @@ import { cn } from '@/lib/utils'
 import { useWorkspace } from '@/lib/queries'
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Segmented, WithContextMenu } from '@/components/ui'
 import { useFocusProject } from '@/features/desktop/focus'
+import { ask as askApp, newId } from './appBridge'
 import { useProjectMode } from './projectMode'
 import { modeAt } from './projectRules'
 
@@ -41,6 +42,11 @@ export function CreateItems({ project }: { project: string }) {
   const topicOf = useTopicOf()
   const ask = useProjectMode((s) => s.ask)
   const work = `/sessions?path=${encodeURIComponent(topicOf(project))}&new=1`
+  const workWindow = () => {
+    if (window.__KOKPIT_DEVICE__?.windows) return askApp({ op: 'window', id: newId(), path: work })
+    // a blocked popup, or a Windows app older than 0.16: the conversation opens in this window
+    if (!window.open(work, '_blank', 'popup,width=1100,height=860')) void open(project, work)
+  }
   return (
     <>
       <DropdownMenuItem onSelect={() => open(project, '/chat')}>
@@ -49,8 +55,7 @@ export function CreateItems({ project }: { project: string }) {
       <DropdownMenuItem onSelect={() => open(project, work)}>
         <FolderKanban /> {t('shell.mode.newWork')}
       </DropdownMenuItem>
-      {/* the Windows app opens no second window: the conversation then opens in this one */}
-      <DropdownMenuItem onSelect={() => void (window.open(work, '_blank', 'popup,width=1100,height=860') || open(project, work))}>
+      <DropdownMenuItem onSelect={workWindow}>
         <AppWindow /> {t('shell.mode.newWindow')}
       </DropdownMenuItem>
       <DropdownMenuItem onSelect={() => ask({ what: 'agent', project })}>

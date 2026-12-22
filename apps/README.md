@@ -34,9 +34,11 @@ Each app is a window on **your** server: it asks for the address once, then show
   - changed on both sides: the PC keeps the server's version beside it, `name (serveur YYYYmmdd-HHMMSS).ext`;
   - files over 32 MB, links and the folders `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `target` stay
     out; the page shows how many files were left out;
-  - the app reads and writes only inside a folder picked in its own dialog (`apps/windows/src/files.rs`); the
+  - the app reads and writes only inside a folder picked in its own dialog, never through a link or a junction (`apps/windows/src/files.rs`); the
     server only inside `~/Kokpit-PC` (`server/maxxing/kokpit_sync.py`).
   Turning the switch off stops the sync and keeps both copies.
+- Work window (complete Windows edition, 0.16.0): in Project mode, *New Work window* opens the conversation in a second
+  window of the app, signed in like the first. It shows the Hub only; sync, runs and notifications stay with the first.
 - Agents write to you (complete editions): an agent's answer or a new notification shows as a system notification
   when the app is not in front, and a click opens its page. The page asks the server (`GET /api/kokpit/news`); no
   push service is involved.
