@@ -93,6 +93,18 @@ def test_a_long_thread_is_noted_once_and_nothing_is_lost(client, mx, ollama, mod
     assert len(model.asked) == before + 1                                   # the notes are used again
 
 
+def test_the_room_left_by_the_notes_is_filled_word_for_word():
+    thread = [{"id": n + 1, "role": "assistant" if n % 2 else "user", "content": f"{n} " + "x" * 1000} for n in range(101)]
+    for upto in (100, 80, 70):                                              # everything noted, or all but the latest
+        notes, older, kept = context.split(thread, {"text": "N" * 5000, "upto": upto}, 60_000)
+        assert notes and not older and kept[-1] is thread[-1] and kept[0]["role"] == "user"
+        assert len(kept) >= 20
+        assert len(notes) + sum(len(m["content"]) for m in kept) <= 60_000
+        assert all(m in kept for m in thread[upto:])
+    starts = {context.split(thread[:n], {"text": "N", "upto": 80}, 60_000)[2][0]["id"] for n in range(81, 102, 2)}
+    assert len(starts) <= 3                                                 # it moves by steps, not at every question
+
+
 def test_notes_of_a_large_model_are_shortened_for_a_smaller_one(client, mx, ollama, model, monkeypatch):
     monkeypatch.setattr(context, "UNKNOWN_CHARS", 20_000)
     m = _add(client, models=[MODEL], daily_tokens=0)

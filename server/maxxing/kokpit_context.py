@@ -15,6 +15,7 @@ from . import kokpit_access as access
 UNKNOWN_CHARS = 60_000       # a model whose context is not known
 MOST_CHARS = 560_000         # ~200,000 tokens: beyond, reading it again at each answer takes minutes
 CHARS_PER_TOKEN = 2.8        # French prose, measured on the conversations of the first Kokpit
+STEP = 10                    # messages
 CHUNK_CHARS = 90_000         # read at once for the notes: larger pieces lose details
 MIN_CHARS = 4_000
 LOOKUPS = 4                  # one part in four is kept for what the tools bring back
@@ -56,6 +57,19 @@ def _size(messages: list[dict]) -> int:
     return sum(len(m["content"]) for m in messages)
 
 
+def _more(messages: list[dict], noted: int, chars: int) -> list[dict]:
+    """The messages from `noted` on, and as many of the ones before, already in the notes, as `chars` allow. The start
+    moves by steps: the model's server can reuse what it has already read."""
+    start, total = noted, _size(messages[noted:])
+    while start and total + len(messages[start - 1]["content"]) <= chars:
+        start -= 1
+        total += len(messages[start]["content"])
+    start = min(-(-start // STEP) * STEP, noted)
+    while start < noted and messages[start]["role"] != "user":
+        start += 1
+    return messages[start:]
+
+
 def split(messages: list[dict], notes: dict | None, chars: int) -> tuple[str, list[dict], list[dict]]:
     """(notes to use, older messages still to be read for the notes, messages given word for word)."""
     if _size(messages) <= chars:
@@ -63,7 +77,7 @@ def split(messages: list[dict], notes: dict | None, chars: int) -> tuple[str, li
     text, upto = (notes["text"], notes["upto"]) if notes else ("", 0)
     rest = [m for m in messages if m["id"] > upto]
     if text and len(text) + _size(rest) <= chars - chars // LOOKUPS:
-        return text, [], rest
+        return text, [], _more(messages, len(messages) - len(rest), min(chars // 2, chars - chars // LOOKUPS - len(text)))
     kept, total = [], 0
     for m in reversed(rest):
         total += len(m["content"])
