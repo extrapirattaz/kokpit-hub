@@ -1,1 +1,0 @@
-import{n as e}from"./EditWithClaude-DResLFu3.js";var t=null,n=e=>t&&t.mode===`work`==(e===`work`)?t:null,r=()=>{t=null},i=`kokpit-harness`;function a(n){return t=n,n.mode===`work`?(localStorage.setItem(i,n.harness),e(n.topic||``,n.message)):`/chat`}export{n as i,r as n,a as r,i as t};
