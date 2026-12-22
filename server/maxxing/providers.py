@@ -387,12 +387,34 @@ def catalog(pid: str, max_age_s: float = 3600) -> list[dict]:
     return got
 
 
+OLLAMA_CONTEXT = 262144     # this server's OLLAMA_CONTEXT_LENGTH; a model's own num_ctx wins
+
+
+def _ollama_window(name: str) -> int | None:
+    import re
+    try:
+        url = get("ollama")["openai"].removesuffix("/v1") + "/api/show"
+        req = urllib.request.Request(url, data=json.dumps({"model": name}).encode(),
+                                     headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=2) as r:
+            info = json.loads(r.read())
+        own = re.search(r"num_ctx\s+(\d+)", info.get("parameters") or "")
+        if own:
+            return int(own.group(1))
+        trained = next((v for k, v in (info.get("model_info") or {}).items() if k.endswith(".context_length")), None)
+        return min(int(trained), OLLAMA_CONTEXT) if trained else None
+    except Exception:  # noqa: BLE001 - offline or unknown model: the harness keeps its own default
+        return None
+
+
 def local_context_window(pid: str, name: str) -> int | None:
     """Return the server's declared per-model context when available.
 
     llama.cpp's router reports both trained context and launch options. Its
     loaded worker's actual --ctx-size takes precedence over the trained limit.
     """
+    if pid == "ollama":
+        return _ollama_window(name)
     if pid not in LOCAL_ENGINE_ENDPOINTS:
         return None
     provider = get(pid)
