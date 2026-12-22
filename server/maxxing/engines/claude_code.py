@@ -161,7 +161,14 @@ def through_provider(provider: dict, key: str, name: str) -> dict:
     """The environment that sends Claude Code through a provider's Anthropic-compatible API ({} = it has none)."""
     if not provider.get("anthropic"):
         return {}
-    return {"ANTHROPIC_BASE_URL": provider["anthropic"], "ANTHROPIC_AUTH_TOKEN": key, "ANTHROPIC_API_KEY": "",
+    limits = {}
+    if provider.get("local"):
+        from maxxing import providers
+        window = providers.local_context_window(provider["id"], name)
+        if window:      # its defaults (200k window, 32k answer) overflow a local server's context
+            limits = {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(window),
+                      "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(min(16384, window // 4))}
+    return {**limits, "ANTHROPIC_BASE_URL": provider["anthropic"], "ANTHROPIC_AUTH_TOKEN": key, "ANTHROPIC_API_KEY": "",
             "CLAUDE_CODE_OAUTH_TOKEN": "",
             # its own background calls (titles, summaries) ask for its small model by name
             "ANTHROPIC_DEFAULT_HAIKU_MODEL": name, "ANTHROPIC_DEFAULT_SONNET_MODEL": name,

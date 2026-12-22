@@ -207,6 +207,9 @@ def config_for(run: "helper.Run") -> dict:
         cfg["provider"] = {pid: {"npm": "@ai-sdk/openai-compatible", "name": provider["label"],
                                  "options": {"baseURL": provider["openai"]},
                                  "models": {name: {"name": name, "tool_call": True}}}}
+        window = providers.local_context_window(pid, name)
+        if window:
+            cfg["provider"][pid]["models"][name]["limit"] = {"context": window, "output": min(16384, window // 4)}
         cfg["share"] = "disabled"                        # Kokpit: local means local, no shared links
         cfg["autoupdate"] = False
     return cfg

@@ -7,7 +7,7 @@ import { cn } from '@/lib/utils'
 import { appendDraft } from '@/lib/drafts'
 import { useEngines, usePatchSession, useSessions, useWorkspace } from '@/lib/queries'
 import type { Project, Session } from '@/lib/types'
-import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input, Select } from '@/components/ui'
+import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Input } from '@/components/ui'
 import { LinkProjectDialog, NewProjectDialog } from './ProjectDialog'
 
 const SHOWN = 8
@@ -195,11 +195,10 @@ const HARNESS_KEY = 'kokpit-harness'
 export function useHarness() {
   const { data: st } = useEngines()
   const [picked, setPicked] = React.useState(() => localStorage.getItem(HARNESS_KEY) || '')
-  const options = (st?.engines || []).filter((e) => e.id === st?.active || (e.installed && e.via?.includes('ollama')))
+  const options = (st?.engines || []).filter((e) => e.id === st?.active || e.ready || (e.installed && e.via?.includes('ollama')))
   const value = options.some((e) => e.id === picked) ? picked : st?.active || ''
   return {
     value,
-    options: options.map((e) => ({ value: e.id, label: e.label })),
     set: (id: string) => {
       localStorage.setItem(HARNESS_KEY, id)
       setPicked(id)
@@ -215,8 +214,8 @@ const STARTS = [
   { id: 'sources', icon: FileText },
 ] as const
 
-/** A new conversation: where it is, what to start from, and with which harness. */
-export function NewWelcome({ path, harness }: { path: string; harness: ReturnType<typeof useHarness> }) {
+/** A new conversation: where it is and what to start from (the harness is chosen in the model menu). */
+export function NewWelcome({ path }: { path: string }) {
   const t = useT()
   const project = projectOf(path)
   return (
@@ -239,12 +238,6 @@ export function NewWelcome({ path, harness }: { path: string; harness: ReturnTyp
           </button>
         ))}
       </div>
-      {harness.options.length > 1 && (
-        <div className="flex items-center gap-2">
-          <span className="text-sm text-muted-foreground">{t('sessions.welcome.harness')}</span>
-          <Select value={harness.value} onValueChange={harness.set} aria-label={t('sessions.welcome.harness')} className="h-9 w-48" options={harness.options} />
-        </div>
-      )}
     </div>
   )
 }

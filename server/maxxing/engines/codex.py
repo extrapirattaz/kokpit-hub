@@ -258,6 +258,9 @@ def profile(run: "helper.Run", model: str) -> tuple[str, dict[str, str]]:
                   f'model_providers.{key}.wire_api = "responses"',
                   # Kokpit: local means local - no usage statistics or update check to OpenAI either
                   'analytics.enabled = false', 'feedback.enabled = false', 'check_for_update_on_startup = false']
+        window = providers.local_context_window(pid, _own_id(model))
+        if window:
+            lines.append(f"model_context_window = {window}")
     secrets: dict[str, str] = {}
     taken: set[str] = set()
     for n, (name, s) in enumerate(helper.servers_of(run).items()):

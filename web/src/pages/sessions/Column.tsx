@@ -1372,7 +1372,7 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
   const [planMode, setPlanMode] = React.useState(false)
   const [fullAccess, setFullAccess] = React.useState(false)
   const copy = useNewCopy(col.path, hasTask(`new:${col.path}`))
-  const engine = ''   // Kokpit: the harness picker (useHarness) chooses the engine, not upstream's per-session one
+  const engine = harness.pick || ''   // Kokpit: the harness chosen at the top of the model menu
   const eng = useSessionEngine(engine)
   const planOk = !eng.caps || eng.caps.plan_mode
   const newCommands = useSlashCommands(col.path, { model, onModel: setModel, effort, onEffort: setEffort, engine, plan: planMode, onPlan: planOk ? () => setPlanMode((p) => !p) : undefined, planOff: planOk ? undefined : t('engoff.notWith', { engine: eng.caps?.label || eng.id }), copy: copy.want, onCopy: copy.available ? () => copy.toggle(!copy.want) : undefined })
@@ -1513,7 +1513,7 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
         </header>
         <div className="min-h-0 flex-1 overflow-y-auto">
           <div className="mx-auto grid w-full max-w-[560px] gap-4 px-4 py-6">
-            <NewWelcome path={col.path} harness={harness} />
+            <NewWelcome path={col.path} />
             {/* the separate copy (`/worktree`) shows its options once on */}
             {copy.want && <NewCopy c={copy} title={title} id={`copy-${col.key}`} />}
           </div>
@@ -1532,7 +1532,7 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
           placeholder={planMode ? t('plan.placeholder') : t('sessions.new.placeholder')}
           toolbar={
             <>
-              <ModelPicker chosen={model} onChange={setModel} effort={effort} onEffort={setEffort} />
+              <ModelPicker chosen={model} onChange={setModel} effort={effort} onEffort={setEffort} engine={engine} onEngine={(e) => { harness.set(e); setModel('') }} />
               <FullAccessToggle on={fullAccess} onChange={setFullAccess} />
               {/* plan mode (`/plan`) shows once on, as in a session: a click turns it off */}
               {planOk && planMode && (
