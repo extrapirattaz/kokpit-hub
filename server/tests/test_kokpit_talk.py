@@ -199,6 +199,16 @@ def test_reading_search_results():
 
 
 # ---- the models of Chat -------------------------------------------------------------------------
+def test_files_nobody_serves_are_not_offered(mx, monkeypatch):
+    async def discover():
+        one = {"kind": "text", "loaded": False, "base": "http://127.0.0.1:1"}
+        return {"servers": [], "models": [{**one, "id": "qwen", "server": "ollama"},
+                                          {**one, "id": "hf/a/b", "server": chat.lm.DISK, "base": ""}]}
+    monkeypatch.setattr(chat.lm, "enabled", lambda: True)
+    monkeypatch.setattr(chat.lm, "discover", discover)
+    assert [m["id"] for m in asyncio.run(chat.text_models())] == ["qwen"]
+
+
 def test_each_model_once():
     ids = ["qwen3:8b", "vllm/q4-fp8", "sglang/q4-fp8", "sglang/q4-fp8-max", "llamacpp/nano-q4", "llamacpp/nano-q4-1m",
            "hf.co/org/model:Q4"]

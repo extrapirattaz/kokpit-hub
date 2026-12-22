@@ -192,7 +192,7 @@ async def text_models() -> list[dict]:
     added = {s["base"] for s in found["servers"] if s["added"]}
     return [{"id": m["id"], "loaded": bool(m.get("loaded")), "added": m["base"] in added,
              "machine": _machine(m, added)} for m in found["models"]
-            if m["kind"] in ("text", "vision") and m["server"] != "harness"
+            if m["kind"] in ("text", "vision") and m["server"] not in ("harness", lm.DISK)   # DISK: files nobody serves
             and not CLOUD.search(m.get("upstream") or m["id"])]
 
 
