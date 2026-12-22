@@ -1121,7 +1121,9 @@ def test_a_helper_wants_its_start_command_first(oc, mx):
     assert p.returncode == 0 and "codex" in p.stdout
 
 
-def test_an_ephemeral_turn_is_given_what_it_asks_for_and_nothing_else(oc, cx, mx):
+def test_an_ephemeral_turn_is_given_what_it_asks_for_and_nothing_else(oc, cx, mx, monkeypatch):
+    from maxxing import providers
+    monkeypatch.setattr(providers, "local_context_window", lambda pid, name: 65536)
     _key()
     _openai()
     rc, evs, _ = _helper("opencode", mx, mx["ws"], "hi", ephemeral=True, thread="", only_kinds=["read"],
@@ -1140,7 +1142,8 @@ def test_an_ephemeral_turn_is_given_what_it_asks_for_and_nothing_else(oc, cx, mx
     assert [Path(f).read_text() for f in cfg["instructions"]] == ["Answer in one word.\n\nBe brief."]   # no memory, no skills
     local = opencode.config_for(helper.Run(eng=opencode, spec=spec, cwd=spec.cwd, tid="oneshot-2",
                                            model="ollama/qwen3-coder:30b"))
-    assert local["provider"]["ollama"]["models"] == {"qwen3-coder:30b": {"name": "qwen3-coder:30b", "tool_call": True}}
+    assert local["provider"]["ollama"]["models"] == {"qwen3-coder:30b": {"name": "qwen3-coder:30b", "tool_call": True,
+                                                               "limit": {"context": 65536, "output": 16384}}}
     assert local["share"] == "disabled" and "provider" not in cfg      # Kokpit: a local model, a local provider only
     rc, evs, _ = _helper("codex", mx, mx["ws"], "hi", ephemeral=True, thread="", only_kinds=[],
                          instructions="Answer in one word.", model="gpt-6-luna")
