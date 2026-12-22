@@ -8,6 +8,8 @@ import { Card, StatusDot } from '@/components/ui'
 import { useKno, useMachines, usePeople, type Machine } from './api'
 import { MachineCard } from './MachinesPage'
 import { HomeAgents } from './AgentMaker'
+import { ConnectionCard } from './ConnectionCard'
+import { canLink } from './link'
 
 function Tile({ to, icon: Icon, title, value, detail, tone }: { to: string; icon: LucideIcon; title: string; value: string; detail: string; tone?: 'ok' | 'warn' | 'idle' }) {
   return (
@@ -27,7 +29,7 @@ function Tile({ to, icon: Icon, title, value, detail, tone }: { to: string; icon
 
 declare global {
   /** Set by the Windows app (apps/windows): this computer's name, system and the harnesses on its PATH. */
-  interface Window { __KOKPIT_DEVICE__?: { name: string; os: string; harnesses: string[]; runners?: { id: string; name: string }[]; sync?: boolean; /** The app opens a second window (op "window"). */ windows?: boolean; /** The app runs as administrator. */ admin?: boolean } }
+  interface Window { __KOKPIT_DEVICE__?: { name: string; os: string; harnesses: string[]; runners?: { id: string; name: string }[]; sync?: boolean; /** The app opens a second window (op "window"). */ windows?: boolean; /** The app keeps the SSH link with the server. */ link?: boolean; /** The app runs as administrator. */ admin?: boolean } }
 }
 
 /** The computer (or phone, or tablet) this page is open on. */
@@ -79,6 +81,7 @@ export function HomeOverview() {
   const projects = ws?.projects.length ?? 0
   return (
     <>
+      {canLink() && <ConnectionCard className="mb-6" more="/overview" />}
       <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Tile to="/chat" icon={MessageCircle} title={t('nav.chat')} value={String(models)} detail={t('kok.home.models', { n: models })} tone={models ? 'ok' : 'warn'} />
         <Tile

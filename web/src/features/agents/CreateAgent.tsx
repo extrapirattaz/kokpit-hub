@@ -7,6 +7,7 @@ import { useNavigate } from 'react-router'
 import { ArrowLeft, ArrowRight, Dices, FileUp, MessageSquare } from 'lucide-react'
 import { useT } from '@/i18n'
 import { errorMessage, isApiError } from '@/lib/api'
+import { useFocusProject } from '@/features/desktop/focus'
 import { agentRoute, useCreateAgent, useImportAgent, useWorkspace } from '@/lib/queries'
 import type { Agent, AgentAvatar, AgentImportResult } from '@/lib/types'
 import { SLUG_RE, slugify } from '@/lib/utils'
@@ -56,6 +57,7 @@ export function NewAgentForm({ topicPath, onImport, onDone }: { topicPath?: stri
   const mask = useMask()
   const { data: ws } = useWorkspace()
   const colorOf = useProjectColorOf()
+  const focus = useFocusProject()
   const create = useCreateAgent()
   const projects = React.useMemo(() => (ws?.projects || []).filter((p) => p.name !== 'system'), [ws])
   const m = topicPath ? /^projects\/([^/]+)\/topics\/([^/]+)$/.exec(topicPath) : null
@@ -64,15 +66,15 @@ export function NewAgentForm({ topicPath, onImport, onDone }: { topicPath?: stri
   const [display, setDisplay] = React.useState('')
   const [avatar, setAvatar] = React.useState<AgentAvatar>(() => randomAvatar(m?.[1] ? colorOf(m[1]) : undefined))
   const [error, setError] = React.useState('')
-  // no project picked yet: the first one (general/inbox on a fresh install)
+  // no project picked yet: the one on screen (Project mode), else the first one (general/inbox on a fresh install)
   React.useEffect(() => {
     if (!project && projects.length) {
-      const p = projects.find((x) => x.name === 'general') || projects[0]
+      const p = projects.find((x) => x.name === focus) || projects.find((x) => x.name === 'general') || projects[0]
       setProject(p.name)
       setTopic(p.topics.find((x) => x.name === 'inbox')?.name || p.topics[0]?.name || '')
       setAvatar((a) => ({ ...a, color: colorOf(p.name) }))
     }
-  }, [project, projects, colorOf])
+  }, [project, projects, colorOf, focus])
   const topics = projects.find((p) => p.name === project)?.topics || []
   const where = project && topics.some((x) => x.name === topic) ? `projects/${project}/topics/${topic}` : ''
   const slug = slugify(display).slice(0, 48)

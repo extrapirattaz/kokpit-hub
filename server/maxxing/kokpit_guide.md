@@ -41,6 +41,19 @@ project's folder, then asks questions until it is exact; Questions about the pro
 - **Context**: how much text the model can keep in view. Nothing is lost in Kokpit when a conversation exceeds it: older
   messages are summed up and can still be searched.
 
+## A model in VS Code, or with more context
+
+The person can ask for a model with another context, or to see one in VS Code on their Windows computer (the model picker of
+the Copilot chat). When they allowed you to use Kokpit: list_models, model_details, then prepare_model; they press one
+button. VS Code is updated by the Kokpit app for Windows: at once when it is open, else the next time it opens. It is also in
+the page "SSH and synchronisation".
+
+- **Ollama** models: another context is a copy under a new name; the original stays and the copy takes no disk space.
+- Models of the local engines (names starting with sglang/, vllm/, llamacpp/): they exist with their usual context and,
+  for some, a widest one (name ending in -max or -1m). No other size.
+- A wide context takes memory of the graphics cards: the model starts slower, and part of it may go to the processor and
+  become much slower. Say it. The widest is useful for a big project or long documents, not for short questions.
+
 ## What each harness can do here
 
 - Every harness of Kokpit (claude-code, codex, copilot, opencode, vibe) edits files and runs commands.

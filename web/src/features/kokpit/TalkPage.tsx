@@ -26,13 +26,14 @@ import { QuestionCard } from './QuestionCard'
 import { questionsIn } from './projectRules'
 import { useTopicOf } from './ModeBar'
 import { useFocusProject } from '@/features/desktop/focus'
+import { askModel } from './link'
 import { clearPrepared, prepareConversation, preparedFor, type TalkAction } from './prepared'
 
 const MODEL_KEY = 'kokpit-talk-model'
 const CONTROL_KEY = 'kokpit-adviser-control'
 const POLL_MS = 1500
 /** The screens an adviser may show (server kokpit_tools.SCREENS). */
-const SCREENS: Record<string, string> = { home: '/', chat: '/chat', sessions: '/sessions', agents: '/agents', advisers: '/advisers', 'local-models': '/local-models', machines: '/machines', files: '/files', connectors: '/connectors', people: '/people', settings: '/settings' }
+const SCREENS: Record<string, string> = { home: '/', overview: '/overview', connection: '/connection', chat: '/chat', sessions: '/sessions', agents: '/agents', advisers: '/advisers', 'local-models': '/local-models', machines: '/machines', files: '/files', connectors: '/connectors', people: '/people', settings: '/settings' }
 const CHIP = 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50'
 
 /** What a tool looks up, in a few words: the first of its arguments. */
@@ -202,6 +203,7 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
   function run(a: TalkAction) {
     if (a.do === 'screen' && a.screen === 'project') return void navigate(project ? `/project/${project}` : '/project')
     if (a.do === 'screen') return void (SCREENS[a.screen] && navigate(SCREENS[a.screen]))
+    if (a.do === 'model') return void askModel(a, t)
     toast.info(t('kok.talk.prepared'))
     if (a.do === 'agent') setAgent({ display: a.name, mission: a.text })
     else if (a.do === 'adviser') {

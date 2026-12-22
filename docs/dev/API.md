@@ -1576,6 +1576,19 @@ described in [../kokpit/MEMBERS.md](../kokpit/MEMBERS.md).
 | POST | `/api/kokpit/sync/{pid}/done` | `{path, pc, srv}` (both null: dropped) | `{ok}` |
 | POST | `/api/kokpit/sync/{pid}/trash` | `{path, to (.kokpit-corbeille/…), srv}` | `{ok}` · `409 changed` |
 
+### Kokpit: Overview and models in VS Code (api/kokpit_overview.py)
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/kokpit/services` | – | `{host, services: [{key, name, port, up, state, unit}], folders: [{key, path, mounted (null: a plain folder), readable}]}` (kokpit_services.py) |
+| POST | `/api/kokpit/services/{key}/{start·restart}` | – | `{ok}`; only a known user unit |
+| GET | `/api/kokpit/services/{key}/journal` | – | `{text}`: its last lines, secrets hidden |
+| GET | `/api/kokpit/vscode` | – | `{models: [{id, context, via: ollama·router, tools, vision, thinking}]}`: what the Windows app writes in VS Code |
+| DELETE | `/api/kokpit/vscode?model=` | – | `{ok}`; the model stays |
+| GET | `/api/kokpit/models/choices` | – | `{models: [id]}` |
+| GET | `/api/kokpit/models/details?model=` | – | `{model, context, widest, contexts, tools, vision, thinking}` |
+| POST | `/api/kokpit/models` | `{model, context (0: the widest), name, vscode}` | `{model, result, context, copy, vscode}`; Ollama: a copy with `num_ctx`, an existing name is never replaced; router: one of its profiles |
+
 ### Kokpit: Connectors (api/kokpit_connectors.py) and Talk to it (api/kokpit_try.py)
 
 | Method | Path | Body | Answer |

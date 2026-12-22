@@ -102,7 +102,7 @@ function Overview({ st, onTab }: { st: LocalModelsStatus; onTab: (t: Tab) => voi
         </div>
       )}
       <NoGpu st={st} images />
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+      <div className="grid gap-3 grid-cols-[repeat(auto-fill,minmax(min(100%,14rem),1fr))]">
         {KIND_TABS.filter((id) => shown(st, id)).map((id) => {
           const Icon = ICON[id]
           const list = ofKind(st, id)

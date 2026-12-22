@@ -6,6 +6,7 @@ export type TalkAction =
   | { do: 'screen'; screen: string }
   | { do: 'conversation'; mode: 'chat' | 'sandbox' | 'work'; model: string; harness: string; message: string; /** the topic it works in ('' = none) */ topic?: string }
   | { do: 'adviser' | 'agent'; name: string; text: string }
+  | { do: 'model'; model: string; name: string; result: string; context: number; copy: boolean; vscode: boolean }
 
 type Prepared = Extract<TalkAction, { do: 'conversation' }>
 let prepared: Prepared | null = null

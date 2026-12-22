@@ -150,7 +150,7 @@ function Computers({ name, page }: { name: string; page?: ReturnType<typeof useP
     <Card className="grid grid-cols-1 gap-2 p-4 text-sm">
       <div className="flex items-center gap-2.5"><StatusDot tone="ok" /><span className="shrink-0 font-medium">{t('kok.project.server')}</span><span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={page.folder}>{page.folder}</span></div>
       {page.computers.map((c) => (
-        <div key={c.device} className="flex flex-wrap items-center gap-x-2.5"><FolderSync className="size-4 shrink-0 text-primary" /><span className="shrink-0 font-medium">{c.device}</span><span className="min-w-0 flex-1 truncate font-mono text-xs text-muted-foreground" title={c.dir}>{c.dir}</span><span className="text-xs text-muted-foreground">{c.at ? t('kok.project.syncedAt', { when: fmtRelative(c.at, lang) }) : t('kok.sync.waiting')}</span></div>
+        <div key={c.device} className="flex flex-wrap items-center gap-x-2.5"><FolderSync className="size-4 shrink-0 text-primary" /><span className="shrink-0 font-medium">{c.device}</span><span className="min-w-0 flex-1 basis-40 truncate font-mono text-xs text-muted-foreground" title={c.dir}>{c.dir}</span><span className="text-xs text-muted-foreground">{c.at ? t('kok.project.syncedAt', { when: fmtRelative(c.at, lang) }) : t('kok.sync.waiting')}</span></div>
       ))}
       {!here && (canSync() ? (
         <Button size="sm" variant="outline" className="justify-self-start" onClick={pick} data-testid="project-join"><FolderOpen /> {t('kok.project.join')}</Button>

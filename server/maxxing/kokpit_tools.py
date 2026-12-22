@@ -20,7 +20,7 @@ RESULT_CHARS = 14_000
 FOUND_MOST = 12
 EXCERPT = 300
 MODES = ("chat", "sandbox", "work")
-SCREENS = ("home", "project", "chat", "sessions", "agents", "advisers", "local-models", "machines", "files", "connectors", "people",
+SCREENS = ("home", "overview", "connection", "project", "chat", "sessions", "agents", "advisers", "local-models", "machines", "files", "connectors", "people",
            "settings")
 
 
@@ -58,6 +58,14 @@ def control_tools() -> list[dict]:
               "written. The person reads it and presses Send.", ("mode", "model", "message"),
               mode=mode, model="Exact name, from list_models", harness=harness,
               message="The complete request, written for the model that will do the work"),
+        _tool("model_details", "How much context a model of this server runs with, the most it can take, and what VS Code "
+              "shows now.", ("model",), model="Exact name, from list_models (mode chat)"),
+        _tool("prepare_model", "Prepares a model of this server with the context wanted (its most when none is said), and "
+              "shows it in VS Code on the person's Windows computer when asked. The person presses one button and it is "
+              "made.", ("model", "vscode"), model="Exact name, from list_models (mode chat)",
+              context={"type": "integer", "description": "Tokens; 0 or nothing: the most the model can take"},
+              vscode={"type": "boolean", "description": "Show it in VS Code"},
+              name="Only when the person wants another name: small letters, digits, dashes"),
         _tool("prepare_adviser", "Opens the form of a new adviser, filled in. The person saves it.", ("name", "instructions"),
               name="Short name", instructions="Its role in a few sentences: what it knows, how it answers"),
         _tool("prepare_agent", "Opens the form of a new agent, filled in. An agent works alone, on a schedule, day and "
@@ -123,6 +131,19 @@ async def _control(name: str, args: dict, chat_ids: list[str]) -> tuple[str, dic
         return ("The conversation is ready and opens when your answer ends. The person only has to press Send: tell them.",
                 {"do": "conversation", "mode": mode, "model": model, "harness": "" if mode == "chat" else harness,
                  "message": text["message"][:access.MAX_DRAFT]})
+    if name in ("model_details", "prepare_model"):
+        from . import kokpit_chat as chat
+        from . import kokpit_models as made
+        have, model = await chat.own_models(), text.get("model", "")
+        if name == "model_details":
+            shown = [x["id"] for x in made.listed()]
+            return json.dumps({**await asyncio.to_thread(made.details, model, have), "vscode_shows": shown}), None
+        p = await asyncio.to_thread(made.plan, model, _number(args.get("context") or 0), text.get("name", ""), have)
+        what = f"a copy called {p['result']}" if p["copy"] else p["result"]
+        return (f"Ready: {what}, {p['context']} tokens. A window asks the person to confirm when your answer ends: tell them. "
+                "Nothing is made before.",
+                {"do": "model", "model": model, "name": text.get("name", ""), "result": p["result"], "context": p["context"],
+                 "copy": p["copy"], "vscode": text.get("vscode", "").lower() == "true"})
     if name in ("prepare_adviser", "prepare_agent"):
         body = text.get("instructions") or text.get("mission") or ""
         if not text.get("name") or not body:

@@ -66,15 +66,24 @@ pub struct Runner {
     file: PathBuf,
     folders: Vec<String>,
     runs: Arc<Mutex<HashMap<String, u32>>>,
+    link: Option<crate::ssh::Link>,
 }
 
 impl Runner {
     /// `file` keeps the folders picked here, one per line.
-    pub fn new(file: PathBuf) -> Self {
+    /// `link` keeps the settings of the SSH link (ssh.rs), which starts here when it is automatic; none: no such link.
+    pub fn new(file: PathBuf, link: Option<PathBuf>) -> Self {
         // a file saved by Notepad or PowerShell starts with a BOM, which no folder name has
         let text = fs::read_to_string(&file).unwrap_or_default();
         let folders = text.trim_start_matches('\u{feff}').lines().map(str::trim).filter(|l| !l.is_empty()).map(String::from).collect();
-        Self { file, folders, runs: Arc::default() }
+        Self { file, folders, runs: Arc::default(), link: link.map(crate::ssh::Link::new) }
+    }
+
+    /// The app closes.
+    pub fn close(&self) {
+        if let Some(link) = &self.link {
+            link.close();
+        }
     }
 
     /// One message of the page; `send` hands an answer back to it. `host` is the Hub's machine.
@@ -129,6 +138,17 @@ impl Runner {
                         _ => crate::hub::claude(),
                     };
                     send(match out {
+                        Ok(v) => json!({"id": id, "kind": "reply", "ok": v}),
+                        Err(e) => json!({"id": id, "kind": "reply", "error": e}),
+                    })
+                });
+            }
+            // the SSH link (ssh.rs) and VS Code's list of models (vscode.rs): files and network, away from the window's thread
+            "ssh" | "vscode" => {
+                let Some(link) = self.link.as_ref().map(crate::ssh::Link::handle) else { return };
+                let (msg, folders) = (msg.clone(), self.folders.clone());
+                thread::spawn(move || {
+                    send(match if msg["op"] == "ssh" { link.answer(&msg, &host.unwrap_or_default(), &folders) } else { crate::vscode::apply(&msg) } {
                         Ok(v) => json!({"id": id, "kind": "reply", "ok": v}),
                         Err(e) => json!({"id": id, "kind": "reply", "error": e}),
                     })
@@ -216,7 +236,7 @@ mod tests {
 
     #[test]
     fn a_run_needs_a_folder_picked_here() {
-        let r = Runner { file: PathBuf::new(), folders: vec!["C:\\work".into()], runs: Arc::default() };
+        let r = Runner { file: PathBuf::new(), folders: vec!["C:\\work".into()], runs: Arc::default(), link: None };
         let msg = json!({"id": "a1", "op": "run", "harness": "claude", "model": "m", "dir": "C:\\Windows", "prompt": "x"});
         assert_eq!(r.run("a1", &msg, Some("host".into()), |_| {}), Err("folder not chosen here".into()));
     }
@@ -225,7 +245,7 @@ mod tests {
     fn the_folders_file_may_start_with_a_bom() {
         let file = env::temp_dir().join(format!("kokpit-folders-{}.txt", std::process::id()));
         fs::write(&file, "\u{feff}C:\\work\r\n\r\nD:\\b\r\n").unwrap();
-        assert_eq!(Runner::new(file.clone()).folders, ["C:\\work", "D:\\b"]);
+        assert_eq!(Runner::new(file.clone(), None).folders, ["C:\\work", "D:\\b"]);
         let _ = fs::remove_file(file);
     }
 }

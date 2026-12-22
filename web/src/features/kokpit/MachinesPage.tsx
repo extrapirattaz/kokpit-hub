@@ -10,7 +10,6 @@ import { Badge, Button, Card, EmptyState, FormField, Input, Select, Skeleton, St
 import { Page, Section } from '@/components/shell/Page'
 import { useForgetMachine, useMachines, useNameMachine, type Machine, type MachinesOverview } from './api'
 import { call } from './appBridge'
-import { FolderSync } from './FolderSync'
 import { HereAgent } from './HereAgent'
 
 const ICON: Record<string, LucideIcon> = { server: Server, storage: HardDrive, center: Monitor, datacenter: Building2, vps: Cloud, phone: Smartphone, other: Monitor }
@@ -36,11 +35,10 @@ export default function MachinesPage() {
       ) : (
         <div className="grid gap-8">
           {!data.local_models && <p className="text-sm text-muted-foreground">{t('kok.machines.localOff')}</p>}
-          <MachineGrid data={data} />
+          <MachineGrid data={data} editable />
           <AddMachine />
           <div id="here" className="grid gap-4">
             <HereAgent />
-            <FolderSync />
           </div>
           <Section title={t('kok.machines.sync')} description={t('kok.machines.syncDesc')}>
             {data.sync.length === 0 ? (
@@ -77,7 +75,7 @@ export function MachineCard({ m, harnesses, editable }: { m: Machine; harnesses?
           <Icon className="size-4 shrink-0 text-primary" />
           <span className="truncate font-semibold">{m.label}</span>
         </span>
-        <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
+        <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
           <StatusDot tone={m.online ? 'ok' : 'idle'} />
           {t(m.online ? 'kok.machines.online' : 'kok.machines.offline')}
           {editable && (
@@ -159,7 +157,7 @@ type PcInfo = Omit<Machine, 'key' | 'label' | 'role' | 'online' | 'servers'> & {
 
 /** The machines, with the computer this page runs on first: read by the Windows app (nothing more in a browser). When it
  *  is paired, its card gets these figures; otherwise its name, role and note are kept by the server under its name. */
-function MachineGrid({ data }: { data: MachinesOverview }) {
+export function MachineGrid({ data, editable }: { data: MachinesOverview; editable?: boolean }) {
   const t = useT()
   const app = typeof window !== 'undefined' && !!window.ipc
   const { data: pc } = useQuery({ queryKey: ['kokpit', 'pc'], queryFn: () => call<PcInfo>('pcinfo', {}, 30_000), enabled: app, refetchInterval: 15_000, retry: false })
@@ -175,11 +173,11 @@ function MachineGrid({ data }: { data: MachinesOverview }) {
       {mine && (
         <div className="grid content-start gap-1.5" data-testid="kok-this-pc">
           <span className="text-xs font-medium text-primary">{t('kok.machines.thisPc')}</span>
-          <MachineCard m={mine} editable />
+          <MachineCard m={mine} editable={editable} />
         </div>
       )}
       {data.machines.filter((m) => !same(m)).map((m) => (
-        <MachineCard key={m.key} m={m} editable />
+        <MachineCard key={m.key} m={m} editable={editable} />
       ))}
     </div>
   )

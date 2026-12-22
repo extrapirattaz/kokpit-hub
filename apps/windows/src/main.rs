@@ -16,7 +16,10 @@ mod files;
 mod hub;
 mod notify;
 mod pc;
+mod place;
 mod runner;
+mod ssh;
+mod vscode;
 
 const BACKGROUND: (u8, u8, u8, u8) = (26, 23, 20, 255);
 const SETUP: &str = include_str!("setup.html");
@@ -39,9 +42,10 @@ fn device_script() -> String {
         .map(|(p, label)| format!("{{id:{},name:{}}}", quote(p), quote(label))).collect();
     // sync: this app can keep a folder here the same as a server folder (files.rs); not the member edition
     // windows: this app can open a page of the Hub in a second window (op "window")
+    // link: this app keeps the SSH link with the server and VS Code's models (ssh.rs, vscode.rs)
     // admin: this app runs with the administrator's rights ("Allow everything" on this computer, pc.rs)
-    format!("window.__KOKPIT_DEVICE__={{name:{},os:\"Windows\",harnesses:[{}],runners:[{}],sync:{},windows:{},admin:{}}};", quote(&name),
-            found.join(","), runners.join(","), !MEMBER_ONLY, !MEMBER_ONLY, !MEMBER_ONLY && pc::is_admin())
+    format!("window.__KOKPIT_DEVICE__={{name:{},os:\"Windows\",harnesses:[{}],runners:[{}],sync:{},windows:{},link:{},admin:{}}};", quote(&name),
+            found.join(","), runners.join(","), !MEMBER_ONLY, !MEMBER_ONLY, !MEMBER_ONLY, !MEMBER_ONLY && pc::is_admin())
 }
 /// Built with `--features member`: the limited edition for the people the owner adds.
 const MEMBER_ONLY: bool = cfg!(feature = "member");
@@ -132,8 +136,11 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let events = EventLoopBuilder::<Ev>::with_user_event().build();
     let proxy = events.create_proxy();
     let back = events.create_proxy();
-    let mut runner = runner::Runner::new(folder("APPDATA").join("folders.txt"));
-    let window = window(if MEMBER_ONLY { "Kokpit" } else { "Kokpit Hub" }, 1100.0, 780.0).build(&events)?;
+    let mut runner = runner::Runner::new(folder("APPDATA").join("folders.txt"), (!MEMBER_ONLY).then(|| folder("APPDATA").join("ssh.json")));
+    let kept = folder("APPDATA").join("window.json");
+    let window = window(if MEMBER_ONLY { "Kokpit" } else { "Kokpit Hub" }, 1280.0, 820.0).with_visible(false).build(&events)?;
+    place::restore(&window, &kept);
+    window.set_visible(true);
 
     let allowed = Allowed::new(std::sync::Mutex::new(address.as_deref().and_then(origin)));
     let gate = allowed.clone();
@@ -208,7 +215,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             // "Allow everything" on this computer: this app starts again as administrator, or back as the user
             Event::UserEvent(Ev::Ask(message)) if message["op"] == "elevate" || message["op"] == "normal" => {
                 if pc::restart(message["op"] == "elevate") {
+                    place::save(&window, &kept);
                     notify::remove(window.hwnd());
+                    runner.close();
                     *flow = ControlFlow::Exit;
                     return;
                 }
@@ -240,7 +249,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 others.retain(|(w, _)| w.id() != window_id);
             }
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                place::save(&window, &kept);
                 notify::remove(window.hwnd());
+                window.set_visible(false);
+                runner.close();
                 *flow = ControlFlow::Exit
             }
             _ => {}

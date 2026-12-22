@@ -27,7 +27,7 @@ Each app is a window on **your** server: it asks for the address once, then show
     (`%LOCALAPPDATA%\KokpitHub\webview-admin`), so you sign in once there. See `apps/windows/src/pc.rs`.
 - This computer on the Machines page (complete Windows edition): its processor, memory, fixed disks, uptime (one
   PowerShell call, CIM) and NVIDIA graphics cards (`nvidia-smi`), read each time the page asks.
-- Folders kept in sync (complete Windows edition): Machines -> *Folders kept in sync with the server*, one switch per
+- Folders kept in sync (complete Windows edition): SSH and sync -> *Folders kept in sync with the server*, one switch per
   picked folder. Its copy is `~/Kokpit-PC/<computer>/<folder>` on the server. Every 15 s while the app is open, each
   side gets what changed on the other. Rules:
   - a file removed on one side is moved to `.kokpit-corbeille/<date>/` on the other, never deleted;
@@ -39,6 +39,17 @@ Each app is a window on **your** server: it asks for the address once, then show
   Turning the switch off stops the sync and keeps both copies.
 - Work window (complete Windows edition, 0.16.0): in Project mode, *New Work window* opens the conversation in a second
   window of the app, signed in like the first. It shows the Hub only; sync, runs and notifications stay with the first.
+- SSH link (complete Windows edition, 0.17.0, `apps/windows/src/ssh.rs`): Windows' own `ssh.exe`, keys only
+  (`BatchMode`), to a name of your SSH configuration or `user@address`. Settings: `%APPDATA%\KokpitHub\ssh.json`.
+  - forwards, on 127.0.0.1 only: 19940 models, 21434 Ollama, 19119 Hermes, 15678 n8n, 18188 ComfyUI, 19090 Cockpit; a
+    port another program already holds is left to it;
+  - it comes back by itself after a cut, and everything it started ends with the app;
+  - the folder shown to the server is served by rclone (SFTP) through the link and mounted there by the user units
+    `kokpit-windows.service` and `kokpit-context.service`; the notes are read-only.
+- Models in VS Code (complete Windows edition, 0.17.0, `apps/windows/src/vscode.rs`): only the group *Kokpit Hub - mes
+  modèles* of `chatLanguageModels.json` is written. The file as it was is kept beside it, and a file that cannot be read
+  is never replaced.
+- The window comes back where it was, at the same size (`apps/windows/src/place.rs`).
 - Agents write to you (complete editions): an agent's answer or a new notification shows as a system notification
   when the app is not in front, and a click opens its page. The page asks the server (`GET /api/kokpit/news`); no
   push service is involved.

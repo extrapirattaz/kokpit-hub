@@ -1,5 +1,5 @@
 // Primary navigation — single source for the sidebar, the mobile tab bar, the palette and shortcuts.
-import { Bot, Boxes, Cable, Folder, FolderKanban, FolderOpen, GitBranch, LayoutDashboard, MessageCircle, Server, Settings, Sparkles, UsersRound, Workflow, type LucideIcon } from 'lucide-react'
+import { Bot, Boxes, Cable, Folder, FolderKanban, FolderOpen, Gauge, GitBranch, LayoutDashboard, MessageCircle, MonitorUp, Server, Settings, Sparkles, UsersRound, Workflow, type LucideIcon } from 'lucide-react'
 import type { TKey } from '@/i18n'
 import * as React from 'react'
 import { NamedIcon } from '@/components/ui/icon'
@@ -61,6 +61,7 @@ export const navTourId = (n: NavItem) => `nav-${n.to === '/' ? 'dashboard' : n.t
  *  (settings `sidebar_order`, see orderPages); Settings always stays last. */
 export const NAV: NavItem[] = [
   { to: '/', label: 'nav.home', icon: LayoutDashboard, key: 'd', end: true, group: 'main' },
+  { to: '/overview', label: 'nav.overview', icon: Gauge, key: 'o', group: 'main' },
   { to: '/chat', label: 'nav.chat', icon: MessageCircle, key: 'c', group: 'main' },
   { to: '/sessions', label: 'nav.sessions', icon: FolderKanban, key: 's', group: 'main' },
   { to: '/mixte', label: 'nav.mixte', icon: Workflow, key: 'x', group: 'main' },
@@ -68,6 +69,7 @@ export const NAV: NavItem[] = [
   { to: '/advisers', label: 'nav.advisers', icon: Sparkles, key: 'v', group: 'main' },
   { to: '/people', label: 'nav.people', icon: UsersRound, key: 'p', group: 'main' },
   { to: '/machines', label: 'nav.machines', icon: Server, key: 'm', group: 'main' },
+  { to: '/connection', label: 'nav.connection', icon: MonitorUp, key: 'h', group: 'main' },
   { to: '/local-models', label: 'nav.localModels', icon: Boxes, key: 'l', group: 'main' },
   { to: '/connectors', label: 'nav.connectors', icon: Cable, key: 'k', group: 'main' },
   { to: '/files', label: 'nav.files', icon: FolderOpen, key: 'f', group: 'main' },
@@ -75,11 +77,14 @@ export const NAV: NavItem[] = [
   { to: '/settings', label: 'nav.settings', icon: Settings, key: ',', group: 'end' },
 ]
 
+/** The computer and the server, the same whatever the project. */
+export const COMMON_PAGES = ['/overview', '/connection']
 /** Project mode: the project's own page, then the pages that show one project only. */
 const PROJECT_PAGES = ['/chat', '/sessions', '/agents', '/advisers', '/files']
 const projectNav = (project: string): NavItem[] => [
   { to: project ? `/project/${encodeURIComponent(project)}` : '/project', label: 'shell.mode.project', icon: Folder, key: 'd', group: 'main' },
-  ...NAV.filter((n) => n.group === 'end' || (project && PROJECT_PAGES.includes(n.to))).map((n) => (n.to === '/advisers' ? { ...n, label: 'nav.helpers' as const } : n)),
+  ...NAV.filter((n) => project && PROJECT_PAGES.includes(n.to)).map((n) => (n.to === '/advisers' ? { ...n, label: 'nav.helpers' as const } : n)),
+  ...NAV.filter((n) => n.group === 'end' || COMMON_PAGES.includes(n.to)),
 ]
 
 /** A pinned extension page: a row of the sidebar's Extensions folder (and of the palette); `extensions.pinned` says which. */

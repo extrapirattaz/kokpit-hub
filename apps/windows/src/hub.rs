@@ -25,6 +25,11 @@ pub fn open(url: &str) -> Result<Value, String> {
     if !url.starts_with("https://") || url.len() > 8192 || url.chars().any(|c| c.is_whitespace() || c == '"') {
         return Err("only an https:// address".into());
     }
+    browse(url)
+}
+
+/// The default browser on an address this app wrote or checked.
+pub fn browse(url: &str) -> Result<Value, String> {
     // ShellExecute "open" on the address: the default browser (explorer.exe opened the user's folder instead)
     let code = unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(url), PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL) };
     if (code.0 as isize) <= 32 {

@@ -7,6 +7,7 @@ import { useT, withGroups } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { useWorkspace } from '@/lib/queries'
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Segmented, WithContextMenu } from '@/components/ui'
+import { COMMON_PAGES } from '@/components/shell/nav'
 import { useFocusProject } from '@/features/desktop/focus'
 import { ask as askApp, newId } from './appBridge'
 import { useProjectMode } from './projectMode'
@@ -89,7 +90,8 @@ export function ModeBar() {
     const to = modeAt(location, type, st.on)
     if (to) st.apply(to)
     else if (st.on && location.pathname === '/') return void navigate(st.active ? `/project/${encodeURIComponent(st.active)}` : '/project', { replace: true })
-    st.remember(location.pathname + location.search)
+    // the overview is no project's page: its tab still comes back where it was left
+    if (!COMMON_PAGES.includes(location.pathname)) st.remember(location.pathname + location.search)
   }, [location]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const close = (name: string) => {
@@ -158,7 +160,7 @@ export function ModeBar() {
                     type="button"
                     aria-label={`${t('shell.mode.close')} ${name}`}
                     onClick={() => close(name)}
-                    className="mx-1 flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                    className="mx-1 flex size-6 shrink-0 pointer-coarse:mx-0 pointer-coarse:size-10 items-center justify-center rounded text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <X className="size-3.5" />
                   </button>

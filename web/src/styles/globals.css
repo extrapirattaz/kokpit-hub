@@ -108,6 +108,22 @@ html:has([data-testid='touch-session']) .mx-tabbar[data-shell] {
   display: none;
 }
 
+/* Project mode: that layer starts under the bar of the open projects (features/kokpit/ModeBar.tsx: its controls, 4px
+   above and below, its border), and covers it while the keyboard is up */
+:root {
+  --mx-modebar-h: calc(var(--safe-top) + 45px);
+}
+@media (pointer: coarse) {
+  :root {
+    --mx-modebar-h: calc(var(--safe-top) + 57px);
+  }
+}
+html:not([data-kbd-open]) [data-testid='touch-session'][data-below-modebar] {
+  --safe-top: 0px;
+  top: var(--mx-modebar-h);
+  max-height: calc(100dvh - var(--mx-modebar-h));
+}
+
 /* A field has the focus on a touch screen: the keyboard covers the home indicator. */
 html[data-kbd] {
   --safe-bottom: 0px;

@@ -5,14 +5,14 @@ One self-hosted app for your AI work, on your own server, with local models firs
 
 ## Download
 
-**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.16.0
+**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.17.0
 
 | File | For |
 |---|---|
 | `Kokpit-Hub-0.15.1-complet.apk` | Android 11+, the whole app (owner and administrators) |
 | `Kokpit-Hub-0.15.1-membre.apk` | Android 11+, the member app (sign in with the account an administrator made) |
-| `Kokpit-Hub-0.16.0-complet.exe` | Windows 10/11, owner and administrators |
-| `Kokpit-Hub-0.16.0-membre.exe` | Windows 10/11, member |
+| `Kokpit-Hub-0.17.0-complet.exe` | Windows 10/11, owner and administrators |
+| `Kokpit-Hub-0.17.0-membre.exe` | Windows 10/11, member |
 | `Kokpit-Hub-0.15.1-linux.sh` | Linux |
 | `SHA256SUMS.txt` | Checksums |
 
@@ -104,7 +104,14 @@ the Internet behind HTTPS.
   you pick there, on a model of the server (its Ollama). Nothing goes to Anthropic or OpenAI; Stop ends the whole run.
   **Allow everything** runs it without permission or sandbox; **Restart as administrator** gives it the rights of an
   administrator of the PC (Windows asks you first), **Back to normal user** takes them away.
-- In the Windows app, Machines -> Folders kept in sync: a folder of the PC and its copy on the server stay the same both
+- **Overview** gathers the connection, the machines, the services of the server (state, restart, log), the shared folders
+  and the administration of the server, in Normal and in Project mode, on a phone too.
+- **SSH and sync**, in the Windows app: Connect / Disconnect, an SSH terminal, and the services of the server on
+  addresses only this PC can use. It connects when the app opens if you ask it to, with your own SSH key: no password.
+  A folder you pick can be shown to the server while you are connected: it is a live view, not a copy.
+- Local models in VS Code: pick a model and its context on the same page, or ask the guide ("I want this model in VS Code
+  with its largest context"). Kokpit writes in a group of its own and leaves your other VS Code models alone.
+- In the Windows app, SSH and sync -> Folders kept in sync: a folder of the PC and its copy on the server stay the same both
   ways, in the background while the app is open. A server project can work in the copy (one button creates it);
   what it changes comes back to the PC. Nothing is deleted: a removed file goes to `.kokpit-corbeille`.
 - Git: the repositories of the server and of your GitHub account drawn as graphs (branches, commits), and their pull
