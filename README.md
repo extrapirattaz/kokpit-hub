@@ -5,14 +5,14 @@ One self-hosted app for your AI work, on your own server, with local models firs
 
 ## Download
 
-**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.17.0
+**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.18.0
 
 | File | For |
 |---|---|
 | `Kokpit-Hub-0.17.0-complet.apk` | Android 11+, the whole app (owner and administrators) |
 | `Kokpit-Hub-0.17.0-membre.apk` | Android 11+, the member app (sign in with the account an administrator made) |
-| `Kokpit-Hub-0.17.0-complet.exe` | Windows 10/11, owner and administrators |
-| `Kokpit-Hub-0.17.0-membre.exe` | Windows 10/11, member |
+| `Kokpit-Hub-0.18.0-complet.exe` | Windows 10/11, owner and administrators |
+| `Kokpit-Hub-0.18.0-membre.exe` | Windows 10/11, member |
 | `Kokpit-Hub-0.15.1-linux.sh` | Linux |
 | `SHA256SUMS.txt` | Checksums |
 
@@ -60,8 +60,10 @@ the Internet behind HTTPS.
   browser and its return is caught by the app: nothing to paste.
 - **Import from Claude Code**: the MCP servers, skills, marketplaces and plugins of Claude Code (CLI or desktop) on
   the server (Ubuntu) or, in the Windows app, on the PC; tick all of them, only the skills, or one by one.
-- Local models -> each kind (text, vision, images, voice, dictation) has **Talk to it**: click a model and talk to it
-  at once. Ephemeral: nothing is kept on the server; closing the page forgets it, Download keeps an image or a sound.
+- Local models -> each kind (text, vision, images, video, voice, dictation) has **Talk to it**: click a model and talk
+  to it at once. Image and video models of ComfyUI (SDXL, Qwen Image, Wan, LTX) work from a prompt too. The talk is
+  ephemeral and Download keeps what was made; in Project mode every image, video and sound is also saved in the
+  project's folder `Créations`.
 - **100 % local**: every turn of Work, the agents, titles and summaries runs on a model of your network (Ollama);
   a cloud model is never called, no Anthropic, OpenAI or other account is asked, dictation and voice are local.
 - **Harness, engine, model**: pick the harness (Claude Code, Codex, OpenCode, GitHub Copilot CLI, Mistral Vibe),
@@ -106,6 +108,9 @@ the Internet behind HTTPS.
   administrator of the PC (Windows asks you first), **Back to normal user** takes them away.
 - **Overview** gathers the connection, the machines, the services of the server (state, restart, log), the shared folders
   and the administration of the server, in Normal and in Project mode, on a phone too.
+- **Project mode** shows one project: Chat, Work, Agents, Helpers, Local models, Files (its folder only), Overview,
+  Machines, SSH and sync, and Connectors (connectors and skills are shared by all, and go to every harness that accepts
+  them). Its agents are told to work in its folder only. **New project** finds or creates its KNO project.
 - **SSH and sync**, in the Windows app: Connect / Disconnect, an SSH terminal, and the services of the server on
   addresses only this PC can use. It connects when the app opens if you ask it to, with your own SSH key: no password.
   A folder you pick can be shown to the server while you are connected: it is a live view, not a copy.

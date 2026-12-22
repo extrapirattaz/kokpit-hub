@@ -134,7 +134,9 @@ async def market_remove(name: str):
 
 @router.get("/skills")
 async def skill_list():
-    return {"skills": await asyncio.to_thread(skills.list_skills)}
+    def every() -> list[dict]:                          # the installed plugins' too: the harnesses get them
+        return skills.list_skills() + [s for d in plugins.plugin_skill_dirs() for s in skills._scan(d, "plugin")]
+    return {"skills": await asyncio.to_thread(every)}
 
 
 # ---- import from Claude Code -----------------------------------------------------------------

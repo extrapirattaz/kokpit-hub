@@ -22,8 +22,10 @@ This text is checked. What it does not say has to be searched on the Internet or
 
 ## Normal and Project
 
-At the top of the window, two modes. Normal shows everything. Project shows one project at a time: its conversations, its
-agents and its files, with one tab per open project. "New project" takes a folder of the computer (in the Kokpit app for
+At the top of the window, two modes. Normal shows everything. Project shows one project at a time, with one tab per open
+project: its chat, Work, agents, helpers, local models and files (its folder only), plus Overview, Machines, SSH and sync
+and Connectors. Connectors and skills are the same everywhere and are given to every harness that accepts them. In Local
+models, "Talk to it" makes images and videos too; in a project they are saved in its folder "Créations". "New project" takes a folder of the computer (in the Kokpit app for
 Windows) or of the server; a folder of the computer is kept the same on the server while the app is open. A right click on
 a tab or on the page creates a conversation, a Work, an agent. Two helpers live there: Ideas writes an idea down in the
 project's folder, then asks questions until it is exact; Questions about the project looks in the files and conversations.

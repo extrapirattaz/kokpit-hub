@@ -77,10 +77,11 @@ export const NAV: NavItem[] = [
   { to: '/settings', label: 'nav.settings', icon: Settings, key: ',', group: 'end' },
 ]
 
-/** The computer and the server, the same whatever the project. */
-export const COMMON_PAGES = ['/overview', '/connection']
-/** Project mode: the project's own page, then the pages that show one project only. */
-const PROJECT_PAGES = ['/chat', '/sessions', '/agents', '/advisers', '/files']
+/** The server, its computers and what every harness is given: the same whatever the project. */
+export const COMMON_PAGES = ['/overview', '/connection', '/machines', '/connectors']
+/** Project mode, once one is open: the pages that show that project only, then the models (what they make there is
+ *  kept in it) and the common pages. */
+const PROJECT_PAGES = ['/chat', '/sessions', '/agents', '/advisers', '/files', '/local-models']
 const projectNav = (project: string): NavItem[] => [
   { to: project ? `/project/${encodeURIComponent(project)}` : '/project', label: 'shell.mode.project', icon: Folder, key: 'd', group: 'main' },
   ...NAV.filter((n) => project && PROJECT_PAGES.includes(n.to)).map((n) => (n.to === '/advisers' ? { ...n, label: 'nav.helpers' as const } : n)),

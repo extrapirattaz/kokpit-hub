@@ -1609,4 +1609,6 @@ described in [../kokpit/MEMBERS.md](../kokpit/MEMBERS.md).
 | GET | `/api/kokpit/connectors/skills` | – | `{skills}` (as `/api/skills`) |
 | POST | `/api/kokpit/connectors/import/preview` | `{bundle?}` (the Windows app's files; none: this server's own Claude Code) | `{from, mcp, skills, marketplaces, plugins}`: each item with `exists`, `works_here` |
 | POST | `/api/kokpit/connectors/import/apply` | `{bundle?, pick: {mcp, skills, marketplaces, plugins}}` | what was imported per group, and `errors` |
-| POST | `/api/kokpit/try/comfy` | `{model, prompt}` (`comfyui/checkpoints/...`) | `{image, size}`: a data URL; ComfyUI keeps it in its temp folder only · `429` one at a time |
+| POST | `/api/kokpit/try/comfy` | `{model, prompt, project?}` (an image or video model kokpit_media.py has a workflow for) | `{job}`; with `project` the result is written in its folder `Créations` · `400` no workflow · `429` one at a time |
+| GET | `/api/kokpit/try/comfy/{job}` | – | `{state: working\|done\|failed, kind?, media?: data URL, saved?, unsaved?, message?}` · `404` (the last 3 jobs are kept). Videos also stay in ComfyUI's `output/kokpit-try` |
+| POST | `/api/kokpit/try/keep` | `{project, prompt, data}` (data URL: png, jpeg, webp, wav, mp3, mp4) | `{saved}`: what a served model made, written in the project |

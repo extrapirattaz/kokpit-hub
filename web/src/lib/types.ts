@@ -2219,6 +2219,8 @@ export interface LocalModel {
   kind: LocalKind
   /** Where the file or folder is (models found on the disk). */
   path?: string
+  /** Kokpit: an image or video model of ComfyUI that "Talk to it" has a workflow for. */
+  talk?: boolean
   size: number
   family: string
   params: string

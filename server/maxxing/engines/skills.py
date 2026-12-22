@@ -71,10 +71,22 @@ def scan(dirs: list[Path]) -> dict[str, dict]:
     return out
 
 
-def catalogue(cwd: str) -> str:
-    """The text added to the engine's instructions ("" = no skill)."""
-    sk = found(cwd)
+def catalogue(cwd: str, dirs: list[Path] | None = None) -> str:
+    """The text added to the engine's instructions ("" = no skill). `dirs`: only these folders, for an engine that
+    reads the other ones itself. Every skill is there: the first MAX_SKILLS with what they are for (the ones installed
+    by themselves before the plugins'), the others by name - none is left out without a word."""
+    from maxxing.kokpit_plugins import plugin_skill_dirs
+    sk = scan(folders(cwd) if dirs is None else dirs)
     if not sk:
         return ""
-    lines = [f"- {n}: {v['description']} ({v['path']})" for n, v in sorted(sk.items())[:MAX_SKILLS]]
+    plugins = set(plugin_skill_dirs())
+    ordered = sorted(sk.items(), key=lambda x: (Path(x[1]["path"]).parent.parent in plugins, x[0]))
+    lines = [f"- {n}: {v['description']} ({v['path']})" for n, v in ordered[:MAX_SKILLS]]
+    more: dict[Path, list[str]] = {}
+    for _, v in ordered[MAX_SKILLS:]:
+        folder = Path(v["path"]).parent
+        more.setdefault(folder.parent, []).append(folder.name)
+    if more:
+        lines.append("More skills, by name only:")
+        lines += [f"- {d}/<name>/SKILL.md: {', '.join(sorted(names))}" for d, names in sorted(more.items())]
     return INTRO + "\n" + "\n".join(lines)

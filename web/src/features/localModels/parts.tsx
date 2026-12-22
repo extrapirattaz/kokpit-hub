@@ -14,6 +14,7 @@ import { Callout } from '@/features/common'
 import { draftUrl } from '@/features/agents/EditWithClaude'
 import { SettingsCard } from '@/pages/settings/sections/ui'
 import { useHarnessTopic } from '@/pages/settings/sections/harnessTopic'
+import { canTalk } from './TryPanel'
 
 /** The request that tries a model of `kind` at the gateway (`k`: the key, or $LOCAL_MODELS_API_KEY). */
 export function sampleRequest(url: string, kind: LocalKind, model: string, k: string) {
@@ -230,13 +231,14 @@ export function Models({ st, models, title, empty, codeFilter, onTry }: { st: Lo
               <span className="min-w-0 font-mono text-[13px] [overflow-wrap:anywhere]">{m.id}</span>
               <Badge variant="muted">{m.source}</Badge>
               {m.server === 'disk' && <Badge variant="outline" title={m.path}>{t('local.models.onDisk')}</Badge>}
+              {m.server === 'disk' && !m.talk && (m.kind === 'image' || m.kind === 'video') && <Badge variant="muted">{t('kok.try.part')}</Badge>}
               {m.code && <Badge variant="muted">{t('local.use.code')}</Badge>}
               {m.used && <Badge variant="outline">{t('local.models.used')}</Badge>}
               {m.loaded && <Badge variant="success">{t('local.models.loaded')}</Badge>}
               <span className="flex-1 text-[12px] text-muted-foreground">
                 {[m.params, m.quant, m.size ? fmtBytes(m.size) : '', m.voices ? t('local.models.voices', { count: m.voices.length }) : ''].filter(Boolean).join(' · ')}
               </span>
-              {onTry && (m.server !== 'disk' || m.id.startsWith('comfyui/checkpoints/')) && (
+              {onTry && canTalk(m) && (
                 <Button size="sm" variant="outline" onClick={() => onTry(m.id)} data-testid="local-try-model">
                   <MessageCircle /> {t('kok.try.title')}
                 </Button>

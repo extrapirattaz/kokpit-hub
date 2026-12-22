@@ -121,8 +121,10 @@ def setup(run: "helper.Run") -> dict[str, str]:
     # the folder's CLAUDE.md, its imports and its skills are read by the CLI itself: only the rest goes here
     own = [x for x in (run.spec.instructions, run.spec.system) if x]
     if not run.spec.ephemeral:
-        from maxxing.engines import mcp_bridge
+        from maxxing.engines import mcp_bridge, skills
+        from maxxing.kokpit_plugins import plugin_skill_dirs
         helper.servers_of(run)
+        own.append(skills.catalogue(run.cwd, plugin_skill_dirs()))       # Claude Code's plugins: not read by the CLI
         own.append(mcp_bridge.note(run.stale, LABEL))
     (cfg / "copilot-instructions.md").write_text("\n\n".join(x.strip() for x in own if x and x.strip()))
     env.update(COPILOT_HOME=str(cfg), COPILOT_CACHE_HOME=str(cache), COPILOT_OFFLINE="true",

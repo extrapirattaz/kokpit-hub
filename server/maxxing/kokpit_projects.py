@@ -92,6 +92,30 @@ def kno_connect() -> dict:
     return kno_status()
 
 
+def kno_link(name: str, folder: str) -> dict | None:
+    """The vault's project of this folder, else of this name, else one made for it (`kno project mark` inside the
+    vault, `new` otherwise); None without KNO, or when KNO refuses: the project is made all the same."""
+    vault, exe = kno_vault(), kno_bin()
+    if not exe or not vault:
+        return None
+
+    def found() -> dict | None:
+        rows = kno_projects(vault)
+        return (next((p for p in rows if folder and p["folder"] == folder), None)
+                or next((p for p in rows if p["name"].casefold() == name.casefold()), None))
+
+    if hit := found():
+        return hit
+    inside = bool(folder) and Path(vault) in Path(folder).parents
+    args = ["mark", f"--name={name}", "--", folder] if inside else ["new", "--", name]
+    try:
+        subprocess.run([exe, "-C", vault, "project", "--agent", "kokpit-hub", *args], capture_output=True,
+                       timeout=KNO_TIMEOUT_S, check=False)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    return found()
+
+
 # ---- projects ----------------------------------------------------------------------------------
 def _slug(name: str) -> str:
     plain = unicodedata.normalize("NFKD", name).encode("ascii", "ignore").decode()      # "Démo" -> "Demo"
@@ -118,12 +142,16 @@ def info(project: str) -> dict:
     return {"folder": str(meta.get("folder") or ""), "kno": meta.get("kno") or None}
 
 
+NO_KNO = "none"
+
+
 def create(name: str, folder: str = "", kno_id: str = "") -> dict:
-    """A project named `name` (its folder: `folder`, or the KNO project's): its conversation folder made too."""
+    """A project named `name` (its folder: `folder`, or the KNO project's): its conversation folder made too.
+    `kno_id`: a project of the vault; "" finds or makes its own (kno_link); NO_KNO: none."""
     if not isinstance(name, str) or not name.strip():
         raise ProjectError(422, "invalid", "A name is needed")
     link = None
-    if kno_id:
+    if kno_id and kno_id != NO_KNO:
         link = next((p for p in kno_projects(kno_vault()) if p["id"] == kno_id), None)
         if link is None:
             raise ProjectError(404, "not_found", "Unknown KNO project")
@@ -138,6 +166,10 @@ def create(name: str, folder: str = "", kno_id: str = "") -> dict:
         workspace.create_topic(slug, MAIN, "")
     except workspace.WorkspaceError as e:
         raise ProjectError(e.status, e.code, e.message) from None
+    if not kno_id:
+        link = kno_link(name.strip()[:120], folder)
+        if link and not folder and Path(link["folder"]).is_dir():
+            folder = link["folder"]
     return update(slug, folder=folder, kno={"id": link["id"], "name": link["name"]} if link else None)
 
 
@@ -184,15 +216,18 @@ def overview(project: str) -> dict:
 
 
 def note_of(path: str) -> str:
-    """What the agents of a KNO project are told: its id and name, to read its hub first."""
+    """What the agents of a project are told: to stay in its folder and, for a KNO project, to read its hub first."""
     parts = (path or "").split("/")
     if len(parts) < 2 or parts[0] != "projects":
         return ""
+    own = folder_of(path)
+    told = [f"This conversation belongs to one project. Work only in its folder {own}: read, create and change files "
+            "there and nowhere else, unless the person names another place."] if own else []
     try:
         link = workspace._meta(parts[1]).get("kno") or {}
     except (OSError, ValueError):
-        return ""
-    if not isinstance(link, dict) or not link.get("id"):
-        return ""
-    return (f"This conversation belongs to the KNO project {link.get('name')!r} ({link['id']}). Before acting, call "
-            f"kno_context with that project, read its hub, then work in the current folder.")
+        link = {}
+    if isinstance(link, dict) and link.get("id"):
+        told.append(f"It is the KNO project {link.get('name')!r} ({link['id']}). Before acting, call kno_context with "
+                    "that project and read its hub.")
+    return " ".join(told)

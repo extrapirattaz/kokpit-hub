@@ -36,7 +36,7 @@ const ROOT = '/api/kokpit/connectors'
 export const useConnectors = () => useQuery({ queryKey: K.all, queryFn: () => api.get<{ connectors: Connector[]; google: GoogleState }>(ROOT) })
 export const usePlugins = (on: boolean) =>
   useQuery({ queryKey: K.plugins, queryFn: () => api.get<{ installed: InstalledPlugin[]; available: Plugin[]; marketplaces: Marketplace[] }>(`${ROOT}/plugins`), enabled: on, staleTime: 60_000 })
-export const useSkillList = (on: boolean) => useQuery({ queryKey: K.skills, queryFn: () => api.get<{ skills: { name: string; description?: string; scope?: string }[] }>(`${ROOT}/skills`), enabled: on })
+export const useSkillList = (on: boolean) => useQuery({ queryKey: K.skills, queryFn: () => api.get<{ skills: { name: string; description?: string; origin: string; path: string; hidden?: boolean }[] }>(`${ROOT}/skills`), enabled: on })
 
 export const useInstallConnector = () =>
   useMut(({ id, values }: { id: string; values: Record<string, string> }) => api.post<{ id?: string; auth?: string }>(`${ROOT}/item/${seg(id)}`, { values }), { invalidate: [K.all, ['mcp']] })

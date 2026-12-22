@@ -6,6 +6,7 @@ import { useSearchParams } from 'react-router'
 import { Download, ExternalLink, LogIn, Plug, Plus, Puzzle, Search, Sparkles, Trash2 } from 'lucide-react'
 import { useLang, useT } from '@/i18n'
 import { errorMessage } from '@/lib/api'
+import { useEngines } from '@/lib/queries/engines'
 import type { McpServer } from '@/lib/types'
 import { Badge, Button, Card, EmptyState, FormField, Input, Skeleton, Switch, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, toast } from '@/components/ui'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui'
@@ -73,6 +74,7 @@ function McpTab() {
   }
   return (
     <div className="grid gap-8">
+      <Reach need="mcp" />
       <div className="relative max-w-md">
         <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('kok.conn.search')} className="pl-8" aria-label={t('kok.conn.search')} />
@@ -90,6 +92,21 @@ function McpTab() {
       ))}
       <AddDialog c={adding} lang={lang} onClose={() => setAdding(null)} onAdded={onAdded} />
       <ConnectDialog server={connecting} onClose={() => setConnecting(null)} />
+    </div>
+  )
+}
+
+/** Which harnesses of this server receive what is installed here, and which cannot. */
+function Reach({ need }: { need: 'skills' | 'mcp' }) {
+  const t = useT()
+  const { data } = useEngines()
+  const here = (data?.engines || []).filter((e) => e.installed)
+  const names = (ok: boolean) => here.filter((e) => !!e[need] === ok).map((e) => e.label).join(', ')
+  if (!here.length) return null
+  return (
+    <div className="grid gap-2" data-testid={`conn-reach-${need}`}>
+      {names(true) && <p className="text-xs text-muted-foreground">{t('kok.conn.reach', { list: names(true) })}</p>}
+      {names(false) && <Callout tone="error">{t(need === 'skills' ? 'kok.conn.noSkill' : 'kok.conn.noMcp', { list: names(false) })}</Callout>}
     </div>
   )
 }
@@ -343,15 +360,17 @@ function SkillsTab({ on }: { on: boolean }) {
   const list = data.skills.filter((s) => match(q, s.name, s.description))
   return (
     <Section title={t('kok.conn.skills.title', { count: data.skills.length })} description={t('kok.conn.skills.desc')}>
+      <Reach need="skills" />
       <div className="relative max-w-md">
         <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('kok.conn.skills.search')} className="pl-8" />
       </div>
       <div className="divide-y rounded-xl border">
         {list.map((s) => (
-          <div key={`${s.scope}-${s.name}`} className="grid gap-0.5 px-4 py-2.5">
-            <span className="flex items-center gap-2 font-mono text-[13px]">{s.name} {s.scope && <Badge variant="muted">{s.scope}</Badge>}</span>
+          <div key={s.path} className="grid gap-0.5 px-4 py-2.5">
+            <span className="flex items-center gap-2 font-mono text-[13px]">{s.name} <Badge variant="muted">{s.origin}</Badge></span>
             {s.description && <span className="line-clamp-2 text-xs text-muted-foreground">{s.description}</span>}
+            {s.hidden && <span className="text-xs text-destructive">{t('kok.conn.skills.claudeOnly')}</span>}
           </div>
         ))}
       </div>

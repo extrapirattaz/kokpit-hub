@@ -72,6 +72,20 @@ def _never_the_real_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
 
 
 @pytest.fixture(autouse=True)
+def _never_the_real_vault(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A project made by a test never writes into the person's KNO vault (~/KNO, synced to their other
+    machines): only a vault under tmp_path is seen."""
+    from maxxing import kokpit_projects
+    real = kokpit_projects.kno_vault
+
+    def own(cfg: dict | None = None) -> str:
+        found = real(cfg)
+        return found if found.startswith(str(tmp_path.resolve())) else ""
+
+    monkeypatch.setattr(kokpit_projects, "kno_vault", own)
+
+
+@pytest.fixture(autouse=True)
 def _fresh_caches() -> Iterator[None]:
     """Short-lived in-process caches (services, trash size, version) never leak between tests."""
     from maxxing import gate, health, stats, trash, widgets

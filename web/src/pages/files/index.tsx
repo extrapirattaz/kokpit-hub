@@ -46,7 +46,9 @@ export default function FilesPage() {
   const mask = useMask()
   const [params] = useSearchParams()
   const projectFolder = useProjectFolder()          // Project mode: Files opens in the project
-  const path = (params.get('path') || projectFolder).replace(/(.)\/+$/, '$1')
+  const asked = (params.get('path') || projectFolder).replace(/(.)\/+$/, '$1')
+  // Project mode: the project's folder and nothing above or beside it
+  const path = projectFolder && asked !== projectFolder && !asked.startsWith(`${projectFolder}/`) ? projectFolder : asked
   const kindQ = useFileKind(path)
   // deleted elsewhere while edited here: the editor stays, its text is not lost
   const keepGone = useUnsaved((s) => !!s.paths[path])

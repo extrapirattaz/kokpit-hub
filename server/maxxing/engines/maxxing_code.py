@@ -282,8 +282,10 @@ def setup(run: "helper.Run") -> dict[str, str]:
             (agents / n).write_text(text)
     own = [x for x in (spec.instructions, spec.system) if x]
     if not spec.ephemeral:
-        from maxxing.engines import mcp_bridge
+        from maxxing.engines import mcp_bridge, skills as listed
+        from maxxing.kokpit_plugins import plugin_skill_dirs
         helper.servers_of(run)
+        own.append(listed.catalogue(run.cwd, plugin_skill_dirs()))       # Claude Code's plugins: not read natively
         own.append(mcp_bridge.note(run.stale, LABEL))
     (h / "MAXXING.md").write_text("\n\n".join(x.strip() for x in own if x and x.strip()))
     try:                                     # Harness's skills, when its Claude folder is not the one it reads

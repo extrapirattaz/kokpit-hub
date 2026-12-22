@@ -19,7 +19,7 @@ export function NewProjectDialog({ onClose, onCreated, name: startName = '', fol
   const { data: kno } = useKno()
   const connect = useKnoConnect()
   const [name, setName] = React.useState(startName)
-  const [knoId, setKnoId] = React.useState('')
+  const [knoId, setKnoId] = React.useState('auto') // 'auto': the server finds or makes it ("" would show the placeholder)
   const [folder, setFolder] = React.useState(startFolder)
   const [browse, setBrowse] = React.useState(false)
   const { data: ws } = useWorkspace()
@@ -45,7 +45,7 @@ export function NewProjectDialog({ onClose, onCreated, name: startName = '', fol
         onClose()
         return onCreated(already.topics[0]?.path ?? `projects/${already.name}/topics/main`)
       }
-      const made = await api.post<{ name: string }>('/api/kokpit/projects', { name: name.trim(), folder: at, kno: knoId })
+      const made = await api.post<{ name: string }>('/api/kokpit/projects', { name: name.trim(), folder: at, kno: knoId === 'auto' ? '' : knoId })
       await qc.invalidateQueries({ queryKey: qk.workspace })
       onClose()
       onCreated(`projects/${made.name}/topics/main`)
@@ -83,7 +83,7 @@ export function NewProjectDialog({ onClose, onCreated, name: startName = '', fol
                 aria-label={t('kok.proj.kno')}
                 disabled={!kno?.available}
                 className="w-64"
-                options={[{ value: '', label: t('kok.proj.knoNoLink') }, ...(kno?.projects || []).map((p) => ({ value: p.id, label: `${p.name} · ${p.status}` }))]}
+                options={[{ value: 'auto', label: t('kok.proj.knoAuto') }, { value: 'none', label: t('kok.proj.knoNoLink') }, ...(kno?.projects || []).map((p) => ({ value: p.id, label: `${p.name} · ${p.status}` }))]}
               />
               {kno?.available && !kno.connected && (
                 <Button type="button" variant="outline" size="sm" loading={connect.isPending} onClick={() => connect.mutate()}>

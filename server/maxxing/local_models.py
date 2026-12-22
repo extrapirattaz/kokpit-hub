@@ -60,7 +60,7 @@ TTS_WORDS = ("piper", "kokoro", "tts", "bark", "chatterbox", "orpheus", "vibevoi
 IMAGE_WORDS = ("stable-diffusion", "sd-1.5", "sdxl", "sd3", "flux", "z-image", "qwen-image", "hidream", "kolors",
                "pixart", "auraflow", "lumina", "playground-v", "chroma", "illustrious", "pony", "realesrgan",
                "esrgan", "controlnet", "lora")
-VIDEO_WORDS = ("video", "ltx-", "ltxv", "wan2", "wan-2", "hunyuanvideo", "cogvideo", "mochi", "animatediff", "svd")
+VIDEO_WORDS = ("video", "ltx-", "ltxv", "ltx2", "wan2", "wan-2", "hunyuanvideo", "cogvideo", "mochi", "animatediff", "svd")
 THREE_D_WORDS = ("trellis", "hunyuan3d", "triposr", "triposg", "stable-fast-3d", "sf3d", "instantmesh", "zero123")
 CODE_WORDS = ("coder", "code", "codestral", "devstral", "starcoder")
 LIST_TTL = 5.0
@@ -410,10 +410,14 @@ def kind_of(model_id: str, caps: list[str] | None = None) -> str:
 
 
 def _model(mid: str, source: str, base: str, server: str, kind: str, **kw: Any) -> dict:
-    out = {"id": mid, "server": server, "source": source, "base": base, "kind": kind, "size": 0, "family": "",
+    from . import kokpit_media
+    fam = kokpit_media.family(mid)                       # Kokpit: a ComfyUI model "Talk to it" can use
+    out = {"talk": bool(fam), "id": mid, "server": server, "source": source, "base": base, "kind": kind, "size": 0, "family": "",
            "params": "", "quant": "", "loaded": None, "used": False,
            "code": kind in ("text", "vision") and any(w in mid.lower() for w in CODE_WORDS)}
     out.update(kw)
+    if fam:                                              # the workflow knows better than the file name
+        out["kind"] = "video" if kokpit_media.is_video(fam) else "image"
     return out
 
 
