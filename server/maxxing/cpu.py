@@ -19,12 +19,12 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
 
 from . import config
-from .infra import probe
 
 LIVE, NORMAL, BACKGROUND = "live", "normal", "background"
 SLICES = {LIVE: "maxxing-live.slice", NORMAL: "maxxing-turns.slice", BACKGROUND: "maxxing-jobs.slice"}
@@ -42,6 +42,13 @@ ALERT_PCT, ALERT_S = 40.0, 600                # `some avg60` of felt_pressure() 
 CACHE_S = 3.0
 FORCE_S = 0.5                                 # ?force=true still reuses a snapshot this fresh
 TOP_N = 6
+
+
+def __getattr__(name: str):
+    if name != "probe":
+        raise AttributeError(name)
+    from .infra import probe            # on first use: it brings httpx, 25 ms that every conversation's runner would pay
+    return probe
 
 
 def enabled(cfg: dict | None = None) -> bool:
@@ -332,7 +339,7 @@ def top(n: int = TOP_N) -> list[dict]:
         t0, prev = t1, cur
         t1, cur = _sample()
     _prev.update(t=t1, usage=cur)
-    span = (t1 - t0) * 1e6 * probe.cpus()          # a container's own cores (#283)
+    span = (t1 - t0) * 1e6 * sys.modules[__name__].probe.cpus()          # a container's own cores (#283)
     rows = []
     for path, (u, unit, sl) in cur.items():
         before = prev.get(path)

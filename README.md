@@ -29,7 +29,8 @@ One command, then open the link it prints and create the administrator account.
 
 On Linux the front of the server is a small Rust program ([core/](core/src)): it holds the port, serves the page and the
 live updates, carries the synced folders, refuses unknown visitors and starts the Python part again if it falls, with the
-page still open. The Infinite mode runs in the same program, one closed process per conversation.
+page still open. The same program follows each agent while it works or waits (2 MB per conversation), and runs the Infinite
+mode, one closed process per conversation.
 
 On Linux (Ubuntu, Debian, Fedora, Arch) or macOS, in a terminal (as root for a server, or as a normal user):
 

@@ -47,6 +47,7 @@ def test_serve_never_prints_the_setup_link(mx_state, monkeypatch, capsys):
     monkeypatch.setattr(cli, "create_app", lambda: None, raising=False)
     import maxxing.app as app_mod
     monkeypatch.setattr(app_mod, "create_app", lambda: None)
+    monkeypatch.setenv("KOKPIT_CORE", "0")             # (KOKPIT_TEST_CORE: this program would become the front)
     config.set_secret("password_hash", None)
     cli.main(["serve"])
     out = capsys.readouterr().out

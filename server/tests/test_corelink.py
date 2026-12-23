@@ -15,6 +15,7 @@ import httpx
 import pytest
 
 from maxxing import bodylimit, config, corelink, security
+from maxxing.sessions import store
 
 CORE = config.CODE / "core" / "bin" / f"kokpit-core-{platform.machine()}"
 pytestmark = pytest.mark.skipif(not sys.platform.startswith("linux") or not CORE.is_file(), reason="no front for this machine")
@@ -61,7 +62,7 @@ class Hub:
                 pass
             if time.monotonic() > end:
                 self.log.seek(0)
-                raise AssertionError(self.log.read()[-3000:])
+                raise AssertionError(self.log.read()[-3000:] or "nothing in the log")
             time.sleep(0.05)
 
     def stop(self) -> int:
@@ -214,12 +215,144 @@ def test_a_visitor_that_leaves_is_gone_for_python_too(hub):
     def held() -> int:
         return len(subprocess.run(["ss", "-xH", "state", "connected"], capture_output=True, text=True).stdout.split(f"kokpit-core-{hub.p.pid}-")) - 1
     hub.until(lambda: held() == 1, 5)                          # the feed
-    with hub.http.stream("GET", f"/api/sessions/{sid}/stream", cookies=hub.cookies) as r:
-        assert r.status_code == 200
-        body = r.iter_raw()
-        assert next(body)
-        assert held() == 2
+    for _ in range(30):                                        # more than the places of one sign-in
+        with hub.http.stream("GET", f"/api/sessions/{sid}/stream", cookies=hub.cookies) as r:
+            assert r.status_code == 200
+            assert next(r.iter_raw())
     hub.until(lambda: held() == 1, 3)
+
+
+class Page:
+    """A page that follows a conversation: the frames it received."""
+
+    def __init__(self, hub: Hub, sid: str, start: int = 0) -> None:
+        self.frames: list[tuple[str, object]] = []
+        self.ended = False
+        self.thread = threading.Thread(target=self._read, args=(hub, sid, start), daemon=True)
+        self.thread.start()
+
+    def _read(self, hub: Hub, sid: str, start: int) -> None:
+        url = f"http://127.0.0.1:{hub.port}/api/sessions/{sid}/stream" + (f"?from={start}" if start else "")
+        with httpx.stream("GET", url, cookies=hub.cookies, timeout=60) as r:
+            rest = b""
+            for raw in r.iter_raw():                           # (iter_lines cuts on U+2028 too, a browser does not)
+                *frames, rest = (rest + raw).split(b"\n\n")
+                for f in frames:
+                    if f.startswith(b"event: "):
+                        kind, data = f[7:].split(b"\ndata: ")
+                        self.frames.append((kind.decode(), json.loads(data)))
+        self.ended = True
+
+    def events(self) -> list[dict]:
+        return [e for k, d in self.frames if k == "events" for e in d["events"]]
+
+    def states(self) -> list:
+        return [d for k, d in self.frames if k == "state"]
+
+
+def _session(**meta) -> str:
+    sid = store.new_id()
+    store.create({"id": sid, "path": "", "title": "T", "state": "idle", "created": 1.0, "updated": 1.0, **meta})
+    return sid
+
+
+def _write(sid: str, *lines) -> None:
+    with open(store.log_path(sid), "ab") as f:
+        f.write(b"".join((x if isinstance(x, bytes) else json.dumps(x, ensure_ascii=False).encode()) + b"\n" for x in lines))
+
+
+JOURNAL = [
+    {"v": 2, "type": "init", "model": "m", "cwd": "/w", "engine": "claude-code", "_connectors": ["x"], "at": 1},
+    {"v": 2, "type": "assistant", "text": "é\u2028 🚀", "at": 2.5}, {"v": 2, "type": "usage", "model": "m", "input": 1, "at": 3},
+    {"v": 2, "type": "tool_use", "id": "t", "name": "Bash", "kind": "shell", "input": {"command": "ls"}, "summary": "Bash: ls", "at": 4},
+    {"v": 2, "type": "tool_use", "id": "t", "name": "Bash", "sub": True, "at": 4}, {"v": 2, "type": "tool_result", "tool_use_id": "t", "text": "x", "is_error": False},
+    {"v": 2, "type": "result", "ok": True, "final_text": "f", "windows": {"m": 5}, "thread_cost_total": 0.5, "at": 5},
+    {"v": 2, "type": "result", "ok": True, "cost_usd": 0.1, "num_turns": 3, "context_window": 5, "at": 5}, {"v": 2, "type": "new_kind"},
+    {"type": "mx_user", "text": "hi", "at": 6}, {"type": "mx_user", "text": None, "attachments": ["/a/b.txt"], "source": "", "voice": ["/v.ogg", "x"],
+     "client_ids": ["c"], "injected": True, "kind": "compact", "mentions": [{"label": "L", "id": 1}, {"label": ""}, 3], "mx_at": 7,
+     "from": {"title": "Ann", "session": "s", "reports": [{"id": 4}, {"id": "x"}, {"id": 5, "outcome": "late"}]}, "shown": " s "},
+    {"type": "mx_user", "text": "x", "from": {"kind": "agent", "path": "p"}, "shown": "  "}, {"type": "mx_voice", "text": "t", "stopped": 1, "at": 1},
+    {"type": "mx_voice", "error": "no"}, {"type": "mx_hide", "ref": 12, "at": 1}, {"type": "mx_hide", "ref": "x"}, {"type": "mx_hide", "ref": 1.5, "hidden": False},
+    {"type": "mx_changes", "n": 2, "repos": [{"root": "/r", "add": 3, "other": 1}, {"root": ""}], "at": 1}, {"type": "mx_changes", "repos": []},
+    {"type": "mx_note", "text": "Stopped.", "level": "warn"}, {"type": "mx_note", "text": "n", "stopped": True}, {"type": "mx_note", "level": "error"},
+    {"type": "mx_done", "code": 0}, {"type": "mx_done", "code": 1, "stderr": " " + "é" * 700 + "\n", "at": 9}, {"type": "mx_done", "code": -9, "stderr": ""},
+    {"type": "mx_done", "code": 1, "stopped": True}, {"type": "mx_done"}, {"type": "mx_else", "x": 1}, b"   ",
+]
+# read by Python: a line of an old journal, a picture to prepare, what is not JSON for everybody, odd types
+FOR_PYTHON = [
+    {"type": "assistant", "message": {"content": [{"type": "text", "text": "old"}], "model": "m"}, "mx_at": 3}, {"v": 9, "type": "init", "at": 1},
+    {"v": 2, "type": "assistant", "text": "see /w/a.png", "at": 1}, {"type": "mx_user", "text": "p", "attachments": ["/w/b.JPG"]}, b"not json",
+    b'{"v": 2, "type": "thinking", "text": "\\ud800x", "at": 1}', b'{"v": 2, "type": "thinking", "text": "y", "at": NaN}', b"[1]",
+    {"type": "mx_note", "text": "t", "timestamp": "2026-01-02T03:04:05Z"}, {"type": "mx_done", "code": "x"}, {"type": "mx_user", "text": 5},
+]
+
+
+def test_a_conversation_is_told_line_by_line_as_python_would(hub):
+    """Python is stopped (SIGSTOP) while the lines are written: what comes is the front's own reading."""
+    from maxxing.sessions import normalize
+    for some in (JOURNAL, FOR_PYTHON):
+        for i in range(0, len(some), 20):
+            part = some[i:i + 20]
+            ids = [_session() for _ in part]
+            pages = [Page(hub, sid) for sid in ids]
+            hub.until(lambda: all(p.states() for p in pages))
+            os.kill(hub.python(), signal.SIGSTOP)
+            try:
+                for sid, line in zip(ids, part):
+                    _write(sid, line)
+                want = [normalize.normalize_lines([x.decode() if isinstance(x, bytes) else json.dumps(x)]) for x in part]
+                if some is JOURNAL:
+                    hub.until(lambda: all(p.events() == w for p, w in zip(pages, want)), 5)
+                else:
+                    time.sleep(0.6)
+                    assert not any(p.events() for p in pages)
+            finally:
+                os.kill(hub.python(), signal.SIGCONT)
+            hub.until(lambda: all(p.events() == w for p, w in zip(pages, want)), 10)
+            for sid in ids:
+                store.meta_path(sid).unlink()                  # deleted: the page is told, its stream ends
+            hub.until(lambda: all(p.ended and p.states()[-1] is None for p in pages), 5)
+
+
+def test_the_page_follows_the_state_and_the_journal_while_python_starts_again(hub):
+    sid = _session()
+    _write(sid, *JOURNAL[:2])
+    page = Page(hub, sid)
+    hub.until(lambda: page.states() and len(page.events()) == 2)
+    store.update(sid, title="New")
+    hub.until(lambda: page.states()[-1]["title"] == "New", 3)
+    child = hub.python()
+    os.kill(child, signal.SIGKILL)
+    _write(sid, JOURNAL[3])
+    hub.until(lambda: len(page.events()) == 3, 1)              # long before Python is back
+    store.update(sid, title="Newer")
+    hub.until(lambda: page.states()[-1]["title"] == "Newer")
+    assert not page.ended and hub.python() != child
+
+
+def test_a_journal_written_again_is_read_again_by_the_page(hub):
+    sid = _session()
+    _write(sid, *JOURNAL[:2])
+    size = store.log_path(sid).stat().st_size
+    later, wrong = Page(hub, sid, size), Page(hub, sid, size - 1)
+    hub.until(lambda: wrong.ended and later.states())
+    assert wrong.frames == [("reset", {})] and not later.events()
+    new = store.log_path(sid).with_suffix(".new")
+    new.write_bytes(store.log_path(sid).read_bytes())
+    new.rename(store.log_path(sid))
+    hub.until(lambda: later.ended, 3)
+    assert later.frames[-1] == ("reset", {})
+    for bad in ("nope", store.new_id()):
+        assert hub.get(f"/api/sessions/{bad}/stream").status_code == 404
+    assert hub.get(f"/api/sessions/{sid}/stream?from=x").status_code == 422
+
+
+def test_a_sign_in_that_ends_closes_the_stream(hub):
+    sid = _session()
+    page = Page(hub, sid)
+    hub.until(lambda: page.states())
+    security.revoke_cookie(hub.cookies[security.COOKIE])
+    hub.until(lambda: page.ended, 5)
 
 
 def test_a_terminal_goes_through_both_ways(hub):

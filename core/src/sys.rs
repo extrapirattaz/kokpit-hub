@@ -1,5 +1,5 @@
-//! The only `unsafe` of the program: sockets inherited from the launcher, the start of the Python child, and what keeps
-//! the memory of an Infinite conversation closed.
+//! The only `unsafe` of the program: sockets inherited from the launcher, the start of the Python child, what keeps the
+//! memory of an Infinite conversation closed, and the system calls of the reader of a conversation (turn.rs).
 #![allow(unsafe_code)]
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -46,6 +46,120 @@ pub fn raise_files() -> io::Result<libc::rlimit> {
         }
     }
     Ok(old)
+}
+
+// ---- turn.rs: one thread, one `poll`, one child it did not start itself (the program before it did) ------------------
+
+pub fn adopt(fd: RawFd) -> io::Result<std::os::fd::OwnedFd> {
+    owned(fd)
+}
+
+pub fn monotonic() -> f64 {
+    let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: fills the struct given; this clock always exists. The same one as Python's time.monotonic().
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut t) };
+    t.tv_sec as f64 + t.tv_nsec as f64 / 1e9
+}
+
+pub fn nonblocking(fd: &impl AsRawFd, on: bool) -> io::Result<()> {
+    // SAFETY: flags of an open descriptor.
+    let done = unsafe {
+        let flags = libc::fcntl(fd.as_raw_fd(), libc::F_GETFL);
+        flags >= 0 && libc::fcntl(fd.as_raw_fd(), libc::F_SETFL, if on { flags | libc::O_NONBLOCK } else { flags & !libc::O_NONBLOCK }) == 0
+    };
+    if done { Ok(()) } else { Err(io::Error::last_os_error()) }
+}
+
+/// Waits until one of these is ready, `ms` at most; which ones are (closed by the other end counts).
+pub fn poll(what: &[(RawFd, bool)], ms: i32) -> Vec<bool> {
+    let mut fds: Vec<libc::pollfd> = what.iter()
+        .map(|(fd, write)| libc::pollfd { fd: *fd, events: if *write { libc::POLLOUT } else { libc::POLLIN }, revents: 0 }).collect();
+    // SAFETY: as many entries as said.
+    let n = unsafe { libc::poll(fds.as_mut_ptr(), fds.len() as libc::nfds_t, ms) };
+    fds.iter().map(|f| n > 0 && f.revents != 0).collect()
+}
+
+/// The signals of a conversation, read instead of received: they are blocked (the launcher did it before this program
+/// began), so none is lost nor kills it.
+pub struct Signals(std::fs::File);
+
+impl Signals {
+    pub fn new(which: &[i32]) -> io::Result<Self> {
+        // SAFETY: a set filled here, then a new descriptor owned by the file.
+        unsafe {
+            let mut set: libc::sigset_t = std::mem::zeroed();
+            libc::sigemptyset(&mut set);
+            which.iter().for_each(|s| { libc::sigaddset(&mut set, *s); });
+            if libc::sigprocmask(libc::SIG_BLOCK, &set, std::ptr::null_mut()) < 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let fd = libc::signalfd(-1, &set, libc::SFD_CLOEXEC | libc::SFD_NONBLOCK);
+            if fd < 0 { Err(io::Error::last_os_error()) } else { Ok(Self(std::fs::File::from_raw_fd(fd))) }
+        }
+    }
+
+    pub fn fd(&self) -> RawFd {
+        self.0.as_raw_fd()
+    }
+
+    pub fn next(&mut self) -> Option<i32> {
+        let mut raw = [0u8; std::mem::size_of::<libc::signalfd_siginfo>()];
+        self.0.read_exact(&mut raw).ok()?;
+        Some(i32::from_ne_bytes([raw[0], raw[1], raw[2], raw[3]])) // ssi_signo
+    }
+}
+
+/// How the child ended, None while it runs: its code, or minus the signal that killed it.
+pub fn ended(pid: i32) -> Option<i32> {
+    let mut status = 0;
+    // SAFETY: fills the integer given.
+    match unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) } {
+        0 => None,
+        p if p == pid && libc::WIFSIGNALED(status) => Some(-libc::WTERMSIG(status)),
+        p if p == pid => Some(libc::WEXITSTATUS(status)),
+        _ => Some(0), // not a child any more: its end was read already
+    }
+}
+
+fn new_fd(fd: libc::c_long) -> Option<std::os::fd::OwnedFd> {
+    // SAFETY: just made by the kernel for this call, owned by nobody else.
+    RawFd::try_from(fd).ok().filter(|fd| *fd >= 0).map(|fd| unsafe { std::os::fd::OwnedFd::from_raw_fd(fd) })
+}
+
+/// Ready once the process ended (None: a kernel before 5.3).
+pub fn pidfd(pid: i32) -> Option<std::os::fd::OwnedFd> {
+    // SAFETY: plain system call.
+    new_fd(unsafe { libc::syscall(libc::SYS_pidfd_open, pid, 0) })
+}
+
+/// Ready when a file of the folder is replaced or removed.
+pub fn watch(dir: &std::path::Path) -> Option<std::os::fd::OwnedFd> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    // SAFETY: plain system calls on a path that outlives them.
+    let fd = new_fd(unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) }.into())?;
+    let ok = unsafe { libc::inotify_add_watch(fd.as_raw_fd(), path.as_ptr(), libc::IN_MOVED_TO | libc::IN_DELETE) } >= 0;
+    ok.then_some(fd)
+}
+
+/// Empties a descriptor of notices; how much was read, 0 when nothing is left.
+pub fn drain(fd: &impl AsRawFd, into: &mut [u8]) -> usize {
+    // SAFETY: as many bytes as the buffer has.
+    usize::try_from(unsafe { libc::read(fd.as_raw_fd(), into.as_mut_ptr().cast(), into.len()) }).unwrap_or(0)
+}
+
+/// This process becomes `argv` + the number of a descriptor that holds `state`; `fds` go with it. Returns only if it failed.
+pub fn turn_into(argv: &[String], state: &[u8], fds: &[RawFd]) -> io::Error {
+    use std::io::{Seek, Write};
+    // SAFETY: a name with its end; the descriptors are open ones of this process.
+    let Some(mem) = new_fd(unsafe { libc::memfd_create(c"kokpit-turn".as_ptr(), 0) }.into()) else { return io::Error::last_os_error() };
+    let mut mem = std::fs::File::from(mem);
+    if let Err(e) = mem.write_all(state).and_then(|()| mem.rewind()) {
+        return e;
+    }
+    fds.iter().for_each(|fd| { unsafe { libc::fcntl(*fd, libc::F_SETFD, 0) }; });
+    let Some((program, args)) = argv.split_first() else { return io::ErrorKind::InvalidInput.into() };
+    std::process::Command::new(program).args(args).arg(mem.as_raw_fd().to_string()).exec()
 }
 
 /// The local time, as "20261223-141500".

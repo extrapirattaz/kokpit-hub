@@ -459,7 +459,7 @@ Agent groups: the owner talks to 2-6 agents of one project in one conversation (
 its child on a private UNIX socket.
 - The front alone: the page (`web/dist`, same rules as `app._mount_spa`), `/api/stream`, 401 for a write without a sign-in,
   the stream places (same limits as `streamcap.py`), gzip of JSON, the secret of a proxy address, the exchange of a synced
-  folder (below). Everything else is forwarded, and Python checks the sign-in again.
+  folder and a conversation's live stream (below). Everything else is forwarded, and Python checks the sign-in again.
 - It holds the private socket: when Python falls, requests wait up to 20 s for the new one, open pages connect again.
 - `GET /_core/feed` (front -> Python, JSON lines): `{"policy": …}` first and at each change, `{"topics": […]}`, `{}`.
   The visitor's address and scheme come in `x-kokpit-core-*`, which the front removes from what visitors send.
@@ -480,6 +480,30 @@ its child on a private UNIX socket.
 - Never lost: a file is written beside then renamed, only over the version the plan saw; both changed = both kept; removed
   = moved to `.kokpit-corbeille`; what could not be read (`unread`) is neither there nor removed; a server folder that
   is gone stops the exchange (`folder_missing`).
+
+### A conversation's stream: core/src/journal.rs
+- `/api/sessions/<id>/stream`, the rules of `api/sessions.py: _sse` and `sessions/normalize.py` (still the ones used
+  without the front). The journal is read here; the Session is asked to Python (`GET /api/sessions/<id>`, the visitor's own
+  cookie) when its file changes, and every second while it runs. The two do not wait for each other, and the stream stays
+  open while Python starts again.
+- A line that is not a plain one (a journal of before the contract, a picture whose thumbnail is to prepare, a value of an
+  odd type) makes the front ask Python for the same range (`/events?from=`). A new `mx_*` line or a change in
+  `normalize.py` goes in both: `test_corelink.py` compares them with Python stopped.
+
+### A conversation's runner: core/src/turn.rs, translate.rs and maxxing.kokpit_turn
+- `sessions/runner.py` prepares a turn and starts Claude Code, then BECOMES `kokpit-core runner <sid> <fd>` (`os.execv`: same
+  process id, unit, run lock, child): 2 MB instead of 40 while the agent works, and while it waits for the next message
+  (`_wait_warm`). It becomes Python again for the end of the turn (`_turn_end`) and to take the next one: about 0.1 s.
+- Python reads the rest of a turn by itself at the first thing that is not plain reading: a signal (stop, steer, inject), a
+  question before a tool, the time limit, a line of an unknown shape. Those rules exist only in Python.
+- The state goes through a memfd (it holds the turn's environment: never a file, never the command line). Signals are
+  blocked from before one `exec` to after the other, and replayed: none is lost.
+- Python alone: `KOKPIT_CORE=0`, no program, the other harnesses, a second try inside a turn (lost thread, other account).
+- `translate.rs` follows `engines/claude_code.py: translate`: change both. `tests/test_turn_core.py` gives the same lines,
+  damaged at random, to both, and sends messages at random moments (`KOKPIT_TURN_CASES`, `KOKPIT_CHAOS_SEED`).
+  `KOKPIT_TEST_CORE=<program> pytest ...` runs any test of the sessions with the Rust reader.
+- A message injected too late for the turn starts a turn of its own in Claude Code: `_Proc.added` waits for it. One that was
+  interrupted before the engine had started goes with the next message.
 
 ### Infinite: core/src/infinite.rs
 `kokpit-core infinite`, one process per open page (docs/kokpit/INFINITE.md). JSON lines on stdin / stdout, described at the
@@ -1267,7 +1291,7 @@ runner). Simplest for users: the `env` block of `~/.claude/settings.json`, read 
 To set them on the service: `systemctl edit claude-maxxing` -> `[Service]` `Environment=NAME=value`.
 
 ## Environment overrides (tests / development - never needed in production)
-- `KOKPIT_CORE=0` no Rust front · `KOKPIT_CORE=/path` another build of it
+- `KOKPIT_CORE=0` no Rust front nor reader of the turns · `KOKPIT_CORE=/path` another build of it
 - `MAXXING_WEB_DIST` serve the UI from another build folder (dev)
 - `MAXXING_STATE` state dir · `MAXXING_CLAUDE_BIN` claude executable (tests: server/tests/fake_claude.py)
 - `MAXXING_LINK_BIN_DIR` folder of Harness Link builds (tests, trials: `harness-link-linux-amd64`, …, `harness-link.apk`) instead of the release

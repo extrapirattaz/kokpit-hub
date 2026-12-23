@@ -19,6 +19,7 @@ use tokio::net::UnixStream;
 use tokio::sync::watch;
 
 use crate::auth::{session_id, Auth, Checker, COOKIE};
+use crate::journal::{is_id, Follower};
 use crate::live::{Live, Slot};
 use crate::page::{accepts, decode, gzip, Pages};
 use crate::sync::{Ask, Folders, Refused};
@@ -109,6 +110,8 @@ pub struct Front {
     pub live: Arc<Live>,
     pub pages: Arc<Pages>,
     pub folders: Arc<Folders>,
+    /// The folder of the conversations.
+    pub sessions: PathBuf,
     pub policy: watch::Sender<Option<Policy>>,
     /// Python answers.
     pub ready: watch::Sender<bool>,
@@ -257,13 +260,36 @@ impl Front {
             r.headers_mut().insert(header::RETRY_AFTER, HeaderValue::from_static("5"));
             return r;
         };
-        if raw != "/api/stream" {
-            return self.forward(req, Some(slot)).await;
+        let session = raw.strip_prefix("/api/sessions/").and_then(|p| p.strip_suffix("/stream"));
+        let from = match req.uri().query() {
+            None | Some("") => Some(0),
+            Some(q) => q.strip_prefix("from=").filter(|n| n.bytes().all(|b| b.is_ascii_digit())).and_then(|n| n.parse().ok()),
+        };
+        if session.is_some_and(|id| !is_id(id) || from.is_none()) {
+            return self.forward(req, Some(slot)).await; // Python says what is wrong with it
         }
         if !self.wait_ready().await {
             return unavailable();
         }
-        let frames = self.live.open(self.auth.clone(), cookie, slot);
+        let frames = if let (Some(id), Some(from)) = (session, from) {
+            let mut asker = HeaderMap::new();
+            for k in ["cookie", "x-kokpit-core-peer", "x-kokpit-core-scheme"] {
+                for v in req.headers().get_all(k) {
+                    asker.append(k, v.clone());
+                }
+            }
+            let mut page = Follower::new(self.clone(), &self.sessions, id, from, asker, cookie, slot);
+            let state = match page.look().await {
+                Ok(s) => s.unwrap_or_default(),
+                Err(StatusCode::NOT_FOUND) => return error(StatusCode::NOT_FOUND, "not_found", "Session not found"),
+                Err(_) => return unavailable(),
+            };
+            let (tx, rx) = tokio::sync::mpsc::channel(1);
+            tokio::spawn(page.run(state, tx));
+            rx
+        } else {
+            self.live.open(self.auth.clone(), cookie, slot)
+        };
         let mut r = Response::new(StreamBody::new(Frames(frames)).boxed_unsync());
         let h = r.headers_mut();
         h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream; charset=utf-8"));
@@ -308,6 +334,19 @@ impl Front {
         let mut ready = self.ready.subscribe();
         let up = tokio::time::timeout(WAIT_READY, ready.wait_for(|r| *r)).await;
         matches!(up, Ok(Ok(_)))
+    }
+
+    /// What Python answers to a small question of this visitor.
+    pub async fn python(&self, path: &str, asker: &HeaderMap) -> Result<(StatusCode, Bytes), Failure> {
+        let mut req = Request::get(path).header(header::HOST, "core").body(Full::new(Bytes::new()))?;
+        req.headers_mut().extend(asker.clone());
+        let asked = async {
+            let (mut to, conn) = hyper::client::conn::http1::handshake(TokioIo::new(UnixStream::connect(&self.socket).await?)).await?;
+            let _line = Line::open(conn);
+            let res = to.send_request(req).await?;
+            Ok((res.status(), res.into_body().collect().await?.to_bytes()))
+        };
+        tokio::time::timeout(WAIT_READY, asked).await?
     }
 
     /// To Python, on a connection of its own: there is none kept open that Python could be closing meanwhile.
