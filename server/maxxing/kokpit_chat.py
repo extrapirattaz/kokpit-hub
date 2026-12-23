@@ -21,6 +21,7 @@ import httpx
 from . import config
 from . import kokpit_access as access
 from . import kokpit_context as context
+from . import kokpit_window
 from . import kokpit_project_tools as inside
 from . import kokpit_tools as tools
 from . import local_models as lm
@@ -459,7 +460,7 @@ async def answer(mid: str, cid: str, content: str | None, title: str, model: str
             system = "\n\n".join(x for x in (system, kokpit_memory.about_note()) if x)
         window = await asyncio.to_thread(context.window, model)
         most = context.output_tokens(window, MAX_OUTPUT)
-        chars = context.room(window, most, len(system))
+        chars = context.room(window, most, len(system), kokpit_window.choice(model) is not None)
         if content is None and sum(len(x["content"]) for x in chat["messages"]) < min(chars, context.WARM_CHARS):
             yield _line(done=True, tokens=0)         # short enough to be read with the next question
             return

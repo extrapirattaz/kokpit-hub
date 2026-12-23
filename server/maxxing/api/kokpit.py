@@ -15,10 +15,12 @@ import re
 import stat
 import time
 from pathlib import Path
+from typing import Literal
 
 import httpx
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from pydantic import BaseModel, Field
 
 from .. import config, kokpit_memory, workspace
 from .. import local_models as lm
@@ -27,6 +29,7 @@ from .. import kokpit_chat as chat
 from .. import kokpit_graph as graph
 from .. import kokpit_machines as machines
 from .. import kokpit_news as news
+from .. import kokpit_window
 from .. import kokpit_projects as projects
 from ..security import client_key, is_https, require_auth
 
@@ -570,6 +573,26 @@ async def _owner() -> dict:
 
 
 _swept = {"at": 0.0}
+
+
+class ContextIn(BaseModel):
+    model: str = Field(min_length=1, max_length=300)
+    at: int | Literal["max"] | None = None       # tokens, all the model takes, or as in Settings -> Engine
+
+
+@router.get("/api/kokpit/context", dependencies=OWNER)
+async def context_of(model: str = Query(min_length=1, max_length=300)):
+    """How far a conversation goes with this model before it is summarized (kokpit_window.py)."""
+    return await asyncio.to_thread(lambda: kokpit_window.view(model, config.load_config()))
+
+
+@router.put("/api/kokpit/context", dependencies=OWNER)
+async def set_context(body: ContextIn):
+    try:
+        await asyncio.to_thread(kokpit_window.choose, body.model, body.at)
+    except ValueError as e:
+        raise HTTPException(422, detail={"error": "invalid", "message": str(e)}) from None
+    return await context_of(body.model)
 
 
 @router.get("/api/kokpit/talk", dependencies=OWNER)

@@ -8,7 +8,7 @@ DELTA = {"id": "delta", "local": True, "anthropic": "http://127.0.0.1:9940"}
 
 
 def test_claude_code_gets_the_local_window(monkeypatch):
-    monkeypatch.setattr(providers, "local_context_window", lambda pid, name: 65536)
+    monkeypatch.setattr(providers, "local_context_window", lambda pid, name, margin=0: 65536)
     env = claude_code.through_provider(DELTA, "k", "llamacpp/mistral5-nano-q4")
     assert env["CLAUDE_CODE_MAX_CONTEXT_TOKENS"] == "65536"
     assert env["CLAUDE_CODE_MAX_OUTPUT_TOKENS"] == "16384"

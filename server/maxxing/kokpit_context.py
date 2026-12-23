@@ -33,24 +33,25 @@ CONDENSE = ("These are notes on one long conversation, oldest first. Rewrite the
 Ask = Callable[[str, str], Awaitable[str]]      # (instructions, text) -> what the model writes
 
 
-def window(model: str) -> int:
-    """The model's context in tokens, as its server says it; 0 when unknown."""
-    from . import providers
-    head, _, rest = model.partition("/")
-    if rest and head in providers.LOCAL_ENGINE_ENDPOINTS:       # sglang/..., vllm/...: all listed by the local router
-        return providers.local_context_window("delta", model) or providers.local_context_window(head, rest) or 0
-    return providers.local_context_window("ollama", model) or 0
+def window(model: str, served: bool = False) -> int:
+    """The model's context in tokens, 0 when unknown: what the person lets a conversation use (kokpit_window.py), or
+    with `served` all its server gives."""
+    from . import kokpit_window
+    found = kokpit_window.served(model)
+    return (found if served else kokpit_window.told(model, found)) or 0
 
 
 def output_tokens(tokens: int, most: int) -> int:
     return min(most, tokens // 4) if tokens else most
 
 
-def room(tokens: int, output: int, system: int) -> int:
-    """Characters of conversation this model can take, next to its answer and `system` characters of instructions."""
+def room(tokens: int, output: int, system: int, chosen: bool = False) -> int:
+    """Characters of conversation this model can take, next to its answer and `system` characters of instructions.
+    `chosen`: the person set how far this model goes, there is no other ceiling."""
     if not tokens:
         return UNKNOWN_CHARS
-    return max(min(int((tokens * 0.9 - output) * CHARS_PER_TOKEN) - system, MOST_CHARS), MIN_CHARS)
+    chars = int((tokens * 0.9 - output) * CHARS_PER_TOKEN) - system
+    return max(chars if chosen else min(chars, MOST_CHARS), MIN_CHARS)
 
 
 def _size(messages: list[dict]) -> int:

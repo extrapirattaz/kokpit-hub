@@ -157,6 +157,11 @@ def mcp_store():
     return claude_mcp
 
 
+# Claude Code summarizes at window - answer - this (measured with 2.1.356: `effectiveWindow` of its debug log, then at
+# about 22k for a window of 48k)
+LOCAL_MARGIN = 13_000
+
+
 def through_provider(provider: dict, key: str, name: str) -> dict:
     """The environment that sends Claude Code through a provider's Anthropic-compatible API ({} = it has none)."""
     if not provider.get("anthropic"):
@@ -164,7 +169,7 @@ def through_provider(provider: dict, key: str, name: str) -> dict:
     limits = {}
     if provider.get("local"):
         from maxxing import providers
-        window = providers.local_context_window(provider["id"], name)
+        window = providers.local_context_window(provider["id"], name, LOCAL_MARGIN)
         if window:      # its defaults (200k window, 32k answer) overflow a local server's context
             limits = {"CLAUDE_CODE_MAX_CONTEXT_TOKENS": str(window),
                       "CLAUDE_CODE_MAX_OUTPUT_TOKENS": str(min(16384, window // 4))}

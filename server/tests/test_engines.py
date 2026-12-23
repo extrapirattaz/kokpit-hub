@@ -1125,7 +1125,7 @@ def test_a_helper_wants_its_start_command_first(oc, mx):
 
 def test_an_ephemeral_turn_is_given_what_it_asks_for_and_nothing_else(oc, cx, mx, monkeypatch):
     from maxxing import providers
-    monkeypatch.setattr(providers, "local_context_window", lambda pid, name: 65536)
+    monkeypatch.setattr(providers, "local_context_window", lambda pid, name, margin=0: 65536)
     _key()
     _openai()
     rc, evs, _ = _helper("opencode", mx, mx["ws"], "hi", ephemeral=True, thread="", only_kinds=["read"],

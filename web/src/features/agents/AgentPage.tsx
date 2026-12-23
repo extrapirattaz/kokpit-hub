@@ -1144,7 +1144,7 @@ function Composer({ agent: a, replyTo, onCancelReply, onSend, ref }: { agent: Ag
           {showModel && (
             <>
               <ModelPicker chosen={model} defaultModel={setting || undefined} real={chat?.real_model} contextTokens={chat?.context_tokens} onChange={onModel} effort={effort} onEffort={onEffort} />
-              <CompactGauge tokens={chat?.context_tokens} window={chat?.context_window} model={model || chat?.model} realModel={chat?.real_model} />
+              <CompactGauge tokens={chat?.context_tokens} window={chat?.context_window} model={model || chat?.model} defaultModel={setting || undefined} realModel={chat?.real_model} />
             </>
           )}
           {/* "Allow everything" for this agent: its conversation and its runs, until turned off */}

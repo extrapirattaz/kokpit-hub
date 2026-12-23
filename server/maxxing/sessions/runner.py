@@ -61,6 +61,7 @@ from maxxing import approval_mcp, codediff, config, engines, fallback, mcp_auto,
 from maxxing.engines import accounts, contract as C, rules             # noqa: E402
 from maxxing.sessions import resume, spawn, store      # noqa: E402
 from maxxing import kokpit_memory                      # noqa: E402
+from maxxing import kokpit_window                      # noqa: E402
 from maxxing import kokpit_projects                    # noqa: E402
 
 SUMMARY_PROMPT = (
@@ -773,7 +774,8 @@ class Runner:
                 approval_tool=approval_mcp.PROMPT_TOOL if approval else "",
                 tools_free=free, tools_off=list(agent.get("tools_off") or []), budget_usd=budget,
                 add_dirs=list(agent.get("add_dirs") or []),
-                subagent_model=subagent_model(agent, cfg, model), compact_window=max(config.int_setting(cfg, "auto_compact_tokens"), 0) or None,
+                subagent_model=subagent_model(agent, cfg, model), compact_window=(None if cfg.get("auto_compact_own") else kokpit_window.threshold(model))
+                or max(config.int_setting(cfg, "auto_compact_tokens"), 0) or None,
                 stream=STREAM_INPUT, policy=policy, env=env, keys=agent.get("keys") if agent
                 else [] if meta.get("temp_box") or meta.get("chat_member") else None,   # a sandbox: no owner key
                 agent=bool(agent))
@@ -912,7 +914,7 @@ class Runner:
             return err
         self._mcp_after(item, a, err, cfg, meta, mcp_plan, plan)
         if not plan:
-            self._auto_compact(item, a, err, cfg)
+            self._auto_compact(item, a, err, cfg, model)
         return err
 
     # ---- engine fallback (fallback.py) ---------------------------------------------------------------------------
@@ -1094,15 +1096,19 @@ class Runner:
     def _start_failure(self, a: Attempt) -> str:
         return self.driver.start_failure(a.rc, a.stderr, list((a.result or {}).get("errors") or []))
 
-    def _auto_compact(self, item: dict, a: Attempt, err: str | None, cfg: dict) -> None:
+    def _auto_compact(self, item: dict, a: Attempt, err: str | None, cfg: dict, model: str = "") -> None:
         """After a turn that ended with a big context: a summary turn runs next (before any waiting message) and
         the session continues in a fresh thread seeded with it - every later call stops re-sending the history."""
         limit = config.int_setting(cfg, "auto_compact_tokens")
-        if limit <= 0 or err is not None or a.stopped or not a.context_tokens:
+        if err is not None or a.stopped or not a.context_tokens:
+            return
+        # Jarvis's own conversation keeps its own, lower threshold
+        chosen = None if cfg.get("auto_compact_own") else kokpit_window.threshold(model)      # the person's, for this model
+        if limit <= 0 and not chosen:
             return
         asked = max(limit, AUTO_COMPACT_MIN)
         window = store.context_window_of(a.result or {}, a.real_model) or store.known_windows().get(a.real_model or "")
-        limit = resume.fit(asked, window)              # a model with a small window: summarized well before its end
+        limit = chosen or resume.fit(asked, window)    # a model with a small window: summarized well before its end
         if a.context_tokens < limit or (item.get("kind") or "user") not in ("user", "seed"):
             return
         with store.edit(self.sid) as m:
@@ -1117,7 +1123,7 @@ class Runner:
                 return                                 # mostly fixed context: a summary would save nothing
             m["queue"] = [{"text": SUMMARY_PROMPT, "attachments": [], "source": "system", "kind": "compact",
                            "auto": True, "at": time.time()}] + q
-        small = f" - this model's window is {window // 1000}k" if window and limit < asked else ""
+        small = " - the limit chosen for this model" if chosen else f" - this model's window is {window // 1000}k" if window and limit < asked else ""
         self.note(f"The context reached {a.context_tokens // 1000}k tokens: Harness summarizes this session and "
                   f"continues in a fresh thread (automatic compaction, Settings -> Engine{small}). The history stays "
                   "displayed here.")

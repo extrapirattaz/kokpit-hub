@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { Check, ChevronDown, Cpu } from 'lucide-react'
 import { inferenceOf, inferenceLabel } from '@/engines/inference'
 import { cn } from '@/lib/utils'
+import { ContextMenu, useModelContext } from '@/features/kokpit/ContextMenu'
 import { useT } from '@/i18n'
 import { useChatModels, useClaudeStatus, useEngines, useSessionEngine } from '@/lib/queries'
 import { EngineLogo } from '@/engines/EngineLogo'
@@ -252,23 +253,30 @@ export function ModelPicker({
  *  `setting`: the session's own threshold when it has one (Session.compact_tokens: Jarvis's conversation).
  *  Two looks from the toolbar's width (`@container` of the composer bar): a bar + "75 % · 188k / 250k" with room,
  *  a ring + "75 %" without. */
-export function CompactGauge({ tokens, window: reported, model, realModel, setting }: { tokens: number | null | undefined; window?: number | null; model?: string | null; realModel?: string | null; setting?: number | null }) {
+export function CompactGauge({ tokens, window: reported, model, realModel, setting, engine, defaultModel }: { tokens: number | null | undefined; window?: number | null; model?: string | null; realModel?: string | null; setting?: number | null; engine?: string; defaultModel?: string }) {
   const t = useT()
   const { data: claude } = useClaudeStatus()
-  if (!tokens) return null
+  // the model of the next turn, as the picker beside says it: one of the session's engine, else that engine's default
+  const { data: offered } = useChatModels(useSessionEngine(engine).id)
+  const fits = !!model && (!offered || offered.models.some((m) => m.id === model))
+  const ref = (fits ? model : defaultModel || offered?.default || claude?.default_model) || null
+  const { data: own } = useModelContext(ref)
+  if (!tokens) return <ContextMenu model={ref} />
   const windows = Object.fromEntries((claude?.models || []).map((m) => [m.id, m.context_window]))
-  const win = windowOf(tokens, reported, { chosen: model || claude?.default_model || null, real: realModel, windows })
-  const at = compactAt(setting ?? claude?.auto_compact_tokens, win) // `setting`: the session's own threshold (Jarvis)
+  const win = own?.window || windowOf(tokens, reported, { chosen: model || claude?.default_model || null, real: realModel, windows })
+  // `setting`: the session's own threshold (Jarvis); else the one chosen for this model, else the general one
+  const at = setting == null && own?.choice ? own.at : compactAt(setting ?? claude?.auto_compact_tokens, win)
   const max = at ?? win
   const pct = Math.round(Math.min(1, tokens / max) * 100)
   const tip = at
     ? t('cgauge.tip', { at: fmtTokens(at), left: fmtTokens(Math.max(0, at - tokens)), used: fmtTokens(tokens), window: fmtTokens(win) })
     : t('cgauge.off', { used: fmtTokens(tokens), window: fmtTokens(win), pct })
   return (
-    <Tooltip content={<span className="block max-w-72 whitespace-normal">{tip}</span>}>
-      <span
-        tabIndex={0}
-        className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded px-1 text-[11px] text-muted-foreground tabular-nums outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    <ContextMenu model={ref}>
+      <button
+        type="button"
+        title={tip}
+        className="inline-flex h-7 shrink-0 items-center gap-1.5 rounded px-1 text-[11px] text-muted-foreground tabular-nums outline-none hover:bg-accent hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
         aria-label={t('sessions.context', { used: fmtTokens(tokens), max: fmtTokens(max), pct })}
         data-testid="compact-gauge"
       >
@@ -284,8 +292,8 @@ export function CompactGauge({ tokens, window: reported, model, realModel, setti
         <span>
           {pct} %<span className="hidden @md:inline"> · {fmtTokens(tokens)} / {fmtTokens(max)}</span>
         </span>
-      </span>
-    </Tooltip>
+      </button>
+    </ContextMenu>
   )
 }
 

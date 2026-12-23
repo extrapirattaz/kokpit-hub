@@ -7695,4 +7695,13 @@ export const ja: Record<keyof typeof en, string> = {
   'infinite.dropGo': "Erase it",
   'kok.plug.loading': "Downloading the marketplaces: the list fills up by itself.",
   'kok.plug.page': "Its page",
+  'kok.ctx.title': "Context of this model",
+  'kok.ctx.short': "Context",
+  'kok.ctx.auto': "Automatic",
+  'kok.ctx.max': "All the model can take",
+  'kok.ctx.at': "Summarize at {n}",
+  'kok.ctx.own': "Thousands of tokens",
+  'kok.ctx.set': "Set",
+  'kok.ctx.hint': "Past this many tokens, the conversation is summarized and goes on. Kept for this model everywhere: Chat, Work, agents. A larger context is slower.",
+  'kok.ctx.other': "Another number…",
 }

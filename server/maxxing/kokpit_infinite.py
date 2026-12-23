@@ -195,6 +195,7 @@ async def models() -> list[dict]:
 async def target(model: str) -> dict:
     """Where the process sends the conversation, and how much of it this model can take."""
     from . import kokpit_context as context
+    from . import kokpit_window
     from . import local_models as lm
     if model not in {m["id"] for m in await models()}:
         raise InfiniteError(404, "model_not_found", "This model is not available right now")
@@ -204,7 +205,7 @@ async def target(model: str) -> dict:
     window = await asyncio.to_thread(context.window, model)
     most = context.output_tokens(window, 8192)
     return {"base": m["base"], "upstream": m.get("upstream") or model, "engine": engine_of(m), "most": most,
-            "chars": context.room(window, most, 2000)}
+            "chars": context.room(window, most, 2000, kokpit_window.choice(model) is not None)}
 
 
 # ---- what the person saved: sealed by the page, opaque here -----------------------------------------------------------

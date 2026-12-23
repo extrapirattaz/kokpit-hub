@@ -418,7 +418,14 @@ def _ollama_window(name: str) -> int | None:
         return None
 
 
-def local_context_window(pid: str, name: str) -> int | None:
+def local_context_window(pid: str, name: str, margin: int = 0) -> int | None:
+    """The window a harness is given: the server's, or less when the person chose where this model's conversations are
+    summarized (kokpit_window.py)."""
+    from . import kokpit_window
+    return kokpit_window.told(f"{pid}/{name}", served_window(pid, name), margin)
+
+
+def served_window(pid: str, name: str) -> int | None:
     """Return the server's declared per-model context when available.
 
     llama.cpp's router reports both trained context and launch options. Its

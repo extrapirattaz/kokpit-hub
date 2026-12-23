@@ -1028,7 +1028,7 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
               session ? (
                 <>
                   <ModelPicker chosen={session.model} real={session.real_model} contextTokens={session.context_tokens} onChange={actions.model} effort={session.effort || ''} onEffort={actions.effort} engine={session.engine_choice || ''} onEngine={actions.engine} lastEngine={session.engine} />
-                  <CompactGauge tokens={session.context_tokens} window={session.context_window} model={session.model} realModel={session.real_model} setting={session.compact_tokens} />
+                  <CompactGauge tokens={session.context_tokens} window={session.context_window} model={session.model} realModel={session.real_model} setting={session.compact_tokens} engine={session.engine_choice || ''} />
                   {session.plan_mode && <PlanChip session={session} />}
                   {session.temp_box && <TempBoxToggle on folder={session.temp_box} />}
                   <FullAccessToggle on={!!session.full_access} onChange={(on) => patch.mutate({ id: sid, full_access: on })} />

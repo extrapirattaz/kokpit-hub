@@ -7734,4 +7734,13 @@ export const fr: Record<keyof typeof en, string> = {
   'infinite.dropGo': "L'effacer",
   'kok.plug.loading': "Téléchargement des marketplaces : la liste se remplit toute seule.",
   'kok.plug.page': "Sa page",
+  'kok.ctx.title': "Contexte de ce modèle",
+  'kok.ctx.short': "Contexte",
+  'kok.ctx.auto': "Automatique",
+  'kok.ctx.max': "Maximum du modèle",
+  'kok.ctx.at': "Résumer à {n}",
+  'kok.ctx.own': "Milliers de tokens",
+  'kok.ctx.set': "Choisir",
+  'kok.ctx.hint': "Au-delà de ce nombre de tokens, la conversation est résumée puis continue. Gardé pour ce modèle partout : Chat, Travail, agents. Un grand contexte est plus lent.",
+  'kok.ctx.other': "Autre nombre…",
 }

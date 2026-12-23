@@ -28,6 +28,7 @@ import { questionsIn } from './projectRules'
 import { useTopicOf } from './ModeBar'
 import { useFocusProject } from '@/features/desktop/focus'
 import { askModel } from './link'
+import { ContextMenu } from './ContextMenu'
 import { clearPrepared, prepareConversation, installUrl, preparedFor, type TalkAction } from './prepared'
 
 const MODEL_KEY = 'kokpit-talk-model'
@@ -467,6 +468,7 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
               options={tools && box ? [{ value: box.model, label: `${box.harness} · ${box.model}` }]
                 : models.map((m) => ({ value: m.id, label: several ? `${m.name || m.id} · ${where(m.machine)}` : m.name || m.id }))}
             />
+            <ContextMenu chat model={tools && box ? box.model : chosen} />
             <div className="ml-auto flex items-center gap-2">
             <VoiceButton onTranscript={(heard) => setText((x) => (x ? `${x} ${heard}` : heard))} draftKey="kokpit-talk" />
             {busy ? (

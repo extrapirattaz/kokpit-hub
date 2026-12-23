@@ -57,7 +57,7 @@ def details(model: str, have: list[str]) -> dict:
     if model not in have:
         raise ModelError(f"Unknown model here. Use one of: {', '.join(have)}")
     if on_router(model):
-        sizes = {m: window(m) for m in _profiles(model, have)}
+        sizes = {m: window(m, served=True) for m in _profiles(model, have)}
         return {"model": model, "context": sizes[model], "widest": max(sizes.values()), "contexts": sizes,
                 "tools": True, "vision": False, "thinking": True}
     shown = _ollama("/api/show", {"model": model}, 15)
@@ -65,7 +65,7 @@ def details(model: str, have: list[str]) -> dict:
     widest = next((v for k, v in info.items() if k.endswith(".context_length") and isinstance(v, int)), 0)
     caps = shown.get("capabilities") or []
     own = re.search(r"^num_ctx\s+(\d+)", str(shown.get("parameters") or ""), re.M)
-    return {"model": model, "context": int(own[1]) if own else window(model), "widest": widest, "contexts": {},
+    return {"model": model, "context": int(own[1]) if own else window(model, served=True), "widest": widest, "contexts": {},
             "tools": "tools" in caps, "vision": "vision" in caps, "thinking": "thinking" in caps}
 
 

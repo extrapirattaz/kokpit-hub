@@ -261,6 +261,10 @@ def profile(run: "helper.Run", model: str) -> tuple[str, dict[str, str]]:
         window = providers.local_context_window(pid, _own_id(model))
         if window:
             lines.append(f"model_context_window = {window}")
+            from maxxing import kokpit_window
+            at = kokpit_window.limit(f"{pid}/{_own_id(model)}", window)
+            if at:
+                lines.append(f"model_auto_compact_token_limit = {at}")
     secrets: dict[str, str] = {}
     taken: set[str] = set()
     for n, (name, s) in enumerate(helper.servers_of(run).items()):

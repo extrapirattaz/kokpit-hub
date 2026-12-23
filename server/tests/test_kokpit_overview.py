@@ -29,7 +29,7 @@ def engine(monkeypatch):
         made.append(body)
         return {"status": "success"}
     monkeypatch.setattr(models, "_ollama", post)
-    monkeypatch.setattr(models, "window", lambda m: ROUTER.get(m, 0))
+    monkeypatch.setattr(models, "window", lambda m, served=False: ROUTER.get(m, 0))
     return made
 
 

@@ -549,7 +549,7 @@ def session_config(cfg: dict, path: str | None) -> dict:
         n = JARVIS_COMPACT
     if n <= 0:
         return cfg
-    out = {**cfg, "auto_compact_tokens": n}
+    out = {**cfg, "auto_compact_tokens": n, "auto_compact_own": True}
     for k in ("idle_compact_tokens", "smart_resume_tokens"):
         v = int_setting(cfg, k)
         if v > 0:

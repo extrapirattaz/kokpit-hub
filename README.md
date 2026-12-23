@@ -229,7 +229,8 @@ _Screenshots from the [live demo](https://harness-maxxing.com/demo/) (fake data)
 - **Sessions** - project -> topic -> any number of persistent sessions. Columns side by side, live
   streaming, tool calls as cards, diffs, attachments (drag & drop, paste), message queue (steer, edit,
   side questions that do not interrupt), plan mode, stop, model per session (showing the model
-  that really answered), cost and context gauge, compact and hand-off, archive, move to another topic,
+  that really answered), cost and context gauge (a click sets, model by model, how many tokens before the conversation is
+  summarized, up to all the model can take), compact and hand-off, archive, move to another topic,
   full-text search, command palette, keyboard shortcuts. Sessions list in three layouts with favorites,
   recent sessions and an emoji per project.
 - **Memory that organises itself** - `CLAUDE.md` + `memory.md` at workspace, project and topic
