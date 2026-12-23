@@ -18,6 +18,19 @@ section: Reference
 | `maxxing proxy on [HOST:PORT] [--domain D] [--new-secret]` / `proxy off` / `proxy status [--json]` | a second private listen address (default `172.17.0.1:8790`) for a reverse proxy in Docker, guarded by a secret header; writes the Traefik block to `<state>/reverse-proxy.conf` (`--new-secret`: a new header, copy the block again); `off` also forgets the secret and the block; restart the service after (see [Installation](installation#behind-a-proxy-in-docker)) |
 | `maxxing harden [--undo] [--no-restart]` | apply (or remove) the systemd sandbox of the service, then restart it; restores the previous settings if the service does not come back (see [Security](security)) |
 
+## The coding tools in a terminal
+
+On a Linux server, `kokpit` alone opens a menu: a coding tool, then a local model. Every other `kokpit <command>` is the
+`maxxing` command of the same name.
+
+| Command | Purpose |
+|---|---|
+| `kokpit launch [TOOL] [--model M] [--dir D]` | open Claude Code, Codex, OpenCode... on a local model, with the context chosen for it |
+| `kokpit launch --session ID` | the tool, model and folder of a conversation of the server |
+| `kokpit launch --list [--json]` | the tools installed and the models that answer |
+| `kokpit launch ... --print` | show what would run, run nothing |
+| `kokpit watch [ID] [--once]` | what an agent does, live; a line typed there is sent to it |
+
 ## maxxing init
 
 Creates or refreshes the configuration, workspace, skills and default jobs. Safe to run again:

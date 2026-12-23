@@ -11,7 +11,7 @@ Run it when you add or upgrade a dependency. Standard library only (Python >= 3.
   bundled into `web/dist`, plus the build-time code Vite and Tailwind embed in it; texts from `web/node_modules`
   (`cd web && npm ci`); the fonts of `web/dist` come from the `@fontsource-variable/*` packages (SIL OFL 1.1);
 - Go: the modules of `link/go.mod`; texts from the Go module cache when present (`go mod download`).
-- Rust: what `core/Cargo.lock` puts into the program (asks `cargo`).
+- Rust: what the lock files of `core`, `cli` and `apps/windows` put into the programs (asks `cargo`).
 The output is sorted and has no date or local path: the same inputs give the same file.
 """
 from __future__ import annotations
@@ -285,20 +285,31 @@ def android_packages() -> list[dict]:
 
 
 # ---- Rust --------------------------------------------------------------------------------------------------------
+# each program: its folder, what it is built for, and how the notices name it
+RUST = (("core", "x86_64-unknown-linux-musl", "core/bin"), ("cli", "x86_64-unknown-linux-musl", "cli/bin"),
+        ("apps/windows", "x86_64-pc-windows-msvc", "the Windows app"))
+
+
 def rust_packages() -> list[dict]:
-    def cargo(*args: str) -> str:
-        return subprocess.run(["cargo", *args, "--locked", "--manifest-path", str(ROOT / "core" / "Cargo.toml")],
+    def cargo(folder: str, *args: str) -> str:
+        return subprocess.run(["cargo", *args, "--locked", "--manifest-path", str(ROOT / folder / "Cargo.toml")],
                               capture_output=True, encoding="utf-8", check=True).stdout
-    tree = cargo("tree", "--edges", "normal", "--prefix", "none", "--target", "x86_64-unknown-linux-musl")
-    used = {tuple(line.split()[:2]) for line in tree.splitlines()}        # without what only builds or tests
-    out = []
-    for p in json.loads(cargo("metadata", "--format-version", "1"))["packages"]:
-        if p["source"] and (p["name"], "v" + p["version"]) in used:
+    out: dict[tuple[str, str], dict] = {}
+    for folder, target, program in RUST:
+        tree = cargo(folder, "tree", "--edges", "normal", "--prefix", "none", "--target", target)
+        used = {tuple(line.split()[:2]) for line in tree.splitlines()}    # without what only builds or tests
+        for p in json.loads(cargo(folder, "metadata", "--format-version", "1"))["packages"]:
+            key = (p["name"], p["version"])
+            if not p["source"] or (p["name"], "v" + p["version"]) not in used:
+                continue
+            if key in out:
+                out[key]["group"] += f", {program}"
+                continue
             texts = [(f.name, read_text(f)) for f in license_files(Path(p["manifest_path"]).parent)]
-            out.append({"eco": "Rust", "name": p["name"], "version": p["version"], "group": "compiled into core/bin",
+            out[key] = {"eco": "Rust", "name": p["name"], "version": p["version"], "group": f"compiled into {program}",
                         "license": (p["license"] or "").replace("/", " OR "), "texts": texts,
-                        "url": f"https://crates.io/crates/{p['name']}/{p['version']}"})
-    return sorted(out, key=lambda it: it["name"])
+                        "url": f"https://crates.io/crates/{p['name']}/{p['version']}"}
+    return sorted(out.values(), key=lambda it: (it["name"], it["version"]))
 
 
 # ---- output ------------------------------------------------------------------------------------------------------
@@ -318,7 +329,7 @@ def render(items: list[dict]) -> str:
         "- **Go**: compiled into the optional Harness Link desktop app (`link/`).",
         "- **Android**: compiled into the optional Harness Link Android app (`android/`), with the AndroidX, Kotlin and",
         "  Okio libraries they pull in (Apache-2.0).",
-        "- **Rust**: compiled into the server's front (`core/bin`).",
+        "- **Rust**: compiled into the server's front (`core/bin`), its terminal command (`cli/bin`) and the Windows app.",
         "",
         "Tools the installer downloads from their publishers (Claude Code, uv, Python, Node.js, Caddy, Chromium, ...)",
         "are not part of this list: they come with their own licenses.",

@@ -5,14 +5,14 @@ One self-hosted app for your AI work, on your own server, with local models firs
 
 ## Download
 
-**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.18.0
+**[Latest release](https://github.com/extrapirattaz/kokpit-hub/releases/latest)** - version 0.19.0
 
 | File | For |
 |---|---|
-| `Kokpit-Hub-0.17.0-complet.apk` | Android 11+, the whole app (owner and administrators) |
-| `Kokpit-Hub-0.17.0-membre.apk` | Android 11+, the member app (sign in with the account an administrator made) |
-| `Kokpit-Hub-0.18.0-complet.exe` | Windows 10/11, owner and administrators |
-| `Kokpit-Hub-0.18.0-membre.exe` | Windows 10/11, member |
+| `Kokpit-Hub-0.19.0-complet.apk` | Android 11+, the whole app (owner and administrators) |
+| `Kokpit-Hub-0.19.0-membre.apk` | Android 11+, the member app (sign in with the account an administrator made) |
+| `Kokpit-Hub-0.19.0-complet.exe` | Windows 10/11, owner and administrators |
+| `Kokpit-Hub-0.19.0-membre.exe` | Windows 10/11, member |
 | `Kokpit-Hub-0.15.1-linux.sh` | Linux |
 | `SHA256SUMS.txt` | Checksums |
 
@@ -129,6 +129,11 @@ the Internet behind HTTPS.
 - **SSH and sync**, in the Windows app: Connect / Disconnect, an SSH terminal, and the services of the server on
   addresses only this PC can use. It connects when the app opens if you ask it to, with your own SSH key: no password.
   A folder you pick can be shown to the server while you are connected: it is a live view, not a copy.
+- **In a terminal**: `kokpit` on the server opens a menu, like `ollama`: a coding tool (Claude Code, Codex, OpenCode,
+  Copilot, Qwen Code, Pi, DeepSeek Harness, Vibe, Hermes), then a model of the server, and the tool opens on it with the
+  context you chose in the Hub. `kokpit watch` follows an agent live. In Work, the terminal button under a conversation
+  opens the tool's own interface on the same model (the terminal is off until you turn it on with your password).
+- **Context of each model**: how far a conversation goes before it is summarized, chosen model by model.
 - Local models in VS Code: pick a model and its context on the same page, or ask the guide ("I want this model in VS Code
   with its largest context"). Kokpit writes in a group of its own and leaves your other VS Code models alone.
 - In the Windows app, SSH and sync -> Folders kept in sync: a folder of the PC and its copy on the server stay the same both
