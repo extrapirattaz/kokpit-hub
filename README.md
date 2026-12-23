@@ -142,6 +142,8 @@ the Internet behind HTTPS.
   when it is not in front (Windows app: in the notification area; Android app: checked about every 15 minutes, even
   closed; a click opens the page). Silent agents never ring; Settings -> Alerts turns it off. No push service: only
   your server is asked.
+- Android app: files asked for in a page go to the phone's Downloads, an outside link opens in the browser (as in the
+  Windows app), and the page comes back by itself when Android takes its memory.
 - Local models first (Ollama, no account needed); nothing is sent to the Harness Maxxing servers.
 - On the server the command is `kokpit` (`kokpit password`, `kokpit update`).
 - Projects and their conversations, linked to a KNO memory vault in one click,

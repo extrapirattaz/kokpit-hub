@@ -68,7 +68,12 @@ export function AppsPanel() {
   const install = useInstallMode()
   // a page opened from inside the panel (the status card's links, Help -> Docs) leaves it
   const { pathname } = useLocation()
-  React.useEffect(() => setOpen(false), [pathname, setOpen])
+  const at = React.useRef(pathname)
+  React.useEffect(() => {
+    if (at.current === pathname) return      // not when it first shows: it was just opened
+    at.current = pathname
+    setOpen(false)
+  }, [pathname, setOpen])
   const [q, setQ] = React.useState('')
   // the group whose title is being renamed
   const [editing, setEditing] = React.useState<string | null>(null)

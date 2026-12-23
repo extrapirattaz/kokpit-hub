@@ -150,7 +150,7 @@ function Adds({ id }: { id: string }) {
           <p className="text-xs text-muted-foreground">{t('kok.plug.hooksDesc')}</p>
           <ul className="grid gap-1">
             {data.hooks.map((h, i) => (
-              <li key={i} className="grid gap-0.5 rounded-md bg-muted/50 px-2.5 py-1.5">
+              <li key={i} className="grid gap-0.5 rounded-md bg-muted px-2.5 py-1.5">
                 <span className="text-xs">{WHEN.has(h.event) ? t(`kok.plug.on.${h.event}` as TKey) : h.event}{h.message && <span className="text-muted-foreground"> · {h.message}</span>}</span>
                 <code tabIndex={0} className="block max-h-32 overflow-y-auto font-mono text-[11px] break-all whitespace-pre-wrap text-muted-foreground">{h.command}</code>
               </li>

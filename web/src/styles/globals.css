@@ -115,7 +115,7 @@ html:has([data-testid='touch-session']) .mx-tabbar[data-shell] {
 }
 @media (pointer: coarse) {
   :root {
-    --mx-modebar-h: calc(var(--safe-top) + 57px);
+    --mx-modebar-h: calc(var(--safe-top) + 49px);
   }
 }
 html:not([data-kbd-open]) [data-testid='touch-session'][data-below-modebar] {
@@ -697,7 +697,7 @@ html[data-compact] [data-radix-popper-content-wrapper]:has(> .mx-sheet[data-stat
 html[data-compact] .mx-sheet {
   width: 100% !important;
   max-width: none !important;
-  max-height: calc(var(--vvh, 100dvh) * 0.72) !important;
+  max-height: calc(var(--vvh, 100dvh) * 0.6) !important;
   overflow-y: auto;
   overscroll-behavior: contain;
   border-width: 1px 0 0;

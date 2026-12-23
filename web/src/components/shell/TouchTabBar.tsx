@@ -1,14 +1,15 @@
 // Touch layout (phones, tablets - html[data-compact]): the tab bar at the bottom of every screen - Home, Chat, Work,
-// People and Menu (a drawer with every page of the computer sidebar, Settings included). The ☰ at the top left of a
+// People and Menu (a drawer with the switch Normal / Project / Infinite and every page of the computer sidebar, Settings included). The ☰ at the top left of a
 // page still opens that page's list. Hidden while the on-screen keyboard is up (globals.css .mx-tabbar).
 import * as React from 'react'
 import { useLocation, useNavigate } from 'react-router'
 import { Bot, FolderKanban, LayoutDashboard, Menu, MessageCircle, UsersRound } from 'lucide-react'
 import { useHealth } from '@/lib/queries'
 import { cn } from '@/lib/utils'
-import { useT, type TKey } from '@/i18n'
+import { useLang, useT, type TKey } from '@/i18n'
 import { CountBadge, CountDot } from '@/components/ui'
 import { Drawer, DrawerContent, DrawerTitle } from '@/components/ui/drawer'
+import { ModeSwitch } from '@/features/kokpit/ModeBar'
 import { useInProjectMode } from '@/features/kokpit/projectMode'
 import { useNav, useSessionBadge } from './nav'
 import { pageListId } from './PageList'
@@ -43,6 +44,7 @@ function Tab({ label, icon: Icon, active, onClick, badge, testid }: { label: TKe
 
 export function TouchTabBar({ shell }: { shell?: boolean }) {
   const t = useT()
+  const lang = useLang()
   const { pathname } = useLocation()
   const navigate = useNavigate()
   const pages = useNav()
@@ -72,18 +74,21 @@ export function TouchTabBar({ shell }: { shell?: boolean }) {
       <Drawer open={menu} onOpenChange={setMenu}>
         <DrawerContent side="right" aria-describedby={undefined} data-testid="touch-main-menu">
           <DrawerTitle className="px-4 pt-4 pb-2 text-base font-semibold">{t('nav.menu')}</DrawerTitle>
-          <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-4">
-            {pages.map(({ to, label, icon: Icon }) => (
-              <button key={to} type="button" aria-current={under(pathname, to) ? 'page' : undefined} onClick={go(to)} className={cn('flex h-12 w-full items-center gap-3 rounded-lg px-3 text-[15px] font-medium text-muted-foreground active:bg-accent [&>svg]:size-5', under(pathname, to) && 'bg-accent text-foreground [&>svg]:text-primary')}>
-                <Icon />
-                <span className="truncate">{t(label)}</span>
-              </button>
-            ))}
-          </div>
-          {/* the server's state and a waiting update: what the dot on Menu points to */}
-          <div className="border-t border-border px-3 py-2">
-            <UpdateIndicator />
-            <StatusBlock />
+          <ModeSwitch className="mx-3 mb-2 flex w-auto shrink-0 flex-nowrap [&>button]:flex-1" onPick={() => setMenu(false)} />
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
+            <div className="grid grid-cols-2 gap-1 px-2 pb-2">
+              {pages.map(({ to, label, icon: Icon }) => (
+                <button key={to} type="button" aria-current={under(pathname, to) ? 'page' : undefined} onClick={go(to)} className={cn('flex h-11 min-w-0 items-center gap-2 rounded-lg px-2 text-left text-[13px] leading-tight font-medium text-muted-foreground active:bg-accent [&>svg]:size-5 [&>svg]:shrink-0', under(pathname, to) && 'bg-accent text-foreground [&>svg]:text-primary')}>
+                  <Icon />
+                  <span lang={lang} className="line-clamp-2 min-w-0 wrap-anywhere hyphens-auto">{t(label)}</span>
+                </button>
+              ))}
+            </div>
+            {/* the server's state and a waiting update: what the dot on Menu points to */}
+            <div className="mt-auto px-3 pb-2">
+              <UpdateIndicator />
+              <StatusBlock />
+            </div>
           </div>
         </DrawerContent>
       </Drawer>

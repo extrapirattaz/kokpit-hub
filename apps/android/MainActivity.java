@@ -36,19 +36,22 @@ public class MainActivity extends Activity {
     private PermissionRequest hearing;
     private boolean fresh;
     private boolean asking;
+    private FrameLayout root;
+    /** When Android last took the page away (little memory left). */
+    private static long lostAt;
 
     @Override
     protected void onCreate(Bundle state) {
         super.onCreate(state);
-        FrameLayout root = new FrameLayout(this);
-        root.setBackgroundColor(0xFF1A1714);
+        root = new FrameLayout(this);
+        getWindow().getDecorView().setBackgroundColor(0xFF09090B);
         root.setOnApplyWindowInsetsListener((view, insets) -> {
             android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.ime());
             view.setPadding(i.left, i.top, i.right, i.bottom);
             return WindowInsets.CONSUMED;
         });
         web = new WebView(this);
-        web.setBackgroundColor(0xFF1A1714);
+        web.setBackgroundColor(0xFF09090B);
         root.addView(web);
         setContentView(root);
 
@@ -60,12 +63,42 @@ public class MainActivity extends Activity {
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
-                return !sameServer(request.getUrl());            // the app never leaves the chosen server
+                if (sameServer(request.getUrl())) return false;
+                // the app never leaves the chosen server: a link the person tapped opens in the phone's browser
+                String scheme = request.getUrl().getScheme();
+                if (request.hasGesture() && request.isForMainFrame() && ("https".equals(scheme) || "http".equals(scheme) || "mailto".equals(scheme))) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, request.getUrl()));
+                    } catch (android.content.ActivityNotFoundException e) {
+                        say(text("noApp"));
+                    }
+                }
+                return true;
+            }
+
+            /** Android took the page's memory back (a small phone, many apps open): the page starts again instead of
+             *  the whole app closing. Twice within ten seconds, it would never end: the app closes. */
+            @Override
+            public boolean onRenderProcessGone(WebView view, android.webkit.RenderProcessGoneDetail detail) {
+                long now = android.os.SystemClock.elapsedRealtime();
+                boolean again = lostAt > 0 && now - lostAt < 10000;
+                lostAt = now;
+                Uri at = view.getUrl() == null ? null : Uri.parse(view.getUrl());
+                if (at != null && sameServer(at) && at.getEncodedPath() != null)      // back on the same page
+                    setIntent(new Intent(getIntent()).putExtra("open", at.getEncodedPath() + (at.getEncodedQuery() == null ? "" : "?" + at.getEncodedQuery())));
+                root.removeView(view);
+                view.destroy();
+                web = null;
+                if (again) finish();
+                else recreate();
+                return true;
             }
 
             @Override
             public void onPageFinished(WebView view, String url) {
                 CookieManager.getInstance().flush();             // the pairing survives the app being killed
+                view.evaluateJavascript(NAMES, null);
+                bars();
                 if (fresh) { view.clearHistory(); fresh = false; }  // after a change of server or mode: Back never returns to the old page
             }
 
@@ -80,13 +113,14 @@ public class MainActivity extends Activity {
             public void onReceivedSslError(WebView view, SslErrorHandler handler, SslError error) {
                 String print = fingerprint(error.getCertificate());
                 boolean ours = print != null && sameServer(Uri.parse(error.getUrl()));
-                String pinned = getPreferences(MODE_PRIVATE).getString("pin", saved().equals(built("server")) ? built("pin") : "");
+                String pinned = pin();
                 if (ours && print.equals(pinned)) { handler.proceed(); return; }
                 handler.cancel();
                 if (ours) trust(print, !pinned.isEmpty());
                 else ask(text("unreachable"));
             }
         });
+        web.setDownloadListener((url, agent, disposition, type, size) -> download(url, type));
         web.setWebChromeClient(new WebChromeClient() {          // also gives the page its confirm() dialogs
             @Override
             public boolean onShowFileChooser(WebView view, ValueCallback<Uri[]> callback, FileChooserParams params) {
@@ -131,7 +165,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
-        if (!saved().isEmpty() && intent.getStringExtra("open") != null) web.loadUrl(opened(intent));
+        if (web != null && !saved().isEmpty() && intent.getStringExtra("open") != null) web.loadUrl(opened(intent));
     }
 
     /** The owner's news (Watch) every 15 minutes or so, even with the app closed; asks once to show notifications. */
@@ -171,6 +205,10 @@ public class MainActivity extends Activity {
             case "changed": return fr ? "ATTENTION : le certificat de ce serveur a changé depuis la dernière fois. Si tu ne l'as pas changé toi-même, refuse. Nouvelle empreinte SHA-256 :"
                     : "WARNING: this server's certificate changed since last time. Unless you changed it yourself, refuse. New SHA-256 fingerprint:";
             case "trustYes": return fr ? "Faire confiance" : "Trust it";
+            case "noApp": return fr ? "Aucune application pour ouvrir ce lien." : "No app can open this link.";
+            case "saving": return fr ? "Téléchargement…" : "Downloading…";
+            case "kept": return fr ? "Dans Téléchargements : " : "In Downloads: ";
+            case "notKept": return fr ? "Téléchargement impossible." : "The download failed.";
             case "other": return fr ? "Autre serveur" : "Other server";
             default: return fr ? "Quitter" : "Quit";
         }
@@ -178,6 +216,10 @@ public class MainActivity extends Activity {
 
     private String saved() {
         return getPreferences(MODE_PRIVATE).getString("server", built("server"));
+    }
+
+    private String pin() {
+        return getPreferences(MODE_PRIVATE).getString("pin", saved().equals(built("server")) ? built("pin") : "");
     }
 
     /** What a build for one person already knows (build.py --person): the server, and its certificate's fingerprint. */
@@ -299,8 +341,10 @@ public class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (web == null) return;
         // an open menu, sheet or list closes first, as Escape does on a computer
-        web.evaluateJavascript("(function(){if(!document.querySelector('[role=dialog][data-state=open],[role=listbox],[role=menu]'))return false;"
+        web.evaluateJavascript("(function(){var side=document.querySelector('#side.open');if(side){document.getElementById('menu').click();return true}"
+                + "if(!document.querySelector('[role=dialog][data-state=open],[role=listbox],[role=menu]'))return false;"
                 + "(document.activeElement||document.body).dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true}));return true})()",
                 closed -> { if (!"true".equals(closed)) back(); });
     }
@@ -309,6 +353,7 @@ public class MainActivity extends Activity {
         String url = web.getUrl();
         boolean signIn = url != null && Uri.parse(url).getPath() != null && Uri.parse(url).getPath().startsWith("/login");
         if (web.canGoBack() && !signIn) web.goBack();   // the app has several screens
+        else if (!built("server").isEmpty()) moveTaskToBack(true);   // made for one person: no server to choose
         else ask("");               // first screen or sign-in: Back offers to change server or quit
     }
 
@@ -316,6 +361,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         onScreen = true;
+        bars();
     }
 
     @Override
@@ -323,9 +369,128 @@ public class MainActivity extends Activity {
         onScreen = false;
         CookieManager.getInstance().flush();
         // Watch follows the page's switch (Réglages → Alertes), which lives in the page's storage
-        if (!memberOnly()) web.evaluateJavascript("(function(){try{return JSON.parse(localStorage['mx-ui']).state.notifyAgents!==false}"
+        if (web != null && !memberOnly()) web.evaluateJavascript("(function(){try{return JSON.parse(localStorage['mx-ui']).state.notifyAgents!==false}"
                 + "catch(e){return true}})()", on -> getSharedPreferences("watch", MODE_PRIVATE).edit().putBoolean("off", "false".equals(on)).apply());
         super.onPause();
+    }
+
+    /** The status and navigation bars take the page's own colour (its theme-color), light or dark. */
+    private void bars() {
+        if (web == null) return;
+        web.evaluateJavascript("(document.querySelector('meta[name=theme-color]')||{}).content||''", said -> {
+            String hex = said == null ? "" : said.replace("\"", "");
+            if (!hex.matches("#[0-9a-fA-F]{6}")) return;
+            int color = android.graphics.Color.parseColor(hex);
+            getWindow().getDecorView().setBackgroundColor(color);
+            int light = android.graphics.Color.luminance(color) > 0.5 ? android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS : 0;
+            android.view.WindowInsetsController look = getWindow().getInsetsController();
+            if (look != null) look.setSystemBarsAppearance(light, android.view.WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                    | android.view.WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS);
+        });
+    }
+
+    /** The theme can change under a tap: the bars follow a moment later (the page has no way to call the app). */
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent event) {
+        if (event.getActionMasked() == android.view.MotionEvent.ACTION_UP) root.postDelayed(this::bars, 600);
+        return super.dispatchTouchEvent(event);
+    }
+
+    private void say(String what) {
+        if (isDestroyed()) return;
+        android.widget.Toast.makeText(this, what, android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    /** Remembers the name of each file asked for: Android does not give the one of a file made in the page. */
+    private static final String NAMES = "if(!window.__kokpitNames){window.__kokpitNames={};document.addEventListener('click',function(e){"
+            + "var a=e.target.closest&&e.target.closest('a[download]');if(a&&/^(blob|data):/.test(a.href))window.__kokpitNames[a.href]=a.download},true)}";
+    /** shortcut: a file made in the page is handed over in one go, as text (base64), several copies in memory at once;
+     *  larger ones need to be read in pieces. */
+    private static final int PAGE_FILE_MAX = 8 << 20;
+    private int pageFiles;
+
+    /** A file asked for in the page, kept in the phone's Downloads. */
+    private void download(String url, String type) {
+        if (url.startsWith("blob:") || url.startsWith("data:")) {
+            String slot = "__kokpitFile" + ++pageFiles;
+            String quoted = org.json.JSONObject.quote(url);
+            web.evaluateJavascript("(function(u){var all=window.__kokpitNames||{},name=all[u]||'';delete all[u];window." + slot + "='';fetch(u).then(function(r){return r.blob()}).then(function(b){if(b.size>" + PAGE_FILE_MAX
+                    + ")throw 0;var f=new FileReader();f.onload=function(){window." + slot + "=JSON.stringify([name,f.result])};"
+                    + "f.onerror=function(){window." + slot + "='x'};f.readAsDataURL(b)}).catch(function(){window." + slot + "='x'})})(" + quoted + ")", null);
+            read(slot, type, 0);
+            return;
+        }
+        if (!sameServer(Uri.parse(url))) return;
+        say(text("saving"));
+        String cookie = CookieManager.getInstance().getCookie(url), pin = pin();
+        new Thread(() -> {
+            try {
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                if (c instanceof javax.net.ssl.HttpsURLConnection && !pin.isEmpty()) Watch.pinned((javax.net.ssl.HttpsURLConnection) c, pin);
+                if (cookie != null) c.setRequestProperty("Cookie", cookie);
+                c.setInstanceFollowRedirects(false);    // the sign-in cookie never follows a redirect elsewhere
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(60000);
+                try {
+                    if (c.getResponseCode() != 200) throw new java.io.IOException("status " + c.getResponseCode());
+                    try (java.io.InputStream in = c.getInputStream()) {
+                        keep(named(url, c.getHeaderField("Content-Disposition"), type), type, in);
+                    }
+                } finally {
+                    c.disconnect();
+                }
+            } catch (Exception e) {
+                android.util.Log.w("Kokpit", "download: " + e);
+                runOnUiThread(() -> say(text("notKept")));
+            }
+        }).start();
+    }
+
+    private void read(String slot, String type, int tries) {
+        if (web == null) return;
+        web.evaluateJavascript("(function(){var f=window." + slot + ";if(f)delete window." + slot + ";return f||''})()", said -> {
+            if ("\"\"".equals(said) && tries < 100) { root.postDelayed(() -> read(slot, type, tries + 1), 200); return; }
+            new Thread(() -> {
+                try {
+                    org.json.JSONArray got = new org.json.JSONArray((String) new org.json.JSONTokener(said).nextValue());
+                    String data = got.getString(1), name = got.getString(0);
+                    byte[] bytes = android.util.Base64.decode(data.substring(data.indexOf(',') + 1), android.util.Base64.DEFAULT);
+                    keep(name.isEmpty() ? named("kokpit", null, type) : name, type, new java.io.ByteArrayInputStream(bytes));
+                } catch (Exception e) {
+                    android.util.Log.w("Kokpit", "download: " + e);
+                    runOnUiThread(() -> say(text("notKept")));
+                }
+            }).start();
+        });
+    }
+
+    static String named(String url, String disposition, String type) {
+        java.util.regex.Matcher real = java.util.regex.Pattern.compile("filename\\*=UTF-8''([^;]+)", java.util.regex.Pattern.CASE_INSENSITIVE)
+                .matcher(disposition == null ? "" : disposition);
+        return real.find() ? Uri.decode(real.group(1)) : android.webkit.URLUtil.guessFileName(url, disposition, type);
+    }
+
+    /** Written under a name of its own: MediaStore adds (1), (2)... and keeps it hidden until it is whole. */
+    private void keep(String name, String type, java.io.InputStream in) throws java.io.IOException {
+        android.content.ContentResolver files = getContentResolver();
+        android.content.ContentValues about = new android.content.ContentValues();
+        about.put(android.provider.MediaStore.Downloads.DISPLAY_NAME, name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_"));
+        if (type != null && type.contains("/")) about.put(android.provider.MediaStore.Downloads.MIME_TYPE, type.split(";")[0].trim());
+        about.put(android.provider.MediaStore.Downloads.IS_PENDING, 1);
+        Uri place = files.insert(android.provider.MediaStore.Downloads.EXTERNAL_CONTENT_URI, about);
+        if (place == null) throw new java.io.IOException("no place in Downloads");
+        try (java.io.OutputStream out = files.openOutputStream(place)) {
+            byte[] buf = new byte[65536];
+            for (int n; (n = in.read(buf)) > 0; ) out.write(buf, 0, n);
+        } catch (java.io.IOException | RuntimeException e) {
+            files.delete(place, null, null);        // half a file is worse than none
+            throw e;
+        }
+        about.clear();
+        about.put(android.provider.MediaStore.Downloads.IS_PENDING, 0);
+        files.update(place, about, null, null);
+        runOnUiThread(() -> say(text("kept") + name));
     }
 
     /** What reached the owner since the last look (GET /api/kokpit/news: an agent's answer, a notification), as

@@ -1,13 +1,13 @@
-// /settings/:section — left sub-nav on desktop, scrollable top tabs on mobile.
+// /settings/:section — left sub-nav on desktop; on a phone the list of the sections is a page of its own (/settings).
 // Each section is its own component in ./sections/*.tsx (Telegram/Backup/Claude reuse src/features).
 import * as React from 'react'
 import { Link, Navigate, NavLink, useLocation, useNavigate, useParams } from 'react-router'
-import { ChevronRight, Search, X } from 'lucide-react'
+import { ArrowLeft, ChevronRight, Search, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useT, withGroups } from '@/i18n'
 import { PageHeader, useDocumentTitle } from '@/components/shell/Page'
 import { useIsMobile } from '@/stores/media'
-import { Input } from '@/components/ui'
+import { Button, Input } from '@/components/ui'
 import { SECTION_MOVED, SETTINGS_GROUPS, SETTINGS_SECTIONS, type SettingsSectionId } from './sections'
 import { GeneralSection } from './sections/General'
 import { ProfileSection } from './sections/Profile'
@@ -120,7 +120,7 @@ export default function SettingsRoute() {
   const { section } = useParams()
   const mobile = useIsMobile()
   if (section) return <SettingsPage section={section} />
-  // a phone opens on the list of the sections (26 of them: too many for the tab strip alone), a computer on General
+  // a phone opens on the list of the sections (26 of them: too many for a strip of tabs), a computer on General
   return mobile ? <SettingsList /> : <Navigate to="/settings/general" replace />
 }
 
@@ -161,22 +161,14 @@ function SettingsList() {
 function SettingsPage({ section }: { section: string }) {
   const t = useT()
   const navigate = useNavigate()
+  const mobile = useIsMobile()
   const { search, hash: anchor } = useLocation()
   const [query, setQuery] = React.useState('')
   const found = useSectionSearch(query)
   const meta = SETTINGS_SECTIONS.find((s) => s.id === section)
   useDocumentTitle(meta ? `${t(meta.label)} · ${t('nav.settings')}` : t('nav.settings'))
-  const tabs = React.useRef<HTMLUListElement>(null)
   const side = React.useRef<HTMLElement>(null)
   const mark = React.useRef<HTMLSpanElement>(null)
-  // phones: the next section slides in from the side of its tab (decided once per section change, so a
-  // re-render during the animation does not cut it)
-  const slide = React.useRef({ section, cls: '' })
-  if (slide.current.section !== section) {
-    const from = SETTINGS_SECTIONS.findIndex((s) => s.id === slide.current.section)
-    const to = SETTINGS_SECTIONS.findIndex((s) => s.id === section)
-    slide.current = { section, cls: from < 0 || to < 0 ? '' : to > from ? 'max-md:animate-[mx-slide-x-r_240ms_cubic-bezier(0.22,1,0.36,1)]' : 'max-md:animate-[mx-slide-x-l_240ms_cubic-bezier(0.22,1,0.36,1)]' }
-  }
   React.useLayoutEffect(() => {
     // The highlight slides to the active section (measured: group headings sit between the rows).
     const item = side.current?.querySelector<HTMLElement>('[aria-current=page]')
@@ -193,10 +185,6 @@ function SettingsPage({ section }: { section: string }) {
     }
   }, [section, found])
   React.useEffect(() => {
-    // Keep the active mobile tab visible (horizontal scroll only, never moves the page).
-    const ul = tabs.current
-    const el = ul?.querySelector<HTMLElement>('[data-active]')
-    if (ul && el) ul.scrollTo({ left: el.offsetLeft - ul.clientWidth / 2 + el.clientWidth / 2, behavior: 'smooth' })
     // Desktop list taller than the window: it scrolls on its own; keep the active section in it (never moves the page).
     const nav = side.current
     const item = nav?.querySelector<HTMLElement>('[aria-current=page]')
@@ -219,29 +207,16 @@ function SettingsPage({ section }: { section: string }) {
   const Cmp = COMPONENTS[meta.id]
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <PageHeader title={t('nav.settings')} sensitiveTitle={t('nav.settings')} />
-      {/* Mobile tabs: same order as the column, a thin bar between groups */}
-      <nav aria-label={t('nav.settings')} className="sticky top-[calc(var(--header-h)+var(--safe-top))] z-10 -mt-px border-b bg-background md:hidden">
-        <ul ref={tabs} className="flex items-center gap-1 overflow-x-auto px-3 py-2 [scrollbar-width:none]">
-          {SETTINGS_SECTIONS.map((s, i) => (
-            <React.Fragment key={s.id}>
-              {i > 0 && SETTINGS_SECTIONS[i - 1].group !== s.group && <li aria-hidden className="mx-1 h-5 w-px shrink-0 bg-border" />}
-              <li className="shrink-0">
-                <NavLink
-                  to={`/settings/${s.id}`}
-                  data-active={s.id === section || undefined}
-                  className={({ isActive }) =>
-                    cn('flex h-9 max-md:h-10 pointer-coarse:h-10 items-center rounded-full px-3.5 text-sm font-medium whitespace-nowrap text-muted-foreground transition-colors duration-200', isActive && 'bg-secondary text-foreground')
-                  }
-                >
-                  {t(s.label)}
-                </NavLink>
-              </li>
-            </React.Fragment>
-          ))}
-        </ul>
-      </nav>
-      <div className="mx-auto flex w-full max-w-6xl flex-1 gap-10 px-4 py-6 md:px-6 md:py-8">
+      <PageHeader
+        title={mobile ? t(meta.label) : t('nav.settings')}
+        sensitiveTitle={t('nav.settings')}
+        leading={mobile && (
+          <Button asChild variant="ghost" size="icon-sm" className="-ml-1.5">
+            <Link to="/settings" aria-label={t('nav.settings')} data-testid="settings-back"><ArrowLeft /></Link>
+          </Button>
+        )}
+      />
+      <div className="mx-auto flex w-full max-w-6xl flex-1 gap-10 px-4 py-4 md:px-6 md:py-8">
         <nav
           ref={side}
           aria-label={t('nav.settings')}
@@ -280,9 +255,9 @@ function SettingsPage({ section }: { section: string }) {
             ))}
           </div>
         </nav>
-        <div className={cn('min-w-0 flex-1', slide.current.cls)} key={section}>
-          <div className="mx-rise mb-6 grid gap-1">
-            <h2 className="text-xl font-semibold tracking-tight">{t(meta.label)}</h2>
+        <div className="min-w-0 flex-1" key={section}>
+          <div className="mx-rise mb-6 grid gap-1 max-md:mb-4">
+            <h2 className="max-md:hidden text-xl font-semibold tracking-tight">{t(meta.label)}</h2>
             <p className="text-sm text-muted-foreground">{t(meta.description)}</p>
           </div>
           <React.Suspense fallback={null}>

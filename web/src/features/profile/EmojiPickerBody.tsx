@@ -17,10 +17,10 @@ export default function EmojiPickerBody({ onPick }: { onPick: (emoji: string) =>
       resolveEmojiData={resolveEmojiData}
       columns={touch ? 7 : 8}
       onEmojiSelect={({ emoji }) => onPick(emoji)}
-      className="isolate flex h-[340px] w-[304px] max-w-full flex-col"
+      className="isolate flex h-[340px] w-[304px] max-w-full flex-col max-md:w-full"
     >
       <EmojiPicker.Search
-        autoFocus
+        autoFocus={!touch}
         placeholder={t('emoji.search')}
         className="mx-2 mt-2 h-8 pointer-coarse:h-10 shrink-0 appearance-none rounded-md border bg-background px-2.5 text-sm outline-none placeholder:text-muted-foreground focus-visible:ring-2 focus-visible:ring-ring/50"
       />

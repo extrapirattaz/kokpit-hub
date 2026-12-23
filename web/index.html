@@ -158,7 +158,8 @@
       (function () {
         var d = document, R = d.documentElement, box = d.getElementById('mxl'), ov = d.getElementById('mxb'), cells = [], h = '', u = 112 / 512,
           X = [110, 154, 190, 234, 270, 314, 350, 394], Y = [96, 136, 178, 209, 240, 288, 336],
-          rm = matchMedia('(prefers-reduced-motion: reduce)').matches, ended = 0, LAND = 320, ease = 'cubic-bezier(.16,1,.3,1)';
+          rm = 'compact' in R.dataset || matchMedia('(prefers-reduced-motion: reduce)').matches, // touch layout: no show, the app at once
+         ended = 0, LAND = 320, ease = 'cubic-bezier(.16,1,.3,1)';
         function cell(x, y, w, h, b) { cells.push({ x: x, y: y, w: w, h: h, b: b }); }
         // Kokpit Hub: the gauge has no pixels to build (cells stays empty): the tile waits, then the dial shows.
         function pos(c) { return 'left:' + c.x * u + 'px;top:' + c.y * u + 'px;width:' + c.w * u + 'px;height:' + c.h * u + 'px'; }

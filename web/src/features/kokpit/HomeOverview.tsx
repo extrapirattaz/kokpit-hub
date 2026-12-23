@@ -14,14 +14,14 @@ import { canLink } from './link'
 function Tile({ to, icon: Icon, title, value, detail, tone }: { to: string; icon: LucideIcon; title: string; value: string; detail: string; tone?: 'ok' | 'warn' | 'idle' }) {
   return (
     <Link to={to} className="rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">
-      <Card className="grid h-full gap-1 p-4 transition-colors hover:bg-fill-1">
+      <Card className="grid h-full content-start gap-1 p-4 max-md:p-3 transition-colors hover:bg-fill-1">
         <span className="flex items-center gap-2 text-xs font-medium text-muted-foreground">
           <Icon className="size-4 text-primary" />
           {title}
           {tone && <StatusDot tone={tone} className="ml-auto" />}
         </span>
         <span className="text-2xl font-semibold tabular-nums">{value}</span>
-        <span className="truncate text-xs text-muted-foreground">{detail}</span>
+        <span className="truncate text-xs text-muted-foreground max-md:line-clamp-2 max-md:whitespace-normal">{detail}</span>
       </Card>
     </Link>
   )
@@ -82,7 +82,7 @@ export function HomeOverview() {
   return (
     <>
       {canLink() && <ConnectionCard className="mb-6" more="/overview" />}
-      <div className="mb-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="mb-6 grid grid-cols-2 gap-4 max-md:gap-2 xl:grid-cols-4">
         <Tile to="/chat" icon={MessageCircle} title={t('nav.chat')} value={String(models)} detail={t('kok.home.models', { n: models })} tone={models ? 'ok' : 'warn'} />
         <Tile
           to="/people"

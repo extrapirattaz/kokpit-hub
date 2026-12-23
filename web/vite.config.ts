@@ -230,6 +230,13 @@ export default defineConfig(({ mode }) => {
                 test: /node_modules[\\/](@radix-ui[\\/](?!react-(select|checkbox|tabs|scroll-area|avatar|separator|label)[\\/]|number[\\/])|@floating-ui|sonner|react-remove-scroll|aria-hidden|class-variance-authority|tailwind-merge|clsx)/,
                 priority: 20,
               },
+              // Fewer, larger files: the icons (a few hundred bytes each) in one, what the first screen always loads in
+              // one, and what several pages share gathered by who uses it. A slow phone waits for the number of
+              // requests far more than for their size.
+              { name: 'icons', test: /node_modules[\\/]lucide-react[\\/]/, priority: 18 },
+              { name: 'app', tags: ['$initial'], priority: 15 },
+              // (features/team apart: grouped, two of its files would import each other)
+              { name: 'shared', test: /[\\/]src[\\/](?!i18n[\\/]|features[\\/]team[\\/])/, minShareCount: 2, entriesAware: true, entriesAwareMergeThreshold: 20_000, priority: 10 },
             ],
           },
         },

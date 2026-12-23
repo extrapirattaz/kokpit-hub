@@ -77,7 +77,7 @@ function AddServer({ s, onClose, onAdded }: { s: RegistryServer; onClose: () => 
           {s.fields.map((f) => {
             const Field = f.secret ? SecretInput : Input
             return (
-              <FormField key={f.name} label={f.required ? f.name : `${f.name} ${t('msg.optional')}`} hint={f.about || undefined}>
+              <FormField key={f.name} label={f.required ? f.name : `${f.name} ${t('sessions.new.optional')}`} hint={f.about || undefined}>
                 <Field value={values[f.name] || ''} onChange={(e: React.ChangeEvent<HTMLInputElement>) => setValues({ ...values, [f.name]: e.target.value })} autoComplete="off" />
               </FormField>
             )

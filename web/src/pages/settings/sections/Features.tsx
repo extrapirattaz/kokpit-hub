@@ -128,7 +128,7 @@ function BadgesPicker() {
   const save = useSaveSettings()
   if (!s) return <Skeleton className="h-36" />
   const hidden = s.nav_badges_hidden || []
-  const rows = BADGE_PAGES.map((to) => NAV.find((n) => n.to === to)!).filter((n) => !n.setting || s[n.setting])
+  const rows = BADGE_PAGES.flatMap((to) => NAV.filter((n) => n.to === to && (!n.setting || s[n.setting])))
   return (
     <div className="divide-y [&>*:first-child]:pt-0">
       {rows.map((n) => {

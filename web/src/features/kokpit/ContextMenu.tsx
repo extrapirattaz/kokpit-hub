@@ -39,7 +39,7 @@ export function ContextMenu({ model, chat, children }: { model: string | null | 
       <DropdownMenuTrigger asChild>
         {children ?? (
           <Button size="sm" variant="ghost" className="h-8 gap-1.5 px-2 text-xs text-muted-foreground tabular-nums" aria-label={t('kok.ctx.title')} data-testid="context-menu">
-            <Gauge className="size-3.5" /> {data?.at && (data.choice || !chat) ? fmtTokens(data.at) : t('kok.ctx.short')}
+            <Gauge className="size-3.5" /> {data?.at && (data.choice || !chat) ? fmtTokens(data.at) : <span className="max-md:sr-only">{t('kok.ctx.short')}</span>}
           </Button>
         )}
       </DropdownMenuTrigger>

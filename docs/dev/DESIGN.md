@@ -160,6 +160,12 @@ domain components reused by onboarding **and** settings: `ClaudeConnect`, `Claud
 ### Mobile
 - Inputs 16 px (automatic), touch targets ≥ 44 px (buttons do it automatically below `md`), `Dialog`/`Sheet`
   become bottom sheets, respect `--safe-top/bottom/left/right`.
+- A small phone (360 x 640) is the measure. The mode switch (Normal / Project / Infinite) is at the top of the Menu
+  drawer; the bar above the page shows only with project tabs open or in Infinite (`useModeBarShown`). Settings: a back
+  arrow and the page's name instead of the strip of tabs. Composers: one line of text, one line of controls, chips
+  as icons. Menus are sheets of at most 60 % of the screen. The boot animation is skipped.
+- A grid that holds free text takes `grid-cols-1` (`minmax(0, 1fr)`): with the default `auto` column, one long line of
+  code widens the whole page.
 - iOS zooms into any field under 16 px when it gets the focus. `globals.css` forces 16 px with `!important` on
   touch screens (`pointer: coarse`) for inputs, textareas, selects and `contenteditable` (the code editor), so a
   `text-xs` / `text-[13px]` on a field is harmless there - never rely on a smaller size on mobile.
@@ -379,6 +385,8 @@ group of the user menu, the palette and Settings › General. The closing card l
 - Long homogeneous lists: `.mx-cv` (`content-visibility: auto`) on rows of fixed height.
 - Code that is not needed for the first paint (palette, tour, install dialog, shortcuts) is a lazy chunk
   mounted through `WhenIdle` in `AppShell`; keep their stores in separate files so the chunk can split.
+- Chunks (`vite.config.ts`): the icons, the first screen and what several pages share are grouped, about 50 requests
+  for a first load instead of 250 (a slow phone waits for their number, not their size).
 - Files are opened with `openFileViewer(path, list)` (`features/files/viewerStore.ts`) - never a page-local
   drawer: one viewer (panel / fullscreen, ← / →, folders) for the whole app, its chunk loads on first open. A
   clickable path in a thread carries `data-mx-file` (or is a `#mx-file=` link) so ← / → can find it. Renderers

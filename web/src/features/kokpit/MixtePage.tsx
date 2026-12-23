@@ -110,7 +110,7 @@ export default function MixtePage() {
             }
             placeholder={t('kok.mixte.presets')}
             aria-label={t('kok.mixte.presets')}
-            className="h-8 w-48"
+            className="h-8 w-48 max-md:w-40"
             options={(data?.presets || []).map((p) => ({ value: p.id, label: p.name }))}
           />
           <Button
@@ -122,7 +122,7 @@ export default function MixtePage() {
             }}
           >
             <Plus />
-            {t('kok.mixte.newPlan')}
+            <span className="max-md:sr-only">{t('kok.mixte.newPlan')}</span>
           </Button>
         </>
       }

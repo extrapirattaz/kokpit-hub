@@ -6,6 +6,7 @@ import * as React from 'react'
 import { ArrowUp, Box, Check, ChevronRight, Download, KeyRound, Lock, MessageCirclePlus, PanelLeft, Save, ShieldCheck, Square, Trash2, TriangleAlert } from 'lucide-react'
 import { useLang, useT, type TKey } from '@/i18n'
 import { cn } from '@/lib/utils'
+import { useCompact } from '@/stores/media'
 import { fmtBytes, fmtRelative } from '@/lib/format'
 import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, EmptyState, FormField, SecretInput, Select, Spinner, Textarea, Tooltip, confirm, toast } from '@/components/ui'
 import { Markdown, PLAIN_BLOCKS } from '@/components/ui/markdown'
@@ -157,6 +158,7 @@ function Conversation({ start, info, unsaved, onSave, onList }: { start: Open; i
   const [room, setRoom] = React.useState<Room | null>(null)
   const [problem, setProblem] = React.useState('')
   const [turns, setTurns] = React.useState<Turn[]>(start.turns)
+  const compact = useCompact()
   const [text, setText] = React.useState('')
   const [model, setModel] = React.useState(info.models[0]?.id || '')
   const [box, setBox] = React.useState(start.box && info.box)
@@ -237,7 +239,10 @@ function Conversation({ start, info, unsaved, onSave, onList }: { start: Open; i
   async function download(f: BoxFile) {
     try {
       const url = URL.createObjectURL(new Blob([fromB64(await room!.file(f.path))]))
-      Object.assign(document.createElement('a'), { href: url, download: f.path.split('/').pop() }).click()
+      const a = Object.assign(document.createElement('a'), { href: url, download: f.path.split('/').pop() })
+      document.body.append(a)      // in the page: the phone app reads the name on its way
+      a.click()
+      a.remove()
       setTimeout(() => URL.revokeObjectURL(url), 10_000)
     } catch {
       toast.error(t('infinite.error.file'))
@@ -270,7 +275,7 @@ function Conversation({ start, info, unsaved, onSave, onList }: { start: Open; i
         </Button>
       </header>
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto grid w-full max-w-3xl gap-5 px-4 py-6">
+        <div className="mx-auto grid w-full max-w-3xl grid-cols-1 gap-5 px-4 py-6">
           {problem ? (
             <EmptyState icon={TriangleAlert} tone="error" title={t(problem === 'closed' ? 'infinite.error.closed' : problem === 'too_many' ? 'infinite.tooMany' : 'infinite.noRoom')} description={t('infinite.noRoomDesc')} />
           ) : turns.length === 0 && (
@@ -284,7 +289,7 @@ function Conversation({ start, info, unsaved, onSave, onList }: { start: Open; i
             m.role === 'user' ? (
               <div key={i} className="ml-auto max-w-[85%] rounded-2xl bg-muted px-4 py-2.5 text-[15px] whitespace-pre-wrap [overflow-wrap:anywhere]">{m.content}</div>
             ) : (
-              <div key={i} className="grid min-w-0 gap-2">
+              <div key={i} className="grid min-w-0 grid-cols-1 gap-2">
                 {m.steps?.map((s, n) => <StepLine key={n} step={s} />)}
                 {m.content ? <Markdown components={INERT}>{m.content}</Markdown> : busy && i === turns.length - 1 && <Spinner />}
               </div>
@@ -306,24 +311,24 @@ function Conversation({ start, info, unsaved, onSave, onList }: { start: Open; i
           <div ref={end} />
         </div>
       </div>
-      <div className="mx-auto w-full max-w-3xl px-4 pb-4">
-        <div className="grid gap-2 rounded-2xl border bg-card p-3 shadow-xs">
-          <Textarea {...PRIVATE} value={text} onChange={(e) => setText(e.target.value)} minRows={2} maxRows={12} placeholder={t('infinite.placeholder')} aria-label={t('infinite.placeholder')}
+      <div className="mx-auto w-full max-w-3xl px-4 pb-4 max-md:px-2 max-md:pb-2">
+        <div className="grid gap-2 rounded-2xl border bg-card p-3 shadow-xs max-md:gap-1 max-md:p-1.5">
+          <Textarea {...PRIVATE} value={text} onChange={(e) => setText(e.target.value)} minRows={compact ? 1 : 2} maxRows={12} placeholder={t('infinite.placeholder')} aria-label={t('infinite.placeholder')}
             className="border-0 bg-transparent shadow-none focus-visible:ring-0" data-testid="infinite-text"
             onKeyDown={(e) => {
               if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
               e.preventDefault()
               void send()
             }} />
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2 max-md:flex-nowrap max-md:gap-1">
             <Tooltip content={t(info.box ? 'infinite.boxTip' : 'infinite.boxOff')}>
               <button type="button" aria-pressed={box} disabled={!info.box || busy} onClick={() => setBox(!box)} data-testid="infinite-box"
                 className={cn('inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50', box ? 'bg-primary/12 text-primary hover:bg-primary/20' : 'text-muted-foreground hover:bg-accent hover:text-foreground')}>
-                <Box className="size-3.5" /> {t('infinite.box')}
+                <Box className="size-3.5 max-md:size-4" /> <span className="max-md:sr-only">{t('infinite.box')}</span>
               </button>
             </Tooltip>
             <Select disabled={busy} value={chosen?.id || ''} onValueChange={setModel} aria-label={t('infinite.model')} placeholder={t('infinite.model')}
-              className="h-8 min-w-40 flex-1 sm:w-56 sm:flex-none" options={info.models.map((m) => ({ value: m.id, label: m.name || m.id }))} />
+              className="h-8 min-w-40 flex-1 max-md:min-w-0 md:w-56 md:flex-none" options={info.models.map((m) => ({ value: m.id, label: m.name || m.id }))} />
             <div className="ml-auto">
               {busy ? (
                 <Button size="icon" variant="outline" aria-label={t('infinite.stop')} onClick={() => stop.current?.abort()}><Square /></Button>
@@ -347,7 +352,7 @@ function Conversation({ start, info, unsaved, onSave, onList }: { start: Open; i
             <Held ok={!!room?.held.box_swap} text={t('infinite.held.boxSwap')} />
             <Held ok={!!chosen?.erases} text={t('infinite.held.erases')} />
           </ul>
-          <div className="grid gap-1.5 rounded-lg bg-muted/60 p-3 text-sm">
+          <div className="grid gap-1.5 rounded-lg bg-muted p-3 text-sm">
             <p className="font-medium">{t('infinite.limits')}</p>
             <p className="text-muted-foreground">{t('infinite.limitsDesc')}</p>
           </div>

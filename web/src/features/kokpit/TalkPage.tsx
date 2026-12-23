@@ -26,6 +26,7 @@ import { AgentMaker, useAdviserAgent, type AgentDraft } from './AgentMaker'
 import { QuestionCard } from './QuestionCard'
 import { questionsIn } from './projectRules'
 import { useTopicOf } from './ModeBar'
+import { useCompact } from '@/stores/media'
 import { useFocusProject } from '@/features/desktop/focus'
 import { askModel } from './link'
 import { ContextMenu } from './ContextMenu'
@@ -113,6 +114,7 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
   const pickedAdviser = advisers ? (list.some((a) => a.id === adviser) ? adviser : '') : ''
   const ready = tools ? !!talk?.tools : !!chosen && (!advisers || !!id || !!pickedAdviser)
   const chats = (talk?.chats || []).filter((c) => (c.mode === 'advisers') === advisers && (c.project || '') === project)
+  const compact = useCompact()
   const talkingTo = advisers ? list.find((a) => a.id === (id ? chat?.adviser : pickedAdviser)) : undefined
   const { go: toAgent, making } = useAdviserAgent(project)
   const messages = tools ? [...(eph?.messages || []), ...live] : [...(chat?.messages || []), ...live]
@@ -304,7 +306,7 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
                 aria-current={c.id === id ? 'page' : undefined}
                 className={cn('grid w-full gap-0.5 rounded-md px-2.5 py-2 text-left text-sm hover:bg-muted', c.id === id && 'bg-accent text-foreground')}
               >
-                <span className="truncate pr-6 font-medium">{c.title === 'New conversation' ? t('kok.talk.untitled') : c.title}</span>
+                <span className="truncate pr-6 font-medium pointer-coarse:pr-8">{c.title === 'New conversation' ? t('kok.talk.untitled') : c.title}</span>
                 <span className="text-xs text-muted-foreground">
                   {advisers && `${nameOf(list.find((a) => a.id === c.adviser) || { id: c.adviser, name: c.adviser })} · `}{fmtRelative(c.updated, lang)}
                 </span>
@@ -312,7 +314,7 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
               <button
                 type="button"
                 aria-label={t('kok.talk.delete')}
-                className="absolute top-2 right-1.5 hidden rounded p-1 text-muted-foreground hover:text-foreground group-hover:block"
+                className="absolute top-2 right-1.5 hidden rounded p-1 text-muted-foreground hover:text-foreground group-hover:block pointer-coarse:top-0.5 pointer-coarse:right-0 pointer-coarse:block pointer-coarse:p-3"
                 onClick={async () => {
                   if (!(await confirm({ title: t('kok.talk.delete'), description: t('kok.talk.deleteDesc') }))) return
                   hide.mutate(c.id)
@@ -336,7 +338,7 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
         )}
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto grid w-full max-w-3xl gap-5 px-4 py-6">
+        <div className="mx-auto grid w-full max-w-3xl grid-cols-1 gap-5 px-4 py-6">
           {messages.length === 0 && talkingTo ? (
             <div className="grid justify-items-center gap-3 py-10 text-center" data-testid="adviser-hello">
               <AgentAvatarIcon avatar={talkingTo.avatar} size={96} animate />
@@ -362,7 +364,7 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
                   {m.content}
                 </div>
               ) : (
-                <div key={i} className="relative grid gap-1">
+                <div key={i} className="relative grid min-w-0 grid-cols-1 gap-1">
                   {talkingTo && <AgentAvatarIcon avatar={talkingTo.avatar} size={28} className="absolute top-0 -left-10 max-lg:hidden" />}
                   {m.content ? questionsIn(m.content).map((part, n) =>
                     typeof part === 'string' ? <Markdown key={n}>{part}</Markdown>
@@ -400,12 +402,13 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
           <div ref={end} />
         </div>
       </div>
-      <div className="mx-auto w-full max-w-3xl px-4 pb-4">
-        <div className="relative grid gap-2 rounded-2xl border bg-card p-3 shadow-xs">
+      {/* a phone on the list of the advisers: the whole screen for it, one is picked there first */}
+      {!(compact && advisers && !id && !pickedAdviser) && <div className="mx-auto w-full max-w-3xl px-4 pb-4 max-md:px-2 max-md:pb-2">
+        <div className="relative grid gap-2 rounded-2xl border bg-card p-3 shadow-xs max-md:gap-1 max-md:p-1.5">
           <Textarea
             value={text}
             onChange={(e) => setText(e.target.value)}
-            minRows={2}
+            minRows={compact ? 1 : 2}
             maxRows={12}
             placeholder={t(pickedAdviser === 'idea' && project && !id ? 'kok.helper.ideaPlaceholder' : 'kok.talk.placeholder')}
             aria-label={t('kok.talk.placeholder')}
@@ -418,8 +421,8 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
             }}
           />
           {tools && <p className="px-1 text-xs text-muted-foreground">{t('kok.talk.toolsNote')}</p>}
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
-            {advisers && !id && (
+          <div className="flex min-w-0 flex-wrap items-center gap-2 max-md:flex-nowrap max-md:gap-1">
+            {advisers && !id && !compact && (
               <Select value={pickedAdviser} onValueChange={talkTo} aria-label={t('kok.talk.adviser')} placeholder={t('kok.talk.adviser')}
                 className="h-8 w-36 shrink-0 sm:w-44" options={list.map((a) => ({ value: a.id, label: nameOf(a) }))} />
             )}
@@ -435,7 +438,7 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
                   }}
                   className={cn(CHIP, control ? 'bg-primary/12 text-primary hover:bg-primary/20' : 'text-muted-foreground hover:bg-accent hover:text-foreground')}
                 >
-                  <MousePointerClick className="size-3.5" /> {t('kok.advisers.control')}
+                  <MousePointerClick className="size-3.5 max-md:size-4" /> <span className="max-md:sr-only">{t('kok.advisers.control')}</span>
                 </button>
               </Tooltip>
             )}
@@ -454,7 +457,7 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
                   }}
                   className={cn(CHIP, tools ? 'bg-primary/12 text-primary hover:bg-primary/20' : 'text-muted-foreground hover:bg-accent hover:text-foreground')}
                 >
-                  <Globe className="size-3.5" /> {t('kok.talk.tools')}
+                  <Globe className="size-3.5 max-md:size-4" /> <span className="max-md:sr-only">{t('kok.talk.tools')}</span>
                 </button>
               </Tooltip>
             )}
@@ -464,12 +467,12 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
               onValueChange={(v) => void pick(v)}
               aria-label={t('kok.talk.model')}
               placeholder={t('kok.talk.model')}
-              className="h-8 min-w-40 flex-1 sm:w-56 sm:flex-none"
+              className="h-8 min-w-40 flex-1 max-md:min-w-0 md:w-56 md:flex-none"
               options={tools && box ? [{ value: box.model, label: `${box.harness} · ${box.model}` }]
                 : models.map((m) => ({ value: m.id, label: several ? `${m.name || m.id} · ${where(m.machine)}` : m.name || m.id }))}
             />
             <ContextMenu chat model={tools && box ? box.model : chosen} />
-            <div className="ml-auto flex items-center gap-2">
+            <div className="ml-auto flex items-center gap-2 max-md:gap-1">
             <VoiceButton onTranscript={(heard) => setText((x) => (x ? `${x} ${heard}` : heard))} draftKey="kokpit-talk" />
             {busy ? (
               <Button size="icon" variant="outline" aria-label={t('kok.talk.stop')} onClick={() => stop.current?.abort()}>
@@ -483,7 +486,7 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
             </div>
           </div>
         </div>
-      </div>
+      </div>}
       <AgentMaker open={!!agent} onOpenChange={(o) => !o && setAgent(null)} initial={agent} project={project} />
     </div>
   )

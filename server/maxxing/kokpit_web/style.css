@@ -63,6 +63,9 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
 .msg { align-self: stretch; padding: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.6; }
 .msg.user { align-self: flex-end; max-width: 85%; background: var(--surface-2); padding: .55rem .95rem; border-radius: 20px; }
 .msg pre { font: .86rem/1.45 var(--code); background: var(--surface); border: 1px solid var(--border); border-radius: 10px; padding: .7rem; overflow-x: auto; white-space: pre; }
+.msg .table { overflow-x: auto; }
+.msg table { border-collapse: collapse; white-space: normal; }
+.msg th, .msg td { border: 1px solid var(--border); padding: .35rem .6rem; text-align: left; overflow-wrap: normal; }
 .composer { padding: .4rem 1rem calc(.7rem + env(safe-area-inset-bottom)); width: 100%; max-width: 50rem; margin: 0 auto; }
 .composer .opts { gap: .4rem; margin-bottom: .3rem; }
 .composer .opts select { min-height: 2rem; padding: .2rem .7rem; border-radius: 999px; background: var(--surface); max-width: 60vw; font-size: .9rem; }
@@ -82,7 +85,7 @@ main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
   .menu { display: inline-grid; }
   header.top { padding: .4rem .5rem; }
   header.top .who { display: none; }
-  #tabs { flex: 1; justify-content: center; flex-wrap: nowrap; overflow-x: auto; }
+  #tabs { flex: 1; justify-content: safe center; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
   aside { position: fixed; inset: 0 18% 0 0; z-index: 2; box-shadow: 0 0 40px #0008; transform: translateX(-110%); visibility: hidden; padding-top: max(.6rem, env(safe-area-inset-top)); }
   aside.open { transform: none; visibility: visible; }
   .composer { padding-inline: .6rem; }

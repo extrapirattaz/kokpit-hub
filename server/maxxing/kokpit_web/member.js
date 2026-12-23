@@ -104,8 +104,16 @@ function rich(node, text) {
   node.textContent = "";
   text.split(/^```[^\n]*$/m).forEach((part, i) => {
     if (i % 2) node.append(el("pre", { textContent: part.replace(/^\n|\n$/g, "") }));
-    else if (part) node.append(...inline(part));
+    else part.split(TABLE).forEach((p, j) => { if (p) node.append(...(j % 2 ? [table(p)] : inline(p))); });
   });
+}
+
+// a table: a row of titles, a row of dashes, then the rows, all between bars
+const TABLE = /((?:^|(?<=\n))\|[^\n]+\|[ \t]*\n\|[-:| \t]+\|[ \t]*(?:\n\|[^\n]+\|[ \t]*)*)/;
+function table(text) {
+  const [head, , ...rows] = text.split("\n").map((l) => l.trim().slice(1, -1).split(/(?<!\\)\|/).map((c) => c.trim().replace(/\\\|/g, "|")));
+  const row = (cells, tag) => el("tr", {}, ...cells.map((c) => el(tag, {}, ...inline(c))));
+  return el("div", { className: "table", tabIndex: 0 }, el("table", {}, el("thead", {}, row(head, "th")), el("tbody", {}, ...rows.map((r) => row(r, "td")))));
 }
 
 // headings, bold, inline code, links and bullets, built as nodes (never HTML); the rest stays as written
@@ -175,7 +183,10 @@ async function setMode(mode) {
   $("model").hidden = mode === "tools";               // the sandbox works with the server's Work model
   $("attach").hidden = mode === "tools";
   $("toolsNote").hidden = mode !== "tools";
-  [...$("tabs").children].forEach((b) => { b.ariaPressed = String(b.dataset.mode === mode); });
+  [...$("tabs").children].forEach((b) => {
+    b.ariaPressed = String(b.dataset.mode === mode);
+    if (b.dataset.mode === mode) b.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
   $("adviser").hidden = mode !== "advisers";
   $("messages").replaceChildren();
   $("error").textContent = state.me.models.length || mode === "tools" ? "" : t("noModel");

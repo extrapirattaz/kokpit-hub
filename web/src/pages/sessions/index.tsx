@@ -6,7 +6,7 @@
 // /sessions/solo/<id> → one full-screen column (detached window) · /sessions/<id> → redirect.
 import { useFocusProject } from '@/features/desktop/focus'
 import { useTopicOf } from '@/features/kokpit/ModeBar'
-import { useInProjectMode } from '@/features/kokpit/projectMode'
+import { useModeBarShown } from '@/features/kokpit/ModeBar'
 import { useInFront } from '@/features/desktop/on'
 import * as React from 'react'
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
@@ -940,7 +940,7 @@ function MobileOverlay({ col, sessions, onPick }: { col: Col; sessions: Session[
     }
   }, [])
   const path = col.kind === 'new' ? col.path : sessions?.find((s) => s.id === col.id)?.path
-  const inProject = useInProjectMode()
+  const bar = useModeBarShown()
   const [listOpen, setListOpen] = React.useState(false)
   // where the menu hangs: the button's place when it was tapped (the button itself goes when the session on screen changes)
   const listFrom = React.useRef<{ getBoundingClientRect: () => DOMRect } | null>(null)
@@ -974,7 +974,7 @@ function MobileOverlay({ col, sessions, onPick }: { col: Col; sessions: Session[
     </div>
   )
   return (
-    <div ref={ref} className="fixed inset-0 z-[45] flex flex-col bg-background [--safe-bottom-ui:0px]" data-touch-layer data-testid="touch-session" data-below-modebar={inProject || undefined}>
+    <div ref={ref} className="fixed inset-0 z-[45] flex flex-col bg-background [--safe-bottom-ui:0px]" data-touch-layer data-testid="touch-session" data-below-modebar={bar || undefined}>
       {/* the side insets on each page; no bottom inset above the bar */}
       <PhoneTabs.Provider value={ctx}>
         <div ref={track} className="relative min-h-0 flex-1 overflow-hidden overscroll-x-none" data-testid="pager">

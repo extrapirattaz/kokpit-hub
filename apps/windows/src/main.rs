@@ -10,7 +10,9 @@ use tao::{
     platform::windows::WindowExtWindows,
     window::{Icon, UserAttentionType, Window, WindowBuilder},
 };
-use wry::{WebContext, WebView, WebViewBuilder};
+use webview2_com::{take_pwstr, NewWindowRequestedEventHandler};
+use windows::core::PWSTR;
+use wry::{WebViewExtWindows, WebContext, WebView, WebViewBuilder};
 
 mod files;
 mod hub;
@@ -21,7 +23,7 @@ mod runner;
 mod ssh;
 mod vscode;
 
-const BACKGROUND: (u8, u8, u8, u8) = (26, 23, 20, 255);
+const BACKGROUND: (u8, u8, u8, u8) = (9, 9, 11, 255);
 const SETUP: &str = include_str!("setup.html");
 /// The harnesses the home page lists for this computer: (program on the PATH, name shown).
 const HARNESSES: [(&str, &str); 4] = [("claude", "Claude Code"), ("codex", "Codex"), ("opencode", "OpenCode"), ("hermes", "Hermès")];
@@ -100,6 +102,42 @@ fn may_go(allowed: &Allowed, url: &str) -> bool {
     url.starts_with("about:") || url.starts_with("data:") || allowed.lock().is_ok_and(|g| g.is_some() && origin(url) == *g)
 }
 
+/// A link the person clicked that asks for its own window: outside the server it opens in the default browser, never
+/// here. What a page opens by itself (a file written by an agent and shown in a preview may try) stays refused.
+fn links(view: &WebView, allowed: &Allowed) {
+    let (allowed, last) = (allowed.clone(), std::sync::Mutex::new(None));
+    let asked = NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+        let Some(args) = args else { return Ok(()) };
+        let (mut clicked, mut url) = (Default::default(), PWSTR::null());
+        unsafe {
+            args.IsUserInitiated(&mut clicked)?;
+            args.Uri(&mut url)?;
+        }
+        let url = take_pwstr(url);
+        if clicked.as_bool() {
+            outside(&allowed, &last, &url);
+        }
+        Ok(())
+    }));
+    let mut token = 0;
+    // without it, links simply stay refused
+    let _ = unsafe { view.webview().add_NewWindowRequested(&asked, &mut token) };
+}
+
+/// One a second at most: a click held on a page cannot fill the browser with tabs.
+fn outside(allowed: &Allowed, last: &std::sync::Mutex<Option<std::time::Instant>>, url: &str) {
+    let web = (url.starts_with("https://") || url.starts_with("http://")) && url.len() <= 8192 && !url.chars().any(|c| c.is_whitespace() || c.is_control() || c == '"');
+    if !web || may_go(allowed, url) {
+        return;
+    }
+    if let Ok(mut last) = last.lock() {
+        if last.is_none_or(|at| at.elapsed().as_secs() >= 1) {
+            *last = Some(std::time::Instant::now());
+            let _ = hub::browse(url);
+        }
+    }
+}
+
 fn window(title: &str, width: f64, height: f64) -> WindowBuilder {
     WindowBuilder::new()
         .with_title(title)
@@ -123,6 +161,7 @@ fn second(target: &EventLoopWindowTarget<Ev>, context: &mut WebContext, allowed:
         .with_url(&url)
         .build(&window)
         .ok()?;
+    links(&view, allowed);
     Some((window, view))
 }
 
@@ -175,6 +214,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         None => builder.with_html(SETUP),
     }
     .build(&window)?;
+    links(&webview, &allowed);
     // the page of the last notification, opened when one is clicked (only the owner edition gets them)
     let mut notified = String::new();
     let clicks = std::sync::Mutex::new(events.create_proxy());

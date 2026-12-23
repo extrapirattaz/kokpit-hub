@@ -134,7 +134,7 @@ export function AdvisersManager({ onTalk, onAgent, making, draft }: { onTalk: (i
                     <Trash2 />
                   </Button>
               </AdviserTile>
-              <div className="grid gap-1.5 rounded-lg bg-muted/50 p-2.5">
+              <div className="grid gap-1.5 rounded-lg bg-muted p-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs font-medium">
                   <span className="flex items-center gap-1.5 whitespace-nowrap"><UsersRound className="size-3.5" />{t('kok.advisers.who')}</span>
                   {people.length > 0 && (

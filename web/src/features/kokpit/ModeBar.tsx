@@ -6,6 +6,7 @@ import { AppWindow, Bot, CircleHelp, FolderKanban, Lightbulb, MessageCircle, Plu
 import { useT, withGroups } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { useWorkspace } from '@/lib/queries'
+import { useCompact } from '@/stores/media'
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Segmented, WithContextMenu } from '@/components/ui'
 import { COMMON_PAGES } from '@/components/shell/nav'
 import { useFocusProject } from '@/features/desktop/focus'
@@ -74,13 +75,52 @@ export function CreateItems({ project }: { project: string }) {
   )
 }
 
+/** Touch layout: the switch is in the Menu (TouchTabBar.tsx), the bar only holds the tabs of the open projects. It stays
+ *  in Infinite, which has no Menu. */
+export function useModeBarShown(): boolean {
+  const infinite = useLocation().pathname === INFINITE
+  const tabs = useProjectMode((s) => s.on && s.tabs.length > 0)
+  return !useCompact() || infinite || tabs
+}
+
+/** Normal / Project / Infinite. */
+export function ModeSwitch({ className, onPick }: { className?: string; onPick?: () => void }) {
+  const t = useT()
+  const navigate = useNavigate()
+  const open = useOpenProject()
+  const { on, active, normalUrl } = useProjectMode()
+  const infinite = useLocation().pathname === INFINITE
+  return (
+    <Segmented
+      size="sm"
+      className={className}
+      aria-label={t('shell.mode.label')}
+      value={infinite ? 'infinite' : on ? 'project' : 'normal'}
+      onChange={(v) => {
+        onPick?.()
+        if (v === 'infinite') void navigate(INFINITE)
+        else if (v === 'normal') void navigate(normalUrl, { state: { project: null } })
+        else if (active) void open(active)
+        else void navigate('/project')
+      }}
+      options={[
+        { value: 'normal', label: t('shell.mode.normal') },
+        { value: 'project', label: t('shell.mode.project') },
+        { value: 'infinite', label: t('shell.mode.infinite'), icon: <InfiniteIcon className="size-4" /> },
+      ]}
+    />
+  )
+}
+
 export function ModeBar() {
   const t = useT()
   const navigate = useNavigate()
   const open = useOpenProject()
+  const touch = useCompact()
+  const shown = useModeBarShown()
   const location = useLocation()
   const type = useNavigationType()
-  const { on, active, tabs, normalUrl, asked, ask } = useProjectMode()
+  const { on, active, tabs, asked, ask } = useProjectMode()
   const { data: ws } = useWorkspace()
   const known = (ws?.projects || []).filter((p) => p.name !== 'system')
   const infinite = location.pathname === INFINITE
@@ -108,25 +148,15 @@ export function ModeBar() {
     if (gone) close(gone)
   }, [gone]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  const windows = asked && (
+    <React.Suspense fallback={null}>
+      <ProjectWindows />
+    </React.Suspense>
+  )
+  if (!shown) return windows
   return (
     <div data-testid="mode-bar" className="flex shrink-0 items-center gap-2 border-b bg-sidebar px-2 pt-[calc(var(--safe-top)+4px)] pb-1">
-      <Segmented
-        size="sm"
-        className="shrink-0 flex-nowrap"
-        aria-label={t('shell.mode.label')}
-        value={infinite ? 'infinite' : on ? 'project' : 'normal'}
-        onChange={(v) => {
-          if (v === 'infinite') void navigate(INFINITE)
-          else if (v === 'normal') void navigate(normalUrl, { state: { project: null } })
-          else if (active) void open(active)
-          else void navigate('/project')
-        }}
-        options={[
-          { value: 'normal', label: t('shell.mode.normal') },
-          { value: 'project', label: t('shell.mode.project') },
-          { value: 'infinite', label: t('shell.mode.infinite'), icon: <InfiniteIcon className="size-4" /> },
-        ]}
-      />
+      {(!touch || infinite) && <ModeSwitch className="shrink-0 flex-nowrap" />}
       {on && !infinite && (
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
           {tabs.map((name) => {
@@ -195,11 +225,7 @@ export function ModeBar() {
           </DropdownMenu>
         </div>
       )}
-      {asked && (
-        <React.Suspense fallback={null}>
-          <ProjectWindows />
-        </React.Suspense>
-      )}
+      {windows}
     </div>
   )
 }

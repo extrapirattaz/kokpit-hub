@@ -24,11 +24,11 @@ import { TouchDrawers } from './TouchNav'
 import { TouchTabBar } from './TouchTabBar'
 import { useCompact } from '@/stores/media'
 import { useMobileViewport } from '@/lib/mobile-viewport'
-import { useScreenshotTool, useShortcutsDialog } from './dialog-stores'
+import { useAppsPanel, useScreenshotTool, useShortcutsDialog } from './dialog-stores'
 import { useNav } from './nav'
 import { RouteProgress } from './RouteProgress'
 import { useBootReadyWhenIdle } from '@/lib/bootLoader'
-import { ModeBar, ProjectOutlet } from '@/features/kokpit/ModeBar'
+import { ModeBar, ProjectOutlet, useModeBarShown } from '@/features/kokpit/ModeBar'
 import { INFINITE } from '@/features/kokpit/projectRules'
 import { useDesktopOn } from '@/features/desktop/on'
 import { setFocusProject } from '@/features/desktop/focus'
@@ -67,6 +67,7 @@ const TeamLive = React.lazy(() => import('@/features/team/Live').then((m) => ({ 
 const TeamBubbles = React.lazy(withGroups(['team'], () => import('@/features/team/TeamBubbles').then((m) => ({ default: m.TeamBubbles }))))
 /** The desktop of the Windows layout (Settings -> Appearance -> Layout): loaded only by who picked it. */
 const Desktop = React.lazy(withGroups(['desktop'], () => import('@/features/desktop/Desktop').then((m) => ({ default: m.Desktop }))))
+const AppsPanel = React.lazy(withGroups(['apps'], () => import('./AppsPanel').then((m) => ({ default: m.AppsPanel }))))
 const ScreenshotTool = React.lazy(withGroups(['shot'], () => import('./ScreenshotTool').then((m) => ({ default: m.ScreenshotTool }))))
 
 
@@ -78,6 +79,19 @@ function ScreenshotHost() {
       <ScreenshotTool />
     </React.Suspense>
   ) : null
+}
+
+/** The Apps panel (Settings -> Features, the dock of the Windows layout): its code the first time it opens. */
+function AppsHost() {
+  const open = useAppsPanel((s) => s.open)
+  const asked = React.useRef(false)
+  if (open) asked.current = true
+  if (!asked.current) return null
+  return (
+    <React.Suspense fallback={null}>
+      <AppsPanel />
+    </React.Suspense>
+  )
 }
 
 /** The file viewer: its code loads the first time a file is opened, or as soon as the pointer reaches a file of a
@@ -232,6 +246,7 @@ export function AppShell() {
   const desktop = useDesktopOn()
   // Infinite shows its own conversations, nothing of the rest
   const infinite = useLocation().pathname === INFINITE
+  const modeBar = useModeBarShown()
   // the project filter (features/desktop/focus.ts) exists on the desktop only: leaving the Windows layout (the
   // setting, a window made narrow) goes back to every project, and its Sessions window forgets the session it named
   React.useEffect(() => {
@@ -257,8 +272,8 @@ export function AppShell() {
       <div className="flex min-w-0 flex-1 flex-col">
       <ModeBar />
       <main
-        // the bar above takes the top safe area
-        style={{ '--safe-top': '0px', ...(touch && { '--safe-bottom-ui': '0px' }) } as React.CSSProperties}
+        // the bar above, when there is one, takes the top safe area
+        style={{ ...(modeBar && { '--safe-top': '0px' }), ...(touch && { '--safe-bottom-ui': '0px' }) } as React.CSSProperties}
         id="main"
         ref={main}
         tabIndex={-1}
@@ -283,6 +298,7 @@ export function AppShell() {
       <GlobalHotkeys />
       <FileViewer />
       <MyBrowserHost />
+      <AppsHost />
       <WhenIdle>
         {/* Infinite: nothing typed there reaches the server's search */}
         {!infinite && <CommandPalette />}

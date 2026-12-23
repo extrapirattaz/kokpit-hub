@@ -47,10 +47,10 @@ export default function PeoplePage() {
             })
         }}
       >
-        <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder={t('kok.people.name')} aria-label={t('kok.people.name')} className="max-w-48" />
+        <Input value={name} onChange={(e) => setName(e.target.value)} maxLength={40} placeholder={t('kok.people.name')} aria-label={t('kok.people.name')} className="md:max-w-48" />
         <Input type="password" autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} maxLength={200}
-          placeholder={t(role === 'admin' ? 'kok.people.passwordAdmin' : 'kok.people.passwordUser')} aria-label={t('kok.people.password')} className="max-w-56" />
-        <Select value={role} onValueChange={(v) => setRole(v as Role)} aria-label={t('kok.people.role')} className="w-44"
+          placeholder={t(role === 'admin' ? 'kok.people.passwordAdmin' : 'kok.people.passwordUser')} aria-label={t('kok.people.password')} className="md:max-w-56" />
+        <Select value={role} onValueChange={(v) => setRole(v as Role)} aria-label={t('kok.people.role')} className="w-44 max-md:w-full"
           options={[{ value: 'user', label: t('kok.people.roleUser') }, { value: 'admin', label: t('kok.people.roleAdmin') }]} />
         <Button type="submit" loading={add.isPending} disabled={!name.trim() || !pwOk}>
           <Plus />
@@ -65,7 +65,7 @@ export default function PeoplePage() {
       ) : data.members.length === 0 ? (
         <EmptyState icon={UsersRound} title={t('kok.people.none')} description={t('kok.people.noneDesc')} />
       ) : (
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
           {data.members.map((m) => (
             <Person key={m.id} m={m} data={data} />
           ))}
@@ -77,7 +77,7 @@ export default function PeoplePage() {
 
 function Row({ label, children }: { label: string; children: React.ReactNode }) {
   return (
-    <div className="grid gap-1.5">
+    <div className="grid grid-cols-1 gap-1.5">
       <div className="text-xs font-medium text-muted-foreground">{label}</div>
       <div className="flex flex-wrap items-center gap-2">{children}</div>
     </div>
@@ -104,7 +104,7 @@ function Person({ m, data }: { m: Member; data: PeopleOverview }) {
   const names = [...new Set([...data.models, ...(m.models || [])])]
   const [doing, place] = (m.activity || '').split(' ')
   return (
-    <Card className="grid gap-4 p-4">
+    <Card className="grid grid-cols-1 gap-4 p-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2">
           <h2 className="truncate text-[15px] font-semibold">{m.name}</h2>

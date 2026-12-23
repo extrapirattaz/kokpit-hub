@@ -1,6 +1,6 @@
 [package]
 name = "kokpit"
-version = "0.18.0"
+version = "0.19.0"
 edition = "2021"
 publish = false
 description = "A window on a Kokpit Hub server"
@@ -14,6 +14,8 @@ tao = "0.38"
 # the version tao already uses: the notification area (notify.rs) and the job that ends ssh with the app (ssh.rs)
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Security", "Win32_System_JobObjects", "Win32_System_LibraryLoader", "Win32_System_Threading", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 wry = "0.58"
+# the version wry uses: tells a real click from a page that opens windows by itself
+webview2-com = "0.39"
 
 [build-dependencies]
 winresource = "0.1"

@@ -24,7 +24,7 @@ export function EmojiPicker({ value, onChange, className, label }: { value: stri
             {value || <SmilePlus className="size-4 text-muted-foreground" />}
           </button>
         </PopoverTrigger>
-        <PopoverContent align="end" className="w-auto overflow-hidden p-0">
+        <PopoverContent sheet align="end" className="w-auto overflow-hidden p-0">
           <React.Suspense fallback={<div className="flex h-[340px] w-[304px] items-center justify-center text-muted-foreground"><Spinner /></div>}>
             <Body
               onPick={(e) => {
