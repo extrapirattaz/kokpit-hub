@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -159,7 +160,15 @@ def _put(path: Path, body: str) -> None:
     os.replace(tmp, path)
 
 
+_saving = threading.Lock()
+
+
 def save_files(mid: str, cid: str) -> None:
+    with _saving:                                # two answers of a conversation, one right after the other
+        _save_files(mid, cid)
+
+
+def _save_files(mid: str, cid: str) -> None:
     """The conversation in the person's folder, when the owner gave them one (access.set_folder)."""
     folder = access.folder_of(mid)
     if not folder:

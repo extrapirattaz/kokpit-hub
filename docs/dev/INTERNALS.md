@@ -467,7 +467,8 @@ its child on a private UNIX socket.
   `bodylimit.OPEN_PREFIXES` / `OPEN_PATHS`.
 - No program for the processor, macOS, `KOKPIT_CORE=0`, or a program that does not run: Python holds the port alone, as
   before. `kokpit doctor` tells which.
-- Build (any system, no C compiler): `python core/build.py`, then commit `core/bin`. Tests: `cargo test` in `core/`,
+- Build (any system; SQLite is C, compiled by zig: `pip install ziglang`): `python core/build.py`, then commit `core/bin`.
+  `cargo test` and `cargo clippy` need `python core/build.py --sqlite` once. Tests: `cargo test` in `core/`,
   `server/tests/test_corelink.py`.
 
 ### Synced folders: core/src/sync.rs and maxxing.kokpit_sync
@@ -504,6 +505,21 @@ its child on a private UNIX socket.
   `KOKPIT_TEST_CORE=<program> pytest ...` runs any test of the sessions with the Rust reader.
 - A message injected too late for the turn starts a turn of its own in Claude Code: `_Proc.added` waits for it. One that was
   interrupted before the engine had started goes with the next message.
+
+### Conversations with a model: core/src/talk.rs, context.rs, store.rs
+- `POST /kokpit/api/chats/<id>/{messages,prepare}` and `/api/kokpit/talk/<id>/{messages,prepare}`: the front marks who asks as
+  busy, then passes the request with `x-kokpit-core-plan` (`1`, or `busy`). Python decides (`kokpit_chat._plan`: rights, model,
+  instructions, room, tools) and answers with a plan (`plan_for_front`, same header back); the front carries it to its end:
+  queue (2 at once, by priority), notes on a long thread, stream, tool rounds, tokens, what is saved. It goes on while Python
+  starts again; an empty line goes out every 15 s while the model is silent. A refusal, Hermes, a device's model, https or a proxy: Python answers as before (`kokpit_chat.answer`, also what
+  runs with `KOKPIT_CORE=0`), with a queue of its own.
+- Calls back: `POST /_core/tool` (a tool, run by Python), `/_core/saved` (the copy in the person's folder), `/_core/browsers`
+  (pages open, and `answers`: who is writing or waiting).
+- `store.rs` reads and writes `STATE/kokpit.db` beside Python, with the rules of `kokpit_access.member_of`: change both. The
+  tables are made by Python only. It answers `ping`, `chats`, `chats/<id>` and the owner's `talk/<id>` alone; what it cannot
+  tell (no table, unknown time zone) goes to Python.
+- `context.rs` is `kokpit_context.py`, `talk.rs` is `kokpit_chat.answer`: a change in one goes in the other.
+  `tests/test_talk_core.py` plays the same random conversations on both (`KOKPIT_TALK_SEED=n` for others).
 
 ### Infinite: core/src/infinite.rs
 `kokpit-core infinite`, one process per open page (docs/kokpit/INFINITE.md). JSON lines on stdin / stdout, described at the

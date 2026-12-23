@@ -13,8 +13,9 @@ import shutil
 import time
 from datetime import date
 from pathlib import Path
-from urllib.parse import urlsplit
 from typing import AsyncIterator, Callable
+from urllib.parse import urlsplit
+from urllib.request import getproxies
 
 import httpx
 
@@ -129,6 +130,7 @@ GUIDE_CHARS = 40_000
 ENGINE_ORDER = ("sglang", "vllm", "llamacpp", "dwarfstar")     # several answers at once first
 WIDEST = re.compile(r"-(?:max|1m)$")
 
+front_answers: dict[str, str] = {}      # {who: activity} of the answers the front carries (core/src/talk.rs)
 _busy: set[str] = set()      # members with an answer being written (one at a time: the daily limit holds)
 _writing: set[str] = set()   # members whose answer holds a slot
 _free = SLOTS
@@ -144,6 +146,8 @@ def place(mid: str) -> int | None:
 
 def activity(mid: str) -> str:
     """What the owner sees: writing, waiting N, or nothing."""
+    if front_answers.get(mid):
+        return front_answers[mid]
     if mid in _writing:
         return "writing"
     n = place(mid)
@@ -408,8 +412,8 @@ async def _events(client: httpx.AsyncClient, base: str, body: dict) -> AsyncIter
     async with client.stream("POST", f"{base}/v1/chat/completions", json=body) as r:
         if r.status_code != 200:
             raise _Refusal(r.status_code)
-        async for raw in r.aiter_lines():
-            if not raw.startswith("data:"):
+        async for raw in _raw_lines(r):
+            if not raw.startswith(b"data:"):
                 continue
             try:
                 event = json.loads(raw[5:].strip())
@@ -419,15 +423,109 @@ async def _events(client: httpx.AsyncClient, base: str, body: dict) -> AsyncIter
                 yield event
 
 
+async def _raw_lines(r: httpx.Response) -> AsyncIterator[bytes]:
+    """Not `aiter_lines`: it also cuts at the line separators a model may write (U+2028, U+0085), and the words are lost."""
+    held = b""
+    async for chunk in r.aiter_bytes():
+        *whole, held = (held + chunk).split(b"\n")
+        for raw in whole:
+            yield raw
+    yield held
+
+
+class _NoModel(Exception):
+    """The model is not served any more."""
+
+
+async def _plan(mid: str, cid: str, content: str | None, model: str, member: dict, control: bool) -> dict | None:
+    """All that is decided before the model is asked: may this person, which server, with what instructions, room and
+    tools. None: nothing to do, a thread short enough to be read with the next question."""
+    chat = access.chat(mid, cid)
+    access.check(member, chat["mode"], model)
+    left = access.tokens_left(member)
+    offered = {x["id"]: x for x in await models_of(member)}
+    m = await lm.route(model) if model in offered else None
+    if m is None or m["server"] == "harness":
+        raise _NoModel
+    advises, project = chat["mode"] == "advisers", chat["project"]
+    control = control and mid == OWNER and advises
+    names = [x["id"] for x in one_per_model(list(offered.values()))]
+    helper = bool(project) and advises and chat["adviser"] in HELPERS
+    # the project's files: never to a server added by hand (it may not be on this network), never with web pages
+    reads = bool(project) and (helper or not advises) and not offered[model].get("added")
+    system = system_prompt(chat["mode"], chat["adviser"], names, control, project, reads)
+    # the owner's own Talk: their names and contacts, never a member's, never to a server added by hand (it may
+    # not be on this network)
+    if mid == OWNER and not offered[model].get("added"):
+        from . import kokpit_memory
+        system = "\n\n".join(x for x in (system, kokpit_memory.about_note()) if x)
+    window = await asyncio.to_thread(context.window, model)
+    most = context.output_tokens(window, MAX_OUTPUT)
+    chars = context.room(window, most, len(system), kokpit_window.choice(model) is not None)
+    if content is None and sum(len(x["content"]) for x in chat["messages"]) < min(chars, context.WARM_CHARS):
+        return None
+    access.check_room(mid, len(content or ""))
+    return {"served": m, "left": left, "names": names, "project": project, "system": system, "most": most, "chars": chars,
+            "lookups": advises or reads,         # room is kept for what the tools bring back
+            "tools": [*(inside.offered(chat["adviser"] if helper else "") if reads else []),
+                      # a helper searches (the idea's), never opens a page: it knows the project's files
+                      *((tools.INTERNET[:1] if chat["adviser"] == "idea" else []) if helper else
+                        tools.INTERNET if advises else []), *(tools.control_tools() if control else [])]}
+
+
+def _who(mid: str, cid: str) -> str:
+    return f"{OWNER}/{cid}" if mid == OWNER else mid     # the owner has no daily limit: one answer per conversation
+
+
+async def plan_for_front(mid: str, cid: str, content: str | None, title: str, model: str, current: Callable[[], dict],
+                         control: bool = False) -> dict | None:
+    """The same answer, carried by the front (core/src/talk.rs) instead of `answer`. None when it cannot be, or will not
+    be: a refusal, a server it does not reach (a device's, https, behind a proxy). `answer` then does or says it."""
+    if _who(mid, cid) in _busy:
+        return None
+    try:
+        member = current()
+        p = await _plan(mid, cid, content, model, member, control)
+    except (access.Refused, _NoModel):
+        return None
+    m = p and p.pop("served")
+    if not m or m.get("device"):
+        return None
+    at = urlsplit(m["base"])
+    if at.scheme != "http" or not at.hostname or at.username is not None or {"http", "all"} & getproxies().keys():
+        return None
+    return {**p, "member": mid, "chat": cid, "priority": member.get("priority", 3), "content": content, "title": title,
+            "model": model, "host": at.hostname, "port": at.port or 80, "path": at.path.rstrip("/"),
+            "upstream": m.get("upstream") or model, "thread_tools": tools.THREAD, "notes_prompt": context.NOTES,
+            "condense_prompt": context.CONDENSE, "no_tools": NO_TOOLS}
+
+
+async def said(code: str, message: str) -> AsyncIterator[bytes]:
+    yield _line(error=code, message=message)
+
+
+BUSY = "busy", "Another answer is still being written"
+
+
+async def tool_for_front(call: dict) -> dict:
+    """A tool of an answer the front carries: what the model reads, what the page does or the question it shows."""
+    names = {t["function"]["name"] for t in tools.THREAD}
+    thread = await asyncio.to_thread(access.thread, call["chat"]) if call["name"] in names else []
+    result, action = await tools.run(call["name"], call["arguments"], set(call["allowed"]), thread, call["names"], call["project"])
+    if action and action["do"] == "question":
+        return {"result": result, "question": question(action)}
+    return {"result": result, "action": action}
+
+
 async def answer(mid: str, cid: str, content: str | None, title: str, model: str, current: Callable[[], dict],
                  control: bool = False) -> AsyncIterator[bytes]:
     """JSON lines: {delta} as the model writes, {converting: [read, of]} while it reads a long thread again, {tool, about}
     when it looks something up, {action} for the page to do, then {done, tokens} or {error, message}.
     `content` None: only gets the thread ready for this model (kokpit_context.py), before the next question.
     `current`: the member as of now (raises access.Refused when paused, revoked or removed)."""
-    who = f"{OWNER}/{cid}" if mid == OWNER else mid      # the owner has no daily limit: one answer per conversation
+    who = _who(mid, cid)
     if who in _busy:
-        yield _line(error="busy", message="Another answer is still being written")
+        yield _line(error=BUSY[0], message=BUSY[1])
         return
     _busy.add(who)
     out: list[str] = []
@@ -438,33 +536,12 @@ async def answer(mid: str, cid: str, content: str | None, title: str, model: str
     acted = False
     try:
         member = current()
-        chat = access.chat(mid, cid)
-        access.check(member, chat["mode"], model)
-        left = access.tokens_left(member)
-        offered = {x["id"]: x for x in await models_of(member)}
-        m = await lm.route(model) if model in offered else None
-        if m is None or m["server"] == "harness":
-            yield _line(error="model_not_found", message="This model is not available right now")
+        p = await _plan(mid, cid, content, model, member, control)
+        if p is None:
+            yield _line(done=True, tokens=0)
             return
-        control = control and mid == OWNER and chat["mode"] == "advisers"
-        names = [x["id"] for x in one_per_model(list(offered.values()))]
-        project = chat["project"]
-        helper = bool(project) and chat["mode"] == "advisers" and chat["adviser"] in HELPERS
-        # the project's files: never to a server added by hand (it may not be on this network), never with web pages
-        reads = bool(project) and (helper or chat["mode"] != "advisers") and not offered[model].get("added")
-        system = system_prompt(chat["mode"], chat["adviser"], names, control, project, reads)
-        # the owner's own Talk: their names and contacts, never a member's, never to a server added by hand (it may
-        # not be on this network)
-        if mid == OWNER and not offered[model].get("added"):
-            from . import kokpit_memory
-            system = "\n\n".join(x for x in (system, kokpit_memory.about_note()) if x)
-        window = await asyncio.to_thread(context.window, model)
-        most = context.output_tokens(window, MAX_OUTPUT)
-        chars = context.room(window, most, len(system), kokpit_window.choice(model) is not None)
-        if content is None and sum(len(x["content"]) for x in chat["messages"]) < min(chars, context.WARM_CHARS):
-            yield _line(done=True, tokens=0)         # short enough to be read with the next question
-            return
-        access.check_room(mid, len(content or ""))
+        m, left, names, project = p["served"], p["left"], p["names"], p["project"]
+        system, most, chars = p["system"], p["most"], p["chars"]
         async for waiting in _turn(who, member.get("priority", 3), current):
             yield waiting
         _writing.add(who)
@@ -491,7 +568,7 @@ async def answer(mid: str, cid: str, content: str | None, title: str, model: str
 
             thread = access.thread(cid)
             lookups = chars // context.LOOKUPS       # characters the tools may add
-            given = chars - lookups if chat["mode"] == "advisers" or reads else chars
+            given = chars - lookups if p["lookups"] else chars
             notes, older, kept = context.split(thread, access.notes(cid), given)
             if older or len(notes) + sum(len(x["content"]) for x in kept) > given:
                 async for step in context.convert(cid, ask, model, notes, older, chars):
@@ -501,11 +578,7 @@ async def answer(mid: str, cid: str, content: str | None, title: str, model: str
                 yield _line(converting=(0, 1))
             messages = [{"role": "system", "content": "\n\n".join(
                 x for x in (system, context.note(notes, thread, kept)) if x)}, *_given(kept)]
-            offer = [*(tools.THREAD if len(kept) < len(thread) else []),
-                     *(inside.offered(chat["adviser"] if helper else "") if reads else []),
-                     # a helper searches (the idea's), never opens a page: it knows the project's files
-                     *((tools.INTERNET[:1] if chat["adviser"] == "idea" else []) if helper else
-                       tools.INTERNET if chat["mode"] == "advisers" else []), *(tools.control_tools() if control else [])]
+            offer = [*(tools.THREAD if len(kept) < len(thread) else []), *p["tools"]]
             if content is None:                      # read once now: the next question finds it in the model's memory
                 if messages[-1]["role"] == "assistant":
                     messages.pop()
@@ -514,7 +587,7 @@ async def answer(mid: str, cid: str, content: str | None, title: str, model: str
                                                                **({"tools": offer} if offer else {})}):
                     used += int((event.get("usage") or {}).get("total_tokens") or 0)
                 yield _line(converting=(1, 1))
-                yield _line(done=True, tokens=used)
+                yield _line(done=True, tokens=used or sent // 4)
                 return
             for turn in range(ROUNDS + 1):
                 body = {**base_body, "messages": messages,
@@ -587,6 +660,8 @@ async def answer(mid: str, cid: str, content: str | None, title: str, model: str
             yield _line(error="empty", message="The model wrote nothing. Ask again, or pick another model")
     except access.Refused as e:
         yield _line(error=e.code, message=e.message)
+    except _NoModel:
+        yield _line(error="model_not_found", message="This model is not available right now")
     except _Refusal as e:
         if not used and not out:
             sent = 0

@@ -3,7 +3,7 @@ name = "kokpit-core"
 version = "0.19.0"
 edition = "2021"
 publish = false
-description = "Kokpit Hub: the front of the server (port, sign-in, page, live updates, synced folders), the reader of a conversation's agent and the Infinite process"
+description = "Kokpit Hub: the front of the server (port, sign-in, page, live updates, synced folders, conversations with a model), the reader of a conversation's agent and the Infinite process"
 
 [dependencies]
 aes-gcm = "0.11"
@@ -16,8 +16,10 @@ hmac = "0.13"
 http-body-util = "0.1.5"
 hyper = { version = "1.13", features = ["client", "http1", "server"] }
 hyper-util = { version = "0.1.22", features = ["tokio"] }
+jiff = { version = "0.2", default-features = false, features = ["std", "tz-system", "tzdb-zoneinfo"] }
 libc = "0.2"
 p256 = { version = "0.14", default-features = false, features = ["arithmetic", "ecdh", "getrandom"] }
+rusqlite = "0.44"         # SQLite itself: built by build.py
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip", "preserve_order"] }
 sha2 = "0.11"

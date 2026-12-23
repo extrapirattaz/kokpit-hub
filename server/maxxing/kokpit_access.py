@@ -73,25 +73,32 @@ class Refused(Exception):
         self.status, self.code, self.message = status, code, message
 
 
+_ready: tuple | None = None                          # the file whose tables were made or checked
+
+
 @contextmanager
 def db() -> Iterator[sqlite3.Connection]:
     """One connection per operation, committed on success."""
     path = config.STATE / "kokpit.db"
     if not path.exists():
         os.close(os.open(path, os.O_CREAT | os.O_WRONLY, 0o600))
+    global _ready
+    st = os.stat(path)
     c = sqlite3.connect(path, timeout=10)
     c.row_factory = sqlite3.Row
     try:
-        c.executescript(SCHEMA)
-        for table, columns in (("members", COLUMNS), ("chats", CHAT_COLUMNS)):
-            have = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
-            for key, kind in columns.items():     # fixed names, never the client's
-                if key not in have:
-                    try:
-                        c.execute(f"ALTER TABLE {table} ADD COLUMN {key} {kind}")
-                    except sqlite3.OperationalError as e:     # another request added it a moment ago
-                        if "duplicate column" not in str(e):
-                            raise
+        if not st.st_size or _ready != (str(path), st.st_dev, st.st_ino):       # once per file: a backup put back is another one
+            c.executescript(SCHEMA)
+            for table, columns in (("members", COLUMNS), ("chats", CHAT_COLUMNS)):
+                have = {r[1] for r in c.execute(f"PRAGMA table_info({table})")}
+                for key, kind in columns.items():     # fixed names, never the client's
+                    if key not in have:
+                        try:
+                            c.execute(f"ALTER TABLE {table} ADD COLUMN {key} {kind}")
+                        except sqlite3.OperationalError as e:     # another request added it a moment ago
+                            if "duplicate column" not in str(e):
+                                raise
+            _ready = (str(path), st.st_dev, st.st_ino)
         with c:
             yield c
     finally:

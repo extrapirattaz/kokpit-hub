@@ -8,13 +8,16 @@
 //! `kokpit-core runner <session> FD` reads the agent of a conversation while it works (turn.rs).
 
 mod auth;
+mod context;
 mod front;
 mod infinite;
 mod journal;
 mod live;
 mod page;
+mod store;
 mod sync;
 mod sys;
+mod talk;
 mod translate;
 mod turn;
 
@@ -151,6 +154,8 @@ async fn serve(state: &Path, backend: &[String], doors: Vec<(std::net::TcpListen
         live: live::Live::new(),
         folders: Arc::new(sync::Folders::new(state)),
         sessions: state.join("sessions"),
+        store: Arc::new(store::Store::new(state)),
+        talk: talk::Talk::new(),
         pages: Arc::default(),
         policy: watch::Sender::new(None),
         ready: watch::Sender::new(false),
@@ -186,16 +191,19 @@ async fn serve(state: &Path, backend: &[String], doors: Vec<(std::net::TcpListen
         log(format!("the server ended ({why}), started again in {:.1} s", wait.as_secs_f32()));
         tokio::select! {
             _ = tokio::time::sleep(wait) => {}
-            _ = term.recv() => return Ok(()),
-            _ = int.recv() => return Ok(()),
+            _ = term.recv() => break,
+            _ = int.recv() => break,
         }
         wait = (wait * 2).min(Duration::from_secs(10));
     }
+    front.talk.close().await; // answers go on without Python
+    Ok(())
 }
 
 async fn stop(front: &Front, mut child: tokio::process::Child, mut accepting: tokio::task::JoinSet<()>) -> Result<(), Failure> {
     accepting.shutdown().await; // no new visitor; the requests under way end with Python
     front.live.close_all();
+    front.talk.close().await; // Python keeps a copy of each answer
     if let Some(pid) = child.id() {
         sys::terminate(pid);
     }
@@ -315,17 +323,17 @@ async fn listen(front: &Front) -> Result<(), Failure> {
     }
 }
 
-/// How many pages are open: Python works less when there is none.
+/// How many pages are open (Python works less when there is none), and the answers under way.
 async fn tell_browsers(front: Arc<Front>) {
-    let (mut count, mut ready) = (front.live.count.subscribe(), front.ready.subscribe());
+    let (mut count, mut ready, mut answers) = (front.live.count.subscribe(), front.ready.subscribe(), front.talk.state.subscribe());
     loop {
         let up = *ready.borrow_and_update();
-        let n = *count.borrow_and_update();
+        let news = json!({"open": *count.borrow_and_update(), "answers": *answers.borrow_and_update()}).to_string();
         if up {
-            let told = ask(&front.socket, "POST", "/_core/browsers", json!({ "open": n }).to_string());
+            let told = ask(&front.socket, "POST", "/_core/browsers", news);
             let _ = tokio::time::timeout(Duration::from_secs(10), told).await;
         }
-        let changed = tokio::select! { r = count.changed() => r, r = ready.changed() => r };
+        let changed = tokio::select! { r = count.changed() => r, r = ready.changed() => r, r = answers.changed() => r };
         if changed.is_err() {
             return;
         }

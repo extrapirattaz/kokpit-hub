@@ -21,6 +21,7 @@ from . import bus, config
 
 FD_ENV = "KOKPIT_CORE_SOCKET_FD"
 PEER, SCHEME, CALL = b"x-kokpit-core-peer", b"x-kokpit-core-scheme", b"x-kokpit-core-call"
+PLAN = b"x-kokpit-core-plan"      # an answer of a model: the front can carry it (kokpit_chat.plan_for_front)
 NEWS_S = 5.0            # how often the front hears from here at least; it gives up after 60 s of silence
 
 
@@ -95,24 +96,35 @@ class Behind:
     async def __call__(self, scope, receive, send) -> None:
         if scope["type"] not in ("http", "websocket"):
             return await self.app(scope, receive, send)
-        ours = {k: v.decode("latin-1") for k, v in scope["headers"] if k in (PEER, SCHEME, CALL)}
+        ours = {k: v.decode("latin-1") for k, v in scope["headers"] if k in (PEER, SCHEME, CALL, PLAN)}
         if CALL in ours and scope["type"] == "http":
-            return await (self._feed if scope["path"] == "/_core/feed" else self._browsers)(receive, send)
+            return await (self._feed(receive, send) if scope["path"] == "/_core/feed" else self._call(scope["path"], receive, send))
         https = ours.get(SCHEME) == "https"
-        scope = {**scope, "headers": [(k, v) for k, v in scope["headers"] if k not in (PEER, SCHEME, CALL)],
-                 "client": (ours.get(PEER, "?"), 0), "server": self.server,
+        scope = {**scope, "headers": [(k, v) for k, v in scope["headers"] if k not in (PEER, SCHEME, CALL, PLAN)],
+                 "client": (ours.get(PEER, "?"), 0), "server": self.server, "kokpit_plan": ours.get(PLAN, ""),
                  "scheme": {"http": "http", "websocket": "ws"}[scope["type"]] + ("s" if https else "")}
         await self.app(scope, receive, send)
 
-    async def _browsers(self, receive, send) -> None:
+    async def _call(self, path: str, receive, send) -> None:
         body = b""
         while (msg := await receive())["type"] == "http.request":
             body += msg.get("body", b"")
             if not msg.get("more_body"):
                 break
-        bus.core_browsers(int(json.loads(body)["open"]))
-        await send({"type": "http.response.start", "status": 204, "headers": []})
-        await send({"type": "http.response.body", "body": b""})
+        said, answer = json.loads(body), None
+        from . import kokpit_chat, kokpit_context
+        if path == "/_core/browsers":
+            bus.core_browsers(int(said["open"]))
+            kokpit_chat.front_answers = said["answers"]
+        elif path == "/_core/tool":
+            answer = await kokpit_chat.tool_for_front(said)
+        elif path == "/_core/saved":
+            try:
+                await asyncio.to_thread(kokpit_context.save_files, said["member"], said["chat"])
+            except OSError as e:                     # the database has it all: a full or read-only folder stops nothing
+                kokpit_chat.log.warning("kokpit: conversation %s not written to its folder: %s", said["chat"], e)
+        await send({"type": "http.response.start", "status": 200, "headers": [(b"content-type", b"application/json")]})
+        await send({"type": "http.response.body", "body": json.dumps(answer).encode()})
 
     async def _feed(self, receive, send) -> None:
         """One JSON per line: {"policy": …} first and when it changes, {"topics": […]}, {} to say it is alive."""

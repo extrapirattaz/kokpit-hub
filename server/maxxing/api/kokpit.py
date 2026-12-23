@@ -19,10 +19,10 @@ from typing import Literal
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel, Field
 
-from .. import config, kokpit_memory, workspace
+from .. import config, corelink, kokpit_memory, workspace
 from .. import local_models as lm
 from .. import kokpit_access as access
 from .. import kokpit_chat as chat
@@ -450,7 +450,7 @@ async def send(cid: str, request: Request, member: dict = Depends(_member)):
     content = await _run(chat.compose, body.get("text"), body.get("documents") or [])
     token = request.cookies.get(COOKIE)
     title = " ".join(body["text"].split())[:60]
-    return _lines(chat.answer(member["id"], cid, content, title, model, lambda: access.member_of(token)))
+    return await _answer(request, member["id"], cid, content, title, model, lambda: access.member_of(token))
 
 
 @router.post("/kokpit/api/chats/{cid}/prepare")
@@ -461,7 +461,7 @@ async def member_prepare(cid: str, request: Request, member: dict = Depends(_mem
     await _run(access.check, member, found["mode"], model)
     await _run(access.tokens_left, member)
     token = request.cookies.get(COOKIE)
-    return _lines(chat.answer(member["id"], cid, None, "", model, lambda: access.member_of(token)))
+    return await _answer(request, member["id"], cid, None, "", model, lambda: access.member_of(token))
 
 
 async def _picked(request: Request) -> str:
@@ -469,6 +469,16 @@ async def _picked(request: Request) -> str:
     if not isinstance(model, str) or not model:
         raise HTTPException(422, detail={"error": "invalid", "message": "A model is needed"})
     return model
+
+
+async def _answer(request: Request, *what) -> Response:
+    """The answer of a model: carried by the front when it asks to (its header tells it this is only the plan). The front
+    also knows who has an answer already, whoever carries it."""
+    front = request.scope.get("kokpit_plan")
+    if front == "busy":
+        return _lines(chat.said(*chat.BUSY))
+    plan = await chat.plan_for_front(*what) if front else None
+    return _lines(chat.answer(*what)) if plan is None else JSONResponse(plan, headers={corelink.PLAN.decode(): "1"})
 
 
 def _lines(stream) -> StreamingResponse:
@@ -644,8 +654,9 @@ async def talk_send(cid: str, request: Request):
     content = await _run(chat.compose, body.get("text"), body.get("documents") or [])
     me = await _owner()
     title = " ".join(body["text"].split())[:60]
-    return _lines(chat.hermes(cid, content, title) if harness else
-                  chat.answer(OWNER_ID, cid, content, title, model, lambda: me, body.get("control") is True))
+    if harness:
+        return _lines(chat.hermes(cid, content, title))
+    return await _answer(request, OWNER_ID, cid, content, title, model, lambda: me, body.get("control") is True)
 
 
 @router.post("/api/kokpit/talk/{cid}/prepare", dependencies=OWNER)
@@ -653,7 +664,7 @@ async def talk_prepare(cid: str, request: Request):
     model = await _picked(request)
     await _run(access.chat, OWNER_ID, cid)
     me = await _owner()
-    return _lines(chat.answer(OWNER_ID, cid, None, "", model, lambda: me))
+    return await _answer(request, OWNER_ID, cid, None, "", model, lambda: me)
 
 
 def _sandbox_ok() -> bool:

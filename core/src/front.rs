@@ -22,13 +22,17 @@ use crate::auth::{session_id, Auth, Checker, COOKIE};
 use crate::journal::{is_id, Follower};
 use crate::live::{Live, Slot};
 use crate::page::{accepts, decode, gzip, Pages};
+use crate::store::{No, Store, OWNER};
 use crate::sync::{Ask, Folders, Refused};
+use crate::talk::{self, Asks, Busy, Plan, Talk, PLAN};
 
 pub type Failure = Box<dyn std::error::Error + Send + Sync>;
 pub type Body = UnsyncBoxBody<Bytes, Failure>;
 /// A visitor's place among the connections, given back when the last holder drops it.
 pub type Seat = Arc<dyn std::any::Any + Send + Sync>;
 
+/// The cookie of a member's device (api/kokpit.py).
+const DEVICE: &str = "kk_device";
 /// Headers only this program may set: Python believes them (corelink.py).
 pub const OURS: &str = "x-kokpit-core";
 const WAIT_READY: Duration = Duration::from_secs(20);
@@ -112,6 +116,8 @@ pub struct Front {
     pub folders: Arc<Folders>,
     /// The folder of the conversations.
     pub sessions: PathBuf,
+    pub store: Arc<Store>,
+    pub talk: Arc<Talk>,
     pub policy: watch::Sender<Option<Policy>>,
     /// Python answers.
     pub ready: watch::Sender<bool>,
@@ -135,10 +141,10 @@ fn unavailable() -> Response<Body> {
     r
 }
 
-fn cookie(headers: &HeaderMap) -> Option<String> {
+fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     // lossy: another program of this machine may have set a cookie that is not ASCII, its own affair
     let all = String::from_utf8_lossy(headers.get(header::COOKIE)?.as_bytes());
-    let found = all.split(';').filter_map(|c| c.split_once('=')).rfind(|(k, _)| k.trim() == COOKIE)?;
+    let found = all.split(';').filter_map(|c| c.split_once('=')).rfind(|(k, _)| k.trim() == name)?;
     Some(found.1.trim().trim_matches('"').to_owned())
 }
 
@@ -170,6 +176,80 @@ fn same_secret(given: &[u8], secret: &[u8]) -> bool {
     // hashes: neither the length nor the first different byte shows in the time taken
     let (a, b) = (Sha256::digest(given), Sha256::digest(secret));
     a.iter().zip(b.iter()).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// A person's request on their conversations that needs nothing of Python. An id of another kind is Python's to refuse.
+#[derive(Debug, PartialEq)]
+enum Own {
+    Ping,
+    Chats,
+    Read(String),
+    Hide(String),
+}
+
+impl Own {
+    /// `/kokpit/api/…`: a member's.
+    fn member(method: &Method, path: &str) -> Option<Self> {
+        match path.strip_prefix("/kokpit/api/")? {
+            "ping" if method == Method::GET => Some(Self::Ping),
+            "chats" if method == Method::GET => Some(Self::Chats),
+            rest => Self::one(method, rest.strip_prefix("chats/")?),
+        }
+    }
+
+    fn one(method: &Method, id: &str) -> Option<Self> {
+        let known = !id.is_empty() && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        match *method {
+            Method::GET if known => Some(Self::Read(id.into())),
+            Method::DELETE if known => Some(Self::Hide(id.into())),
+            _ => None,
+        }
+    }
+
+    /// `token`: a member's device; None: the owner, signed in.
+    fn answer(&self, store: &Store, token: Option<&str>) -> Result<Value, No> {
+        let member = if token.is_some() { Some(store.member_of(token)?) } else { None };
+        let who = member.as_ref().map_or(OWNER, |m| m.id.as_str());
+        let may = |v: &Value| member.as_ref().map_or(Ok(()), |m| m.check(v["mode"].as_str().unwrap_or("")));
+        Ok(match self {
+            Self::Ping => member.map_or(Value::Null, |m| json!({"minutes_today": m.minutes_today, "daily_minutes": m.daily_minutes})),
+            Self::Chats => store.chats(who)?.into_iter().filter(|c| may(c).is_ok()).collect(),
+            Self::Read(id) => {
+                let found = store.chat(who, id)?;
+                may(&found)?;
+                found
+            }
+            Self::Hide(id) => {
+                store.hide_chat(who, id)?;
+                json!({"ok": true})
+            }
+        })
+    }
+}
+
+fn answered(v: &Value, gz: bool) -> Response<Body> {
+    let raw = v.to_string().into_bytes();
+    let z = (gz && (GZIP_LEAST..=GZIP_MOST).contains(&(raw.len() as u64))).then(|| gzip(&raw)).flatten();
+    let mut r = error(StatusCode::OK, "", "");
+    if z.is_some() {
+        r.headers_mut().insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+        r.headers_mut().insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+    }
+    *r.body_mut() = full(z.unwrap_or_else(|| raw.into()));
+    r
+}
+
+fn flowing(frames: tokio::sync::mpsc::Receiver<Bytes>, kind: &'static str) -> Response<Body> {
+    let mut r = Response::new(StreamBody::new(Frames(frames)).boxed_unsync());
+    let h = r.headers_mut();
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(kind));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    h.insert("x-accel-buffering", HeaderValue::from_static("no"));
+    r
+}
+
+fn no(status: u16, code: &str, message: &str) -> Response<Body> {
+    error(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), code, message)
 }
 
 fn is_session_stream(path: &str) -> bool {
@@ -222,6 +302,11 @@ impl Front {
         let policy = self.policy.borrow().clone();
         let raw = req.uri().path().to_owned();
         if !raw.starts_with("/api/") {
+            if let Some(own) = Own::member(req.method(), &raw) {
+                if let Some(done) = self.own(own, req.headers(), true).await {
+                    return done;
+                }
+            }
             let plain = decode(&raw).and_then(|p| p.strip_prefix('/').map(str::to_owned));
             if let (Some(policy), Some(path)) = (policy, plain) {
                 let first = path.split('/').next().unwrap_or("");
@@ -234,7 +319,7 @@ impl Front {
             }
             return self.forward(req, None).await;
         }
-        let cookie = cookie(req.headers());
+        let cookie = cookie(req.headers(), COOKIE);
         let mutating = matches!(*req.method(), Method::POST | Method::PUT | Method::PATCH | Method::DELETE);
         if mutating && policy.is_some_and(|p| !p.is_open(&raw)) && self.auth.check(cookie.as_deref()) == Auth::No {
             return sign_in(); // nothing of an unknown visitor's request is read
@@ -242,6 +327,13 @@ impl Front {
         if let Some(ask) = Ask::of(req.method().as_str(), &raw) {
             if self.auth.check(cookie.as_deref()) == Auth::Yes {
                 return self.exchange(req, ask).await;
+            }
+        }
+        if let Some(own) = raw.strip_prefix("/api/kokpit/talk/").and_then(|id| Own::one(req.method(), id)) {
+            if self.auth.check(cookie.as_deref()) == Auth::Yes {
+                if let Some(done) = self.own(own, req.headers(), false).await {
+                    return done;
+                }
             }
         }
         if req.method() != Method::GET || (raw != "/api/stream" && !is_session_stream(&raw)) {
@@ -290,12 +382,7 @@ impl Front {
         } else {
             self.live.open(self.auth.clone(), cookie, slot)
         };
-        let mut r = Response::new(StreamBody::new(Frames(frames)).boxed_unsync());
-        let h = r.headers_mut();
-        h.insert(header::CONTENT_TYPE, HeaderValue::from_static("text/event-stream; charset=utf-8"));
-        h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
-        h.insert("x-accel-buffering", HeaderValue::from_static("no"));
-        r
+        flowing(frames, "text/event-stream; charset=utf-8")
     }
 
     /// A step of a folder's exchange with a computer (sync.rs), without Python.
@@ -312,25 +399,28 @@ impl Front {
         };
         let folders = self.folders.clone();
         let done = tokio::task::spawn_blocking(move || match folders.answer(&ask, &query, &body, &crate::sys::stamp()) {
-            Ok(v) => {
-                let raw = v.to_string().into_bytes();
-                let z = (gz && (GZIP_LEAST..=GZIP_MOST).contains(&(raw.len() as u64))).then(|| gzip(&raw)).flatten();
-                let mut r = error(StatusCode::OK, "", "");
-                if z.is_some() {
-                    r.headers_mut().insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
-                    r.headers_mut().insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
-                }
-                *r.body_mut() = full(z.unwrap_or_else(|| raw.into()));
-                r
-            }
-            Err(Refused(status, code, message)) => {
-                error(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), code, &message)
-            }
+            Ok(v) => answered(&v, gz),
+            Err(Refused(status, code, message)) => no(status, code, &message),
         });
         done.await.unwrap_or_else(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "internal", "The exchange failed"))
     }
 
-    async fn wait_ready(&self) -> bool {
+    /// A person's own conversations. None: only Python can answer.
+    async fn own(&self, own: Own, headers: &HeaderMap, member: bool) -> Option<Response<Body>> {
+        let (csrf, missing) = if member { ("x-kokpit", "Missing X-Kokpit header") } else { ("x-maxxing", "Missing X-Maxxing header") };
+        if matches!(own, Own::Hide(_)) && headers.get(csrf).is_none_or(|v| v != "1") {
+            return Some(error(StatusCode::FORBIDDEN, "csrf", missing));
+        }
+        let (store, gz) = (self.store.clone(), accepts(headers, "gzip"));
+        let token = member.then(|| cookie(headers, DEVICE).unwrap_or_default());
+        tokio::task::spawn_blocking(move || match own.answer(&store, token.as_deref()) {
+            Ok(v) => Some(answered(&v, gz)),
+            Err(No::Refused(status, code, message)) => Some(no(status, code, &message)),
+            Err(No::Python(_)) => None,
+        }).await.ok().flatten()
+    }
+
+    pub async fn wait_ready(&self) -> bool {
         let mut ready = self.ready.subscribe();
         let up = tokio::time::timeout(WAIT_READY, ready.wait_for(|r| *r)).await;
         matches!(up, Ok(Ok(_)))
@@ -350,7 +440,7 @@ impl Front {
     }
 
     /// To Python, on a connection of its own: there is none kept open that Python could be closing meanwhile.
-    async fn forward(&self, mut req: Request<Incoming>, slot: Option<Slot>) -> Response<Body> {
+    async fn forward(self: &Arc<Self>, mut req: Request<Incoming>, slot: Option<Slot>) -> Response<Body> {
         if !self.wait_ready().await {
             return unavailable();
         }
@@ -359,6 +449,20 @@ impl Front {
         let seat = req.extensions().get::<Seat>().cloned();
         let upgrade = req.headers().get(header::UPGRADE).cloned();
         let browser = upgrade.is_some().then(|| hyper::upgrade::on(&mut req));
+        let device = cookie(req.headers(), DEVICE);
+        let who = match decode(req.uri().path()).and_then(|p| talk::asks(req.method(), &p)) {
+            None => None,
+            Some(asks) => {
+                let (store, token) = (self.store.clone(), device.clone().unwrap_or_default());
+                tokio::task::spawn_blocking(move || match asks {
+                    _ if !store.usable() => None,
+                    Asks::Owner(chat) => Some(format!("{OWNER}/{chat}")),
+                    Asks::Member => store.owner_of(&token).ok().flatten(),
+                }).await.ok().flatten()
+            }
+        };
+        // before Python counts what is left today: an answer that ends meanwhile is counted
+        let busy = who.as_deref().map(|w| self.talk.claim(w));
         let h = req.headers_mut();
         let named: Vec<HeaderName> = values(h, "connection").iter().filter_map(|n| n.parse().ok()).collect();
         for k in named.iter().filter(|k| !k.as_str().starts_with(OURS)) {
@@ -370,6 +474,10 @@ impl Front {
         if api {
             h.remove(header::ACCEPT_ENCODING); // compressed here
         }
+        if let Some(free) = &busy {
+            h.insert(PLAN, HeaderValue::from_static(if free.is_some() { "1" } else { "busy" }));
+        }
+        let mut busy = busy.flatten();
         if let Some(u) = upgrade {
             h.insert(header::UPGRADE, u);
             h.insert(header::CONNECTION, HeaderValue::from_static("upgrade"));
@@ -401,13 +509,21 @@ impl Front {
             });
             return res.map(|_| full(Bytes::new()));
         }
+        if let Some(busy) = busy.take_if(|_| res.headers().contains_key(PLAN)) {
+            let plan = res.into_body().collect().await.ok().and_then(|b| serde_json::from_slice::<Plan>(&b.to_bytes()).ok());
+            let Some(plan) = plan else {
+                eprintln!("kokpit-core: the plan of an answer is not understood");
+                return error(StatusCode::BAD_GATEWAY, "bad_gateway", "The server did not answer, try again");
+            };
+            return flowing(talk::start(self.clone(), plan, device, busy), "application/x-ndjson");
+        }
         for k in HOP {
             res.headers_mut().remove(k);
         }
         if gz && worth_gzip(res.headers()) {
             return compress(res, line).await;
         }
-        res.map(|b| Held { body: b, _slot: slot, _line: line }.boxed_unsync())
+        res.map(|b| Held { body: b, _slot: slot, _busy: busy, _line: line }.boxed_unsync())
     }
 }
 
@@ -459,6 +575,7 @@ async fn compress(res: Response<Incoming>, _line: Line) -> Response<Body> {
 struct Held {
     body: Incoming,
     _slot: Option<Slot>,
+    _busy: Option<Busy>, // an answer Python carries
     _line: Line,
 }
 
@@ -515,11 +632,25 @@ mod tests {
 
     #[test]
     fn the_last_cookie_of_the_name_counts() {
-        assert_eq!(cookie(&headers(&[("cookie", "a=1; mx_session=x; mx_session=\"y.z\"")])).as_deref(), Some("y.z"));
-        assert_eq!(cookie(&headers(&[("cookie", "xmx_session=1")])), None);
+        assert_eq!(cookie(&headers(&[("cookie", "a=1; mx_session=x; mx_session=\"y.z\"")]), COOKIE).as_deref(), Some("y.z"));
+        assert_eq!(cookie(&headers(&[("cookie", "xmx_session=1")]), COOKIE), None);
         let mut h = HeaderMap::new();
         h.insert("cookie", HeaderValue::from_bytes(b"other=\xe9; mx_session=y").unwrap());
-        assert_eq!(cookie(&h).as_deref(), Some("y"));
+        assert_eq!(cookie(&h, COOKIE).as_deref(), Some("y"));
+    }
+
+    #[test]
+    fn a_persons_own_conversations_and_nothing_else() {
+        let (get, del) = (Method::GET, Method::DELETE);
+        assert_eq!(Own::member(&get, "/kokpit/api/ping"), Some(Own::Ping));
+        assert_eq!(Own::member(&get, "/kokpit/api/chats"), Some(Own::Chats));
+        assert_eq!(Own::member(&get, "/kokpit/api/chats/0a"), Some(Own::Read("0a".into())));
+        assert_eq!(Own::member(&del, "/kokpit/api/chats/0a"), Some(Own::Hide("0a".into())));
+        for p in ["/kokpit/api/me", "/kokpit/api/chats/", "/kokpit/api/chats/0a/messages", "/kokpit/api/chats/%30", "/kokpit/ping", "/ping"] {
+            assert_eq!(Own::member(&get, p), None, "{p}");
+        }
+        assert_eq!(Own::member(&Method::POST, "/kokpit/api/chats"), None);
+        assert_eq!(Own::member(&Method::HEAD, "/kokpit/api/ping"), None);
     }
 
     #[test]

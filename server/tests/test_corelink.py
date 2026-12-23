@@ -28,7 +28,7 @@ def _port() -> int:
 
 
 class Hub:
-    def __init__(self, mx: dict, monkeypatch, cwd=Path(__file__).parents[1], start=(sys.executable, "-m", "maxxing")) -> None:
+    def __init__(self, mx: dict, monkeypatch, cwd=Path(__file__).parents[1], start=(sys.executable, "-m", "maxxing"), core=str(CORE)) -> None:
         self.port = _port()
         dist = mx["tmp"] / "dist"
         (dist / "assets").mkdir(parents=True)
@@ -36,7 +36,7 @@ class Hub:
         (dist / "assets" / "a.js").write_text("1;" * 2000)
         security.set_password("correct horse battery")
         self.cookies = {security.COOKIE: security.make_cookie()}
-        env = {**os.environ, "KOKPIT_CORE": str(CORE), "MAXXING_WEB_DIST": str(dist), "XDG_RUNTIME_DIR": str(mx["tmp"]),
+        env = {**os.environ, "KOKPIT_CORE": core, "MAXXING_WEB_DIST": str(dist), "XDG_RUNTIME_DIR": str(mx["tmp"]),
                "MAXXING_CRONTAB_FILE": str(mx["tmp"] / "crontab"), "MAXXING_CLAUDE_UPDATE": "0", "MAXXING_LICENSE_PING": "0",
                "MAXXING_AUTH_CHECK": "0", "MAXXING_SYSTEM_TZ": "0", "MAXXING_NO_TELEMETRY": "1", "HOME": str(mx["tmp"])}
         self.log = open(mx["tmp"] / "hub.log", "w+")
