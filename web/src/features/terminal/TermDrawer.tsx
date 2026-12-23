@@ -99,7 +99,7 @@ export default function TermDrawer({ sid, places, onQuote, onHide, nativeModel }
     if (s?.trim()) onQuote('```\n' + s.replace(/\s+$/, '') + '\n```')
   }
 
-  // height: drag the top edge (desktop); a phone takes most of the column
+  // height: drag the top edge (desktop); a phone takes most of the column, less when the message box needs the room
   const [h, setH] = React.useState(drawer?.height ?? 280)
   const drag = (e: React.PointerEvent) => {
     const y0 = e.clientY
@@ -120,7 +120,7 @@ export default function TermDrawer({ sid, places, onQuote, onHide, nativeModel }
   const total = data?.terms.length ?? 0
 
   return (
-    <div className="relative flex shrink-0 flex-col border-t bg-background" style={{ height: mobile ? '58dvh' : h }} data-testid="term-drawer">
+    <div className={cn('relative flex flex-col border-t bg-background', mobile ? 'min-h-0' : 'shrink-0')} style={{ height: mobile ? '58dvh' : h }} data-testid="term-drawer">
       {!mobile && <div className="absolute inset-x-0 -top-1 z-10 h-2 cursor-row-resize" onPointerDown={drag} aria-hidden />}
       <div className="flex h-9 shrink-0 items-center gap-1 border-b px-1.5 pointer-coarse:h-11">
         <SquareTerminal className="ml-1 size-3.5 shrink-0 text-muted-foreground" />
