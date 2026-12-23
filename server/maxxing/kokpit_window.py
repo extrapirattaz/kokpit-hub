@@ -1,6 +1,6 @@
 """Kokpit: how far a conversation goes with a model before it is summarized. Chosen by the person, model by model
-(config `model_context`): a number of tokens, or "max", all this model can take. Without a choice, the general setting
-(Settings -> Engine) applies as before.
+(config `model_context`): a number of tokens, or "max", all this model can take. Without a choice, a model of this
+network is summarized when a fifth of its window is left, and never above the general setting (Settings -> Engine).
 
 The harness is told of a window just large enough for that number and its answer (providers.local_context_window), so
 that it summarizes on time inside a long turn too, whatever the harness. Standard library only: the turns run it."""
@@ -11,6 +11,7 @@ from . import config
 MAXIMUM = "max"
 LEAST, MOST = 16_000, 4_000_000        # below, a harness's own instructions leave no room for a conversation
 ANSWER = 16_384
+GENERAL_MIN = 100_000                  # sessions.runner.AUTO_COMPACT_MIN
 
 
 def ref_of(model: str) -> str:
@@ -60,25 +61,32 @@ def limit(model: str, window: int | None) -> int | None:
     return min(c, most) if most else c
 
 
-def told(model: str, window: int | None, margin: int = 0) -> int | None:
-    """The window a harness is given for this model. `margin`: what it keeps free on top of its answer."""
-    at = limit(model, window)
+def auto(window: int | None, cfg: dict | None = None) -> int | None:
+    """Where a conversation is summarized without a choice; None: never (the general setting is off), or not known."""
+    general = config.int_setting(config.load_config() if cfg is None else cfg, "auto_compact_tokens")
+    if general <= 0 or not window:
+        return None
+    return min(max(general, GENERAL_MIN), window - max(_answer(window), window // 5))
+
+
+def told(model: str, window: int | None, margin: int = 0, smart: bool = False) -> int | None:
+    """The window a harness is given for this model. `margin`: what it keeps free on top of its answer. `smart`: without
+    a choice, the one that makes it summarize at `auto` (Chat sends all that fits)."""
+    at = limit(model, window) or (auto(window) if smart else None)
     # it keeps a quarter of what it is told for its answer, at most ANSWER
     return min(window, at + margin + min(ANSWER, (at + margin) // 3)) if at and window else window
 
 
 def threshold(model: str) -> int | None:
-    """`limit`, with the window this model's server says."""
-    if not model or choice(model) is None:
+    """`limit`, or `auto` without a choice, with the window this model's server says."""
+    if not model:
         return None
-    return limit(model, served(model))
+    window = served(model)
+    return limit(model, window) or auto(window)
 
 
 def view(model: str, cfg: dict) -> dict:
     """{window, choice, at (where it is summarized now, None: never), auto (where it would be without a choice)}."""
-    from .sessions import resume
-    from .sessions.runner import AUTO_COMPACT_MIN
     w = served(model)
-    general = config.int_setting(cfg, "auto_compact_tokens")
-    auto = resume.fit(max(general, AUTO_COMPACT_MIN), w) if general > 0 else None
-    return {"model": ref_of(model), "window": w, "choice": choice(model), "at": limit(model, w) or auto, "auto": auto, "least": LEAST}
+    usual = auto(w, cfg)
+    return {"model": ref_of(model), "window": w, "choice": choice(model), "at": limit(model, w) or usual, "auto": usual, "least": LEAST}

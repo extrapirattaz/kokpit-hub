@@ -14,6 +14,8 @@ const OLLAMA_CONTEXT: u64 = 262_144; // the Hub's OLLAMA_CONTEXT
 const ANSWER: u64 = 16_384;
 const LEAST: u64 = 16_000;
 const MOST: u64 = 4_000_000;
+const GENERAL: u64 = 300_000; // config.py auto_compact_tokens
+const GENERAL_MIN: u64 = 100_000;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Model {
@@ -109,7 +111,7 @@ pub fn named<'a>(all: &'a [Model], wanted: &str) -> Res<&'a Model> {
 
 #[derive(Debug, PartialEq)]
 pub enum Choice {
-    None,
+    Auto(u64), // the Hub's general ceiling, 0: never summarized by the Hub
     Max,
     Tokens(u64),
 }
@@ -120,9 +122,14 @@ pub fn choice(state: &Path, id: &str) -> Choice {
         Some("ollama" | "delta") => id.to_owned(),
         _ => format!("delta/{id}"),
     };
-    match &read_json(&state.join("config.json"))["model_context"][key] {
+    let config = read_json(&state.join("config.json"));
+    let general = || match config["auto_compact_tokens"].as_u64().unwrap_or(GENERAL) {
+        0 => 0,
+        n => n.max(GENERAL_MIN),
+    };
+    match &config["model_context"][key] {
         Value::String(s) if s == "max" => Choice::Max,
-        v => v.as_u64().map_or(Choice::None, |n| Choice::Tokens(n.clamp(LEAST, MOST))),
+        v => v.as_u64().map_or_else(|| Choice::Auto(general()), |n| Choice::Tokens(n.clamp(LEAST, MOST))),
     }
 }
 
@@ -131,7 +138,8 @@ pub fn told(choice: &Choice, window: Option<u64>, margin: u64) -> Option<u64> {
     let w = window?;
     let most = w - (w / 4).min(ANSWER);
     let at = match choice {
-        Choice::None => return window,
+        Choice::Auto(0) => return window,
+        Choice::Auto(general) => (*general).min(w - (w / 4).min(ANSWER).max(w / 5)),
         Choice::Max => most,
         Choice::Tokens(n) => (*n).min(most),
     };
@@ -176,7 +184,8 @@ mod tests {
 
     #[test]
     fn the_window_told_follows_the_choice_made_in_the_hub() {
-        for (c, w, margin, want) in [(Choice::None, 262_144, 13_000, 262_144), (Choice::Max, 262_144, 0, 262_144), (Choice::Tokens(32_000), 262_144, 0, 42_666),
+        for (c, w, margin, want) in [(Choice::Auto(0), 262_144, 13_000, 262_144), (Choice::Auto(300_000), 262_144, 0, 226_100), (Choice::Auto(400_000), 1_048_576, 0, 416_384),
+            (Choice::Auto(300_000), 65_536, 0, 65_536), (Choice::Max, 262_144, 0, 262_144), (Choice::Tokens(32_000), 262_144, 0, 42_666),
             (Choice::Tokens(32_000), 262_144, 13_000, 60_000), (Choice::Tokens(900_000), 65_536, 13_000, 65_536)] {
             assert_eq!(told(&c, Some(w), margin), Some(want), "{c:?} {w} {margin}");
         }

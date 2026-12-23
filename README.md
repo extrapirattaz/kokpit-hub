@@ -133,7 +133,9 @@ the Internet behind HTTPS.
   Copilot, Qwen Code, Pi, DeepSeek Harness, Vibe, Hermes), then a model of the server, and the tool opens on it with the
   context you chose in the Hub. `kokpit watch` follows an agent live. In Work, the terminal button under a conversation
   opens the tool's own interface on the same model (the terminal is off until you turn it on with your password).
-- **Context of each model**: how far a conversation goes before it is summarized, chosen model by model.
+- **Context of each model**: a click on the gauge of a conversation says how far it goes before it is summarized: the
+  model's maximum, a number of tokens, or **Automatic**, which keeps a fifth of the model's window free and never passes
+  the general limit of Settings -> Engine. Every harness is told, so it also works in the middle of a long turn.
 - Local models in VS Code: pick a model and its context on the same page, or ask the guide ("I want this model in VS Code
   with its largest context"). Kokpit writes in a group of its own and leaves your other VS Code models alone.
 - In the Windows app, SSH and sync -> Folders kept in sync: a folder of the PC and its copy on the server stay the same both

@@ -15,9 +15,26 @@ def test_one_name_per_model():
     assert kw.ref_of("sglang/qwen4") == kw.ref_of("delta/sglang/qwen4") == "delta/sglang/qwen4"
 
 
-def test_without_a_choice_nothing_changes(window):
+@pytest.mark.parametrize("window, at", [(65_536, 49_152), (131_072, 104_858), (262_144, 209_716), (1_048_576, 300_000)])
+def test_without_a_choice_a_fifth_of_the_window_is_kept(monkeypatch, window, at):
+    monkeypatch.setattr(providers, "served_window", lambda pid, name: window)
+    config.update_config(auto_compact_tokens=300_000)
+    assert kw.threshold("ollama/m") == kw.view("m", config.load_config())["at"] == at
+    told = providers.local_context_window("ollama", "m")
+    assert at + 16_384 <= told <= window                                 # the harness has room for its answer
+    assert kokpit_context.window("m") == window                          # Chat sends all that fits
+
+
+def test_the_general_setting_turns_it_off_and_has_a_floor(window):
+    from maxxing.sessions import runner
+    assert kw.GENERAL_MIN == runner.AUTO_COMPACT_MIN
+    config.update_config(auto_compact_tokens=0)
+    assert kw.threshold("ollama/m") is None and providers.local_context_window("ollama", "m") == 262144
+
+
+def test_a_model_whose_window_is_not_known_follows_the_general_setting(monkeypatch):
+    monkeypatch.setattr(providers, "served_window", lambda pid, name: None)
     assert kw.threshold("ollama/m") is None
-    assert providers.local_context_window("ollama", "m") == 262144
 
 
 def test_a_number_of_tokens_reaches_the_harness_and_chat(window):
@@ -26,9 +43,9 @@ def test_a_number_of_tokens_reaches_the_harness_and_chat(window):
     assert providers.local_context_window("ollama", "m") == 64_000 + kw.ANSWER
     assert kokpit_context.window("m") == 64_000 + kw.ANSWER
     assert kokpit_context.window("m", served=True) == 262144
-    assert providers.local_context_window("ollama", "other") == 262144
+    assert kw.threshold("ollama/other") != 64_000
     kw.choose("ollama/m", None)
-    assert kw.threshold("m") is None
+    assert kw.threshold("m") == kw.threshold("ollama/other")
 
 
 @pytest.mark.parametrize("n", [16_000, 32_000, 64_000, 200_000])
@@ -62,7 +79,8 @@ def test_a_wrong_value_is_refused(bad):
 @pytest.mark.parametrize("kept", ["x", [1], {"ollama/m": "x"}, {"ollama/m": True}])
 def test_a_hand_edited_setting_never_stops_a_turn(window, kept):
     config.replace_config(model_context=kept)
-    assert kw.threshold("m") is None
+    config.update_config(auto_compact_tokens=300_000)
+    assert kw.choice("m") is None and kw.threshold("m") == 209_716
 
 
 def test_the_chosen_ceiling_replaces_the_general_one():

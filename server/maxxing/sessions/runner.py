@@ -1199,7 +1199,7 @@ class Runner:
         if err is not None or a.stopped or not a.context_tokens:
             return
         # Jarvis's own conversation keeps its own, lower threshold
-        chosen = None if cfg.get("auto_compact_own") else kokpit_window.threshold(model)      # the person's, for this model
+        chosen = None if cfg.get("auto_compact_own") else kokpit_window.threshold(model)      # the person's or its own, for a local model
         if limit <= 0 and not chosen:
             return
         asked = max(limit, AUTO_COMPACT_MIN)
@@ -1219,7 +1219,7 @@ class Runner:
                 return                                 # mostly fixed context: a summary would save nothing
             m["queue"] = [{"text": SUMMARY_PROMPT, "attachments": [], "source": "system", "kind": "compact",
                            "auto": True, "at": time.time()}] + q
-        small = " - the limit chosen for this model" if chosen else f" - this model's window is {window // 1000}k" if window and limit < asked else ""
+        small = " - the limit of this model" if chosen else f" - this model's window is {window // 1000}k" if window and limit < asked else ""
         self.note(f"The context reached {a.context_tokens // 1000}k tokens: Harness summarizes this session and "
                   f"continues in a fresh thread (automatic compaction, Settings -> Engine{small}). The history stays "
                   "displayed here.")
