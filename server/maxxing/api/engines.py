@@ -38,7 +38,7 @@ from ..security import no_cloud, require_auth
 router = APIRouter(prefix="/api/engines", tags=["engines"], dependencies=[Depends(require_auth)])
 _installing: set[str] = set()
 _lock = threading.Lock()
-KOKPIT_HARNESSES = ("claude-code", "codex", "opencode", "vibe", "copilot")
+KOKPIT_HARNESSES = ("claude-code", "codex", "opencode", "vibe", "copilot", "pi", "deepseek-harness")
 
 
 def _keys() -> set[str]:

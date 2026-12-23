@@ -10932,3 +10932,4 @@ Their license is named above; the full text is at the link:
 - [androidx.appcompat:appcompat 1.7.1](https://mvnrepository.com/artifact/androidx.appcompat/appcompat/1.7.1) - Apache-2.0
 - [com.google.android.material:material 1.13.0](https://mvnrepository.com/artifact/com.google.android.material/material/1.13.0) - Apache-2.0
 - [com.squareup.okhttp3:okhttp 5.5.1](https://mvnrepository.com/artifact/com.squareup.okhttp3/okhttp/5.5.1) - Apache-2.0
+- [huggingface/oppi 94b1db2 (server/maxxing/assets/oppi.ts)](https://github.com/huggingface/oppi) - Apache-2.0
