@@ -1,6 +1,6 @@
 // Infinite: what this page seals. Two uses, both with the browser's own cryptography (nothing here ever leaves the page
 // in clear):
-// - a conversation being held: a key agreed with the protected process of the server (kokpit_infinite_worker.py; ECDH
+// - a conversation being held: a key agreed with the protected process of the server (core/src/infinite.rs; ECDH
 //   P-256, HKDF, AES-256-GCM, one key per direction), that the Hub carrying the lines does not have;
 // - a conversation saved: a random key, itself sealed by the person's passphrase (PBKDF2), kept only in this page.
 export type Sealed = { n: string; ct: string }

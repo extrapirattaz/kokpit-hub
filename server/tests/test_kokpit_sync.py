@@ -2,11 +2,21 @@
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 import os
+import random
+import re
+import threading
+from pathlib import Path
+
+import pytest
 
 from maxxing import kokpit_sync as sync
+from test_corelink import CORE, Hub
 
 STAMP = "20261217-120000"
+STAMPED = re.compile(r"\d{8}-\d{6}")
 
 
 def _ops(acts):
@@ -200,3 +210,227 @@ def test_a_project_folder_on_two_computers(client, mx, monkeypatch):
     again = client.post("/api/kokpit/sync", json={"device": "PC-2", "dir": "F:\\Autre", "project": name})
     assert again.status_code == 409
     assert client.post("/api/kokpit/sync", json={"device": "PC-3", "dir": "C:\\x", "project": "nope"}).status_code == 404
+
+
+# ---- the Rust front (core/src/sync.rs) and this module: the same exchange --------------------------------------------
+class Computer:
+    """What the page and the Windows app do (FolderSync.tsx, files.rs), on a folder of this test."""
+
+    def __init__(self, http, folder: Path, name: str, **kw) -> None:
+        self.http, self.folder, self.kw = http, folder, kw
+        folder.mkdir()
+        self.pair = http.post("/api/kokpit/sync", json={"device": name, "dir": f"C:/{name}"}, **kw).json()
+        self.server, self.base = Path(self.pair["folder"]), f"/api/kokpit/sync/{self.pair['id']}"
+
+    def _ok(self, r):
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    def scan(self) -> dict:
+        """Every file but those of the folders to skip: the app does not know a Python environment."""
+        rels = (p.relative_to(self.folder).as_posix() for p in self.folder.rglob("*") if p.is_file())
+        return {rel: sync._stat(self.folder / rel) for rel in rels if not sync._skipped(rel)}
+
+    def plan(self) -> list[dict]:
+        return self._ok(self.http.post(f"{self.base}/plan", json={"files": self.scan()}, **self.kw))["actions"]
+
+    def _put(self, rel: str, data: str, expect: list[int] | None) -> list[int]:
+        p = self.folder / rel
+        assert sync._stat(p) == expect, rel                          # the app refuses to write over anything else
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(base64.b64decode(data))
+        return sync._stat(p)
+
+    def carry(self, a: dict) -> None:
+        rel, srv = a["path"], a["srv"]
+        if a["op"] in ("down", "conflict"):
+            f = self._ok(self.http.get(f"{self.base}/file", params={"path": rel}, **self.kw))
+            pc = self._put(a.get("as") or rel, f["data"], None if "as" in a else a["pc"])
+            srv = f["srv"]
+            if a["op"] == "down":
+                self._ok(self.http.post(f"{self.base}/done", json={"path": rel, "pc": pc, "srv": srv}, **self.kw))
+        if a["op"] in ("up", "conflict"):
+            p = self.folder / rel
+            self._ok(self.http.put(f"{self.base}/file", json={"path": rel, "data": _b64(p.read_bytes()), "pc": sync._stat(p), "srv": srv}, **self.kw))
+        if a["op"] == "trash-pc":
+            to = self.folder / a["to"]
+            to.parent.mkdir(parents=True, exist_ok=True)
+            (self.folder / rel).rename(to)
+            self._ok(self.http.post(f"{self.base}/done", json={"path": rel}, **self.kw))
+        if a["op"] == "trash-srv":
+            self._ok(self.http.post(f"{self.base}/trash", json={"path": rel, "to": a["to"], "srv": srv}, **self.kw))
+
+    def exchange(self) -> list[tuple]:
+        acts = self.plan()
+        for a in acts:
+            self.carry(a)
+        return [(a["op"], a["path"]) for a in acts]
+
+
+def _tree(folder: Path) -> dict[str, str]:
+    """path -> content, but for the time in the names made for a conflict and in the trash."""
+    return {STAMPED.sub("T", p.relative_to(folder).as_posix()): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(folder.rglob("*")) if p.is_file()}
+
+
+NAMES = ("a.txt", "b", ".env", "d/é ü.txt", "d/e/f.tar.gz", "d/e/+&=%.txt", "node_modules/x.js", "v/pyvenv.cfg", "v/lib.py", "d (1)/x.md")
+
+
+def _edit(rng: random.Random, folder: Path, at: int) -> None:
+    for rel in rng.sample(NAMES, rng.randint(0, 4)):
+        p = folder / rel
+        if p.exists() and rng.random() < 0.4:
+            p.unlink()
+        else:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_bytes(bytes(rng.choices(range(256), k=rng.randint(0, 40))))
+            os.utime(p, (at, at))
+
+
+rust = pytest.mark.skipif(not CORE.is_file() or os.name == "nt", reason="no front for this machine")
+
+
+@pytest.fixture
+def both(client, mx, monkeypatch):
+    """The same state served by Python alone, and through the Rust front."""
+    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
+    hub = Hub(mx, monkeypatch)
+    client.cookies.clear()
+    client.cookies.update(hub.cookies)                               # one password for the state they share
+    yield client, hub
+    hub.stop()
+
+
+@rust
+def test_rust_and_python_carry_the_same_files_and_lose_none(both, mx):
+    client, hub = both
+    for seed in range(12):
+        sides = [Computer(client, mx["tmp"] / f"p{seed}", f"py{seed}"), Computer(hub.http, mx["tmp"] / f"r{seed}", f"rs{seed}", cookies=hub.cookies)]
+        for turn in range(6):
+            done = []
+            for c in sides:
+                rng, held = random.Random(f"{seed}/{turn}"), lambda c=c: {*_tree(c.folder).values(), *_tree(c.server).values()}
+                for p in (p for f in (c.folder, c.server) for p in f.rglob("*") if p.is_file() and STAMPED.search(str(p.relative_to(f)))):
+                    p.unlink()                                           # turns of one second would give a copy a name twice
+                old = held()
+                _edit(rng, c.folder, 1_000_000 + turn)
+                _edit(rng, c.server, 2_000_000 + turn)
+                new = held() - old
+                # the second one carries the copies the first made of what both sides had changed
+                done.append([(op, STAMPED.sub("T", rel)) for _ in range(2) for op, rel in c.exchange()])
+                assert c.plan() == [], (seed, turn)
+                assert new <= held(), (seed, turn)                       # what was just written is somewhere, whoever won
+            assert done[0] == done[1], (seed, turn)
+            assert _tree(sides[0].folder) == _tree(sides[1].folder), (seed, turn)
+            assert _tree(sides[0].server) == _tree(sides[1].server), (seed, turn)
+            # both ends hold the same, but for "v", a Python environment as soon as one end has its file
+            pc, srv = ({r for r in sync.scan(x) if not r.startswith("v/")} for x in (sides[1].folder, sides[1].server))
+            assert pc == srv, (seed, turn)
+
+
+@rust
+def test_an_exchange_begun_by_one_goes_on_with_the_other(both, mx):
+    client, hub = both
+    c = Computer(hub.http, mx["tmp"] / "pc", "pc", cookies=hub.cookies)
+    for i in range(20):
+        (c.folder / f"{i}.txt").write_text(str(i))
+    c.exchange()
+    c.http, c.kw = client, {}
+    assert c.plan() == [] and sync._load(c.pair["id"])["files"].keys() == {f"{i}.txt" for i in range(20)}
+    (c.server / "3.txt").write_text("changed there")
+    assert c.exchange() == [("down", "3.txt")]
+    c.http, c.kw = hub.http, {"cookies": hub.cookies}
+    assert c.plan() == [] and (c.folder / "3.txt").read_text() == "changed there"
+    # at once, by both: nothing is written over
+    for i in range(20, 60):
+        (c.folder / f"{i}.txt").write_text(str(i))
+    acts = c.plan()
+    other = Computer.__new__(Computer)
+    other.__dict__ = {**c.__dict__, "http": client, "kw": {}}
+    lost: list[Exception] = []
+
+    def run(who, part):
+        try:
+            for a in part:
+                who.carry(a)
+        except Exception as e:                                       # told to the test's own thread
+            lost.append(e)
+    threads = [threading.Thread(target=run, args=(w, p)) for w, p in ((c, acts[::2]), (other, acts[1::2]))]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert lost == [] and c.plan() == [] and len(sync._load(c.pair["id"])["files"]) == 60
+
+
+@rust
+def test_the_front_answers_as_python_what_it_refuses(both, mx):
+    client, hub = both
+    pair = client.post("/api/kokpit/sync", json={"device": "x", "dir": "C:/x"}).json()
+    base = f"/api/kokpit/sync/{pair['id']}"
+    Path(pair["folder"], "here").write_text("x")
+    ok = {"path": "a", "data": _b64(b"x"), "pc": [1, 1], "srv": None}
+    asks = [("PUT", f"{base}/file", {**ok, "path": bad}) for bad in ("../x", "/etc/passwd", "a\\b", "a.", "")]
+    asks += [("PUT", f"{base}/file", {**ok, "data": "é"}), ("PUT", f"{base}/file", {**ok, "pc": [1, -1]}),
+             ("PUT", f"{base}/file", {**ok, "path": "here"}), ("POST", f"{base}/trash", {"path": "here", "to": "x/here", "srv": [1, 1]}),
+             ("POST", f"{base}/trash", {"path": "here", "to": f"{sync.TRASH}/1/here", "srv": [1, 1]}),
+             ("POST", f"{base}/plan", {"files": {"a": "x"}}), ("GET", f"{base}/file?path=nope", None), ("GET", f"{base}/file?path=..%2Fx", None),
+             ("POST", "/api/kokpit/sync/0123456789abcdef/plan", {"files": {}}), ("GET", "/api/kokpit/sync/0123456789abcdef/file?path=a", None)]
+    for method, url, body in asks:
+        a, b = client.request(method, url, json=body), hub.http.request(method, url, json=body, cookies=hub.cookies)
+        assert a.status_code == b.status_code >= 400 and a.json()["error"] == b.json()["error"], (method, url, body, a.text, b.text)
+    # who may ask
+    assert httpx_plain(hub, f"{base}/done", cookies=hub.cookies).json()["error"] == "csrf"
+    assert httpx_plain(hub, f"{base}/done").status_code == 401
+    assert hub.http.get(f"{base}/file?path=here").status_code == 401
+
+
+def httpx_plain(hub, url: str, **kw):
+    import httpx
+    return httpx.post(f"http://127.0.0.1:{hub.port}{url}", json={"path": "a"}, **kw)
+
+
+def test_what_cannot_be_read_is_never_taken_for_removed(client, mx, monkeypatch):
+    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
+    c = Computer(client, mx["tmp"] / "pc", "pc")
+    for rel in ("a.txt", "d/b.txt"):
+        (c.folder / rel).parent.mkdir(exist_ok=True)
+        (c.folder / rel).write_text("x")
+    c.exchange()
+    ask = lambda **body: client.post(f"{c.base}/plan", json=body)    # noqa: E731
+    known = sync.scan(c.folder)
+    assert ask(files={"a.txt": known["a.txt"]}, unread=["d/"]).json()["actions"] == []
+    if os.geteuid():
+        (c.server / "d").chmod(0)
+        assert c.plan() == []
+        (c.server / "d").chmod(0o755)
+    assert c.plan() == []
+    c.server.rename(mx["tmp"] / "elsewhere")                          # a disk not mounted
+    assert ask(files=known).json()["error"] == "folder_missing" and not c.server.exists()
+
+
+def test_a_pair_survives_a_line_cut_inside_a_letter_and_odd_names(client, mx, monkeypatch):
+    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
+    c = Computer(client, mx["tmp"] / "pc", "pc")
+    c.exchange()
+    log, known = sync._log(sync._load(c.pair["id"])), {"pc": [1, 1], "srv": [1, 1]}
+    lines = [json.dumps([rel, known], ensure_ascii=False).encode() + b"\n" for rel in ("a\u2028b", "c", "é")]
+    log.write_bytes(b"".join(lines)[:-len(lines[2]) + 3])             # as the Rust front writes it, then the power goes
+    assert set(sync._load(c.pair["id"])["files"]) == {"a\u2028b", "c"} and sync.pairs("pc")
+    old = c.server / "old"
+    old.write_text("x")
+    os.utime(old, (-5, -5))
+    assert sync.scan(c.server)["old"] == sync._stat(old) == [1, 0]
+    Path(os.fsdecode(bytes(c.server / "n") + b"\xff")).write_text("x")
+    assert set(sync.scan(c.server)) == {"old"}
+
+
+@rust
+def test_a_file_received_never_makes_the_folder_again_nor_follows_a_link(both, mx):
+    client, hub = both
+    ask = lambda c, rel: c.http.put(f"{c.base}/file", json={"path": rel, "data": _b64(b"new"), "pc": [3, 1], "srv": None}, **c.kw)  # noqa: E731
+    for c in (Computer(client, mx["tmp"] / "p", "p"), Computer(hub.http, mx["tmp"] / "r", "r", cookies=hub.cookies)):
+        away = mx["tmp"] / "away"
+        away.write_text("mine")
+        (c.server / f".{os.getpid()}{sync.TMP}").symlink_to(away)
+        assert ask(c, "a").status_code == 200 and away.read_text() == "mine"
+        c.server.rename(mx["tmp"] / f"gone-{c.folder.name}")
+        assert ask(c, "b").status_code == 409 and not c.server.exists()

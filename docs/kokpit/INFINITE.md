@@ -8,9 +8,10 @@ The third mode of the bar, beside Normal and Project: a chat that leaves nothing
    The key is not kept anywhere: closing the conversation ends it.
 2. The Hub only carries sealed lines between the two (`kokpit_infinite.py`). It never holds the key, writes nothing and
    logs nothing of them.
-3. The process (`kokpit_infinite_worker.py`) opens them, asks the model on this server's loopback address, and seals the
-   answer. It runs in its own systemd unit: no swap, no core dump, its memory locked and closed to other programs of the
-   same account. Without systemd, what could not be held is said in **Protection**.
+3. The process (`core/bin/kokpit-core-<cpu> infinite`, in Rust) opens them, asks the model on this server's loopback
+   address, and seals the answer. It runs in its own systemd unit: no swap, no core dump, closed to other programs of the
+   same account, and every piece of its memory is cleared as soon as it is given back. Without systemd, what could not be
+   held is said in **Protection**.
 4. Leaving the mode, closing the tab or starting another conversation ends the process, and asks the model's server to
    drop its cache.
 
@@ -38,6 +39,7 @@ then erased.
 ## Limits
 
 4 conversations open at once, 500 saved, 2 GB for each folder of the sandbox. For the owner only. The Windows app's
-desktop layout has no mode bar, so no Infinite there: use the classic layout.
+desktop layout has no mode bar, so no Infinite there: use the classic layout. Linux only (x86_64, ARM64): the process
+needs what the Linux kernel gives to close its memory.
 
-Checks: `server/tests/test_kokpit_infinite.py`.
+Checks: `server/tests/test_kokpit_infinite.py`, `cargo test` in `core/`.

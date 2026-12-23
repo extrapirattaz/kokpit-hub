@@ -1,4 +1,4 @@
-//! This computer's side of a folder kept the same as a server folder (server/maxxing/kokpit_sync.py decides, the page
+//! This computer's side of a folder kept the same as a server folder (core/src/sync.rs decides, the page
 //! web/src/features/kokpit/FolderSync.tsx carries): list, read, write and move files inside a folder picked in this
 //! app's own dialog. Paths come with '/' between plain names and never leave the folder; a write or a move happens
 //! only if the file is still as the server last saw it, and a move only goes to the folder's trash.
@@ -6,7 +6,7 @@ use base64::{engine::general_purpose::STANDARD, Engine};
 use serde_json::{json, Map, Value};
 use std::{
     fs,
-    io::ErrorKind,
+    io::{ErrorKind, Write},
     path::{Path, PathBuf},
     time::UNIX_EPOCH,
 };
@@ -50,12 +50,17 @@ fn same(p: &Path, expect: &Value) -> Result<(), String> {
 
 fn scan(dir: &Path, skip: &[&str]) -> Result<Value, String> {
     let mut files = Map::new();
+    let mut unread = Vec::new(); // told apart from what was removed: the server leaves it as it was
     let mut todo = vec![(dir.to_path_buf(), String::new())];
     while let Some((at, rel)) = todo.pop() {
         let entries = match fs::read_dir(&at) {
             Ok(e) => e,
             Err(e) if rel.is_empty() => return Err(e.to_string()),
-            Err(_) => continue, // a sub-folder this account may not read: the rest still syncs
+            Err(e) if e.kind() == ErrorKind::NotFound => continue,
+            Err(_) => {
+                unread.push(format!("{rel}/")); // the rest still syncs
+                continue;
+            }
         };
         for entry in entries.flatten() {
             let (Ok(kind), name) = (entry.file_type(), entry.file_name().to_string_lossy().into_owned()) else { continue };
@@ -64,8 +69,12 @@ fn scan(dir: &Path, skip: &[&str]) -> Result<Value, String> {
             if kind.is_dir() && !skip.contains(&name.as_str()) {
                 todo.push((entry.path(), path));
             } else if kind.is_file() && !name.ends_with(TMP) {
-                if let Ok(Some(s)) = stat(&entry.path()) {
-                    files.insert(path, json!(s));
+                match stat(&entry.path()) {
+                    Ok(Some(s)) => {
+                        files.insert(path, json!(s));
+                    }
+                    Ok(None) => {}
+                    Err(_) => unread.push(path),
                 }
             }
         }
@@ -73,7 +82,7 @@ fn scan(dir: &Path, skip: &[&str]) -> Result<Value, String> {
             return Err(format!("more than {FILES_MAX} files"));
         }
     }
-    Ok(json!({ "files": files }))
+    Ok(json!({ "files": files, "unread": unread }))
 }
 
 fn read(p: &Path) -> Result<Value, String> {
@@ -93,13 +102,15 @@ fn write(p: &Path, data: &str, expect: &Value) -> Result<Value, String> {
     }
     let mut tmp = p.as_os_str().to_owned();
     tmp.push(TMP);
-    fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    // whole on the disk before it has the name: a power loss leaves the old file, never an empty one
+    fs::File::create(&tmp).and_then(|mut f| f.write_all(&bytes).and_then(|()| f.sync_data())).map_err(|e| e.to_string())?;
     fs::rename(&tmp, p).map_err(|e| e.to_string())?;
     Ok(json!({ "pc": stat(p)? }))
 }
 
 fn move_to(p: &Path, to: &Path, expect: &Value) -> Result<Value, String> {
     same(p, expect)?;
+    same(to, &Value::Null)?; // never over what the trash already holds
     if let Some(parent) = to.parent() {
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     }

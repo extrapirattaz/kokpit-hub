@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use http_body_util::combinators::UnsyncBoxBody;
-use http_body_util::{BodyExt, Full, StreamBody};
+use http_body_util::{BodyExt, Full, LengthLimitError, Limited, StreamBody};
 use hyper::body::{Frame, Incoming};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::{Method, Request, Response, StatusCode};
@@ -21,6 +21,7 @@ use tokio::sync::watch;
 use crate::auth::{session_id, Auth, Checker, COOKIE};
 use crate::live::{Live, Slot};
 use crate::page::{accepts, decode, gzip, Pages};
+use crate::sync::{Ask, Folders, Refused};
 
 pub type Failure = Box<dyn std::error::Error + Send + Sync>;
 pub type Body = UnsyncBoxBody<Bytes, Failure>;
@@ -107,6 +108,7 @@ pub struct Front {
     pub auth: Arc<Checker>,
     pub live: Arc<Live>,
     pub pages: Arc<Pages>,
+    pub folders: Arc<Folders>,
     pub policy: watch::Sender<Option<Policy>>,
     /// Python answers.
     pub ready: watch::Sender<bool>,
@@ -234,6 +236,11 @@ impl Front {
         if mutating && policy.is_some_and(|p| !p.is_open(&raw)) && self.auth.check(cookie.as_deref()) == Auth::No {
             return sign_in(); // nothing of an unknown visitor's request is read
         }
+        if let Some(ask) = Ask::of(req.method().as_str(), &raw) {
+            if self.auth.check(cookie.as_deref()) == Auth::Yes {
+                return self.exchange(req, ask).await;
+            }
+        }
         if req.method() != Method::GET || (raw != "/api/stream" && !is_session_stream(&raw)) {
             return self.forward(req, None).await;
         }
@@ -263,6 +270,38 @@ impl Front {
         h.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
         h.insert("x-accel-buffering", HeaderValue::from_static("no"));
         r
+    }
+
+    /// A step of a folder's exchange with a computer (sync.rs), without Python.
+    async fn exchange(&self, req: Request<Incoming>, ask: Ask) -> Response<Body> {
+        if req.method() != Method::GET && req.headers().get("x-maxxing").is_none_or(|v| v != "1") {
+            return error(StatusCode::FORBIDDEN, "csrf", "Missing X-Maxxing header");
+        }
+        let gz = accepts(req.headers(), "gzip");
+        let query = req.uri().query().unwrap_or("").to_owned();
+        let body = match Limited::new(req.into_body(), ask.most()).collect().await {
+            Ok(b) => b.to_bytes(),
+            Err(e) if e.is::<LengthLimitError>() => return error(StatusCode::PAYLOAD_TOO_LARGE, "too_large", "Request body too large"),
+            Err(_) => return error(StatusCode::BAD_REQUEST, "invalid", "The request was cut short"),
+        };
+        let folders = self.folders.clone();
+        let done = tokio::task::spawn_blocking(move || match folders.answer(&ask, &query, &body, &crate::sys::stamp()) {
+            Ok(v) => {
+                let raw = v.to_string().into_bytes();
+                let z = (gz && (GZIP_LEAST..=GZIP_MOST).contains(&(raw.len() as u64))).then(|| gzip(&raw)).flatten();
+                let mut r = error(StatusCode::OK, "", "");
+                if z.is_some() {
+                    r.headers_mut().insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+                    r.headers_mut().insert(header::VARY, HeaderValue::from_static("Accept-Encoding"));
+                }
+                *r.body_mut() = full(z.unwrap_or_else(|| raw.into()));
+                r
+            }
+            Err(Refused(status, code, message)) => {
+                error(StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR), code, &message)
+            }
+        });
+        done.await.unwrap_or_else(|_| error(StatusCode::INTERNAL_SERVER_ERROR, "internal", "The exchange failed"))
     }
 
     async fn wait_ready(&self) -> bool {

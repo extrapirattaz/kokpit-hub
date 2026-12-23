@@ -1570,7 +1570,7 @@ described in [../kokpit/MEMBERS.md](../kokpit/MEMBERS.md).
 | GET | `/api/kokpit/sync?device=` | – | `[{id, dir, folder, skip, files, at}]`: the folders of that computer kept the same as a server folder (kokpit_sync.py) |
 | POST | `/api/kokpit/sync` | `{device, dir, shared?, project?}` | the pair; its server folder `~/Kokpit-PC/<device>/<name>` is made, or the shared folder when `shared`, or the folder of `project`. A folder already kept, or inside one, gives that pair with its place there · `409` around a kept folder, or a project already kept elsewhere on this computer · `404` unknown project |
 | DELETE | `/api/kokpit/sync/{pid}` | – | `{ok}`; both folders stay |
-| POST | `/api/kokpit/sync/{pid}/plan` | `{files:{path:[size, ms]}}` | the pair and `actions:[{op: up·down·conflict·trash-pc·trash-srv·big, path, pc, srv, to?, as?}]` |
+| POST | `/api/kokpit/sync/{pid}/plan` | `{files:{path:[size, ms]}, unread?:[path or folder/]}` (`unread`: what the computer could not read, left as it was) | the pair and `actions:[{op: up·down·conflict·trash-pc·trash-srv·big, path, pc, srv, to?, as?}]` · `409 folder_missing` when the server folder is gone |
 | GET | `/api/kokpit/sync/{pid}/file?path=` | – | `{data (base64), srv:[size, ms]}` |
 | PUT | `/api/kokpit/sync/{pid}/file` | `{path, data, pc, srv (expected, null = none)}` | `{srv}` · `409 changed` |
 | POST | `/api/kokpit/sync/{pid}/done` | `{path, pc, srv}` (both null: dropped) | `{ok}` |

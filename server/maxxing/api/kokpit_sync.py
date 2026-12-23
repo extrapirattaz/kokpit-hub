@@ -1,4 +1,5 @@
-"""Folders of a computer kept the same as folders of this server (kokpit_sync.py): the owner's Windows app asks."""
+"""Folders of a computer kept the same as folders of this server (kokpit_sync.py): the owner's Windows app asks. The
+requests of an exchange (plan, file, done, trash) only come here when the Rust front does not answer them itself."""
 from __future__ import annotations
 
 import asyncio
@@ -28,6 +29,7 @@ class SharedIn(BaseModel):
 
 class PlanIn(BaseModel):
     files: dict[str, Any]
+    unread: list[str] = []           # what the computer could not read: neither there nor removed
 
 
 class FileIn(BaseModel):
@@ -87,7 +89,7 @@ async def remove(pid: str):
 
 @router.post("/{pid}/plan")
 async def plan(pid: str, body: PlanIn):
-    return await _call(sync.check, pid, body.files)
+    return await _call(sync.check, pid, body.files, body.unread)
 
 
 @router.get("/{pid}/file")

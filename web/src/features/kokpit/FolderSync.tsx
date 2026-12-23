@@ -1,5 +1,5 @@
 // Folders of this computer kept the same as folders of the server, both ways, in the background while the Windows app
-// is open: the server decides what to carry (server/maxxing/kokpit_sync.py), the app reads and writes this computer's
+// is open: the server decides what to carry (core/src/sync.rs), the app reads and writes this computer's
 // side (apps/windows/src/files.rs), this module carries the files every PERIOD_MS. A project of the server can then
 // work in the server's copy; what its agents change comes back here.
 import { useEffect, useState, useSyncExternalStore } from 'react'
@@ -73,9 +73,9 @@ async function syncPair(p: Pair) {
   let count: number | undefined
   setStatus(p.id, { busy: true, at: store.status[p.id]?.at, big: 0, errors: [], count: store.status[p.id]?.count })
   try {
-    const { files } = await call<{ files: Record<string, Stat> }>('scan', { dir: p.dir, skip: p.skip })
+    const { files, unread } = await call<{ files: Record<string, Stat>; unread?: string[] }>('scan', { dir: p.dir, skip: p.skip })
     count = Object.keys(files).length // what this folder holds: the server's copy holds the same once carried
-    const { actions, ...now } = await api.post<Pair & { actions: Action[] }>(`${base(p.id)}/plan`, { files }, quiet)
+    const { actions, ...now } = await api.post<Pair & { actions: Action[] }>(`${base(p.id)}/plan`, { files, unread }, quiet)
     set({ pairs: store.pairs.map((x) => (x.id === p.id ? now : x)) })
     for (const a of actions) {
       if (a.op === 'big') {

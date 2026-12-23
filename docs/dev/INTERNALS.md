@@ -458,8 +458,8 @@ Agent groups: the owner talks to 2-6 agents of one project in one conversation (
 `kokpit serve` opens the ports, then becomes `core/bin/kokpit-core-<cpu>` (same process id), which starts Python again as
 its child on a private UNIX socket.
 - The front alone: the page (`web/dist`, same rules as `app._mount_spa`), `/api/stream`, 401 for a write without a sign-in,
-  the stream places (same limits as `streamcap.py`), gzip of JSON, the secret of a proxy address. Everything else is
-  forwarded, and Python checks the sign-in again.
+  the stream places (same limits as `streamcap.py`), gzip of JSON, the secret of a proxy address, the exchange of a synced
+  folder (below). Everything else is forwarded, and Python checks the sign-in again.
 - It holds the private socket: when Python falls, requests wait up to 20 s for the new one, open pages connect again.
 - `GET /_core/feed` (front -> Python, JSON lines): `{"policy": …}` first and at each change, `{"topics": […]}`, `{}`.
   The visitor's address and scheme come in `x-kokpit-core-*`, which the front removes from what visitors send.
@@ -469,6 +469,21 @@ its child on a private UNIX socket.
   before. `kokpit doctor` tells which.
 - Build (any system, no C compiler): `python core/build.py`, then commit `core/bin`. Tests: `cargo test` in `core/`,
   `server/tests/test_corelink.py`.
+
+### Synced folders: core/src/sync.rs and maxxing.kokpit_sync
+- Pairs are made in Python; the exchange (`/api/kokpit/sync/<id>/{plan,file,done,trash}`) is answered by the front, or by
+  `kokpit_sync.py` without it. Same rules, same files, both may run at once: a change of one goes in the other, and
+  `tests/test_kokpit_sync.py` plays the same random edits on both.
+- `<state>/kokpit-sync/<id>.json` = the pair and what both sides looked like, with `gen`; `<id>.<gen>.log` = what was
+  settled since, a JSON line per file, merged into the next generation by `plan`. `flock` on `.lock` around each step.
+  An exchange with nothing new writes nothing: only the time of the .json changes (= `at`).
+- Never lost: a file is written beside then renamed, only over the version the plan saw; both changed = both kept; removed
+  = moved to `.kokpit-corbeille`; what could not be read (`unread`) is neither there nor removed; a server folder that
+  is gone stops the exchange (`folder_missing`).
+
+### Infinite: core/src/infinite.rs
+`kokpit-core infinite`, one process per open page (docs/kokpit/INFINITE.md). JSON lines on stdin / stdout, described at the
+top of the file; `box_agent.py` is what runs inside its sandbox. `sys::Memory` clears freed memory in this mode only.
 
 ## maxxing.security (session cookie)
 - Cookie `mx_session` = `<issued_at>.<nonce>.<hmac_sha256(cookie_key, "<issued_at>.<nonce>")>` (legacy

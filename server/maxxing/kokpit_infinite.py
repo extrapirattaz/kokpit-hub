@@ -1,4 +1,4 @@
-"""Kokpit Infinite, the Hub's side: it starts the process that reads a conversation (kokpit_infinite_worker.py), carries
+"""Kokpit Infinite, the Hub's side: it starts the process that reads a conversation (core/src/infinite.rs), carries
 sealed lines between it and the page, and keeps the conversations the person saved. It has no key: nothing said in
 Infinite is ever in clear in this process, its logs, its database or its folder.
 
@@ -13,13 +13,11 @@ import os
 import re
 import secrets
 import shutil
-import sys
 from pathlib import Path
 from typing import AsyncIterator
 
-from . import config
+from . import config, corelink
 
-WORKER = Path(__file__).with_name("kokpit_infinite_worker.py")
 LINE_MAX = 64 * 1024 * 1024
 MAX_ROOMS = 4
 START_S = 20
@@ -40,7 +38,7 @@ class InfiniteError(Exception):
 def _command() -> list[str]:
     """In a unit of its own when systemd is there: no swap for it nor its sandbox, a cap on their memory, and outside the
     service's own walls (they keep bubblewrap from mounting /proc)."""
-    run = [sys.executable, "-I", str(WORKER)]
+    run = [str(corelink.wanted()), "infinite"]
     root = os.geteuid() == 0
     manager = Path("/run/systemd/private" if root else f"/run/user/{os.geteuid()}/systemd/private")
     if os.environ.get("MAXXING_INFINITE_UNIT") == "0" or not manager.exists() or not shutil.which("systemd-run"):   # "0": tests
@@ -140,9 +138,12 @@ async def open_room(pub: object) -> dict:
             del _rooms[sid]
         if len(_rooms) >= MAX_ROOMS:
             raise InfiniteError(409, "too_many", f"At most {MAX_ROOMS} Infinite pages at once")
-        proc = await asyncio.create_subprocess_exec(
-            *_command(), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
-            limit=LINE_MAX, env=env, cwd="/")
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *_command(), stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL,
+                limit=LINE_MAX, env=env, cwd="/")
+        except OSError:
+            raise InfiniteError(503, "no_room", "Infinite does not run on this server's system or processor") from None
         room = Room(proc)
         sid = secrets.token_urlsafe(24)
         _rooms[sid] = room                                    # counted while it starts

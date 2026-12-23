@@ -3,11 +3,15 @@
 //!
 //! Started by `kokpit serve` (server/maxxing/corelink.py), which hands over the open ports and this spec on a pipe:
 //! {"state": DIR, "backend": [ARGV...], "doors": [{"fd": N, "secret": null | TEXT}]}
+//!
+//! `kokpit-core infinite` is another program in the same file: the process of one Infinite conversation (infinite.rs).
 
 mod auth;
 mod front;
+mod infinite;
 mod live;
 mod page;
+mod sync;
 mod sys;
 
 use std::collections::HashMap;
@@ -31,6 +35,9 @@ use tokio::sync::{watch, Semaphore};
 
 use front::{Door, Failure, Front, Line, Policy, Seat};
 
+#[global_allocator]
+static MEMORY: sys::Memory = sys::Memory;
+
 const HEAD_TIMEOUT: Duration = Duration::from_secs(30); // also how long an idle connection is kept
 const HEAD_MOST: usize = 64 * 1024;
 const CONNECTIONS: usize = 1024;
@@ -51,6 +58,10 @@ fn main() -> ExitCode {
             println!("kokpit-core {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
+        ["infinite"] => match infinite::run() {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(_) => ExitCode::FAILURE, // not said: an error could quote the conversation
+        },
         ["--spec-fd", fd] => match fd.parse().map_err(Failure::from).and_then(run) {
             Ok(()) => ExitCode::SUCCESS,
             Err(e) => {
@@ -127,6 +138,7 @@ async fn serve(state: &Path, backend: &[String], doors: Vec<(std::net::TcpListen
         socket,
         auth: Arc::new(auth::Checker::new(state.to_path_buf())),
         live: live::Live::new(),
+        folders: Arc::new(sync::Folders::new(state)),
         pages: Arc::default(),
         policy: watch::Sender::new(None),
         ready: watch::Sender::new(false),

@@ -1,9 +1,12 @@
-//! The only `unsafe` of the program: sockets inherited from the launcher, and the start of the Python child.
+//! The only `unsafe` of the program: sockets inherited from the launcher, the start of the Python child, and what keeps
+//! the memory of an Infinite conversation closed.
 #![allow(unsafe_code)]
 
+use std::alloc::{GlobalAlloc, Layout, System};
 use std::io::{self, Read};
 use std::os::fd::{AsRawFd, FromRawFd, RawFd};
 use std::os::unix::process::CommandExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Takes over a descriptor this process inherited; refused when it is not an open one.
 fn owned(fd: RawFd) -> io::Result<std::os::fd::OwnedFd> {
@@ -43,6 +46,71 @@ pub fn raise_files() -> io::Result<libc::rlimit> {
         }
     }
     Ok(old)
+}
+
+/// The local time, as "20261223-141500".
+pub fn stamp() -> String {
+    // SAFETY: `time` takes a null pointer; localtime_r fills the struct given, or fails and leaves it zeroed.
+    let t = unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut t: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut t);
+        t
+    };
+    format!("{:04}{:02}{:02}-{:02}{:02}{:02}", t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec)
+}
+
+/// Every piece of memory is cleared as it is given back, once `wipe` was called: nothing said in an Infinite conversation
+/// waits in a freed block. A block that grows is copied then cleared, never left behind by the system's realloc.
+pub struct Memory;
+
+static WIPE: AtomicBool = AtomicBool::new(false);
+
+pub fn wipe() {
+    WIPE.store(true, Ordering::Relaxed);
+}
+
+// SAFETY: the system's allocator, given the same layouts; what is cleared is still this program's until the call after.
+unsafe impl GlobalAlloc for Memory {
+    unsafe fn alloc(&self, l: Layout) -> *mut u8 {
+        System.alloc(l)
+    }
+
+    unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
+        if WIPE.load(Ordering::Relaxed) {
+            libc::explicit_bzero(p.cast(), l.size());
+        }
+        System.dealloc(p, l);
+    }
+
+    unsafe fn realloc(&self, p: *mut u8, l: Layout, size: usize) -> *mut u8 {
+        if !WIPE.load(Ordering::Relaxed) {
+            return System.realloc(p, l, size);
+        }
+        let new = System.alloc(Layout::from_size_align_unchecked(size, l.align()));
+        if !new.is_null() {
+            std::ptr::copy_nonoverlapping(p, new, l.size().min(size));
+            self.dealloc(p, l);
+        }
+        new
+    }
+}
+
+/// (no core dump nor debugger of the same account, all memory locked out of swap): what holds.
+pub fn close_memory() -> (bool, bool) {
+    let none = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+    let mut lock = none;
+    // SAFETY: plain system calls; the structs outlive them.
+    unsafe {
+        let core = libc::setrlimit(libc::RLIMIT_CORE, &none) == 0;
+        let dump = libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) == 0;
+        // with a small limit, locking would make the next allocation fail
+        let locked = libc::getrlimit(libc::RLIMIT_MEMLOCK, &mut lock) == 0
+            && lock.rlim_max == libc::RLIM_INFINITY
+            && libc::setrlimit(libc::RLIMIT_MEMLOCK, &lock) == 0
+            && libc::mlockall(libc::MCL_CURRENT | libc::MCL_FUTURE) == 0;
+        (core && dump, locked)
+    }
 }
 
 /// The child keeps `socket` open under the same number, has the `files` limit, and is told to stop when this process dies, however it dies.

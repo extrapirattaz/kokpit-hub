@@ -177,7 +177,6 @@ name = "claude-maxxing"
 version = "2.3.0"
 source = { editable = "." }
 dependencies = [
-    { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "python-multipart" },
@@ -195,6 +194,7 @@ voice = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "cryptography" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
 ]
@@ -202,7 +202,6 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "av", marker = "extra == 'voice'", specifier = ">=11,<19" },
-    { name = "cryptography", specifier = ">=46" },
     { name = "fastapi", specifier = ">=0.115" },
     { name = "faster-whisper", marker = "extra == 'voice'", specifier = ">=1.0" },
     { name = "httpx", specifier = ">=0.27" },
@@ -216,6 +215,7 @@ provides-extras = ["voice"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "cryptography", specifier = ">=46" },
     { name = "pytest", specifier = ">=8" },
     { name = "pytest-asyncio", specifier = ">=0.23" },
 ]

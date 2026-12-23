@@ -2,10 +2,12 @@
 this computer, and what is saved is opaque."""
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import os
 import shutil
+import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,6 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
+from maxxing import corelink
 from maxxing import kokpit_infinite as infinite
 
 SECRET = "le code du coffre est 7391"
@@ -152,16 +155,19 @@ def test_the_sandbox_works_and_sees_nothing_of_this_computer(client, mx, model):
     for path, want in (("note.txt", {"data": base64.b64encode(b"bonjour\n").decode()}), ("../../etc/ld.so.cache", {"error": "not_found"})):
         r = client.post(f"{ROOT}/rooms/{page.sid}/file", json=page.seal("file", {"path": path}))
         assert page.open(r.text) == [want]
+    mine = _sandboxes(infinite._rooms[page.sid].proc.pid)
+    assert mine
     page.close()
-    assert not any("/home/infinite" in p.read_bytes().decode("utf-8", "replace") for p in Path("/proc").glob("[0-9]*/cmdline") if _readable(p))
+    end = time.monotonic() + 1                                                        # for the system to bury them
+    while (left := [p for p in mine if Path(f"/proc/{p}").exists()]) and time.monotonic() < end:
+        time.sleep(0.01)
+    assert left == []
 
 
-def _readable(p: Path) -> bool:
-    try:
-        p.read_bytes()
-        return True
-    except OSError:
-        return False
+def _sandboxes(pid: int) -> list[str]:
+    """The processes under `pid`, whoever started them in between."""
+    got = subprocess.run(["ps", "-o", "pid=", "--ppid", str(pid)], capture_output=True, text=True).stdout.split()
+    return got + [x for p in got for x in _sandboxes(int(p))]
 
 
 @bwrap
@@ -207,13 +213,11 @@ def test_only_the_owner(client, mx):
 
 def test_the_page_and_the_process_understand_each_other(tmp_path):
     """crypto.ts, as the browser runs it, with the real process at the other end."""
-    import sys
-
     from test_web_logic import WEB, _run_ts
     got = _run_ts(tmp_path, WEB / "features" / "infinite" / "crypto.ts", """
         const { spawn } = await import('node:child_process')
         const { createInterface } = await import('node:readline')
-        const proc = spawn(%s, ['-I', %s], { stdio: ['pipe', 'pipe', 'inherit'] })
+        const proc = spawn(%s, ['infinite'], { stdio: ['pipe', 'pipe', 'inherit'] })
         const lines = createInterface({ input: proc.stdout })[Symbol.asyncIterator]()
         const say = (x) => proc.stdin.write(JSON.stringify(x) + '\\n')
         const hear = async () => JSON.parse((await lines.next()).value)
@@ -232,6 +236,13 @@ def test_the_page_and_the_process_understand_each_other(tmp_path):
         const kept = await m.sealSaved(key, 'a:body', { turns: ['é'] })
         return { said, replayed, kept: await m.openSaved(again, 'a:body', kept), swapped: await fails(() => m.openSaved(again, 'b:body', kept)),
                  wrong: await fails(() => m.openVault('une autre phrase', vault)), sizes: [vault.salt.length, vault.n.length, vault.iterations] }
-    """ % (json.dumps(sys.executable), json.dumps(str(infinite.WORKER))))
+    """ % json.dumps(str(corelink.wanted())))
     assert got == {"said": {"error": "server_unreachable"}, "replayed": True, "kept": {"turns": ["é"]}, "swapped": True, "wrong": True,
                    "sizes": [24, 16, 600_000]}
+
+
+def test_a_server_without_the_program_says_so(monkeypatch):
+    monkeypatch.setenv("KOKPIT_CORE", "/nowhere/kokpit-core")
+    with pytest.raises(infinite.InfiniteError) as e:
+        asyncio.run(infinite.open_room("A" * 88))
+    assert (e.value.status, e.value.code) == (503, "no_room")

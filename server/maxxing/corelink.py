@@ -25,8 +25,9 @@ NEWS_S = 5.0            # how often the front hears from here at least; it gives
 
 
 def wanted() -> Path:
+    """The Rust program for this machine, there or not (KOKPIT_CORE=0 only keeps it from the port)."""
     asked = os.environ.get("KOKPIT_CORE", "")
-    return Path(asked) if asked else config.CODE / "core" / "bin" / f"kokpit-core-{platform.machine()}"
+    return Path(asked) if asked not in ("", "0") else config.CODE / "core" / "bin" / f"kokpit-core-{platform.machine()}"
 
 
 def binary() -> Path | None:

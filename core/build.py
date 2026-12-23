@@ -12,9 +12,10 @@ HERE = pathlib.Path(__file__).resolve().parent
 (HERE / "bin").mkdir(exist_ok=True)
 # the messages of a crash name source files: not with the home folder of whoever built it
 env = {**os.environ, "CARGO_ENCODED_RUSTFLAGS": f"--remap-path-prefix={pathlib.Path.home()}=~"}
-for cpu in ("x86_64", "aarch64"):
-    target = f"{cpu}-unknown-linux-musl"
-    subprocess.run(["cargo", "build", "--release", "--locked", "--target", target], cwd=HERE, env=env, check=True)
+targets = {cpu: f"{cpu}-unknown-linux-musl" for cpu in ("x86_64", "aarch64")}
+subprocess.run(["cargo", "build", "--release", "--locked", *(x for t in targets.values() for x in ("--target", t))],
+               cwd=HERE, env=env, check=True)
+for cpu, target in targets.items():
     out = HERE / "bin" / f"kokpit-core-{cpu}"
     shutil.copyfile(HERE / "target" / target / "release" / "kokpit-core", out)
     out.chmod(0o755)
