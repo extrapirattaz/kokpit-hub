@@ -14,6 +14,18 @@ import sys
 from . import __version__, config
 
 
+def _proxy_socket(extra: tuple[str, int]) -> list:
+    from . import proxylisten
+    try:
+        s = proxylisten.open_socket(*extra)
+    except OSError as e:
+        print(f"proxy address {extra[0]}:{extra[1]} not opened: {e}", flush=True)
+        proxylisten.note_opened(*extra, error=str(e) or type(e).__name__)
+        return []
+    proxylisten.note_opened(*extra)
+    return [s]
+
+
 def cmd_serve(a) -> int:
     import uvicorn
 
@@ -26,25 +38,29 @@ def cmd_serve(a) -> int:
         print("First run - run `kokpit setup-link` on the server for the one-time setup link", flush=True)
     port = a.port or cfg["port"]
     os.environ["MAXXING_LISTEN_PORT"] = str(port)   # local clients of this server (a turn's MCP servers) follow --port
-    from . import proxylisten
-    opts = dict(host=a.host or cfg["bind"], port=port, proxy_headers=True, forwarded_allow_ips="127.0.0.1",
-                log_level="warning", timeout_graceful_shutdown=3)   # live (SSE) connections never end by themselves
+    from . import corelink, proxylisten
+    common = dict(log_level="warning", timeout_graceful_shutdown=3)   # live (SSE) connections never end by themselves
+    behind = corelink.inherited()
+    if behind:                                       # started by the Rust front, which holds the port
+        return corelink.serve(behind, port, **common)
+    opts = dict(host=a.host or cfg["bind"], port=port, proxy_headers=True, forwarded_allow_ips="127.0.0.1", **common)
     extra = proxylisten.configured(cfg)
     if extra and extra[1] == port:
         print(f"proxy address {extra[0]}:{extra[1]} not opened: same port as the server", flush=True)
         proxylisten.note_opened(*extra, error="same port as the server")
-    if not extra or extra[1] == port:
+        extra = None
+    front = corelink.binary()
+    if front:
+        doors = [(uvicorn.Config("front", **opts).bind_socket(), None)]
+        if extra:
+            doors += [(s, config.get_secret(proxylisten.SECRET_NAME)) for s in _proxy_socket(extra)]
+        corelink.become(front, port, doors)
+    if not extra:
         uvicorn.run(create_app(), **opts)
         return 0
     uc = uvicorn.Config(proxylisten.wrap(create_app(), cfg), http=proxylisten.guarded_protocol(extra[1]),
                         **opts)                       # + an address for a proxy in a container
-    sockets = [uc.bind_socket()]
-    try:
-        sockets.append(proxylisten.open_socket(*extra))
-        proxylisten.note_opened(*extra)
-    except OSError as e:
-        print(f"proxy address {extra[0]}:{extra[1]} not opened: {e}", flush=True)
-        proxylisten.note_opened(*extra, error=str(e) or type(e).__name__)
+    sockets = [uc.bind_socket(), *_proxy_socket(extra)]
     server = uvicorn.Server(uc)
     server.run(sockets=sockets)
     return 0 if server.started else 3                # as uvicorn.run: a failed startup is not a clean exit

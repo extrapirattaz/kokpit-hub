@@ -11,6 +11,7 @@ Run it when you add or upgrade a dependency. Standard library only (Python >= 3.
   bundled into `web/dist`, plus the build-time code Vite and Tailwind embed in it; texts from `web/node_modules`
   (`cd web && npm ci`); the fonts of `web/dist` come from the `@fontsource-variable/*` packages (SIL OFL 1.1);
 - Go: the modules of `link/go.mod`; texts from the Go module cache when present (`go mod download`).
+- Rust: what `core/Cargo.lock` puts into the program (asks `cargo`).
 The output is sorted and has no date or local path: the same inputs give the same file.
 """
 from __future__ import annotations
@@ -19,6 +20,7 @@ import argparse
 import json
 import os
 import re
+import subprocess
 import sys
 import tomllib
 from collections import Counter
@@ -282,6 +284,23 @@ def android_packages() -> list[dict]:
     return out
 
 
+# ---- Rust --------------------------------------------------------------------------------------------------------
+def rust_packages() -> list[dict]:
+    def cargo(*args: str) -> str:
+        return subprocess.run(["cargo", *args, "--locked", "--manifest-path", str(ROOT / "core" / "Cargo.toml")],
+                              capture_output=True, encoding="utf-8", check=True).stdout
+    tree = cargo("tree", "--edges", "normal", "--prefix", "none", "--target", "x86_64-unknown-linux-musl")
+    used = {tuple(line.split()[:2]) for line in tree.splitlines()}        # without what only builds or tests
+    out = []
+    for p in json.loads(cargo("metadata", "--format-version", "1"))["packages"]:
+        if p["source"] and (p["name"], "v" + p["version"]) in used:
+            texts = [(f.name, read_text(f)) for f in license_files(Path(p["manifest_path"]).parent)]
+            out.append({"eco": "Rust", "name": p["name"], "version": p["version"], "group": "compiled into core/bin",
+                        "license": (p["license"] or "").replace("/", " OR "), "texts": texts,
+                        "url": f"https://crates.io/crates/{p['name']}/{p['version']}"})
+    return sorted(out, key=lambda it: it["name"])
+
+
 # ---- output ------------------------------------------------------------------------------------------------------
 COPYLEFT = re.compile(r"\b(A?GPL|LGPL)", re.I)
 
@@ -299,6 +318,7 @@ def render(items: list[dict]) -> str:
         "- **Go**: compiled into the optional Harness Link desktop app (`link/`).",
         "- **Android**: compiled into the optional Harness Link Android app (`android/`), with the AndroidX, Kotlin and",
         "  Okio libraries they pull in (Apache-2.0).",
+        "- **Rust**: compiled into the server's front (`core/bin`).",
         "",
         "Tools the installer downloads from their publishers (Claude Code, uv, Python, Node.js, Caddy, Chromium, ...)",
         "are not part of this list: they come with their own licenses.",
@@ -312,7 +332,7 @@ def render(items: list[dict]) -> str:
     ]
     lines += [f"| {k} | {v} |" for k, v in sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))]
     texts: dict[str, list[str]] = {}
-    for eco in ("JavaScript", "Python", "Go", "Android"):
+    for eco in ("JavaScript", "Python", "Go", "Android", "Rust"):
         group = [it for it in items if it["eco"] == eco]
         lines += ["", f"## {eco} ({len(group)})", "", "| Package | Version | License | Use |", "|---|---|---|---|"]
         for it in group:
@@ -338,7 +358,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--check", action="store_true", help="exit 1 when THIRD_PARTY_NOTICES.md is not up to date")
     a = ap.parse_args()
-    items = js_packages() + python_packages() + go_packages() + android_packages()
+    items = js_packages() + python_packages() + go_packages() + android_packages() + rust_packages()
     text = render(items)
     flagged = sorted(f"{it['eco']} {it['name']} {it['version']}: {it['license'] or 'UNKNOWN'}" for it in items
                      if not it["license"] or COPYLEFT.search(it["license"]))

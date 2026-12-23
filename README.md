@@ -27,6 +27,9 @@ programs are not signed, so Windows may warn. Details: [apps/README.md](apps/REA
 Kokpit Hub runs on your own machine: nothing goes to a cloud, accounts and passwords stay in its own database.
 One command, then open the link it prints and create the administrator account.
 
+On Linux the front of the server is a small Rust program ([core/](core/src)): it holds the port, serves the page and the
+live updates, refuses unknown visitors and starts the Python part again if it falls, with the page still open.
+
 On Linux (Ubuntu, Debian, Fedora, Arch) or macOS, in a terminal (as root for a server, or as a normal user):
 
 ```bash

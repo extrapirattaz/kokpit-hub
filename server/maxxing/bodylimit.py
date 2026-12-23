@@ -43,16 +43,20 @@ _MUTATING = ("POST", "PUT", "PATCH", "DELETE")
 UPLOADS = re.compile(r"^/api/(?:uploads|files/upload|import/upload|team/files|browser/profiles/[^/]+/files|mail/[^/]+/(?:send|draft)|voice/transcribe|voice/call/[^/]+/turn|ext/.*)$")
 
 
+# The Rust front refuses the others by itself without a sign-in (corelink.policy):
+# /api/devices/pair (pairing code) checks its own permission
+# /api/team-peer/* (other Harness servers) checks its own signatures
+# /api/browser/mcp/<session>, /api/devices/mcp/<session> (loopback + the turn's token: api/browser.py, api/devices.py)
+# /api/local-models/v1/* (the local models gateway: its API key, api/local_models.py)
+# /api/devices/render (loopback + the local token of `maxxing` commands: api/devices.py, devices/render.py)
+# /api/messaging/hook/<app> (the platform's signature), /api/messaging/relay (loopback + key: api/messaging.py)
+OPEN_PREFIXES = ("/api/auth/", "/api/hooks/", "/api/team-peer/", "/api/browser/mcp/", "/api/devices/mcp/",
+                 "/api/local-models/v1/", "/api/messaging/hook/")
+OPEN_PATHS = ("/api/devices/pair", "/api/devices/render", "/api/messaging/relay")
+
+
 def _public(path: str) -> bool:
-    # /api/devices/pair (pairing code) checks its own permission
-    # /api/team-peer/* (other Harness servers) checks its own signatures
-    # /api/browser/mcp/<session>, /api/devices/mcp/<session> (loopback + the turn's token: api/browser.py, api/devices.py)
-    # /api/local-models/v1/* (the local models gateway: its API key, api/local_models.py)
-    # /api/devices/render (loopback + the local token of `maxxing` commands: api/devices.py, devices/render.py)
-    # /api/messaging/hook/<app> (the platform's signature), /api/messaging/relay (loopback + key: api/messaging.py)
-    return path.startswith(("/api/auth/", "/api/hooks/", "/api/team-peer/", "/api/browser/mcp/", "/api/devices/mcp/",
-                            "/api/local-models/v1/", "/api/messaging/hook/")) \
-        or path in ("/api/devices/pair", "/api/devices/render", "/api/messaging/relay")
+    return path.startswith(OPEN_PREFIXES) or path in OPEN_PATHS
 
 
 def cap_for(method: str, path: str, authed: bool) -> int:

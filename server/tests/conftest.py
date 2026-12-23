@@ -67,6 +67,7 @@ def _never_the_real_tools(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> No
     monkeypatch.setenv("MAXXING_MAILSERVER_DIR", str(fake / "mail-server"))       # the mail server (mailserver/)
     monkeypatch.setenv("MAXXING_MAILSERVER_ETC", str(fake / "mail-etc"))
     monkeypatch.setenv("MAXXING_MAILSERVER_DRY", "1")
+    monkeypatch.setenv("KOKPIT_CORE", "0")      # `serve` never turns the test program into the Rust front
     monkeypatch.setenv("MAXXING_CADDY_CERTS", str(fake / "caddy-certs"))
     from maxxing import memory_review       # no model call for a memory review after the agent runs of other tests
     monkeypatch.setattr(memory_review, "_ask", lambda system, payload, model: ({}, 0.0, "off in tests"))

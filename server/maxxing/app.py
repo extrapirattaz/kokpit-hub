@@ -151,6 +151,9 @@ def create_app() -> FastAPI:
         if hasattr(m, "router"):
             app.include_router(m.router)
 
+    # read by corelink.policy: the app itself lists its routers, not their paths (FastAPI 0.16x)
+    app.state.paths = [r.path for m in mods if hasattr(m, "router") for r in m.router.routes]
+
     @app.get("/api/stream", dependencies=[Depends(require_auth)])
     async def stream(request: Request):
         from .security import COOKIE

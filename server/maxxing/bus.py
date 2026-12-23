@@ -14,6 +14,7 @@ import json
 _subscribers: set[asyncio.Queue] = set()
 _loop: asyncio.AbstractEventLoop | None = None
 _browsers = 0                                   # open /api/stream connections of signed-in browsers
+_core = 0                                       # the ones the Rust front holds (corelink.py)
 
 
 def bind_loop(loop: asyncio.AbstractEventLoop) -> None:
@@ -34,7 +35,12 @@ def _publish(topics: tuple[str, ...]) -> None:
 
 def browser_count() -> int:
     """Browsers on the interface right now (an open tab holds one stream)."""
-    return _browsers
+    return _browsers + _core
+
+
+def core_browsers(n: int) -> None:
+    global _core
+    _core = n
 
 
 def subscribe(maxsize: int = 200) -> asyncio.Queue:

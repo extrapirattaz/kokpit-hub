@@ -36,6 +36,11 @@ the UI rules [docs/dev/DESIGN.md](docs/dev/DESIGN.md): change the contract docs 
   `MAXXING_SPAWN=direct`, `MAXXING_CRONTAB_FILE` and mocks for Telegram and GitHub (`MAXXING_TELEGRAM_API`,
   `MAXXING_GITHUB_API`). Never point a test at your real crontab, a real Telegram bot or a real install. Unset a
   `PYTHONPATH` that points at an installed copy before running the tests.
+- **Front** (Rust, `core/`; holds the port, starts Python behind it, see INTERNALS "maxxing.corelink"):
+  ```bash
+  rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl && python core/build.py
+  ```
+  `core/bin` is committed, like `web/dist`: rebuild it with every change of `core/src`.
 - **Web UI** (React, TypeScript, Vite, Tailwind, Node 22 or newer):
   ```bash
   cd web && npm ci && npm run typecheck && npm run build
@@ -65,7 +70,7 @@ request. When it does not touch `web/`, do not commit a rebuilt `web/dist`.
   `acme`, `blog`.
 - State writes are atomic (`config.write_json`); never block the event loop (`asyncio.to_thread`).
 - Add or update tests for what you change. A bug fix comes with a test that fails without it.
-- When you add or upgrade a dependency (Python, JavaScript or Go), run `python3 scripts/third_party_notices.py`
+- When you add or upgrade a dependency (Python, JavaScript, Go or Rust), run `python3 scripts/third_party_notices.py`
   (after `uv sync --extra voice` in `server/` and `npm ci` in `web/`) and commit the updated
   `THIRD_PARTY_NOTICES.md`. A new dependency must have a license compatible with the [CLA](CLA.md) (no GPL / AGPL).
 - Update the user docs page (`docs/user/`) of every visible change.

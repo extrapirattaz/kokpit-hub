@@ -12,3 +12,4 @@ web/playwright-report/
 # Kokpit apps
 apps/*/dist/
 apps/windows/target/
+core/target/

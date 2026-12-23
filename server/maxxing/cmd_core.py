@@ -1699,6 +1699,15 @@ def check_skills() -> Check:
     return _c("skills", OK, f"{len(st)} skills installed", str(skills_target()))
 
 
+def check_front() -> Check:
+    """The Rust front (corelink.py). Without it the server works, slower and with a cut when it restarts."""
+    from . import corelink
+    p = corelink.binary()
+    if p:
+        return _c("front", OK, "Rust front ready", str(p))
+    return _c("front", INFO, "no Rust front for this machine - Python holds the port alone", str(corelink.wanted()))
+
+
 def check_web() -> Check:
     if not (config.WEB_DIST / "index.html").is_file():
         return _c("web", FAIL, "web UI build missing", str(config.WEB_DIST),
@@ -1826,7 +1835,7 @@ def collect_checks(live: bool = False, fetch: bool = True, deps: bool = False) -
         lambda: check_skill_listing(cfg), check_setup,
         check_service, check_wsl, check_hardening, lambda: check_caddy_site(cfg), check_infra_paths, lambda: check_bind(cfg), lambda: check_http(cfg), lambda: check_public_url(cfg),
         lambda: check_caddy(cfg), check_crontab, lambda: check_timezone(cfg), lambda: check_telegram(cfg), lambda: check_messaging(cfg), lambda: check_backup(cfg), check_voice, check_tools, check_stale_units, check_cpu_priorities, check_agent_sandbox, check_permissions, check_browser, check_devices, check_managed_deps, check_security, check_state_files, check_secrets_store,
-        lambda: check_disk(cfg), check_memory, lambda: check_workspace(cfg), check_skills, check_web,
+        lambda: check_disk(cfg), check_memory, lambda: check_workspace(cfg), check_skills, check_front, check_web,
         check_license, lambda: check_git(fetch), check_update_signature,
     ] + ([check_deps] if deps else [])
     out = []

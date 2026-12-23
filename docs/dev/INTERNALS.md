@@ -454,6 +454,22 @@ Agent groups: the owner talks to 2-6 agents of one project in one conversation (
 - `services(force=False)` - GET /api/system/services: ONE `systemctl show <all units>` (blocks split on blank
   lines, matched by `Id`), cached 10 s; `invalidate_services()` after a start / stop / restart.
 
+## maxxing.corelink, core/ (the Rust front)
+`kokpit serve` opens the ports, then becomes `core/bin/kokpit-core-<cpu>` (same process id), which starts Python again as
+its child on a private UNIX socket.
+- The front alone: the page (`web/dist`, same rules as `app._mount_spa`), `/api/stream`, 401 for a write without a sign-in,
+  the stream places (same limits as `streamcap.py`), gzip of JSON, the secret of a proxy address. Everything else is
+  forwarded, and Python checks the sign-in again.
+- It holds the private socket: when Python falls, requests wait up to 20 s for the new one, open pages connect again.
+- `GET /_core/feed` (front -> Python, JSON lines): `{"policy": …}` first and at each change, `{"topics": […]}`, `{}`.
+  The visitor's address and scheme come in `x-kokpit-core-*`, which the front removes from what visitors send.
+- A route outside /api/ is known from its router (`app.state.paths`); a path under /api/ that needs no sign-in goes in
+  `bodylimit.OPEN_PREFIXES` / `OPEN_PATHS`.
+- No program for the processor, macOS, `KOKPIT_CORE=0`, or a program that does not run: Python holds the port alone, as
+  before. `kokpit doctor` tells which.
+- Build (any system, no C compiler): `python core/build.py`, then commit `core/bin`. Tests: `cargo test` in `core/`,
+  `server/tests/test_corelink.py`.
+
 ## maxxing.security (session cookie)
 - Cookie `mx_session` = `<issued_at>.<nonce>.<hmac_sha256(cookie_key, "<issued_at>.<nonce>")>` (legacy
   `<issued_at>.<hmac>` from <= 2.0.0a31 still accepted), lifetime `COOKIE_MAX_AGE` = 30 days.
@@ -1236,6 +1252,7 @@ runner). Simplest for users: the `env` block of `~/.claude/settings.json`, read 
 To set them on the service: `systemctl edit claude-maxxing` -> `[Service]` `Environment=NAME=value`.
 
 ## Environment overrides (tests / development - never needed in production)
+- `KOKPIT_CORE=0` no Rust front · `KOKPIT_CORE=/path` another build of it
 - `MAXXING_WEB_DIST` serve the UI from another build folder (dev)
 - `MAXXING_STATE` state dir · `MAXXING_CLAUDE_BIN` claude executable (tests: server/tests/fake_claude.py)
 - `MAXXING_LINK_BIN_DIR` folder of Harness Link builds (tests, trials: `harness-link-linux-amd64`, …, `harness-link.apk`) instead of the release
