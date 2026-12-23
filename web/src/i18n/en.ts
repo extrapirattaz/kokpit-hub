@@ -5348,6 +5348,7 @@ export const en = {
   'term.tooMany': "4 terminals are open: close one first",
   'term.close': "Close this terminal",
   'term.new': "New terminal",
+  'term.nativeTip': "{tool}'s own interface, on this conversation's model",
   'term.quote': "Send the selection to Claude",
   'term.openCount': "{count} open",
   'term.openCount#one': "{count} open",

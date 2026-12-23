@@ -1802,7 +1802,9 @@ setup_python() {
   local exe="$INSTALL_DIR/server/.venv/bin/maxxing"
   [ -x "$exe" ] || die "$exe missing after uv sync"
   mkdir -p "$BIN_DIR"
-  ln -sfn "$BIN" "$BIN_DIR/kokpit"
+  local cli="$INSTALL_DIR/cli/bin/kokpit-$(uname -m)"   # the menu, then every command of $BIN (cli/)
+  [ -x "$cli" ] || cli="$BIN"
+  ln -sfn "$cli" "$BIN_DIR/kokpit"
   if [ "$STATE_DIR" = "$DEFAULT_STATE" ]; then
     ln -sfn "$exe" "$BIN"
   else

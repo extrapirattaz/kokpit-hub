@@ -127,6 +127,21 @@ def test_a_folder_name_with_nul_or_a_surrogate_is_a_400(on, term_env):
         assert r.status_code == 400 and r.json()["error"] == "bad_cwd", cwd
 
 
+def test_a_tool_opens_on_the_model_of_the_conversation(on, term_env, monkeypatch, tmp_path):
+    fake = tmp_path / "kokpit"
+    fake.write_text('#!/bin/sh\necho "$MAXXING_STATE|$*|"; sleep 5\n')
+    fake.chmod(0o755)
+    monkeypatch.setattr(terminal, "launcher", lambda: fake)
+    ask = {"cwd": str(term_env["files"]), "native_harness": "qwen", "native_model": "ollama/gemma4:31b", "native_session": "98c57d90-53da-43ee"}
+    t = on.post("/api/term", json=ask).json()
+    assert t["title"] == "qwen · ollama/gemma4:31b"
+    with on.websocket_connect(f"/api/term/{t['id']}/ws?token={t['token']}", headers=ORIGIN) as ws:
+        got = _read_until(ws, b"43ee|")
+    assert b"launch qwen --model ollama/gemma4:31b --session 98c57d90-53da-43ee" in got and str(term_env["state"]).encode() in got
+    for bad in ({"native_harness": "sh"}, {"native_model": "openai/gpt"}, {"native_session": "--print"}):
+        assert on.post("/api/term", json={**ask, **bad}).status_code == 400, bad
+
+
 def test_frames_that_are_not_objects_keep_the_connection(on, term_env):
     t = on.post("/api/term", json={"cwd": str(term_env["files"])}).json()
     with on.websocket_connect(f"/api/term/{t['id']}/ws?token={t['token']}", headers=ORIGIN) as ws:

@@ -5295,6 +5295,7 @@ export const ja: Record<keyof typeof en, string> = {
   "term.tooMany": "ターミナルが 4 つ開いています：先に 1 つ閉じてください",
   "term.close": "このターミナルを閉じる",
   "term.new": "新しいターミナル",
+  "term.nativeTip": "{tool} 本来の画面を、この会話のモデルで開く",
   "term.quote": "選択範囲を Claude に送信",
   "term.openCount": "{count} 件開いています",
   "term.openCount#one": "{count} 件開いています",

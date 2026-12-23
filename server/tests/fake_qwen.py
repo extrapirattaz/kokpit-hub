@@ -26,7 +26,7 @@ def json_first(raw: dict) -> str:
 
 
 FLAVOR = {
-    "name": "qwen", "version": "0.29.1", "acp": lambda argv: "--acp" in argv, "home_env": "QWEN_HOME",
+    "name": "qwen", "version": "0.31.0", "acp": lambda argv: "--acp" in argv, "home_env": "QWEN_HOME",
     "key_env": "OPENAI_API_KEY", "env": ("OPENAI_", "QWEN_"), "files": ("settings.json",),
     "lost": lambda sid: {"code": -32002, "message": f"Resource not found: session:{sid}",
                          "data": {"uri": f"session:{sid}"}},

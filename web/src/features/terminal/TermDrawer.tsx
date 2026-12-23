@@ -12,7 +12,7 @@ import { errorMessage, isApiError } from '@/lib/api'
 import { cn } from '@/lib/utils'
 import { useT } from '@/i18n'
 import { useIsMobile } from '@/stores/media'
-import { termApi, termKey, termSocketUrl, useTermState } from './api'
+import { NATIVE, termApi, termKey, termSocketUrl, useTermState } from './api'
 import { useTermUI } from './store'
 
 /** `label` '' = the session's topic folder. */
@@ -153,7 +153,7 @@ export default function TermDrawer({ sid, places, onQuote, onHide, nativeModel }
                 </DropdownMenuItem>
               ))}
               {nativeModel && places[0] && <><div className="px-2 py-1.5 text-xs text-muted-foreground">{t('inference.native')}</div>
-                {['copilot', 'vibe', 'opencode', 'hermes', 'claude-code', 'codex'].map((h) => <DropdownMenuItem key={h} onSelect={() => void open(places[0].path, h)} data-testid={`native-${h}`}>{h}</DropdownMenuItem>)}</>}
+                {Object.entries(NATIVE).map(([h, label]) => <DropdownMenuItem key={h} onSelect={() => void open(places[0].path, h)} data-testid={`native-${h}`}>{label}</DropdownMenuItem>)}</>}
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
