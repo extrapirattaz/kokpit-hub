@@ -98,114 +98,14 @@ for(i=0;i<m.r.length;i++)if(new RegExp(m.r[i][0]).test(p)){l=m.r[i][1];G=G.conca
 var s=JSON.parse(localStorage.getItem('mx-ui')||'{}').state||{},n=(navigator.language||'').toLowerCase().slice(0,2),g=s.language||(m.l[n]?n:'en');
 var d=m.l[g]||{};for(i=0;i<G.length;i++)if(d[G[i]])l.push(d[G[i]]);for(i=0;i<l.length;i++){var k=document.createElement('link');k.rel='modulepreload';k.crossOrigin='';k.fetchPriority='low';k.href=l[i];document.head.appendChild(k)}}catch(e){}})()</script>
     <style>html{background:#fff}html.dark{background:#09090b}#mxb{z-index:60;background:#fff;position:fixed;inset:0}html.dark #mxb{background:#09090b}#mxl{z-index:61;pointer-events:none;will-change:transform;width:112px;height:112px;margin:-56px 0 0 -56px;position:fixed;top:50%;left:50%}#mxl div{position:absolute}#mxl .y,#mxl .k,#mxl .sh,#mxl .hw,#mxl .swr{will-change:transform;inset:0}#mxl .tile,#mxl .k{border-radius:24.5px}#mxl .tile{background:#1d1e24;animation:.45s cubic-bezier(.16,1,.3,1) .1s backwards mxb-t;inset:0}#mxl .sh{border-radius:24.5px;animation:.45s ease-out .1s backwards mxb-f;box-shadow:0 18px 30px #00000073}html:not(.dark) #mxl .sh{box-shadow:0 14px 26px #00000029}#mxl .k{overflow:hidden}#mxl .hl{background:radial-gradient(closest-side, var(--mh,#2d6efd), transparent);opacity:.12;border-radius:50%;animation:1.5s ease-in-out .3s infinite alternate backwards mxb-h;inset:-26px}#mxl .g{opacity:.07;background:#1d1e24;animation:1.4s ease-in-out infinite mxb-g}#mxl .c{background-image:var(--mg);opacity:0;background-size:112px 112px}#mxl .sol{background-image:var(--ms);opacity:0;background-size:112px 112px;inset:0}#mxl .fx,#mxl .mw,#mxl .mi{opacity:0;inset:0}#mxl .mw{opacity:1;overflow:hidden;transform:translate(-100%)}#mxl .mi{opacity:1;transform:translate(100%)}#mxl svg{width:100%;height:100%;display:block}#mxl .sw{opacity:0;background:linear-gradient(90deg,#fff0,#ffffff4d,#fff0);width:46px;height:172px;animation:1.4s cubic-bezier(.4,0,.6,1) .5s infinite mxb-s;top:-30px;left:-60px;transform:rotate(18deg)}@keyframes mxb-t{0%{opacity:0;transform:scale(.86)}}@keyframes mxb-f{0%{opacity:0}}@keyframes mxb-g{50%{opacity:.17}}@keyframes mxb-h{0%{opacity:.2;transform:scale(.9)}to{opacity:.6;transform:scale(1.1)}}@keyframes mxb-s{0%{opacity:0;transform:translate(14px)rotate(18deg)}15%,85%{opacity:1}to{opacity:0;transform:translate(176px)rotate(18deg)}}@media (prefers-reduced-motion:reduce){#mxl .g,#mxl .tile,#mxl .sh,#mxl .sw,#mxl .hl{animation:none}#mxl .sw,#mxl .hl{display:none}}</style>
-    <script type="module" crossorigin src="/assets/index-B5Zrd2Ar.js"></script>
+    <script type="module" crossorigin src="/assets/index-C_GRc1Zl.js"></script>
     <link rel="modulepreload" crossorigin href="/assets/rolldown-runtime-BLXQ4ufn.js">
     <link rel="modulepreload" crossorigin href="/assets/vendor-react-3TXWmzc3.js">
-    <link rel="modulepreload" crossorigin href="/assets/react-DBQTeDaK.js">
-    <link rel="modulepreload" crossorigin href="/assets/middleware-CpWMw2yu.js">
-    <link rel="modulepreload" crossorigin href="/assets/preload-helper-DdBB-4Xk.js">
     <link rel="modulepreload" crossorigin href="/assets/vendor-query-D-w3okkr.js">
-    <link rel="modulepreload" crossorigin href="/assets/ui-CWkft0WE.js">
-    <link rel="modulepreload" crossorigin href="/assets/media-DClJy-Mu.js">
-    <link rel="modulepreload" crossorigin href="/assets/pwa-D4sR67Nh.js">
     <link rel="modulepreload" crossorigin href="/assets/vendor-ui-cVQchWX6.js">
-    <link rel="modulepreload" crossorigin href="/assets/toast-DNCYYEZA.js">
-    <link rel="modulepreload" crossorigin href="/assets/files-CTg3wbmt.js">
-    <link rel="modulepreload" crossorigin href="/assets/agents-9q-wDySJ.js">
-    <link rel="modulepreload" crossorigin href="/assets/queries-CySnIb_O.js">
-    <link rel="modulepreload" crossorigin href="/assets/createLucideIcon-WHtlxGXT.js">
-    <link rel="modulepreload" crossorigin href="/assets/refresh-cw-W692-kXB.js">
-    <link rel="modulepreload" crossorigin href="/assets/sparkles-DJPb-Hf4.js">
-    <link rel="modulepreload" crossorigin href="/assets/triangle-exclamation-point-DbjW_WpZ.js">
-    <link rel="modulepreload" crossorigin href="/assets/utils-Bpmu6cSd.js">
+    <link rel="modulepreload" crossorigin href="/assets/icons-BjNHBrAD.js">
     <link rel="modulepreload" crossorigin href="/assets/vendor-router-D__aTyPT.js">
-    <link rel="modulepreload" crossorigin href="/assets/spinner-B1TDiLHx.js">
-    <link rel="modulepreload" crossorigin href="/assets/circle-check-BAHho56X.js">
-    <link rel="modulepreload" crossorigin href="/assets/store-BDZYVb40.js">
-    <link rel="modulepreload" crossorigin href="/assets/search-DJ2OQ69L.js">
-    <link rel="modulepreload" crossorigin href="/assets/presence-AJ1bhvsu.js">
-    <link rel="modulepreload" crossorigin href="/assets/long-press-CVsb5ulb.js">
-    <link rel="modulepreload" crossorigin href="/assets/check-D7eh_JGz.js">
-    <link rel="modulepreload" crossorigin href="/assets/chevron-right-DEGj1RXb.js">
-    <link rel="modulepreload" crossorigin href="/assets/sheet-drag-FqOSljPT.js">
-    <link rel="modulepreload" crossorigin href="/assets/dropdown-menu-CoZDooBL.js">
-    <link rel="modulepreload" crossorigin href="/assets/bot-CSOvSiDe.js">
-    <link rel="modulepreload" crossorigin href="/assets/boxes-CbFjJIq2.js">
-    <link rel="modulepreload" crossorigin href="/assets/folder-Xf5H3Agy.js">
-    <link rel="modulepreload" crossorigin href="/assets/folder-kanban-BbYOfuzT.js">
-    <link rel="modulepreload" crossorigin href="/assets/folder-open-DXqDrUe-.js">
-    <link rel="modulepreload" crossorigin href="/assets/gauge-DPz118Up.js">
-    <link rel="modulepreload" crossorigin href="/assets/git-branch-0QpLwzJ8.js">
-    <link rel="modulepreload" crossorigin href="/assets/activity-uPekfgXa.js">
-    <link rel="modulepreload" crossorigin href="/assets/archive-BWYg7snp.js">
-    <link rel="modulepreload" crossorigin href="/assets/chart-column-DC-MEjQB.js">
-    <link rel="modulepreload" crossorigin href="/assets/bell-DnRkNbCB.js">
-    <link rel="modulepreload" crossorigin href="/assets/brain-CoZaD_bu.js">
-    <link rel="modulepreload" crossorigin href="/assets/terminal-BbTCZF2Q.js">
-    <link rel="modulepreload" crossorigin href="/assets/calendar-days-3QIZ_A5a.js">
-    <link rel="modulepreload" crossorigin href="/assets/clock-DJtEijoP.js">
-    <link rel="modulepreload" crossorigin href="/assets/cloud--lYcWzeV.js">
-    <link rel="modulepreload" crossorigin href="/assets/code-xml-DwfE5tJ7.js">
-    <link rel="modulepreload" crossorigin href="/assets/cpu-NwFxV6zo.js">
-    <link rel="modulepreload" crossorigin href="/assets/network-Das3YGQm.js">
-    <link rel="modulepreload" crossorigin href="/assets/download-DMQGcBCR.js">
-    <link rel="modulepreload" crossorigin href="/assets/eye-v8msH7BZ.js">
-    <link rel="modulepreload" crossorigin href="/assets/file-DWLXVAlv.js">
-    <link rel="modulepreload" crossorigin href="/assets/file-text-CfE9ulFo.js">
-    <link rel="modulepreload" crossorigin href="/assets/flag-D8mVRq2-.js">
-    <link rel="modulepreload" crossorigin href="/assets/globe-C7LeRSjz.js">
-    <link rel="modulepreload" crossorigin href="/assets/hammer-DbrhBe2R.js">
-    <link rel="modulepreload" crossorigin href="/assets/hard-drive-BWo7p0pW.js">
-    <link rel="modulepreload" crossorigin href="/assets/shopping-bag-CAgmkbBd.js">
-    <link rel="modulepreload" crossorigin href="/assets/inbox-DiDVFHWB.js">
-    <link rel="modulepreload" crossorigin href="/assets/layout-grid-DK1psduA.js">
-    <link rel="modulepreload" crossorigin href="/assets/list-DKKv-nyE.js">
-    <link rel="modulepreload" crossorigin href="/assets/list-checks-DBkgogi3.js">
-    <link rel="modulepreload" crossorigin href="/assets/lock-gkZJsnJZ.js">
-    <link rel="modulepreload" crossorigin href="/assets/mail-Viqwmbp4.js">
-    <link rel="modulepreload" crossorigin href="/assets/memory-stick-CrLrGPoH.js">
-    <link rel="modulepreload" crossorigin href="/assets/message-square-1dLEPyRl.js">
-    <link rel="modulepreload" crossorigin href="/assets/messages-square-TiOw3kd-.js">
-    <link rel="modulepreload" crossorigin href="/assets/mic-DVZdXU2u.js">
-    <link rel="modulepreload" crossorigin href="/assets/monitor-Btl51vna.js">
-    <link rel="modulepreload" crossorigin href="/assets/moon-C0LvNUoK.js">
-    <link rel="modulepreload" crossorigin href="/assets/sun-Cmgz41eI.js">
-    <link rel="modulepreload" crossorigin href="/assets/puzzle-C43B6Bcx.js">
-    <link rel="modulepreload" crossorigin href="/assets/rss-BszqaGRj.js">
-    <link rel="modulepreload" crossorigin href="/assets/send-D1XJuaR9.js">
-    <link rel="modulepreload" crossorigin href="/assets/server-DNFsD-_t.js">
-    <link rel="modulepreload" crossorigin href="/assets/tag-ChDnvQZB.js">
-    <link rel="modulepreload" crossorigin href="/assets/timer-Dw5XLmMt.js">
-    <link rel="modulepreload" crossorigin href="/assets/upload-CcfL_yuD.js">
-    <link rel="modulepreload" crossorigin href="/assets/user-BVmyotrp.js">
-    <link rel="modulepreload" crossorigin href="/assets/users-DKsotc7A.js">
-    <link rel="modulepreload" crossorigin href="/assets/wrench-CjQ6d_bW.js">
-    <link rel="modulepreload" crossorigin href="/assets/zap-DZkERaB_.js">
-    <link rel="modulepreload" crossorigin href="/assets/notebook-pen-DYUhtnO1.js">
-    <link rel="modulepreload" crossorigin href="/assets/book-open-BONi9HLF.js">
-    <link rel="modulepreload" crossorigin href="/assets/image-648UNeq9.js">
-    <link rel="modulepreload" crossorigin href="/assets/clapperboard-B0FKHdM3.js">
-    <link rel="modulepreload" crossorigin href="/assets/folder-plus-D4Um5xoU.js">
-    <link rel="modulepreload" crossorigin href="/assets/app-window-C5bhbjWd.js">
-    <link rel="modulepreload" crossorigin href="/assets/arrow-right-C9OG0GUf.js">
-    <link rel="modulepreload" crossorigin href="/assets/external-link-B2ZmnWzX.js">
-    <link rel="modulepreload" crossorigin href="/assets/info-V_j-qEdI.js">
-    <link rel="modulepreload" crossorigin href="/assets/plus-DRBoDsgB.js">
-    <link rel="modulepreload" crossorigin href="/assets/x-BC9-FzpM.js">
-    <link rel="modulepreload" crossorigin href="/assets/pencil-CVLXbXm3.js">
-    <link rel="modulepreload" crossorigin href="/assets/trash-D4uQ8IP5.js">
-    <link rel="modulepreload" crossorigin href="/assets/funnel-DDA2eaFh.js">
-    <link rel="modulepreload" crossorigin href="/assets/message-circle-Bwzt0zhZ.js">
-    <link rel="modulepreload" crossorigin href="/assets/lightbulb-CUgTNhjY.js">
-    <link rel="modulepreload" crossorigin href="/assets/rotate-ccw-clock-CxbfPDNV.js">
-    <link rel="modulepreload" crossorigin href="/assets/play-Gvp5XxTI.js">
-    <link rel="modulepreload" crossorigin href="/assets/plug-NVIICFvT.js">
-    <link rel="modulepreload" crossorigin href="/assets/users-round-swZgwvm0.js">
-    <link rel="modulepreload" crossorigin href="/assets/icon-D5q5rmBC.js">
-    <link rel="modulepreload" crossorigin href="/assets/workflow-Bbyzsl-F.js">
-    <link rel="modulepreload" crossorigin href="/assets/focus-BHY2CnA6.js">
-    <link rel="modulepreload" crossorigin href="/assets/nav-D9KSIl1v.js">
-    <link rel="stylesheet" crossorigin href="/assets/index-R3CqbTwX.css">
+    <link rel="stylesheet" crossorigin href="/assets/index-DJK1FZ1i.css">
     <link rel="preload" href="/assets/inter-latin-wght-normal-Dx4kXJAl.woff2" as="font" type="font/woff2" crossorigin="">
   </head>
   <body>
@@ -236,7 +136,8 @@ var d=m.l[g]||{};for(i=0;i<G.length;i++)if(d[G[i]])l.push(d[G[i]]);for(i=0;i<l.l
       (function () {
         var d = document, R = d.documentElement, box = d.getElementById('mxl'), ov = d.getElementById('mxb'), cells = [], h = '', u = 112 / 512,
           X = [110, 154, 190, 234, 270, 314, 350, 394], Y = [96, 136, 178, 209, 240, 288, 336],
-          rm = matchMedia('(prefers-reduced-motion: reduce)').matches, ended = 0, LAND = 320, ease = 'cubic-bezier(.16,1,.3,1)';
+          rm = 'compact' in R.dataset || matchMedia('(prefers-reduced-motion: reduce)').matches, // touch layout: no show, the app at once
+         ended = 0, LAND = 320, ease = 'cubic-bezier(.16,1,.3,1)';
         function cell(x, y, w, h, b) { cells.push({ x: x, y: y, w: w, h: h, b: b }); }
         // Kokpit Hub: the gauge has no pixels to build (cells stays empty): the tile waits, then the dial shows.
         function pos(c) { return 'left:' + c.x * u + 'px;top:' + c.y * u + 'px;width:' + c.w * u + 'px;height:' + c.h * u + 'px'; }
