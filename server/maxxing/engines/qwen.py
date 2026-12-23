@@ -23,21 +23,22 @@ import json
 import os
 import sys
 
+from maxxing import providers
 from maxxing.engines import acp, contract, helper, pricelist
 
 ID, LABEL = "qwen", "Qwen Code"
 PROTOCOL = 2
-PROVIDERS = ("openrouter", "alibaba", "alibaba-coding-plan")                 # key providers it accepts (providers.KEY_PROVIDERS)
+PROVIDERS = ("openrouter", "alibaba", "alibaba-coding-plan", *providers.LOCAL_PROVIDER_IDS)                 # key providers it accepts (providers.KEY_PROVIDERS)
 CAPS: dict = {
     "vendor": "Alibaba", "status": "beta", "rules": "sandbox", "auth": ["api_key"], "resume": True,
     "steer": True, "inject": False, "aside": False, "plan_mode": False, "approvals": False,
     "modes": ["bypass", "sandbox"], "sandbox": "harness", "memory": "injected", "skills": True, "mcp": True,
     "cost": "estimated", "quotas": False, "effort": [], "models": "provider", "images": False, "thinking": True,
-    "agents": True, "oneshot": True, "via": [], "subagents": False, "ask_user": False, "voice": True,
+    "agents": True, "oneshot": True, "via": list(providers.LOCAL_PROVIDER_IDS), "subagents": False, "ask_user": False, "voice": True,
 }
 BIN_ENV, BIN_PATH = "MAXXING_QWEN_BIN", "npm/node_modules/.bin/qwen"
 FORWARDED_ENV = (BIN_ENV, "FAKE_QWEN_DIR")   # what the runner unit receives (the binary, the test double)
-PIN = "0.29.1"                               # the Qwen Code version Harness was tested with
+PIN = "0.31.0"                               # the Qwen Code version Harness was tested with
 PACKAGE = "@qwen-code/qwen-code"
 NODE_MIN = (22, 0, 0)                        # what that version asks of Node.js
 ADAPTER_VERSION = "1"
@@ -97,11 +98,18 @@ def model_env(model: str, env: dict[str, str]) -> dict[str, str]:
     return {"OPENAI_API_KEY": env.get(p["env"], ""), "OPENAI_BASE_URL": p["openai"], "OPENAI_MODEL": name}
 
 
+def window_setting(model: str) -> dict:
+    """The context of a local model: Qwen Code only knows its vendor's."""
+    pid, _, name = model.partition("/")
+    window = providers.local_context_window(pid, name) if providers.is_local_provider(pid) else None
+    return {"model": {"generationConfig": {"contextWindowSize": window}}} if window else {}
+
+
 def setup(run: "helper.Run") -> dict[str, str]:
     """Per helper process: Qwen's environment, its home for this thread, its settings and its instructions file."""
     env = dict(os.environ)
     h = helper.thread_home(run)
-    (h / "settings.json").write_text(json.dumps(SETTINGS))
+    (h / "settings.json").write_text(json.dumps({**SETTINGS, **window_setting(run.model)}))
     (h / "AGENTS.md").write_text(helper.instructions(run))
     for k in ("OPENAI_API_KEY", "OPENAI_BASE_URL", "OPENAI_MODEL", "QWEN_MODEL"):
         env.pop(k, None)                     # only the turn's model, never one of the server's environment

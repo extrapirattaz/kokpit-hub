@@ -99,6 +99,7 @@ import { useSlashCommands } from './slashCommands'
 import { SessionOptions, type OptionAction } from './SessionOptions'
 import { QUOTE_EVENT } from '@/features/code/api'
 import { isAgentPath } from '@/features/terminal/api'
+import { NativeButton } from '@/features/terminal/NativeButton'
 import { useTermUI } from '@/features/terminal/store'
 import type { TermPlace } from '@/features/terminal/TermDrawer'
 import { absTopicDir, fileQuote, findAgent, fmtCost, placeOptions, topicLabel, topicPathOf } from './util'
@@ -1029,6 +1030,7 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
                 <>
                   <ModelPicker chosen={session.model} real={session.real_model} contextTokens={session.context_tokens} onChange={actions.model} effort={session.effort || ''} onEffort={actions.effort} engine={session.engine_choice || ''} onEngine={actions.engine} lastEngine={session.engine} />
                   <CompactGauge tokens={session.context_tokens} window={session.context_window} model={session.model} realModel={session.real_model} setting={session.compact_tokens} engine={session.engine_choice || ''} />
+                  {!agentRun && !isAgentPath(path) && <NativeButton sid={sid} tool={eng.id} model={session.model || eng.caps?.settings?.model || ''} cwd={termPlaces[0]?.path ?? ''} on={!!settings?.code_mode} />}
                   {session.plan_mode && <PlanChip session={session} />}
                   {session.temp_box && <TempBoxToggle on folder={session.temp_box} />}
                   <FullAccessToggle on={!!session.full_access} onChange={(on) => patch.mutate({ id: sid, full_access: on })} />

@@ -5295,6 +5295,7 @@ export const zh: Record<keyof typeof en, string> = {
   "term.tooMany": "已打开 4 个终端：请先关闭一个",
   "term.close": "关闭此终端",
   "term.new": "新建终端",
+  "term.nativeTip": "用此对话的模型打开 {tool} 自己的界面",
   "term.quote": "将所选内容发送给 Claude",
   "term.openCount": "已打开 {count} 个",
   "term.openCount#one": "已打开 {count} 个",

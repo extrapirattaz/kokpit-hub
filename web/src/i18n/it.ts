@@ -5270,6 +5270,7 @@ export const it: Record<keyof typeof en, string> = {
   "term.tooMany": "Ci sono 4 terminali aperti: chiudine uno prima",
   "term.close": "Chiudi questo terminale",
   "term.new": "Nuovo terminale",
+  "term.nativeTip": "L'interfaccia di {tool}, con il modello di questa conversazione",
   "term.quote": "Invia la selezione a Claude",
   "term.openCount": "{count} aperti",
   "term.openCount#one": "{count} aperto",
