@@ -54,3 +54,15 @@ def test_no_cloud_model_nor_key_reaches_pi_or_deepseek_harness(mx):
         assert mod.model_setting(cfg) == "ollama/qwen3-coder:30b" and "key" not in mod.info(cfg, set())["needs"]
     assert list(pi.models_json("ollama/x")["providers"]) == ["harness"]          # the turn's own route, no other
     assert dsh.patch("ollama/x").count("apiKeyEnv") == 1 and "OLLAMA_API_KEY" in dsh.patch("ollama/x")
+
+
+def test_a_turn_loads_oppi_and_only_oppi_and_a_short_call_has_no_tools(mx):
+    from types import SimpleNamespace as N
+    run = N(eng=pi, tid="t-9", model="ollama/x", cwd=str(mx["tmp"]))
+    t = pi.Turn.__new__(pi.Turn)
+    t.run, t.model, t.thread, t.spec = run, "ollama/x", "", N(only_kinds=None)
+    a = t.argv("pi")
+    assert "--no-extensions" in a and a.count("--extension") == 1 and a[a.index("--extension") + 1].endswith("/oppi.ts")
+    t.spec = N(only_kinds=[])
+    assert "--extension" not in t.argv("pi") and "--no-tools" in t.argv("pi")
+    assert "You are oppi" in pi.OPPI.read_text()

@@ -1,10 +1,13 @@
-"""Pi helper: runs a Harness turn with the Pi coding agent (`pi`).
+"""Pi helper: runs a Harness turn with the Pi coding agent (`pi`) and Hugging Face's Oppi extension.
 
     python -m maxxing.engines pi                (Harness's helper protocol: engines/helper.py)
 
 Each message is one `pi --mode json -p` run, the message on its stdin. Its JSON lines become Harness events: the session
 id first, then per model step its text / thinking / tool calls with the step's tokens (`message_end`), the tools' results
 and `agent_settled`, its end of turn. It says tokens; the cost is an estimate at list prices (engines/pricelist.py).
+
+Oppi (assets/oppi.ts, huggingface/oppi 94b1db2, Apache-2.0, unchanged) replaces Pi's four tools and its system prompt; it
+is the only extension loaded, and a short internal call runs without it.
 
 Its own: each Harness thread gets a Pi folder of its own (<state>/engines/pi/homes/<thread>: PI_CODING_AGENT_DIR) with
 its sessions, its instructions (AGENTS.md) and `models.json`, which names the provider and the model of the turn; the key
@@ -16,16 +19,18 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import sys
+from pathlib import Path
 
 from maxxing import providers
 from maxxing.engines import contract, helper, pricelist
 
-ID, LABEL = "pi", "Pi"
+ID, LABEL = "pi", "Pi + Oppi"
 PROTOCOL = 2
 PROVIDERS = ("openrouter", *providers.LOCAL_PROVIDER_IDS)                 # key providers it accepts (providers.KEY_PROVIDERS)
 CAPS: dict = {
-    "vendor": "Earendil Works", "status": "beta", "rules": "sandbox", "auth": ["api_key"], "resume": True, "steer": True,
+    "vendor": "Earendil Works, Hugging Face", "status": "beta", "rules": "sandbox", "auth": ["api_key"], "resume": True, "steer": True,
     "inject": False, "aside": False, "plan_mode": False, "approvals": False, "modes": ["bypass", "sandbox"],
     "sandbox": "harness", "memory": "injected", "skills": True, "mcp": False, "cost": "estimated", "quotas": False,
     "effort": [], "models": "provider", "images": False, "thinking": True, "agents": True, "oneshot": True,
@@ -42,7 +47,9 @@ DEFAULT_MODEL = "openrouter/openai/gpt-4.1-mini"   # Kokpit: every turn gets a l
 VENDOR_MODELS = "openrouter/openai/"
 WINDOW = 128_000
 API_DOMAINS = ["openrouter.ai"]
-NOTE = ["Its cost is an estimate at list prices, from the tokens it reports.",
+OPPI = Path(__file__).resolve().parent.parent / "assets" / "oppi.ts"
+NOTE = ["Hugging Face's Oppi extension is always on: its tools and its instructions replace Pi's.",
+        "Its cost is an estimate at list prices, from the tokens it reports.",
         "MCP servers are not given to it yet."]
 
 TOOLS: dict[str, tuple[str, dict[str, str]]] = {
@@ -80,6 +87,7 @@ def setup(run: "helper.Run") -> dict[str, str]:
     h = helper.thread_home(run)
     (h / "AGENTS.md").write_text(helper.instructions(run))
     (h / "models.json").write_text(json.dumps(models_json(run.model)))
+    shutil.copyfile(OPPI, h / "oppi.ts")     # in the thread's home: readable inside the walls too
     return {**os.environ, "PI_CODING_AGENT_DIR": str(h), "PI_OFFLINE": "1"}
 
 
@@ -99,6 +107,8 @@ class Turn(helper.Turn):
              "--provider", "harness", "--model", self.model.partition("/")[2]]
         if self.spec.only_kinds is not None:
             a.append("--no-tools")
+        else:
+            a += ["--extension", str(helper.thread_home(self.run) / "oppi.ts")]
         return a + (["--session", self.thread] if self.thread else [])
 
     def on(self, ev: dict) -> None:
