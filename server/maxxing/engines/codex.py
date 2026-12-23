@@ -58,6 +58,7 @@ ADAPTER_VERSION = "3"
 COST_KIND = "estimated"              # Codex says tokens, not dollars: priced at list prices (none when unpriced)
 DEFAULT_MODEL = ""                   # "" = Codex's own default for the account (its catalogue's first model)
 WINDOW = 272_000                     # when neither Codex nor its catalogue says
+NOTE = ["On a local model it summarizes at about 258,000 tokens at the latest: Codex caps a model it does not know."]
 
 # what it needs to reach from a sandbox limited to a few sites (engines/sandbox.py): its API, the ChatGPT sign-in
 API_DOMAINS = ["api.openai.com", "chatgpt.com", "auth.openai.com", "ab.chatgpt.com", "openrouter.ai"]

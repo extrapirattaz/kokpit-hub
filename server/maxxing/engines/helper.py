@@ -489,6 +489,12 @@ class Turn:
         kind = getattr(self.eng, "COST_KIND", "none")
         return "none" if kind == "estimated" and not self.cost else kind
 
+    def told(self) -> int | None:
+        """The window this engine was given for a model of this network, when it does not say it back."""
+        from maxxing import providers
+        pid, _, name = self.model.partition("/")
+        return providers.local_context_window(pid, name) if providers.is_local_provider(pid) else None
+
     def result(self, started: float) -> dict:
         """The turn's `result` event."""
         ok = not self.errors and not self.interrupted
@@ -497,7 +503,7 @@ class Turn:
         return contract.result(ok, stop_reason=stop, cost_usd=self.cost if kind != "none" else None, cost_kind=kind,
                                usage=dict(self.usage), model=self.real_model or self.model or self.eng.ID,
                                duration_ms=int((time.time() - started) * 1000),
-                               context_window=self.window or getattr(self.eng, "WINDOW", 0), final_text=self.text,
+                               context_window=self.window or self.told() or getattr(self.eng, "WINDOW", 0), final_text=self.text,
                                errors=self.errors)
 
     def run_cli(self, binary: str, env: dict[str, str]) -> None:

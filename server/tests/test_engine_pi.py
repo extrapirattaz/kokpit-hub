@@ -39,6 +39,14 @@ def test_deepseek_harness_runs_the_local_models_with_their_window(mx, monkeypatc
     assert "contextWindow" not in dsh.patch("openrouter/deepseek/deepseek-v4.1-flash")
 
 
+def test_a_tool_that_says_no_window_shows_the_one_it_was_given(mx, monkeypatch):
+    monkeypatch.setattr(providers, "local_context_window", lambda pid, name: 416_384)
+    t = pi.Turn.__new__(pi.Turn)
+    for model, want in (("delta/sglang/qwen4", 416_384), ("openrouter/openai/gpt-4.1-mini", None)):
+        t.model = model
+        assert t.told() == want
+
+
 def test_the_hub_offers_pi_and_deepseek_harness():
     from maxxing.api import engines
     assert {"pi", "deepseek-harness"} <= set(engines.KOKPIT_HARNESSES)
