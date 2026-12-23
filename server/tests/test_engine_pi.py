@@ -42,3 +42,15 @@ def test_deepseek_harness_runs_the_local_models_with_their_window(mx, monkeypatc
 def test_the_hub_offers_pi_and_deepseek_harness():
     from maxxing.api import engines
     assert {"pi", "deepseek-harness"} <= set(engines.KOKPIT_HARNESSES)
+
+
+def test_no_cloud_model_nor_key_reaches_pi_or_deepseek_harness(mx):
+    from maxxing import config, engines
+    config.update_config(default_model="ollama/qwen3-coder:30b")
+    cfg = config.load_config()
+    for eid, mod in (("pi", pi), ("deepseek-harness", dsh)):
+        for ref in ("", mod.DEFAULT_MODEL, "openrouter/openai/gpt-5", "claude-opus-4-5"):
+            assert engines.resolve_model(eid, ref, cfg) == "ollama/qwen3-coder:30b", (eid, ref)
+        assert mod.model_setting(cfg) == "ollama/qwen3-coder:30b" and "key" not in mod.info(cfg, set())["needs"]
+    assert list(pi.models_json("ollama/x")["providers"]) == ["harness"]          # the turn's own route, no other
+    assert dsh.patch("ollama/x").count("apiKeyEnv") == 1 and "OLLAMA_API_KEY" in dsh.patch("ollama/x")
