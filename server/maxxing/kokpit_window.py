@@ -78,8 +78,9 @@ def told(model: str, window: int | None, margin: int = 0, smart: bool = False) -
 
 
 def threshold(model: str) -> int | None:
-    """`limit`, or `auto` without a choice, with the window this model's server says."""
-    if not model:
+    """`limit`, or `auto` for a model of this network without a choice, with the window this model's server says."""
+    from . import providers
+    if not model or (choice(model) is None and not providers.is_local_provider(model.partition("/")[0])):
         return None
     window = served(model)
     return limit(model, window) or auto(window)
