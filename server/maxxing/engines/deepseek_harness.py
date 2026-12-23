@@ -27,22 +27,23 @@ import shutil
 import sys
 from pathlib import Path
 
+from maxxing import providers
 from maxxing.engines import contract, helper, pricelist
 
 ID, LABEL = "deepseek-harness", "DeepSeek Harness"
 PROTOCOL = 2
-PROVIDERS = ("openrouter", "deepseek")                 # key providers it accepts (providers.KEY_PROVIDERS)
+PROVIDERS = ("openrouter", "deepseek", *providers.LOCAL_PROVIDER_IDS)                 # key providers it accepts (providers.KEY_PROVIDERS)
 CAPS: dict = {
     "vendor": "DeepSeek", "status": "beta", "rules": "sandbox", "auth": ["api_key"], "resume": True, "steer": True,
     "inject": False, "aside": False, "plan_mode": False, "approvals": False, "modes": ["bypass", "sandbox"],
     "sandbox": "harness", "memory": "injected", "skills": True, "mcp": False, "cost": "estimated", "quotas": False,
     "effort": [], "models": "provider", "images": False, "thinking": True, "agents": True, "oneshot": True,
-    "via": [], "subagents": False, "ask_user": False, "voice": True,
+    "via": list(providers.LOCAL_PROVIDER_IDS), "subagents": False, "ask_user": False, "voice": True,
 }
 FORWARDED_ENV = ("MAXXING_DEEPSEEK_HARNESS_BIN", "FAKE_DSH_DIR", "MAXXING_PRICES_URL")
-PIN = "0.2.2-rc.5"                           # the dsh version Harness was tested with
+PIN = "0.3.0-rc.4"                           # the dsh version Harness was tested with
 PACKAGE = "@deepseek-ai/dsh"
-NODE_MIN = (24, 9, 0)                        # what that version asks of Node.js
+NODE_MIN = (24, 22, 3)                       # what that version asks of Node.js
 NODE_PIN = "24.23.0"                         # the Node.js downloaded when the server's is older
 NODE_DIST = "https://nodejs.org/dist"
 ADAPTER_VERSION = "1"
@@ -206,9 +207,11 @@ def patch(model: str) -> str:
     if not name or not p.get("openai"):
         return "[]\n"                        # not a model of a provider it accepts: dsh says what is missing
     q = json.dumps                           # (a JSON string is a YAML string)
+    window = providers.local_context_window(pid, name) if providers.is_local_provider(pid) else None
+    size = f"            contextWindow: {window}\n" if window else ""      # a local model is not in dsh's catalogue
     return (f"- id: llm-pi-ai\n  config:\n    providers:\n      {ROUTE}:\n        apiKeyEnv: {p['env']}\n"
             f"        api: openai-completions\n        baseURL: {q(p['openai'])}\n        models:\n"
-            f"          - id: {q(name)}\n"
+            f"          - id: {q(name)}\n{size}"
             f"- id: agent-default-model\n  config:\n    provider: {ROUTE}\n    model: {q(name)}\n")
 
 

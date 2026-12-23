@@ -53,7 +53,7 @@ CAPS: dict = {
     "subagents": False, "ask_user": False, "voice": True,
 }
 FORWARDED_ENV = ("MAXXING_CODEX_BIN", "FAKE_CODEX_DIR")   # what the runner unit receives (the binary, the test double)
-PIN = "0.172.0"                      # the Codex version Harness was tested with (bump: docs/dev/ENGINES.md)
+PIN = "0.180.0"                      # the Codex version Harness was tested with (bump: docs/dev/ENGINES.md)
 ADAPTER_VERSION = "3"
 COST_KIND = "estimated"              # Codex says tokens, not dollars: priced at list prices (none when unpriced)
 DEFAULT_MODEL = ""                   # "" = Codex's own default for the account (its catalogue's first model)
