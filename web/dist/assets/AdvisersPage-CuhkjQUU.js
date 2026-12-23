@@ -1,0 +1,1 @@
+import e from"./TalkPage-kdZ8hvXB.js";import{t}from"./vendor-react-3TXWmzc3.js";var n=t();function r(){return(0,n.jsx)(e,{advisers:!0})}export{r as default};

@@ -1,1 +1,0 @@
-import{E as e}from"./ui-DH4iWeHu.js";import{t}from"./ClaudeDefaults-D8xnyO7H.js";import{n}from"./ui-Nz_B_7aN.js";import{t as r}from"./vendor-react-3TXWmzc3.js";var i=r();function a(){let r=e();return(0,i.jsx)(n,{title:r(`engines.claude.settings`),description:r(`engines.claude.settingsDesc`),children:(0,i.jsx)(t,{part:`claude`})})}export{a as ClaudeSettings};
