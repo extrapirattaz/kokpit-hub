@@ -1054,7 +1054,7 @@ def sweep_boxes() -> int:
     return gone
 
 
-def delete_session(sid: str, forever: bool = False, only_if=None) -> None:
+def delete_session(sid: str, *, forever: bool = False, only_if=None) -> None:
     """Moves the session to the trash (Settings -> Trash restores it); `forever`: nothing kept (an ephemeral Chat).
     `only_if`: see trash.trash_session."""
     m = _require(sid)
@@ -1102,7 +1102,7 @@ def purge_archived(days: int | None = None, now: float | None = None) -> list[st
         if not due(store.read(sid) or {}):
             continue
         try:
-            delete_session(sid, due)                        # decided again under the meta lock (unarchived meanwhile)
+            delete_session(sid, only_if=due)     # decided again under the meta lock (unarchived meanwhile)
             gone.append(sid)
         except KeyError:
             pass

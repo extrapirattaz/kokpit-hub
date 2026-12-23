@@ -774,7 +774,7 @@ async def _tools_close(sid: str, who: str = "") -> dict:
     """Closing the Chat: its environment and its conversation go, nothing kept (not even in the trash)."""
     from ..sessions import service
     await asyncio.to_thread(_tools_session, sid, who)
-    await asyncio.to_thread(service.delete_session, sid, True)
+    await asyncio.to_thread(service.delete_session, sid, forever=True)
     return {"ok": True}
 
 
