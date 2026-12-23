@@ -1,4 +1,5 @@
 import { useEffect } from 'react'
+import { useFocusProject } from '@/features/desktop/focus'
 import { useAgentsWithNews, useFeed, useHealth, useTeam, useUsage, useWorkspace } from '@/lib/queries'
 import { fmtDate } from '@/lib/format'
 import { loadGroups, useLang, useT, type TKey, type TVars } from '@/i18n'
@@ -58,7 +59,6 @@ const ISSUE_MOOD: Record<string, TKey> = {
   service_down: 'mood.issue.service',
   cron_failed: 'mood.issue.cron',
   login_failures: 'mood.issue.logins',
-  claude_auth: 'mood.issue.claude',
   backup_never: 'mood.issue.backupNever',
   backup_old: 'mood.issue.backupOld',
   backup_failed: 'mood.issue.backupFailed',
@@ -127,12 +127,13 @@ export function useMood(): Mood & { text: string } {
   const { data: feed } = useFeed()
   const { data: ws } = useWorkspace()
   const { data: team } = useTeam(has('/team'))
-  const agents = useAgentsWithNews(has('/agents'))
+  const focus = useFocusProject()
+  const agents = useAgentsWithNews(has('/agents'), focus)
   // the sentences are a dictionary group of their own (the first page does not wait for them)
   useEffect(() => void loadGroups(['mood']), [])
   let sessionsUnread = 0
   let running = 0
-  for (const p of ws?.projects || [])
+  for (const p of (ws?.projects || []).filter((x) => !focus || x.name === focus))
     for (const tp of p.topics) {
       sessionsUnread += tp.unread
       running += tp.running

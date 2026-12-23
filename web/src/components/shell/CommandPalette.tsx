@@ -13,6 +13,8 @@ import { cn, fold } from '@/lib/utils'
 import { tDyn, useT, type TKey } from '@/i18n'
 import { useCommandStore, type Command } from '@/commands/registry'
 import { Kbd, Spinner, usePresentation } from '@/components/ui'
+import { useFocusProject } from '@/features/desktop/focus'
+import { elsewhere } from '@/features/kokpit/projectRules'
 import { useNav } from './nav'
 import { useShortcutsDialog } from './dialog-stores'
 import { SETTINGS_SECTIONS } from '@/pages/settings/sections'
@@ -47,6 +49,7 @@ export function CommandPalette() {
   const setPresentation = useUI((s) => s.setPresentation)
   const openShortcuts = useShortcutsDialog((s) => s.setOpen)
   const { data: ws } = useWorkspace()
+  const focus = useFocusProject()              // Project mode: what belongs to another project is not found
   const install = useInstallMode()
   // Agents on: every agent and every group can be opened from here (lists loaded once the palette opens)
   const { data: st } = useSettings()
@@ -61,7 +64,7 @@ export function CommandPalette() {
   const { data: sessionList } = useSessions(undefined, false, open)
   const sessionsG = t('palette.sessions')
   // sorted and folded once per list, not on every key
-  const sessionCmds = React.useMemo(() => [...(sessionList || [])].sort((a, b) => b.updated - a.updated).map((x) => ({ x, folded: fold(x.title) })), [sessionList])
+  const sessionCmds = React.useMemo(() => (sessionList || []).filter((x) => !elsewhere(x.path, focus)).sort((a, b) => b.updated - a.updated).map((x) => ({ x, folded: fold(x.title) })), [sessionList, focus])
   const byTitle = React.useMemo<Command[]>(() => {
     const words = fold(q).trim().split(/\s+/).filter(Boolean)
     const hits = words.length ? sessionCmds.filter((s) => words.every((w) => s.folded.includes(w))) : sessionCmds.slice(0, RECENT)
@@ -91,7 +94,7 @@ export function CommandPalette() {
    *  index holds, asks for that type only, and more of it. */
   const search = React.useCallback((text: string, kind: Chip, signal: AbortSignal) => {
     const kinds = CHIPS.find((c) => c.key === kind)?.kinds
-    const query = kinds ? { q: text, limit: 60, kinds: kinds.join(',') } : { q: text, limit: 36 }
+    const query = { q: text, project: focus || undefined, ...(kinds ? { limit: 60, kinds: kinds.join(',') } : { limit: 36 }) }
     const fileGroup = t('palette.files')
     // One full-text search (sessions, memory, tasks, file contents: /api/search) + file and folder NAMES
     // (/api/files/search: also finds images, folders, binaries). Content hits come first; a name hit for a
@@ -105,7 +108,7 @@ export function CommandPalette() {
     const content = api
       .get<SearchResult>('/api/search', query, { signal })
       .then((r) =>
-        r.results.map<Command>((h) => ({
+        r.results.filter((h) => !elsewhere(h.path || '', focus)).map<Command>((h) => ({
           // a run of an agent goes with the agents (its chip), the other sessions with the sessions
           id: `${h.kind === 'session' && AGENT_PATH_RE.test(h.path) ? 'run' : h.kind}:${h.id}`,
           title: h.title,
@@ -130,9 +133,9 @@ export function CommandPalette() {
       )
       .catch(() => [] as Command[])
     const names = api
-      .get<FileSearchHit[]>('/api/files/search', { q: text }, { signal })
+      .get<FileSearchHit[]>('/api/files/search', { q: text, project: focus || undefined }, { signal })
       .then((hits) =>
-        hits.slice(0, kind === 'files' ? 40 : 8).map<Command>((h) => ({
+        hits.filter((h) => !elsewhere(h.path, focus)).slice(0, kind === 'files' ? 40 : 8).map<Command>((h) => ({
           id: `name:${h.path}`,
           title: h.name,
           hint: h.path,
@@ -153,7 +156,7 @@ export function CommandPalette() {
         .map((p) => Promise.resolve(p.search(text, signal)).catch(() => [] as Command[])),
     ]
     return Promise.all(tasks).then((all) => all.flat())
-  }, [providers, t])
+  }, [providers, t, focus])
   React.useEffect(() => {
     if (!open || dq.length < 2) {
       setAsync({ q: '', cmds: [] })
@@ -225,7 +228,8 @@ export function CommandPalette() {
         perform: ({ navigate }) => navigate(`/settings/${s.id}`),
       })),
     ]
-    for (const p of ws?.projects || [])
+    const here = (name: string) => !focus || name === focus
+    for (const p of (ws?.projects || []).filter((x) => here(x.name)))
       for (const tp of p.topics) {
         const at = `/sessions?path=${encodeURIComponent(tp.path)}`
         list.push(
@@ -233,12 +237,12 @@ export function CommandPalette() {
           { id: `topic-new:${tp.path}`, title: `${t('palette.newSessionIn')} ${p.name} / ${tp.name}`, group: topics, icon: MessageSquarePlus, sensitive: true, keywords: ['new', 'session', p.name, tp.name], perform: ({ navigate }) => navigate(`${at}&new=1`) },
         )
       }
-    for (const a of agentsOn ? agentList?.agents || [] : [])
+    for (const a of agentsOn ? (agentList?.agents || []).filter((x) => here(x.project)) : [])
       list.push({ id: `agent:${a.path}`, title: a.display_name, hint: `${a.project} / ${a.topic}`, group: t('palette.agents'), icon: Bot, sensitive: true, keywords: [a.name, a.project, a.topic, a.description], perform: ({ navigate }) => navigate(agentRoute(a)) })
-    for (const g of agentsOn ? groupList || [] : [])
+    for (const g of agentsOn ? (groupList || []).filter((x) => here(x.project)) : [])
       list.push({ id: `group:${g.path}`, title: `${g.emoji ? `${g.emoji} ` : ''}${g.display_name}`, hint: g.project, group: t('palette.groups'), icon: UsersRound, sensitive: true, keywords: [g.name, g.project, ...g.members.map((m) => m.display_name)], perform: ({ navigate }) => navigate(groupRoute(g)) })
     return list
-  }, [t, theme, forcedMode, presentation, ws, setTheme, setPresentation, openShortcuts, logout, install, navItems, agentsOn, agentList, groupList, open, browserOn])
+  }, [t, theme, forcedMode, presentation, ws, setTheme, setPresentation, openShortcuts, logout, install, navItems, agentsOn, agentList, groupList, open, browserOn, focus])
 
   const all = [...Object.values(sources).flat(), ...staticCmds]
   const found = asyncResults.q === dq ? asyncResults.cmds : []

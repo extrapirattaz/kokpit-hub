@@ -19,6 +19,7 @@ import { useCompact } from '@/stores/media'
 import { AgentAvatarIcon, OUTFIT } from './Avatar'
 import { DropBar, ProjectMenu, useAgentsLayout, useReorder, type AgentsLayoutApi } from './layout'
 import { SilentMark, useAgentMenu } from './AgentMenu'
+import { byFolder, FolderHead } from './folders'
 import { create } from 'zustand'
 import { persist } from 'zustand/middleware'
 import { pcGroup } from '@/features/pcolor'
@@ -128,6 +129,7 @@ export function AgentsList({ empty, nav, query = '', className }: { empty?: Reac
   }
 
   const layout = useAgentsLayout()
+  const { folded, toggle: fold } = useAgentsFold()       // a sub-folder: `<project>/<folder>`
   // first visit: the projects and their rows rise in, staggered (as the Sessions tree)
   const intro = useListIntro('agents', !!data)
   let n = 0
@@ -245,9 +247,19 @@ export function AgentsList({ empty, nav, query = '', className }: { empty?: Reac
               {g.rooms.map((r) => (
                 <GroupRow key={r.path} group={r} rise={rise(intro, n++)} />
               ))}
-              {g.agents.map((a, j) => (
-                <AgentRow key={a.path} agent={a} index={j} layout={layout} rise={rise(intro, n++)} />
-              ))}
+              {byFolder(g.agents).map(({ folder, agents }) => {
+                const shut = !!folder && !(filter || q || topic) && !!folded[`${g.id}/${folder}`]
+                return (
+                  <React.Fragment key={folder}>
+                    {folder && <FolderHead name={folder} count={agents.length} open={!shut} unread={shut ? agents.reduce((n, a) => n + (a.thread_unread || 0), 0) : 0} onToggle={() => fold(`${g.id}/${folder}`)} />}
+                    {!shut && agents.map((a) => (
+                      <div key={a.path} className={cn(folder && 'pl-3')}>
+                        <AgentRow agent={a} index={g.agents.indexOf(a)} layout={layout} rise={rise(intro, n++)} />
+                      </div>
+                    ))}
+                  </React.Fragment>
+                )
+              })}
             </Group>
           ))
         )}

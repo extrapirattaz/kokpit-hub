@@ -3,7 +3,7 @@
 // (its settings sheet) and Delete… (the same confirmation as in its settings).
 import * as React from 'react'
 import { useNavigate } from 'react-router'
-import { BellOff, CheckCheck, MoreHorizontal, NotebookPen, Palette, Play, Power, Settings2, Trash2 } from 'lucide-react'
+import { BellOff, CheckCheck, FolderInput, MoreHorizontal, NotebookPen, Palette, Play, Power, Settings2, Trash2 } from 'lucide-react'
 import { useT } from '@/i18n'
 import { agentRoute, useAgentSeen, usePatchAgent } from '@/lib/queries'
 import type { Agent } from '@/lib/types'
@@ -13,6 +13,7 @@ import {
   Textarea, toast,
 } from '@/components/ui'
 import { AppearanceDialog, FormDialog } from './Appearance'
+import { FolderInputField } from './folders'
 import { useDeleteAgentAsk, useRunNow } from './parts'
 
 /** Spread `props` on the agent's element (it must be `relative`: the menu opens where it was clicked) and render `menu` inside it. */
@@ -26,9 +27,9 @@ export function useAgentMenu(a: Agent) {
   // something to mark as read: unread results, or a failed last run still shown as failed
   const toRead = (a.thread_unread || 0) > 0 || (a.alerts || 0) > 0 || (a.last_run?.kind === 'result' && a.last_run.ok === false && !a.failed_seen)
   // the dialogs opened from the menu; mounted once asked for (not one per agent of the list before that)
-  const [dialog, setDialog] = React.useState<'role' | 'look' | null>(null)
+  const [dialog, setDialog] = React.useState<'role' | 'look' | 'folder' | null>(null)
   const [asked, setAsked] = React.useState(false)
-  const show = (d: 'role' | 'look') => (setAsked(true), setDialog(d))
+  const show = (d: 'role' | 'look' | 'folder') => (setAsked(true), setDialog(d))
   // the menu closing gives the focus back to the agent's element, which shows its tooltip over the dialog: not then
   const keepFocus = (e: Event) => dialog && e.preventDefault()
   const [at, setAt] = React.useState<{ x: number; y: number } | null>(null)
@@ -75,6 +76,9 @@ export function useAgentMenu(a: Agent) {
     <DropdownMenuItem onSelect={() => show('look')} data-testid="agent-menu-look">
       <Palette /> {t('agents.menu.look')}
     </DropdownMenuItem>
+    <DropdownMenuItem onSelect={() => show('folder')} data-testid="agent-menu-folder">
+      <FolderInput /> {t('agents.folder.put')}
+    </DropdownMenuItem>
     <DropdownMenuItem onSelect={() => navigate(`${agentRoute(a)}?settings=1`)} data-testid="agent-menu-properties">
       <Settings2 /> {t('agents.menu.properties')}
     </DropdownMenuItem>
@@ -103,6 +107,7 @@ export function useAgentMenu(a: Agent) {
     <span className="contents" onClick={stop} onKeyDown={stop} onContextMenu={stop} onTouchStart={stop} onTouchMove={stop} onTouchEnd={stop}
       onDragStart={stop} onPointerDown={stop} onPointerMove={stop} onFocus={stop} onBlur={stop}>
       <RoleDialog agent={a} open={dialog === 'role'} onOpenChange={(o) => setDialog(o ? 'role' : null)} />
+      <FolderDialog agent={a} open={dialog === 'folder'} onOpenChange={(o) => setDialog(o ? 'folder' : null)} />
       <AppearanceDialog agent={a} open={dialog === 'look'} onOpenChange={(o) => setDialog(o ? 'look' : null)} />
     </span>
   )
@@ -144,6 +149,22 @@ function RoleDialog({ agent: a, open, onOpenChange }: { agent: Agent; open: bool
     <FormDialog open={open} onOpenChange={onOpenChange} title={t('agents.menu.roleTitle', { name: a.display_name })} description={t('agents.menu.roleDesc')}
       className="md:max-w-xl" formClassName="gap-4" testid="agent-role-dialog" saving={patch.isPending} onSave={save}>
       <Textarea autoFocus minRows={5} maxRows={20} value={v} onChange={(e) => setV(e.target.value)} placeholder={t('agents.create.rolePlaceholder')} data-testid="agent-role-dialog-edit" />
+    </FormDialog>
+  )
+}
+
+/** Its sub-folder in the lists of its project: one that exists, or a new name; empty takes it out. */
+function FolderDialog({ agent: a, open, onOpenChange }: { agent: Agent; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const t = useT()
+  const patch = usePatchAgent()
+  const [v, setV] = React.useState(a.folder || '')
+  React.useEffect(() => {
+    if (open) setV(a.folder || '')
+  }, [open]) // eslint-disable-line react-hooks/exhaustive-deps
+  return (
+    <FormDialog open={open} onOpenChange={onOpenChange} title={t('agents.folder.title', { name: a.display_name })} description={t('agents.folder.desc')}
+      className="md:max-w-md" formClassName="gap-4" testid="agent-folder-dialog" saving={patch.isPending} onSave={() => patch.mutate({ path: a.path, folder: v.trim() }, { onSuccess: () => onOpenChange(false) })}>
+      <FolderInputField project={a.project} value={v} onChange={setV} autoFocus />
     </FormDialog>
   )
 }

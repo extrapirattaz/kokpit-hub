@@ -29,7 +29,7 @@ from fastapi.responses import FileResponse, RedirectResponse
 from pydantic import BaseModel
 
 from .. import hub, managed, security
-from ..security import require_auth
+from ..security import no_cloud, require_auth
 
 router = APIRouter(tags=["hub"])
 AUTH = [Depends(require_auth)]
@@ -93,6 +93,8 @@ class ClaudeIn(BaseModel):
 
 @router.put("/api/hub/org/claude", dependencies=AUTH)
 async def put_org_claude(body: ClaudeIn):
+    if body.kind:                                # taking one away stays possible
+        no_cloud()
     org = await _do(hub.set_org_claude, body.kind, body.value)
     return {"org": org, "sync": await _do(hub.sync_all)}
 

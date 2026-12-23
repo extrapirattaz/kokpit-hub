@@ -97,6 +97,7 @@ class AgentIn(BaseModel):
     name: Optional[str] = None                # create only: the folder slug
     template: Optional[str] = Field(default=None, max_length=64)   # create only: a ready-made agent, under the fields
     display_name: Optional[str] = None
+    folder: Optional[str] = Field(default=None, max_length=80)     # its sub-folder in the lists of its project
     description: Optional[str] = None         # the role (CLAUDE.md)
     avatar: Optional[Avatar] = None
     enabled: Optional[bool] = None

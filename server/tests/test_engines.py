@@ -17,6 +17,8 @@ from maxxing.engines import contract
 
 from conftest import all_events, wait_for, wait_idle
 
+pytestmark = pytest.mark.usefixtures("cloud_accounts")   # the sign-in code kept from upstream: shut in Kokpit Hub
+
 FAKE_OPENCODE = Path(__file__).parent / "fake_opencode.py"
 
 

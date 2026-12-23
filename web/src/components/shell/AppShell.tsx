@@ -29,6 +29,7 @@ import { useNav } from './nav'
 import { RouteProgress } from './RouteProgress'
 import { useBootReadyWhenIdle } from '@/lib/bootLoader'
 import { ModeBar, ProjectOutlet } from '@/features/kokpit/ModeBar'
+import { INFINITE } from '@/features/kokpit/projectRules'
 import { useDesktopOn } from '@/features/desktop/on'
 import { setFocusProject } from '@/features/desktop/focus'
 import { useDesktop } from '@/features/desktop/store'
@@ -229,6 +230,8 @@ export function AppShell() {
   const teamOn = useTeamOn()
   // the Windows layout: every page in a window of a desktop, instead of the sidebar and one page
   const desktop = useDesktopOn()
+  // Infinite shows its own conversations, nothing of the rest
+  const infinite = useLocation().pathname === INFINITE
   // the project filter (features/desktop/focus.ts) exists on the desktop only: leaving the Windows layout (the
   // setting, a window made narrow) goes back to every project, and its Sessions window forgets the session it named
   React.useEffect(() => {
@@ -244,7 +247,7 @@ export function AppShell() {
       <a href="#main" className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-[100] focus:rounded-md focus:bg-popover focus:px-3 focus:py-2 focus:shadow-pop">
         Skip to content
       </a>
-      {!touch && !desktop && <Sidebar />}
+      {!touch && !desktop && !infinite && <Sidebar />}
       {desktop ? (
         <React.Suspense fallback={null}>
           <Desktop />
@@ -263,7 +266,7 @@ export function AppShell() {
       >
         <ProjectOutlet />
       </main>
-      {touch && <TouchTabBar shell />}
+      {touch && !infinite && <TouchTabBar shell />}
       </div>
       )}
       {teamBubbles && (
@@ -281,7 +284,8 @@ export function AppShell() {
       <FileViewer />
       <MyBrowserHost />
       <WhenIdle>
-        <CommandPalette />
+        {/* Infinite: nothing typed there reaches the server's search */}
+        {!infinite && <CommandPalette />}
         <ShortcutsDialog />
         <ScreenshotHost />
         <InstallDialog />

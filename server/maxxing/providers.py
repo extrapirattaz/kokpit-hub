@@ -112,6 +112,17 @@ KEY_PROVIDERS.extend(
 LOCAL_KEY = "ollama"  # non-empty placeholder for loopback servers without a key
 
 
+# Kokpit Hub is 100 % local: nobody can connect a cloud account (Claude, ChatGPT...) or a cloud provider's key, and one
+# left by an older version, or by a CLI's own sign-in, is never used. True only in the tests of the code kept from upstream.
+CLOUD_ACCOUNTS = False
+
+
+def refuse_cloud() -> None:
+    """The one gate of every way to connect a cloud account; PermissionError when it is shut."""
+    if not CLOUD_ACCOUNTS:
+        raise PermissionError("Kokpit Hub is 100 % local: no cloud account can be connected")
+
+
 def is_local_provider(pid: str) -> bool:
     return pid in LOCAL_PROVIDER_IDS
 

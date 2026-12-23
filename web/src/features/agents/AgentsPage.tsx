@@ -17,6 +17,8 @@ import {
   DropdownMenuTrigger, EmptyState, NamedIcon, Sheet, SheetContent, SheetTitle, Sensitive, Skeleton, StatusDot, Switch, Tooltip, useMask,
 } from '@/components/ui'
 import { Page } from '@/components/shell/Page'
+import { useFocusProject } from '@/features/desktop/focus'
+import { byFolder, FolderHead } from './folders'
 import { AgentAvatarIcon, DEFAULT_AVATAR, OUTFIT } from './Avatar'
 import { statusOf, useAgentsOn, useRunNow, type Status } from './parts'
 import { WaitingBubble } from './approvals'
@@ -64,7 +66,8 @@ function useCustomViews() {
 /** Where "Create my custom view" opens its session: general/inbox when it exists, else the first topic out of system. */
 function useCustomViewTopic(): string {
   const { data: ws } = useWorkspace()
-  const topics = (ws?.projects || []).flatMap((p) => p.topics.map((tp) => ({ project: p.name, path: tp.path })))
+  const focus = useFocusProject()
+  const topics = (ws?.projects || []).filter((p) => !focus || p.name === focus).flatMap((p) => p.topics.map((tp) => ({ project: p.name, path: tp.path })))
   return (topics.find((x) => x.path === 'projects/general/topics/inbox') || topics.find((x) => x.project !== 'system') || topics[0])?.path || 'projects/general/topics/inbox'
 }
 
@@ -73,7 +76,8 @@ function useCustomViewTopic(): string {
 function NewButtons({ onNew }: { onNew: () => void }) {
   const t = useT()
   const [params] = useSearchParams()
-  const project = (params.get('topic') || '').split('/')[0] || undefined
+  const focus = useFocusProject()
+  const project = (params.get('topic') || '').split('/')[0] || focus || undefined
   // one primary button (New agent), the group in its ▾ menu: one creation button per page header
   return (
     <div className="flex items-center">
@@ -105,7 +109,8 @@ export function AgentsOverview({ onNew, onStart }: { onNew: () => void; onStart:
   const t = useT()
   const on = useAgentsOn()
   const { data, isLoading, error, refetch } = useAgents(on !== false)
-  const agents = React.useMemo(() => data?.agents || [], [data])
+  const focus = useFocusProject()
+  const agents = React.useMemo(() => (data?.agents || []).filter((a) => !focus || a.project === focus), [data, focus])
   const [picked, setView] = useOfficeView()
   const custom = useCustomViews()
   // A view of an extension that is gone (deleted, off, in error) shows Classic; the choice is kept for when it is back.
@@ -181,13 +186,18 @@ export function AgentsOverview({ onNew, onStart }: { onNew: () => void; onStart:
         <div className="grid gap-8" data-testid="agents-overview">
           {groups.map(({ project: p, agents: list }, i) => (
             <ProjectSection key={p} project={p} count={list.length} index={i} layout={layout}>
-              <ul className={GRID}>
-                {list.map((a, j) => (
-                  <li key={a.path}>
-                    <AgentTile agent={a} index={j} layout={layout} />
-                  </li>
-                ))}
-              </ul>
+              {byFolder(list).map(({ folder, agents: inside }) => (
+                <div key={folder} className="grid gap-2" data-testid={folder ? 'agents-folder' : undefined}>
+                  {folder && <FolderHead name={folder} count={inside.length} />}
+                  <ul className={GRID}>
+                    {inside.map((a) => (
+                      <li key={a.path}>
+                        <AgentTile agent={a} index={list.indexOf(a)} layout={layout} />
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
             </ProjectSection>
           ))}
         </div>

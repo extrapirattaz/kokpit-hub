@@ -51,13 +51,15 @@ class ProviderIn(BaseModel):
 def select_key(pid: str, name: str) -> dict:
     """Select (or clear, "") the vault entry of a key provider - the API and `maxxing engines provider`.
     ValueError(code, message): bad_provider (unknown or not a key provider), no_key (no such vault entry),
-    scoped_key (an entry limited to some topics)."""
+    scoped_key (an entry limited to some topics), local_only (a cloud provider)."""
     from .. import vault
     p = providers.get(pid)
     if not p or p["kind"] != "key":
         raise ValueError("bad_provider", "Unknown key provider: " + pid + " ("
                          + ", ".join(x["id"] for x in providers.PROVIDERS if x["kind"] == "key") + ")")
     name = name.strip()
+    if name and not p.get("local") and not providers.CLOUD_ACCOUNTS:
+        raise ValueError("local_only", "Kokpit Hub is 100 % local: no cloud provider can be connected")
     if name and vault.get(name) is None:
         raise ValueError("no_key", f"No key named {name} in Settings -> Keys")
     if name and vault.get_in_scope(name, "") is None:      # a provider's key reaches every session using it
@@ -75,7 +77,7 @@ async def put_provider(pid: str, body: ProviderIn):
             select_key(pid, body.key)
         except ValueError as e:
             code, msg = e.args
-            raise HTTPException(404 if code == "bad_provider" else 400, detail={"error": code, "message": msg}) \
+            raise HTTPException({"bad_provider": 404, "local_only": 403}.get(code, 400), detail={"error": code, "message": msg}) \
                 from None
         return _state()
     return await asyncio.to_thread(run)

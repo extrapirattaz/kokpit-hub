@@ -635,6 +635,15 @@ def is_authenticated(request: Request) -> bool:
     return cookie_valid(request.cookies.get(COOKIE))
 
 
+def no_cloud() -> None:
+    """Kokpit Hub is 100 % local: no way in for a Claude, ChatGPT or other cloud account."""
+    from . import providers
+    try:
+        providers.refuse_cloud()
+    except PermissionError as e:
+        raise HTTPException(403, detail={"error": "local_only", "message": str(e)}) from None
+
+
 async def require_auth(request: Request) -> None:
     """Router dependency: authenticated + CSRF header on mutating methods."""
     if not is_authenticated(request):

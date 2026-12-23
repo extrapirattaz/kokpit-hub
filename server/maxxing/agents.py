@@ -627,7 +627,8 @@ def clean(data: Any, strict: bool = False, own: str = "") -> dict:
         raise AgentError(400, "too_many_triggers", f"At most {MAX_TRIGGERS} triggers")
     name = one_line(d.get("name"), 60)
     model, chat_model = _model(d.get("model"), strict), _model(d.get("chat_model"), strict)
-    return {"version": 1, "name": name, "avatar": _clean_avatar(d.get("avatar"), name or "agent"),
+    return {"version": 1, "name": name, "folder": one_line(d.get("folder"), 40),    # its sub-folder in the lists ("" = none)
+            "avatar": _clean_avatar(d.get("avatar"), name or "agent"),
             "enabled": d.get("enabled") is not False, "model": model, "permission_mode": mode,
             "allowed_tools": _clean_tools(d.get("allowed_tools")), "disallowed_tools": _clean_tools(d.get("disallowed_tools")),
             "telegram": bool(d.get("telegram")), "approvals": bool(d.get("approvals")),
@@ -1503,7 +1504,7 @@ def public(path: str, stats: dict | None = None) -> dict:
     st = (stats or {}).get(path, {})
     return {"path": path, "project": p[0], "topic": p[1], "name": p[2], "display_name": a["name"] or p[2],
             "description": workspace.read_description(folder(path)), **{k: a[k] for k in (
-                "avatar", "enabled", "model", "permission_mode", "allowed_tools", "disallowed_tools", "telegram",
+                "folder", "avatar", "enabled", "model", "permission_mode", "allowed_tools", "disallowed_tools", "telegram",
                 "silent", "approvals", "trust_outside", "keys", "sandbox", "full_access", "domains", "writable", "rules",
                 "subagent", "chat_model", "subagent_model", "fallback", "mail", "browser", "devices", "mcp", "limits", "triggers",
                 "created")}, "broken": bool(a.get("broken")),

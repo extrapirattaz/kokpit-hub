@@ -1,4 +1,4 @@
-// The bar above every page: Normal / Project, and in Project mode one tab per open project, as in a browser. A right
+// The bar above every page: Normal / Project / Infinite (features/infinite, its own page), and in Project mode one tab per open project, as in a browser. A right
 // click on a tab (or on the project's page, or its sidebar) creates in that project.
 import * as React from 'react'
 import { Outlet, useLocation, useNavigate, useNavigationType } from 'react-router'
@@ -9,9 +9,10 @@ import { useWorkspace } from '@/lib/queries'
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger, Segmented, WithContextMenu } from '@/components/ui'
 import { COMMON_PAGES } from '@/components/shell/nav'
 import { useFocusProject } from '@/features/desktop/focus'
+import { InfiniteIcon } from '@/features/infinite/InfiniteIcon'
 import { ask as askApp, newId } from './appBridge'
 import { useProjectMode } from './projectMode'
-import { modeAt } from './projectRules'
+import { INFINITE, modeAt } from './projectRules'
 
 const ProjectWindows = React.lazy(withGroups(['kokpit', 'agents'], () => import('./ProjectWindows').then((m) => ({ default: m.ProjectWindows }))))
 
@@ -82,6 +83,7 @@ export function ModeBar() {
   const { on, active, tabs, normalUrl, asked, ask } = useProjectMode()
   const { data: ws } = useWorkspace()
   const known = (ws?.projects || []).filter((p) => p.name !== 'system')
+  const infinite = location.pathname === INFINITE
   const others = known.filter((p) => !tabs.includes(p.name))
 
   // the address leads: the mode follows it, then remembers it for the tab
@@ -90,8 +92,8 @@ export function ModeBar() {
     const to = modeAt(location, type, st.on)
     if (to) st.apply(to)
     else if (st.on && location.pathname === '/') return void navigate(st.active ? `/project/${encodeURIComponent(st.active)}` : '/project', { replace: true })
-    // the overview is no project's page: its tab still comes back where it was left
-    if (!COMMON_PAGES.includes(location.pathname)) st.remember(location.pathname + location.search)
+    // the overview and Infinite are no project's page: its tab still comes back where it was left
+    if (location.pathname !== INFINITE && !COMMON_PAGES.includes(location.pathname)) st.remember(location.pathname + location.search)
   }, [location]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const close = (name: string) => {
@@ -112,15 +114,20 @@ export function ModeBar() {
         size="sm"
         className="shrink-0 flex-nowrap"
         aria-label={t('shell.mode.label')}
-        value={on ? 'project' : 'normal'}
+        value={infinite ? 'infinite' : on ? 'project' : 'normal'}
         onChange={(v) => {
-          if (v === 'normal') void navigate(normalUrl, { state: { project: null } })
+          if (v === 'infinite') void navigate(INFINITE)
+          else if (v === 'normal') void navigate(normalUrl, { state: { project: null } })
           else if (active) void open(active)
           else void navigate('/project')
         }}
-        options={[{ value: 'normal', label: t('shell.mode.normal') }, { value: 'project', label: t('shell.mode.project') }]}
+        options={[
+          { value: 'normal', label: t('shell.mode.normal') },
+          { value: 'project', label: t('shell.mode.project') },
+          { value: 'infinite', label: t('shell.mode.infinite'), icon: <InfiniteIcon className="size-4" /> },
+        ]}
       />
-      {on && (
+      {on && !infinite && (
         <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto [scrollbar-width:none]">
           {tabs.map((name) => {
             const p = known.find((x) => x.name === name)

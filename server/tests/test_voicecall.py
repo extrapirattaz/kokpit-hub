@@ -6,6 +6,8 @@ import pytest
 
 from maxxing import vault, voicecall
 
+pytestmark = pytest.mark.usefixtures("cloud_accounts")
+
 
 @pytest.fixture
 def state(mx):

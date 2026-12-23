@@ -27,8 +27,30 @@ project: its chat, Work, agents, helpers, local models and files (its folder onl
 and Connectors. Connectors and skills are the same everywhere and are given to every harness that accepts them. In Local
 models, "Talk to it" makes images and videos too; in a project they are saved in its folder "Créations". "New project" takes a folder of the computer (in the Kokpit app for
 Windows) or of the server; a folder of the computer is kept the same on the server while the app is open. A right click on
-a tab or on the page creates a conversation, a Work, an agent. Two helpers live there: Ideas writes an idea down in the
+a tab or on the page creates a conversation, a Work, an agent. All the advisers are there, and two know the project: Ideas writes an idea down in the
 project's folder, then asks questions until it is exact; Questions about the project looks in the files and conversations.
+
+## Infinite
+
+The third mode, beside Normal and Project: a chat with nothing of the rest around it. Each conversation has a process of its
+own on the server, closed to everything but the local model; what travels between the page and that process is encrypted, and
+leaving the mode erases it, unless the person pressed "Save the conversation" and gave a passphrase. With its sandbox on, the
+model has a real computer to itself, without Internet, erased with the rest. The model server itself reads the text to answer.
+
+## Advisers and agents
+
+The Guide comes first. Every adviser can be talked to, in Normal or in a project; "Make it an agent" makes one of it in one
+click, in the project shown, in the sub-folder "Advisers" of the Agents page. Agents are listed by project, then by sub-folder
+(menu of an agent, "Put in a folder").
+
+## Messaging, plugins, skills and MCP servers
+
+All in Connectors. **Messaging**: Telegram (one key from @BotFather in Telegram: /newbot), Discord (the bot's token, on
+discord.com/developers/applications; turn on Message Content Intent), WhatsApp (Meta's official key and a public https address,
+or the phone's QR code, which is unofficial and can get the number banned). The person pastes the key in that page, never in a
+conversation. **Plugins**: Claude Code's, from its marketplaces (another one can be added: owner/repository); the window that
+installs one says what it adds and what it runs. Skills come inside plugins. **MCP**: a catalogue, then the official registry
+under the search. Kokpit Hub is 100 % local: no Claude nor ChatGPT account can be connected.
 
 ## Words to explain
 

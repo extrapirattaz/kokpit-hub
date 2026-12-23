@@ -33,7 +33,7 @@ from pydantic import BaseModel, Field
 
 from .. import bus, config, engines, fallback, providers
 from ..engines import accounts
-from ..security import require_auth
+from ..security import no_cloud, require_auth
 
 router = APIRouter(prefix="/api/engines", tags=["engines"], dependencies=[Depends(require_auth)])
 _installing: set[str] = set()
@@ -359,7 +359,7 @@ def _login_public(eid: str) -> dict:
     return {k: st[k] for k in ("state", "url", "code", "error")}
 
 
-@router.post("/{eid}/login")
+@router.post("/{eid}/login", dependencies=[Depends(no_cloud)])
 async def login(eid: str):
     mod = _login_module(eid)
 
@@ -422,13 +422,13 @@ async def get_accounts(eid: str):
     return await asyncio.to_thread(accounts.public, eid)
 
 
-@router.post("/{eid}/accounts")
+@router.post("/{eid}/accounts", dependencies=[Depends(no_cloud)])
 async def add_account(eid: str, body: AccountIn):
     await asyncio.to_thread(_accounts_call, eid, accounts.begin_add, eid, body.label)
     return await asyncio.to_thread(accounts.public, eid)
 
 
-@router.post("/{eid}/accounts/{aid}/use")
+@router.post("/{eid}/accounts/{aid}/use", dependencies=[Depends(no_cloud)])
 async def use_account(eid: str, aid: str):
     await asyncio.to_thread(_accounts_call, eid, accounts.use, eid, aid)
     return await asyncio.to_thread(accounts.public, eid)

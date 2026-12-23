@@ -8,6 +8,7 @@
 //   - with Claude: a new session of a topic of the project (else general/inbox) with the request started.
 // Edit (the group's "…" -> Edit, a sheet) = the same form with every field shown; project and folder fixed.
 import * as React from 'react'
+import { useFocusProject } from '@/features/desktop/focus'
 import { useNavigate, useSearchParams } from 'react-router'
 import { ChevronRight, FolderOpen, ShieldCheck, Sparkles } from 'lucide-react'
 import { useT, type TFn, type TKey } from '@/i18n'
@@ -156,6 +157,7 @@ export function GroupForm({
   const navigate = useNavigate()
   const { data: ws } = useWorkspace()
   const { data: agentsData } = useAgents()
+  const focus = useFocusProject()
   const { data: groups } = useAgentGroups()
   const create = useCreateGroup()
   const patch = usePatchGroup({ errorToast: false })
@@ -165,7 +167,7 @@ export function GroupForm({
   const editing = !!group
   const busy = create.isPending || patch.isPending
 
-  const agents = React.useMemo(() => agentsData?.agents || [], [agentsData])
+  const agents = React.useMemo(() => (agentsData?.agents || []).filter((a) => !focus || a.project === focus || a.project === group?.project), [agentsData, focus, group])
   const byPath = React.useMemo(() => new Map(agents.map((a) => [a.path, a])), [agents])
   // Projects with at least two agents can hold a group.
   const projects = React.useMemo(() => {

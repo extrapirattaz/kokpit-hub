@@ -3,9 +3,12 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from maxxing import claude_models, config
 from maxxing.sessions import service
 
+pytestmark = pytest.mark.usefixtures("cloud_accounts")
 T = 2_000_000_000.0
 IDS = ["claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-sonnet-6", "claude-sonnet-5-5",
        "claude-haiku-5-5", "claude-haiku-4-5-20251001", "claude-fable-5-2", "claude-fable-5-1", "not-a-model"]

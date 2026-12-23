@@ -1,17 +1,14 @@
-// Settings -> Providers (/settings/providers): who the models are paid to. A subscription is signed in here, with its
-// engine's own sign-in (the same panel as "Add another account"; an engine not installed yet: a link to its panel of
-// Settings -> Engine); a key provider uses the vault entry chosen here, among those of Settings -> Keys - one named
-// like its usual variable is offered, never taken without being chosen.
+// The key of a local model server that asks for one, chosen among those of Settings -> Keys (or pasted here): never taken
+// without being chosen. Kokpit Hub is 100 % local: no subscription and no cloud provider here.
 import * as React from 'react'
 import { Link } from 'react-router'
 import { ExternalLink } from 'lucide-react'
 import { useT } from '@/i18n'
 import { useEngines, useProviders, usePutSecret, useSaveProvider } from '@/lib/queries'
-import type { Engine, Provider } from '@/lib/types'
+import type { Provider } from '@/lib/types'
 import { Badge, Button, Input, Select, Skeleton } from '@/components/ui'
 import { SettingRow } from '@/features/common'
 import { SectionStack, SettingsCard } from '@/pages/settings/sections/ui'
-import { AccountsBlock, AutoSwitch, SignInPanel, canSignInHere } from './AccountsBlock'
 
 const NONE = '__none__'
 
@@ -22,27 +19,15 @@ export function ProvidersSettingsSection() {
   const { data: st } = useEngines()
   if (!data) return <Skeleton className="h-40" />
   const label = (id: string) => st?.engines.find((e) => e.id === id)?.label || id
-  const subs = data.providers.filter((p) => p.kind === 'subscription')
   // the keys in use first, in the order of the first display (a row never jumps when its key is chosen)
   if (!order.current) order.current = data.providers.filter((p) => p.kind === 'key').sort((x, y) => Number(!!y.connected) - Number(!!x.connected)).map((p) => p.id)
   const rank = order.current
   const keys = data.providers.filter((p) => p.kind === 'key').sort((x, y) => (rank.indexOf(x.id) + 1 || 99) - (rank.indexOf(y.id) + 1 || 99))
-  const severalAccounts = !!st?.engines.some((e) => (e.account_count ?? 0) >= 2)
   return (
     <SectionStack>
-      <SettingsCard title={t('providers.subs.title')} description={t('providers.subs.desc')}>
-        <div className="divide-y" data-testid="providers-subs">
-          {subs.map((p) => (
-            <SubRow key={p.id} p={p} e={st?.engines.find((e) => e.id === p.engines[0])} engines={p.engines.map(label).join(', ')} />
-          ))}
-          {/* a plan used with its key or token: chosen like a key, no sign-in */}
-          {keys.filter((p) => p.plan).map((p) => <KeyRow key={p.id} p={p} names={data.keys} engines={p.engines.map(label).join(', ')} />)}
-        </div>
-        {severalAccounts && <div className="mt-3"><AutoSwitch /></div>}
-      </SettingsCard>
       <SettingsCard title={t('providers.keys.title')} description={t('providers.keys.desc')}>
         <div className="divide-y" data-testid="providers-keys">
-          {keys.filter((p) => !p.plan).map((p) => <KeyRow key={p.id} p={p} names={data.keys} engines={p.engines.map(label).join(', ')} />)}
+          {keys.map((p) => <KeyRow key={p.id} p={p} names={data.keys} engines={p.engines.map(label).join(', ')} />)}
         </div>
         {!data.keys.length && (
           <p className="mt-3 text-sm text-muted-foreground">
@@ -51,39 +36,6 @@ export function ProvidersSettingsSection() {
         )}
       </SettingsCard>
     </SectionStack>
-  )
-}
-
-/** A subscription: connected or not; not connected, **Sign in** opens its engine's sign-in right here. */
-function SubRow({ p, e, engines }: { p: Provider; e?: Engine; engines: string }) {
-  const t = useT()
-  const [open, setOpen] = React.useState(false)
-  const close = React.useCallback(() => setOpen(false), [])
-  const connected = !!e?.signed_in
-  return (
-    // the row is alone in its wrapper: the wrapper carries the row spacing (SettingRow's first:/last: would remove it)
-    <div className="grid gap-3 py-4 first:pt-0 last:pb-0" data-testid={`provider-${p.id}`}>
-      <SettingRow
-        className="py-0"
-        label={
-          <span className="flex flex-wrap items-center gap-2">
-            {p.label}
-            <Badge variant={connected ? 'success' : 'muted'}>{t(connected ? 'providers.connected' : 'providers.notConnected')}</Badge>
-          </span>
-        }
-        description={t('providers.usedBy', { engines })}
-      >
-        {e && !connected && !open && (canSignInHere(e) ? (
-          <Button size="sm" variant="outline" data-testid="provider-signin" onClick={() => setOpen(true)}>{t('providers.signIn')}</Button>
-        ) : (
-          <Button size="sm" variant="outline" asChild>
-            <Link to={`/settings/engine?engine=${encodeURIComponent(e.id)}`}>{t('providers.setUp', { engine: e.label })}</Link>
-          </Button>
-        ))}
-      </SettingRow>
-      {e && open && !connected && <SignInPanel e={e} onDone={close} onCancel={close} />}
-      {e?.accounts && <AccountsBlock e={e} />}
-    </div>
   )
 }
 

@@ -29,7 +29,8 @@ CLI_TIMEOUT = 600
 HIDDEN_MARKETS = {"anthropic-plugin-directory"}            # a directory served by Anthropic's account: never asked
 DEFAULT_MARKETS = {"claude-plugins-official": "anthropics/claude-plugins-official",
                    "anthropic-agent-skills": "anthropics/skills",
-                   "knowledge-work-plugins": "anthropics/knowledge-work-plugins"}
+                   "knowledge-work-plugins": "anthropics/knowledge-work-plugins",
+                   "ponytail": "DietrichGebert/ponytail"}
 ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,99}(@[A-Za-z0-9][A-Za-z0-9._-]{0,99})?\Z")
 SOURCE_RE = re.compile(r"\A(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_.-]{1,100}|https://\S{1,400})\Z")
 SKILL_FILES_MAX, SKILL_BYTES_MAX = 4000, 20 * 1024 * 1024
@@ -79,29 +80,31 @@ def ensure_defaults() -> None:
     if _defaults_done or not _defaults_once.acquire(blocking=False):
         return
     try:
-        have = {m.get("name") for m in marketplaces()}
+        have, missed = {m.get("name") for m in marketplaces()}, False
         for name, repo in DEFAULT_MARKETS.items():
             if name not in have:
                 try:
                     _claude("marketplace", "add", repo)
                 except PluginError:
-                    pass                                         # offline: tried again at the next visit
-        _defaults_done = True
+                    missed = True                                # offline: tried again at the next visit
+        _defaults_done = not missed
     finally:
         _defaults_once.release()
 
 
 def overview() -> dict:
-    threading.Thread(target=ensure_defaults, daemon=True).start()
+    adding = threading.Thread(target=ensure_defaults, daemon=True)
+    adding.start()
     d = _json("list", "--json", "--available") or {}
     installed = [{k: p.get(k) for k in ("id", "version", "enabled", "displayName", "summary", "category", "mcpServers")}
-                 for p in d.get("installed", [])]
+                 for p in d.get("installed", []) if not str(p.get("id")).endswith("@builtin")]     # Claude Code's own parts
     have = {p["id"] for p in installed}
     available = [{k: p.get(k) for k in ("pluginId", "name", "description", "marketplaceName", "installCount", "version")}
                  | {"installed": p.get("pluginId") in have}
                  for p in d.get("available", []) if p.get("marketplaceName") not in HIDDEN_MARKETS]
     available.sort(key=lambda p: -(p.get("installCount") or 0))
-    return {"installed": installed, "available": available, "marketplaces": marketplaces()}
+    return {"installed": installed, "available": available, "marketplaces": marketplaces(),
+            "loading": adding.is_alive() or _defaults_once.locked()}      # the first visit: they are being downloaded
 
 
 def _check_id(pid: str) -> str:
@@ -141,8 +144,9 @@ def remove_marketplace(name: str) -> dict:
     return {"ok": True}
 
 
-def plugin_skill_dirs() -> list[Path]:
-    """The skills folders of the installed, enabled plugins (for the harnesses that do not read Claude Code's)."""
+def plugin_skill_dirs(kind: str = "skills") -> list[Path]:
+    """The skills folders of the installed, enabled plugins (for the harnesses that do not read Claude Code's); `kind`
+    "commands": those of their commands."""
     f = config.claude_dir() / "plugins" / "installed_plugins.json"
     try:
         d = json.loads(f.read_text(encoding="utf-8"))
@@ -155,7 +159,7 @@ def plugin_skill_dirs() -> list[Path]:
         if enabled.get(pid) is False:
             continue
         for i in installs if isinstance(installs, list) else []:
-            p = Path(str(i.get("installPath") or "")) / "skills"
+            p = Path(str(i.get("installPath") or "")) / kind
             if p.is_dir():
                 out.append(p)
     return out

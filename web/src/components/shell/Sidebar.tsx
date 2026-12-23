@@ -19,6 +19,7 @@ import { StatusBlock } from './HealthIndicator'
 import { UpdateIndicator } from './UpdateIndicator'
 import { useDragOrder } from './dragOrder'
 import { reslot, subGroups } from './appsLayout'
+import { useFocusProject } from '@/features/desktop/focus'
 import { useInProjectMode, useProjectMode } from '@/features/kokpit/projectMode'
 import { CreateItems } from '@/features/kokpit/ModeBar'
 import { useShowSessions } from '@/features/notify/showSessions'
@@ -36,7 +37,7 @@ export function TeamNavExtra({ collapsed }: { collapsed: boolean }) {
 /** Agents entry: new results + approvals waiting, summed over the agents. */
 export function AgentsNavExtra({ collapsed }: { collapsed: boolean }) {
   const t = useT()
-  const attention = useAgentsAttention()
+  const attention = useAgentsAttention(true, useFocusProject())
   const n = useBadgeOn('/agents') ? attention : 0
   if (collapsed) return n ? <span className={FOLDED_DOT}><CountDot tone="unread" /></span> : null
   return (

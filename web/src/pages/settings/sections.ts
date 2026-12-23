@@ -6,7 +6,7 @@ import type { TKey } from '@/i18n'
 
 export type SettingsSectionId =
   | 'general' | 'appearance' | 'profile' | 'security' | 'features'
-  | 'engine' | 'providers' | 'memory' | 'skills' | 'mcp' | 'keys' | 'browser' | 'devices' | 'usage'
+  | 'engine' | 'memory' | 'skills' | 'mcp' | 'keys' | 'browser' | 'devices' | 'usage'
   | 'crons' | 'alerts' | 'feed' | 'voice'
   | 'themes'
   | 'import' | 'backup' | 'trash'
@@ -68,8 +68,8 @@ export const SECTION_MOVED: Record<string, string> = {
   pages: '/settings',
   views: '/settings',
   community: '/settings',
-  telegram: '/settings',
-  messaging: '/settings',
+  telegram: '/connectors?tab=messaging&app=telegram',
+  messaging: '/connectors?tab=messaging',
   webhooks: '/settings',
   events: '/settings',
   notifications: '/settings/alerts',

@@ -4,6 +4,10 @@ import json
 
 from maxxing import config
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("cloud_accounts")   # the sign-in code kept from upstream: shut in Kokpit Hub
+
 
 def test_status_with_fake_claude(client, mx, monkeypatch, tmp_path):
     monkeypatch.setenv("HOME", str(tmp_path / "home"))            # no ~/.claude/.credentials.json

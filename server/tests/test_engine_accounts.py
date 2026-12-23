@@ -10,6 +10,8 @@ from conftest import all_events, wait_for, wait_idle
 from maxxing import agents, config, crons
 from maxxing.engines import accounts, claude_code, codex
 
+pytestmark = pytest.mark.usefixtures("cloud_accounts")   # the sign-in code kept from upstream: shut in Kokpit Hub
+
 T1, T2, T3 = "sk-ant-oat01-first-token", "sk-ant-oat01-second-token", "sk-ant-oat01-third-token"
 
 

@@ -4,7 +4,7 @@ import * as React from 'react'
 import { authServer as authServerOf, legacyKind, ownCostTexts } from '@/engines'
 import { useActiveEngine } from '@/lib/queries/engines'
 import { useAnsweredBy } from '@/lib/queries/sessions'
-import { AlertTriangle, Brain, FolderSearch, Check, ChevronRight, CircleAlert, Copy, FileText, GripVertical, History, Info, MessageSquarePlus, Mic, Paperclip, Pause, Pencil, Play, ScrollText, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Brain, FolderSearch, Puzzle, Check, ChevronRight, CircleAlert, Copy, FileText, GripVertical, History, Info, MessageSquarePlus, Mic, Paperclip, Pause, Pencil, Play, ScrollText, Trash2, X } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useT, useLang, withGroups } from '@/i18n'
 import { fmtDate, fmtNumber } from '@/lib/format'
@@ -117,7 +117,7 @@ export const ItemRow = React.memo(function ItemRow({
         <ToolCard item={item} live={live} />
       )
     case 'init':
-      return <InitRow model={item.ev.model} />
+      return <InitRow model={item.ev.model} plugins={item.ev.plugins} />
     case 'result':
       return item.cut ? (
         <CutCard cut={item.cut} last={!!last}>
@@ -129,7 +129,7 @@ export const ItemRow = React.memo(function ItemRow({
     case 'changes':
       return <LoneChanges ev={item.ev} />
     case 'note':
-      return item.cut ? <CutCard cut={item.cut} last={!!last} /> : <NoteRow text={item.ev.text} level={item.ev.level} />
+      return item.cut ? <CutCard cut={item.cut} last={!!last} /> : <NoteRow text={item.ev.text} level={item.ev.level} plugin={!!item.ev.hook || !!item.ev.plugin} />
   }
 })
 
@@ -1004,12 +1004,14 @@ function ToolOutput({ text, error }: { text: string; error: boolean }) {
 /* ---------------------------------------------------------------- meta rows */
 const TurnDetails = React.lazy(withGroups(['trace'], () => import('./TurnDetails')))
 
-function InitRow({ model }: { model: string }) {
+function InitRow({ model, plugins }: { model: string; plugins?: string[] }) {
+  const t = useT()
   const { models } = React.useContext(ItemContext)
   return (
     <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
       <span className="h-px flex-1 bg-border" />
       <span className="font-medium">{modelLabel(model, models)}</span>
+      {!!plugins?.length && <span className="max-w-[50%] truncate" title={plugins.join(', ')}>{t('sessions.withPlugins', { list: plugins.join(', ') })}</span>}
       <span className="h-px flex-1 bg-border" />
     </div>
   )
@@ -1075,8 +1077,8 @@ function ResultRow({ ev, ms, changes, stopped }: { ev: Extract<Item, { kind: 're
   )
 }
 
-function NoteRow({ text, level }: { text: string; level: 'info' | 'warn' | 'error' }) {
-  const Icon = level === 'error' ? CircleAlert : level === 'warn' ? AlertTriangle : Info
+function NoteRow({ text, level, plugin }: { text: string; level: 'info' | 'warn' | 'error'; plugin?: boolean }) {
+  const Icon = level === 'error' ? CircleAlert : level === 'warn' ? AlertTriangle : plugin ? Puzzle : Info
   return (
     <div
       role={level === 'error' ? 'alert' : undefined}

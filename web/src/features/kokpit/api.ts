@@ -1,5 +1,6 @@
 // Kokpit (server api/kokpit.py): the people who use this server, their devices and limits, the machines, the
 // Mixte plans and the owner's own conversations with the local models (Talk).
+import type { AgentAvatar } from '@/lib/types'
 import { useQuery } from '@tanstack/react-query'
 import { api, seg } from '@/lib/api'
 import { useMut } from '@/lib/queries/util'
@@ -28,7 +29,10 @@ export type Member = {
   voice_models: string[] | null
 }
 export type MemberChanges = Partial<Omit<Member, 'has_password' | 'devices'>> & { password?: string }
-export type Adviser = { id: string; name: string; prompt: string; builtin: boolean }
+/** `avatar` and `role`: its face, and its role once made an agent (for the owner). */
+export type Adviser = { id: string; name: string; prompt: string; builtin: boolean; avatar: AgentAvatar; role: string }
+/** `builtin` undefined: a helper, that exists in a project only. */
+export type AdviserFace = Pick<Adviser, 'id' | 'name' | 'avatar' | 'role'> & { builtin?: boolean }
 export type PeopleOverview = { members: Member[]; paused_all: boolean; features: string[]; models: string[]; added: string[]; voice_models: string[]; advisers: Adviser[] }
 
 export type Machine = {
@@ -57,7 +61,7 @@ export type Plan = { name: string; ultra: boolean; nodes: PlanNode[] }
 export type ChatSummary = { id: string; mode: string; adviser: string; title: string; updated: number; /** opened in this project ('' = none) */ project?: string }
 export type ChatMessage = { role: 'user' | 'assistant'; content: string; model: string; created: number }
 export type Chat = { id: string; mode: string; adviser: string; title: string; project?: string; messages: ChatMessage[] }
-export type TalkOverview = { chats: ChatSummary[]; advisers: { id: string; name: string }[]; /** the advisers that exist in a project only */ helpers?: { id: string; name: string }[]; models: { id: string; /** The model without its engine: the server picks the engine. */ name?: string; loaded: boolean; machine?: string }[]; features: string[]; /** The server can run a sandbox: Chat with tools and Internet. */ tools?: boolean }
+export type TalkOverview = { chats: ChatSummary[]; advisers: Adviser[]; /** the advisers that exist in a project only */ helpers?: AdviserFace[]; models: { id: string; /** The model without its engine: the server picks the engine. */ name?: string; loaded: boolean; machine?: string }[]; features: string[]; /** The server can run a sandbox: Chat with tools and Internet. */ tools?: boolean }
 
 const keys = { people: ['kokpit', 'people'] as const, machines: ['kokpit', 'machines'] as const, mixte: ['kokpit', 'mixte'] as const, talk: ['kokpit', 'talk'] as const }
 
@@ -74,10 +78,6 @@ export function useAddMember() {
 }
 
 const advisersKey = ['kokpit', 'advisers'] as const
-
-export function useAdvisers() {
-  return useQuery({ queryKey: advisersKey, queryFn: () => api.get<{ advisers: Adviser[] }>('/api/kokpit/advisers') })
-}
 
 export function useSaveAdviser() {
   return useMut(({ id, ...b }: { id: string; name: string; prompt: string }) => api.put<Adviser>(`/api/kokpit/advisers/${seg(id)}`, b), {

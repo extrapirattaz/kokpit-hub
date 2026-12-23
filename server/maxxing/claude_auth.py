@@ -56,6 +56,9 @@ def plan_name(creds: object = None) -> str | None:
 
 def auth_method() -> tuple[str | None, str]:
     """(method, detail) without any network call."""
+    from . import providers
+    if not providers.CLOUD_ACCOUNTS:
+        return None, "Not used: Kokpit Hub is 100 % local"
     if config.get_secret("claude_oauth_token"):
         return "oauth_token", "Long-lived token stored in Harness Maxxing"
     if config.get_secret("anthropic_api_key"):

@@ -14,7 +14,7 @@ import { InstalledFrom } from './InstalledFrom'
 import { SettingsCard, SectionStack } from './ui'
 import { useHarnessTopic } from './harnessTopic'
 
-const ORDER = { topic: 0, project: 1, workspace: 2, user: 3, product: 4 } as const
+const ORDER = { topic: 0, project: 1, workspace: 2, user: 3, product: 4, plugin: 5 } as const
 
 /** The topic whose session edits this skill: its own topic, else the Harness topic (`fallback`, see harnessTopic.ts). */
 const topicOf = (s: Skill, fallback: string) => (s.origin === 'topic' && s.project && s.topic ? `projects/${s.project}/topics/${s.topic}` : fallback)

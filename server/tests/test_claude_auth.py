@@ -10,6 +10,10 @@ from maxxing.engines import claude_doctor
 
 from conftest import wait_idle
 
+import pytest
+
+pytestmark = pytest.mark.usefixtures("cloud_accounts")   # the sign-in code kept from upstream: shut in Kokpit Hub
+
 EXPIRED = "OAuth session expired and could not be refreshed"
 
 

@@ -2,6 +2,8 @@
 import type { Location, NavigationType } from 'react-router'
 
 export type Mode = { on: boolean; active: string }
+/** The page of the third mode: no project and nothing of the others around it. */
+export const INFINITE = '/infinite'
 
 /** The project an address of Work or of an agent is about (`/sessions?path=projects/<p>/…`, `/agents/<p>/<topic>/<name>`),
  *  '' for a conversation without a project, null when the address does not say. */
@@ -25,6 +27,12 @@ export function modeAt(loc: Location, type: NavigationType | `${NavigationType}`
   if (page) return { on: true, active: decodeURIComponent(page[1] || '') }
   const work = on && type !== 'REPLACE' ? workProject(loc) : null
   return work === null ? null : { on: !!work, active: work }
+}
+
+/** Whether a path (`projects/<name>/…`, or a file under it) belongs to another project than the one on screen. */
+export const elsewhere = (path: string, project: string | null) => {
+  const m = project ? /(?:^|\/)projects\/([^/]+)/.exec(path) : null
+  return !!m && m[1] !== project
 }
 
 export type Question = { question: string; options: string[]; why: string }

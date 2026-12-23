@@ -45,6 +45,7 @@ const routes: RouteObject[] = [
           { path: 'chat', lazy: page(() => import('./features/kokpit/TalkPage'), ['kokpit', 'composer', 'agents']) },
           { path: 'sessions/*', lazy: page(() => import('./pages/sessions'), ['files', 'engoff', 'pcolor', 'kokpit']) },
           { path: 'project/:name?', lazy: page(() => import('./features/kokpit/ProjectPage'), ['kokpit', 'agents']) },
+          { path: 'infinite', lazy: page(() => import('./features/infinite/InfinitePage'), ['infinite']) },
           { path: 'mixte', lazy: page(() => import('./features/kokpit/MixtePage'), ['kokpit']) },
           // the list of agents + the selected agent / one of its runs (the session column needs the files texts)
           { path: 'agents/*', lazy: page(() => import('./features/agents/AgentsLayout'), ['agents', 'tasks', 'files']) },

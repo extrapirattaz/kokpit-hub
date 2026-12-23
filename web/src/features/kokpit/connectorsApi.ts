@@ -25,6 +25,16 @@ export type Connector = {
 export type GoogleState = { client: boolean; account: string | null; tools: string[]; redirect: string }
 export type Plugin = { pluginId: string; name: string; description: string; marketplaceName: string; installCount?: number; installed: boolean }
 export type InstalledPlugin = { id: string; version?: string; enabled: boolean; displayName?: string; summary?: string }
+/** What a plugin adds, read in its folder; `known` false: it lives in another repository, not on this computer yet. */
+type Part = { name: string; description?: string; target?: string }
+export type PluginContents = {
+  id: string; known: boolean; description: string; homepage: string; commands: Part[]; skills: Part[]; agents: Part[]; mcp: Part[]
+  hooks: { event: string; matcher: string; message: string; command: string }[]
+  /** it also draws in Claude Code's own window */
+  draws: boolean
+}
+/** A server of the official MCP registry; `runs`: the command or the address it really uses. */
+export type RegistryServer = { id: string; name: string; description: string; home: string; runs: string; local: boolean; installed: boolean; fields: { name: string; about: string; secret: boolean; required: boolean; default: string }[] }
 export type Marketplace = { name: string; source?: string; url?: string; repo?: string }
 export type ImportItem = { name?: string; id?: string; exists: boolean; works_here?: boolean; target?: string; origin?: string; description?: string; source?: string }
 export type ImportPreview = { from: string; mcp: ImportItem[]; skills: ImportItem[]; marketplaces: ImportItem[]; plugins: ImportItem[] }
@@ -35,7 +45,15 @@ const ROOT = '/api/kokpit/connectors'
 
 export const useConnectors = () => useQuery({ queryKey: K.all, queryFn: () => api.get<{ connectors: Connector[]; google: GoogleState }>(ROOT) })
 export const usePlugins = (on: boolean) =>
-  useQuery({ queryKey: K.plugins, queryFn: () => api.get<{ installed: InstalledPlugin[]; available: Plugin[]; marketplaces: Marketplace[] }>(`${ROOT}/plugins`), enabled: on, staleTime: 60_000 })
+  useQuery({ queryKey: K.plugins, queryFn: () => api.get<{ installed: InstalledPlugin[]; available: Plugin[]; marketplaces: Marketplace[]; /** the first visit: the marketplaces are being downloaded */ loading?: boolean }>(`${ROOT}/plugins`), enabled: on, staleTime: 60_000, refetchInterval: (q) => (q.state.data?.loading ? 4000 : false) })
+export const usePluginContents = (id: string) =>
+  useQuery({ queryKey: [...K.plugins, 'contents', id], queryFn: () => api.get<PluginContents>(`${ROOT}/plugins/contents?id=${encodeURIComponent(id)}`), staleTime: 60_000 })
+export const useRegistry = (q: string) =>
+  useQuery({ queryKey: ['kokpit', 'registry', q], queryFn: () => api.get<{ servers: RegistryServer[] }>(`${ROOT}/registry?q=${encodeURIComponent(q)}`), enabled: q.length > 1, staleTime: 5 * 60_000, placeholderData: (old) => old })
+export const useRegistryServer = (id: string) =>
+  useQuery({ queryKey: ['kokpit', 'registry', 'one', id], queryFn: () => api.get<{ servers: RegistryServer[] }>(`${ROOT}/registry?id=${encodeURIComponent(id)}`), enabled: !!id, retry: false })
+export const useRegistryInstall = () =>
+  useMut((b: { id: string; values: Record<string, string>; runs: string }) => api.post<{ id?: string }>(`${ROOT}/registry`, b), { invalidate: [K.all, ['mcp'], ['kokpit', 'registry']] })
 export const useSkillList = (on: boolean) => useQuery({ queryKey: K.skills, queryFn: () => api.get<{ skills: { name: string; description?: string; origin: string; path: string; hidden?: boolean }[] }>(`${ROOT}/skills`), enabled: on })
 
 export const useInstallConnector = () =>

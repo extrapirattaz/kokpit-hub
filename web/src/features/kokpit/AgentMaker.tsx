@@ -13,29 +13,33 @@ import { agentRoute, useAgents, useCreateAgent, useCreateProject, useCreateTopic
 import type { Agent, AgentAvatar, AgentInput } from '@/lib/types'
 import { SLUG_RE, slugify } from '@/lib/utils'
 import { fmtRelative } from '@/lib/format'
-import { Button, Card, FormField, Input, Select, Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle, StatusDot, Switch, Textarea } from '@/components/ui'
+import { Button, Card, FormField, Input, Select, Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle, StatusDot, Switch, Textarea, toast } from '@/components/ui'
 import { Callout } from '@/features/common'
 import { AgentAvatarIcon, randomAvatar } from '@/features/agents/Avatar'
+import { FolderInputField } from '@/features/agents/folders'
 import { statusOf } from '@/features/agents/parts'
-import { useKno, useMachines } from './api'
+import { useAdviserName } from './AdvisersManager'
+import { useKno, useMachines, type AdviserFace } from './api'
 
 // shortcut: measured on 16/12/2026 with Claude Code on Ollama 0.40 (gpt-oss calls its tools, qwen3-coder:30b writes
 // them as text); the first one installed is picked, the owner can take any other. Update when another model is tried.
 const AGENT_BRAINS = ['ollama/gpt-oss:120b', 'ollama/gpt-oss:20b']
 const WEB_TOOLS = ['WebFetch', 'WebSearch']
 // a workspace with no topic yet (a new server): the agents get a project of their own, made when the owner clicks
-const NEW_HOME = { project: 'agents', topic: 'general', path: 'projects/agents/topics/general' }
+/** Where the first agent goes when there is no topic for it yet: made with it. */
+const newHome = (project?: string | null) => ({ project: project || 'agents', topic: 'general', path: `projects/${project || 'agents'}/topics/general` })
 
 type Access = { internet: boolean; browser: boolean; ask: boolean; devices: string[] }
 
 /** The body of POST /api/agents for these choices (exported for its test). */
-export function agentBody(o: { where: string; display: string; avatar: AgentAvatar; brain: string; access: Access }): AgentInput {
+export function agentBody(o: { where: string; display: string; avatar: AgentAvatar; brain: string; access: Access; folder?: string; role?: string; name?: string }): AgentInput {
   const { internet, browser, ask, devices } = o.access
   return {
     topic_path: o.where,
-    name: slugify(o.display).slice(0, 48),
+    name: o.name || slugify(o.display).slice(0, 48),
     display_name: o.display.trim(),
-    description: '',
+    folder: (o.folder || '').trim(),
+    description: o.role || '',
     avatar: o.avatar,
     model: o.brain ? (/^(ollama|delta|llamacpp|sglang|vllm|dwarfstar)\//.test(o.brain) ? o.brain : `ollama/${o.brain}`) : '',
     // Kokpit: an agent always works on the computer itself, never in a sandbox (Taz, 20/12/2026)
@@ -61,34 +65,88 @@ function Row({ title, hint, checked, onChange, id }: { title: string; hint: stri
 }
 
 export type AgentDraft = { display: string; mission: string }
+const FREE: Access = { internet: true, browser: false, ask: false, devices: [] }
+
+/** Where an agent can live (the topics of `project`, else of every one), the brains it can have, and `make`. */
+function useMaker(project?: string | null) {
+  const t = useT()
+  const { data: ws } = useWorkspace()
+  const { data: chatModels } = useChatModels()
+  const { data: settings } = useSettings()
+  const saveSettings = useSaveSettings()
+  const create = useCreateAgent()
+  const newProject = useCreateProject()
+  const newTopic = useCreateTopic()
+  const topics = React.useMemo(() => {
+    const all = (ws?.projects || []).filter((p) => p.name !== 'system' && (!project || p.name === project)).flatMap((p) => p.topics.map((x) => ({ value: `projects/${p.name}/topics/${x.name}`, label: `${p.name} / ${x.name}` })))
+    return all.length || !ws ? all : [{ value: newHome(project).path, label: project ? `${project} / general` : t('kok.agents.newHome') }]
+  }, [ws, t, project])
+  // The model includes its serving backend and is compatible with the selected harness.
+  const brains = React.useMemo(() => (chatModels?.models || []).filter((m) => !m.missing && !/embed|rerank|ocr/i.test(m.id)).map((m) => m.id), [chatModels])
+  return {
+    topics,
+    brains,
+    home: (topics.find((x) => x.value === 'projects/general/topics/inbox') || topics[0])?.value || '',
+    brain: AGENT_BRAINS.find((b) => brains.includes(b)) || brains[0] || '',
+    busy: create.isPending || saveSettings.isPending || newProject.isPending || newTopic.isPending,
+    make: async (body: Parameters<typeof agentBody>[0]) => {
+      if (settings && !settings.agents_page) await saveSettings.mutateAsync({ agents_page: true })
+      const home = newHome(project)
+      if (body.where === home.path && !ws?.projects.some((p) => p.name === home.project && p.topics.some((x) => x.name === home.topic))) {
+        if (!ws?.projects.some((p) => p.name === home.project)) await newProject.mutateAsync({ name: home.project })
+        await newTopic.mutateAsync({ project: home.project, name: home.topic })
+      }
+      return create.mutateAsync(agentBody(body))
+    },
+  }
+}
+
+/** One click makes an adviser an agent of this project (its role, its face), in the sub-folder of the advisers, and opens
+ *  it; already made, it opens it. */
+export function useAdviserAgent(project?: string | null) {
+  const t = useT()
+  const navigate = useNavigate()
+  const nameOf = useAdviserName()
+  const maker = useMaker(project)
+  const { data: agents } = useAgents()
+  const [making, setMaking] = React.useState('')
+  const go = async (a: AdviserFace) => {
+    if (making || !maker.home) return
+    const display = nameOf(a)
+    const name = slugify(display).slice(0, 48) || a.id
+    const there = agents?.agents.find((x) => x.name === name && `projects/${x.project}/topics/${x.topic}` === maker.home)
+    if (there) return void navigate(agentRoute(there))
+    setMaking(a.id)
+    try {
+      const made = await maker.make({ where: maker.home, name, display, avatar: a.avatar, brain: maker.brain, access: FREE, role: a.role, folder: t('kok.advisers.folder') })
+      toast.success(t('kok.advisers.made', { name: display }), t('kok.advisers.madeDesc'))
+      void navigate(agentRoute(made))
+    } catch (e) {
+      toast.error(t('kok.advisers.notMade'), errorMessage(e))
+    } finally {
+      setMaking('')
+    }
+  }
+  return { go, making }
+}
 
 /** `initial`: what an adviser, or its card, already knows of the agent. */
 export function AgentMaker({ open, onOpenChange, initial, project }: { open: boolean; onOpenChange: (o: boolean) => void; initial?: AgentDraft | null; /** made in this project */ project?: string | null }) {
   const t = useT()
   const navigate = useNavigate()
-  const { data: ws } = useWorkspace()
-  const { data: chatModels } = useChatModels()
   const { data: machines } = useMachines()
   const { data: kno } = useKno()
   const { data: settings } = useSettings()
-  const saveSettings = useSaveSettings()
-  const create = useCreateAgent()
   const run = useRunAgent()
-  const topics = React.useMemo(() => {
-    const all = (ws?.projects || []).filter((p) => p.name !== 'system' && (!project || p.name === project)).flatMap((p) => p.topics.map((x) => ({ value: `projects/${p.name}/topics/${x.name}`, label: `${p.name} / ${x.name}` })))
-    return all.length || !ws ? all : [{ value: NEW_HOME.path, label: t('kok.agents.newHome') }]
-  }, [ws, t, project])
-  const newProject = useCreateProject()
-  const newTopic = useCreateTopic()
-  // The model includes its serving backend and is compatible with the selected harness.
-  const brains = React.useMemo(() => (chatModels?.models || []).filter((m) => !m.missing && !/embed|rerank|ocr/i.test(m.id)).map((m) => m.id), [chatModels])
+  const { topics, brains, home, brain: best, make, busy: making } = useMaker(project)
   const devices = (machines?.machines || []).filter((m) => m.kind === 'device')
   const [display, setDisplay] = React.useState('')
   const [avatar, setAvatar] = React.useState<AgentAvatar>(() => randomAvatar())
   const [where, setWhere] = React.useState('')
+  const [folder, setFolder] = React.useState('')
   const [brain, setBrain] = React.useState('')
   const [mission, setMission] = React.useState('')
-  const [access, setAccess] = React.useState<Access>({ internet: true, browser: false, ask: false, devices: [] })
+  const [access, setAccess] = React.useState<Access>(FREE)
   const [error, setError] = React.useState('')
   React.useEffect(() => {
     if (!open || !initial) return
@@ -96,25 +154,20 @@ export function AgentMaker({ open, onOpenChange, initial, project }: { open: boo
     setMission(initial.mission)
   }, [open, initial])
   React.useEffect(() => {
-    if (!topics.some((x) => x.value === where) && topics.length) setWhere((topics.find((x) => x.value === 'projects/general/topics/inbox') || topics[0]).value)
-  }, [where, topics])
+    if (!topics.some((x) => x.value === where) && topics.length) setWhere(home)
+  }, [where, topics, home])
   React.useEffect(() => {
-    if (!brain && brains.length) setBrain(AGENT_BRAINS.find((b) => brains.includes(b)) || brains[0])
-  }, [brain, brains])
+    if (!brain && best) setBrain(best)
+  }, [brain, best])
   const set = (k: keyof Access) => (v: boolean) => setAccess((a) => ({ ...a, [k]: v }))
   const slug = slugify(display).slice(0, 48)
   const ok = !!where && !!display.trim() && SLUG_RE.test(slug) && !!brain
-  const busy = create.isPending || run.isPending || saveSettings.isPending || newProject.isPending || newTopic.isPending
+  const busy = making || run.isPending
 
   const go = async () => {
     setError('')
     try {
-      if (settings && !settings.agents_page) await saveSettings.mutateAsync({ agents_page: true })
-      if (where === NEW_HOME.path && !ws?.projects.some((p) => p.name === NEW_HOME.project && p.topics.some((x) => x.name === NEW_HOME.topic))) {
-        if (!ws?.projects.some((p) => p.name === NEW_HOME.project)) await newProject.mutateAsync({ name: NEW_HOME.project })
-        await newTopic.mutateAsync({ project: NEW_HOME.project, name: NEW_HOME.topic })
-      }
-      const a = await create.mutateAsync(agentBody({ where, display, avatar, brain, access }))
+      const a = await make({ where, display, avatar, brain, access, folder })
       // its first message: the agent sets itself up (role, schedules, skills) in its own conversation
       if (mission.trim()) await run.mutateAsync({ path: a.path, text: mission.trim() })
       onOpenChange(false)
@@ -150,6 +203,7 @@ export function AgentMaker({ open, onOpenChange, initial, project }: { open: boo
                 <Select value={where || undefined} onValueChange={setWhere} options={topics} aria-label={t('kok.agents.where')} />
               </FormField>
             </div>
+            <FolderInputField project={where.split('/')[1] || ''} value={folder} onChange={setFolder} />
             <FormField label={t('kok.agents.mission')} hint={t('kok.agents.missionHint')}>
               <Textarea minRows={4} maxRows={12} value={mission} onChange={(e) => setMission(e.target.value)} placeholder={t('kok.agents.missionPlaceholder')} data-testid="kok-agent-mission" />
             </FormField>

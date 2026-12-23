@@ -9,12 +9,8 @@ import type { ClaudeStatus, Engine, ToolKind } from '@/lib/types'
 import { claudeAuthServer, claudeKind } from './claude'
 
 export type EngineUi = {
-  /** A card shown before the models (its account, its sign-in). */
-  account?: React.ComponentType<{ e: Engine }>
   /** A card shown after the models (its own settings). */
   settings?: React.ComponentType<{ e: Engine }>
-  /** The sign-in shown by "Add an account" (Settings -> Providers); an engine with a device-code login needs none. */
-  addAccount?: React.ComponentType<{ e: Engine; onDone: () => void }>
   /** The first-run wizard has a step made for this engine (its sign-in); the others get the generic one. */
   ownOnboarding?: boolean
 }

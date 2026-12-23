@@ -471,14 +471,16 @@ def _collect() -> dict:
     fails = security.failures_last_hour()
     if fails >= security.FAIL_MAX:
         issues.append(_issue("warn", "login_failures", f"{fails} failed sign-ins in the last hour"))
-    from . import engines                         # the account of the engine that runs the turns, whichever it is
+    from . import engines, providers              # the account of the engine that runs the turns, whichever it is
     eng = engines.active(config.load_config())
     name = engines.caps(eng)["label"].removesuffix(" Code")
     acct = engines.driver(eng).account()
     auth = bool(acct["ok"])
     ast = {"error": (acct["error"] if not auth else None), "checked_at": acct.get("checked_at")}
     # Kokpit: an engine never connected is a choice (local models only), not a problem; an expired sign-in still is
-    if not auth and acct["method"]:
+    if not providers.CLOUD_ACCOUNTS:
+        pass                                      # nobody can sign in (100 % local): nothing to say about it
+    elif not auth and acct["method"]:
         issues.append(_issue("error", "claude_auth", f"{name} sign-in expired",
                              detail="Sign in again in Settings > Engine." + (f" {acct['error'][:300]}" if acct["error"] else "")))
     elif acct["ends"]:
@@ -690,6 +692,9 @@ def _endpoint_usage(force: bool, now: float) -> dict:
 def _oauth_token() -> tuple[str | None, str | None]:
     """(token, reason when none): the long-lived token stored in Harness Maxxing (`claude setup-token`, what the
     sessions use) first, else the `claude login` credentials file. An API key has no plan usage."""
+    from . import providers
+    if not providers.CLOUD_ACCOUNTS:
+        return None, "no_oauth_credentials"
     tok = config.get_secret("claude_oauth_token")
     if tok:
         return tok, None

@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../api'
-import type { ChatModels, EngineAccounts, EngineLogin, EngineCatalog, EngineImpact, EnginesState, ProvidersState } from '../types'
+import type { ChatModels, EngineCatalog, EngineImpact, EnginesState, ProvidersState } from '../types'
 import { useMut } from './util'
 
 // Engines (api/engines.py): ONE active engine for the whole of Harness; a session may run on another one it chose
@@ -80,34 +80,4 @@ export function useProviders(usage = false) {
 
 export function useSaveProvider() {
   return useMut((b: { id: string; key: string }) => api.put<ProvidersState>(`/api/providers/${encodeURIComponent(b.id)}`, { key: b.key }), { invalidate: [engineKeys.all] })
-}
-
-/** Codex's ChatGPT sign-in by device code: POST starts it (url + code to enter), GET polls it while it waits. */
-/** An engine's own sign-in by device code (/api/engines/<id>/login: any engine whose row says `login: 'device'`). */
-export function useEngineLogin(id: string, poll: boolean) {
-  return useQuery({ queryKey: ['engines', 'login', id], queryFn: () => api.get<EngineLogin>(`/api/engines/${id}/login`), enabled: poll, refetchInterval: poll ? 3000 : false })
-}
-
-export function useCancelEngineLogin(id: string) {
-  return useMut(() => api.del<EngineLogin>(`/api/engines/${id}/login`), { invalidate: [['engines', 'login', id]] })
-}
-
-export function useStartEngineLogin(id: string) {
-  return useMut(() => api.post<EngineLogin>(`/api/engines/${id}/login`, {}), { invalidate: [['engines', 'login', id]] })
-}
-
-
-// Several subscription accounts of an engine (Settings -> Providers). Every change refreshes the engines' state too.
-export function useEngineAccounts(id: string, enabled = true) {
-  return useQuery({ queryKey: ['engines', 'accounts', id], queryFn: () => api.get<EngineAccounts>(`/api/engines/${id}/accounts`), enabled })
-}
-
-export function useAccountAction(id: string) {
-  const opts = { invalidate: [engineKeys.all] }
-  return {
-    begin: useMut((label: string) => api.post<EngineAccounts>(`/api/engines/${id}/accounts`, { label }), opts),
-    use: useMut((aid: string) => api.post<EngineAccounts>(`/api/engines/${id}/accounts/${aid}/use`, {}), opts),
-    rename: useMut((v: { aid: string; label: string }) => api.patch<EngineAccounts>(`/api/engines/${id}/accounts/${v.aid}`, { label: v.label }), opts),
-    remove: useMut((aid: string) => api.del<EngineAccounts>(`/api/engines/${id}/accounts/${aid}`), opts),
-  }
 }

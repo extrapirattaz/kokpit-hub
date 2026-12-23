@@ -46,6 +46,7 @@ ROUTERS = [
     "kokpit_overview",
     "kokpit_sync",
     "kokpit_connectors",
+    "kokpit_infinite",
     "kokpit_try",
     "packs",
     "skills",

@@ -14,6 +14,7 @@ import { SLUG_RE, slugify } from '@/lib/utils'
 import { Button, FormField, Input, Select, Sheet, SheetBody, SheetContent, SheetDescription, SheetHeader, SheetTitle, Textarea, toast, useMask } from '@/components/ui'
 import { Callout } from '@/features/common'
 import { AgentAvatarIcon, randomAvatar } from './Avatar'
+import { FolderInputField } from './folders'
 import { useProjectColorOf } from './layout'
 
 /** How the sheet opens: on the form (default) or on the import; `topic` = the topic to start from. */
@@ -59,11 +60,12 @@ export function NewAgentForm({ topicPath, onImport, onDone }: { topicPath?: stri
   const colorOf = useProjectColorOf()
   const focus = useFocusProject()
   const create = useCreateAgent()
-  const projects = React.useMemo(() => (ws?.projects || []).filter((p) => p.name !== 'system'), [ws])
+  const projects = React.useMemo(() => (ws?.projects || []).filter((p) => p.name !== 'system' && (!focus || p.name === focus)), [ws, focus])
   const m = topicPath ? /^projects\/([^/]+)\/topics\/([^/]+)$/.exec(topicPath) : null
   const [project, setProject] = React.useState(m?.[1] || '')
   const [topic, setTopic] = React.useState(m?.[2] || '')
   const [display, setDisplay] = React.useState('')
+  const [folder, setFolder] = React.useState('')
   const [avatar, setAvatar] = React.useState<AgentAvatar>(() => randomAvatar(m?.[1] ? colorOf(m[1]) : undefined))
   const [error, setError] = React.useState('')
   // no project picked yet: the one on screen (Project mode), else the first one (general/inbox on a fresh install)
@@ -82,7 +84,7 @@ export function NewAgentForm({ topicPath, onImport, onDone }: { topicPath?: stri
   const go = () => {
     setError('')
     create.mutate(
-      { topic_path: where, name: slug, display_name: display.trim(), description: '', avatar },
+      { topic_path: where, name: slug, display_name: display.trim(), folder: folder.trim(), description: '', avatar },
       { onSuccess: (a) => onDone(a), onError: (e) => setError(isApiError(e) && e.code === 'exists' ? t('agents.create.exists') : errorMessage(e)) },
     )
   }
@@ -116,6 +118,7 @@ export function NewAgentForm({ topicPath, onImport, onDone }: { topicPath?: stri
         </FormField>
       </div>
       <p className="-mt-3 text-xs text-muted-foreground">{t('agents.create.topicHint')}</p>
+      <FolderInputField project={project} value={folder} onChange={setFolder} />
       {error && <Callout tone="error">{error}</Callout>}
       <div className="flex flex-wrap items-center gap-3">
         <Button type="submit" disabled={!ok} loading={create.isPending} data-testid="agent-quick-go">

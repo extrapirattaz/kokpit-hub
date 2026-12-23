@@ -122,9 +122,9 @@ export function SetupInfo({ app }: { app: MessagingApp }) {
       {!!str(s.error) && <Callout tone="error">{str(s.error)}</Callout>}
       {!!str(s.webhook_error) && <Callout tone="error">{str(s.webhook_error)}</Callout>}
       {s.code_wrong === true && <Callout tone="error">{t('msg.codeWrong')}</Callout>}
-      {(['warning', 'webhook_note', 'intent'] as const).map((k) => !!str(s[k]) && <Callout key={k} tone="warning">{str(s[k])}</Callout>)}
+      {(['warning', 'webhook_note', 'intent'] as const).map((k) => !!str(s[k]) && <Callout key={k} tone="warning">{tDyn(t, `msg.${k}.${app.id}`, str(s[k]))}</Callout>)}
       {qr && <QrBlock value={qr} />}
-      {steps.length > 0 && <Steps items={steps} className="[overflow-wrap:anywhere]" />}
+      {steps.length > 0 && <Steps items={steps.map((x, i) => tDyn(t, `msg.step.${app.id}.${i}`, x))} className="[overflow-wrap:anywhere]" />}
       {COPY.some((k) => str(s[k])) || links.length || rows.length || quota || subscribe.length ? (
         <dl className="grid grid-cols-[minmax(0,1fr)] gap-3 text-sm">
           {COPY.map(
@@ -237,7 +237,7 @@ export function SetupForm({ app }: { app: MessagingApp }) {
     const sent = rev.current
     const saved = () => rev.current === sent && setTouched(false)
     const missing = app.fields.find((f) => f.required && !f.set && f.kind !== 'bool' && !String(values[f.key] ?? '').trim())
-    if (missing) return setError({ message: t('msg.required', { field: missing.label }), field: missing.key })
+    if (missing) return setError({ message: t('msg.required', { field: label(missing) }), field: missing.key })
     const changed = app.fields.filter((f) => values[f.key] !== initial[f.key])
     if (app.configured && app.enabled && changed.length && changed.every((f) => !f.secret && LIVE.has(f.key)))
       return settings.mutate(
@@ -267,6 +267,10 @@ export function SetupForm({ app }: { app: MessagingApp }) {
     })
   }
   const id = (k: string) => `msg-${app.id}-${k}`
+  // WhatsApp by QR code needs none of Meta's keys: nothing is asked for that would not be used
+  const asked = app.fields.filter((f) => f.kind === 'select' || !(app.id === 'whatsapp' && values.mode === 'web'))
+  const help = (f: MessagingField) => tDyn(t, `msg.help.${app.id}.${f.key}`, f.help || '') || undefined
+  const label = (f: MessagingField) => tDyn(t, `msg.field.${app.id}.${f.key}`, f.label)
   return (
     <form
       className="grid grid-cols-[minmax(0,1fr)] gap-4"
@@ -276,18 +280,18 @@ export function SetupForm({ app }: { app: MessagingApp }) {
         void submit()
       }}
     >
-      {app.fields.map((f) => {
+      {asked.map((f) => {
         const err = error?.field === f.key ? error.message : undefined
         const v = values[f.key]
         if (f.kind === 'bool')
           return (
-            <SettingRow key={f.key} label={f.label} description={err || f.help || undefined} htmlFor={id(f.key)} className={cn(err && 'text-destructive')}>
+            <SettingRow key={f.key} label={label(f)} description={err || help(f)} htmlFor={id(f.key)} className={cn(err && 'text-destructive')}>
               <Switch id={id(f.key)} checked={v === true} onCheckedChange={(x) => set(f.key, x)} />
             </SettingRow>
           )
         const ph = f.secret && f.set ? t('msg.keep') : f.placeholder
         return (
-          <FormField key={f.key} id={id(f.key)} label={f.required ? f.label : `${f.label} ${t('msg.optional')}`} hint={f.help || undefined} error={err}>
+          <FormField key={f.key} id={id(f.key)} label={f.required || (app.id === 'whatsapp' && f.key !== 'verify_token') ? label(f) : `${label(f)} ${t('msg.optional')}`} hint={help(f)} error={err}>
             {f.kind === 'select' ? (
               <Select
                 value={String(v ?? '')}

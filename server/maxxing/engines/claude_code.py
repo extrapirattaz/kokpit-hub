@@ -228,7 +228,9 @@ def config_env(env: dict | None = None) -> dict[str, str]:
 
 def credentials_env(secrets: dict | None = None) -> dict[str, str]:
     """The Claude credentials stored in secrets.json (Settings -> Keys / sign-in with a token)."""
-    from maxxing import config
+    from maxxing import config, providers
+    if not providers.CLOUD_ACCOUNTS:
+        return {}
     s = secrets if secrets is not None else config.load_secrets()
     out = {}
     if s.get("claude_oauth_token"):
@@ -350,11 +352,14 @@ def _settings_file(text: str):
     return p
 
 
+NOWHERE = "http://127.0.0.1:9"
+
+
 def claude_env(extra: dict | None = None, permission_mode: str = "bypass", keys: list[str] | None = None,
                path: str | None = "") -> dict[str, str]:
     """The environment of a `claude` process. `path`: the topic of the turn, for the vault keys limited to some topics
     (spawn.vault_env)."""
-    from maxxing import config
+    from maxxing import config, providers
     from maxxing.sessions import spawn
     env = spawn.base_env()
     config_env(env)
@@ -364,6 +369,12 @@ def claude_env(extra: dict | None = None, permission_mode: str = "bypass", keys:
         env.setdefault(QUIET_START_ENV, "1")
     env.update(spawn.vault_env(keys=keys, path=path))
     env.update(credentials_env())
+    if not providers.CLOUD_ACCOUNTS:
+        # Its own sign-in, wherever it was left (this server's environment, the vault, `claude login`), reaches nobody:
+        # a turn gets the address of its local model after this, and one that got none talks to a closed port.
+        for name in (*CREDENTIAL_ENV, "ANTHROPIC_AUTH_TOKEN"):
+            env.pop(name, None)
+        env["ANTHROPIC_BASE_URL"] = NOWHERE
     env.update(permission_args(permission_mode)[1])
     env.update({str(k): str(v) for k, v in (extra or {}).items() if spawn.ENV_NAME_RE.match(str(k))})
     return env
@@ -524,6 +535,31 @@ def _task(ev: dict, sub: str) -> list[dict]:
     return [out]
 
 
+_ANSI = _re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
+def _plain(text: object) -> str:
+    return C.clip_text(_ANSI.sub("", str(text)).strip())[:500]
+
+
+def _hook_note(ev: dict) -> list[dict]:
+    """What a hook (a plugin's, the person's) says when a session starts, as Claude Code shows it: its message, else the
+    first line of what it adds to the context; why it failed when it did."""
+    name = str(ev.get("hook_event") or "hook")[:60]
+    out = str(ev.get("stdout") or ev.get("output") or "").strip()
+    if ev.get("outcome") not in (None, "success"):
+        why = _plain(ev.get("stderr") or out).split("\n")[0]
+        return [C.ev("note", text=f"{name}: {why or ev['outcome']}", level="warn", hook=name)]
+    try:
+        said = _json.loads(out)
+        extra = said.get("hookSpecificOutput") if isinstance(said, dict) else None
+        out = str((said.get("systemMessage") or (extra or {}).get("additionalContext") or "") if isinstance(said, dict) else "")
+    except (ValueError, AttributeError):
+        pass
+    first = next((ln.strip() for ln in _plain(out).split("\n") if ln.strip()), "")
+    return [C.ev("note", text=first[:200], level="info", hook=name)] if first else []
+
+
 def _system(ev: dict) -> list[dict]:
     sub = ev.get("subtype")
     if sub == "init":
@@ -531,11 +567,19 @@ def _system(ev: dict) -> list[dict]:
                    engine=str(ev.get("engine") or ID))
         if ev.get("mx_same_proc"):                       # an old journal
             out["same"] = True
+        plugins = [str(p["name"])[:80] for p in ev.get("plugins") or [] if isinstance(p, dict) and p.get("name")
+                   and p.get("path") != "builtin"]
+        if plugins:                                      # the plugins this turn really runs with
+            out["plugins"] = plugins
         servers = ev.get("mcp_servers")
         if isinstance(servers, list):                    # for the runner (mcp_auto): never stored
             out["_connectors"] = [s["name"] for s in servers if isinstance(s, dict) and isinstance(s.get("name"), str)
                                   and (s["name"].startswith("claude.ai ") or s.get("source") == "claudeai")]
         return [out]
+    if sub == "hook_response":
+        return _hook_note(ev)
+    if sub == "ui_status" and str(ev.get("text") or "").strip():     # a plugin's line under the conversation
+        return [C.ev("note", text=_plain(ev["text"]), level="info", plugin=str(ev.get("plugin") or "")[:80])]
     if sub == "compact_boundary":
         return [C.ev("note", text="Harness compacted its context automatically.", level="info")]
     if sub == "status" and ev.get("status") == "compacting":    # the start: a summary that may take a minute
@@ -980,7 +1024,7 @@ class Talk(C.Conversation):
                "--no-session-persistence", "--strict-mcp-config", "--disable-slash-commands",
                "--system-prompt", system]
         self.proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                                     text=True, bufsize=1, cwd=cwd or None, env=claude_env(None, "default"))
+                                     text=True, bufsize=1, cwd=cwd or None, env=engine._env(model, None))
         self.lines: "queue.Queue[str | None]" = queue.Queue()
         self.open_turn = False
         threading.Thread(target=self._read, daemon=True, name="conversation").start()

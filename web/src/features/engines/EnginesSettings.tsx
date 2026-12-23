@@ -3,12 +3,11 @@
 // Harness (with what it would refuse), then the same blocks for every engine: state, models, its own settings.
 // `?engine=<id>` opens that engine's panel.
 import * as React from 'react'
-import { Link, useSearchParams } from 'react-router'
+import { useSearchParams } from 'react-router'
 import { Check, Columns3, Download, Minus, Plus, X } from 'lucide-react'
 import { tDyn, useT, type TKey } from '@/i18n'
 import { api } from '@/lib/api'
-import { useCancelEngineLogin, useEngineCatalog, useEngineLogin, useEngines, useInstallEngine, useSaveEngines, useStartEngineLogin } from '@/lib/queries'
-import { useQueryClient } from '@tanstack/react-query'
+import { useEngineCatalog, useEngines, useInstallEngine, useSaveEngines } from '@/lib/queries'
 import type { Engine, EngineImpact } from '@/lib/types'
 import { cn } from '@/lib/utils'
 import { Badge, Button, confirm, Skeleton, Spinner } from '@/components/ui'
@@ -216,12 +215,12 @@ function Panel({ e, active }: { e: Engine; active: Engine }) {
             </SettingRow>
           )}
           {e.providers.length > 0 && (
-            <SettingRow label={t('engines.providers.row')} description={<Link to="/settings/providers" className="underline">{t('engines.providers.link')}</Link>}>
+            <SettingRow label={t('engines.providers.row')}>
               <span className="flex flex-wrap justify-end gap-1.5">
                 {e.providers.map((p) => (
                   <Badge key={p.id} variant={p.connected === false ? 'muted' : 'success'}>
                     {p.label}
-                    {p.connected === false && ` · ${t(p.kind === 'subscription' ? 'engines.needs.signin' : 'engines.providers.off')}`}
+                    {p.connected === false && ` · ${t('engines.providers.off')}`}
                   </Badge>
                 ))}
               </span>
@@ -232,14 +231,8 @@ function Panel({ e, active }: { e: Engine; active: Engine }) {
               <Callout tone="info">{t('engines.planned')}</Callout>
             </div>
           )}
-          {e.login === 'device' && !!e.installed && <DeviceSignIn e={e} />}
         </div>
       </SettingsCard>
-      {ui?.account && (
-        <React.Suspense fallback={null}>
-          <ui.account e={e} />
-        </React.Suspense>
-      )}
       {e.status !== 'planned' && <ModelsCard e={e} />}
       {ui?.settings && (
         <React.Suspense fallback={null}>
@@ -440,70 +433,5 @@ function Matrix() {
         </div>
       )}
     </SettingsCard>
-  )
-}
-
-/** An engine's own subscription: a device code (no browser on a server) - open the link, type the code, done.
- *  Its texts are the engine's own when the interface has some (`engines.<id>.signin`...), else the generic ones. */
-/** `onCancel`: shown inside a sign-in panel (Settings -> Providers), where Cancel stops the sign-in AND closes the panel. */
-export function DeviceSignIn({ e, onDone, onCancel, autoStart }: { e: Engine; onDone?: () => void; onCancel?: () => void; autoStart?: boolean }) {
-  const t = useT()
-  const start = useStartEngineLogin(e.id)
-  const cancel = useCancelEngineLogin(e.id)
-  const own = (k: string) => tDyn(t, `engines.${e.id}.${k}`, t(`engines.login.${k}` as TKey, { engine: e.label }))
-  const [asked, setAsked] = React.useState(false)
-  const { data } = useEngineLogin(e.id, asked)
-  const st = asked ? data || start.data : undefined
-  const qc = useQueryClient()
-  React.useEffect(() => {
-    if (st?.state === 'done') {
-      qc.invalidateQueries({ queryKey: ['engines'] })
-      onDone?.()
-    }
-  }, [st?.state, qc, onDone])
-  const waiting = st?.state === 'waiting'
-  const begin = () => start.mutate(undefined, { onSuccess: () => setAsked(true) })
-  const begun = React.useRef(false)
-  React.useEffect(() => {                    // asked for from Settings -> Providers: the code comes without a second click
-    if (!autoStart || begun.current) return
-    begun.current = true
-    begin()
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [autoStart])
-  return (
-    <SettingRow
-      className={onCancel ? 'py-0' : undefined}
-      label={onCancel ? own('btn') : own('signin')}
-      description={
-        <span className="grid gap-1">
-          {!onCancel && <span>{e.signed_in ? own('signedIn') : own('signinDesc')}</span>}
-          {waiting && st.url && (
-            <span data-testid="engine-login-code">
-              {own('step')}{' '}
-              <a href={st.url} target="_blank" rel="noreferrer" className="underline">{st.url}</a>{' '}
-              <code className="rounded bg-muted px-1.5 py-0.5 font-mono text-foreground">{st.code}</code>
-            </span>
-          )}
-          {st?.state === 'failed' && <span className="text-destructive">{st.error || own('failed')}</span>}
-        </span>
-      }
-    >
-      {!waiting && (
-        <Button size="sm" variant="outline" loading={start.isPending} data-testid="engine-login"
-          onClick={begin}>
-          {own(e.signed_in ? 'again' : 'btn')}
-        </Button>
-      )}
-      {!waiting && onCancel && <Button size="sm" variant="ghost" onClick={onCancel}>{t('common.cancel')}</Button>}
-      {waiting && (
-        <span className="flex items-center gap-2">
-          <Spinner />
-          <Button size="sm" variant="ghost" loading={cancel.isPending} data-testid="engine-login-cancel"
-            onClick={() => cancel.mutate(undefined, { onSuccess: () => (onCancel ? onCancel() : setAsked(false)) })}>
-            {t('common.cancel')}
-          </Button>
-        </span>
-      )}
-    </SettingRow>
   )
 }

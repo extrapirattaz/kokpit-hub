@@ -3,7 +3,7 @@ import { api } from '@/lib/api'
 import { qk } from './keys'
 
 /** Where a skill comes from: `product` = shipped and refreshed by every update (read-only). */
-type SkillOrigin = 'product' | 'user' | 'workspace' | 'project' | 'topic'
+type SkillOrigin = 'product' | 'user' | 'workspace' | 'project' | 'topic' | 'plugin'
 
 export interface Skill {
   name: string

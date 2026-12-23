@@ -47,6 +47,12 @@ the Internet behind HTTPS.
 ## What it does
 
 - One menu: Home, Chat, Work, Mixte, Agents, Advisers, People, Machines, Local models, Connectors, Files, Git.
+- Three modes at the top: **Normal** shows everything, **Project** one project and nothing of the others (chats, Work,
+  agents, search, counters), **Infinite** an encrypted chat that leaves nothing, with or without a sandboxed computer,
+  unless you save it behind a passphrase ([how, and its limits](docs/kokpit/INFINITE.md)).
+- **100 % local**: no Claude, ChatGPT nor cloud key can be connected, and a sign-in left on the server is never used.
+- **Advisers** have a face and answer in every project; the first one is the guide of the app. One click makes any of
+  them an agent, in the sub-folder "Advisers". Agents are listed by project, then by sub-folder.
 - Chat is a plain chat with a local model. **Tools & Internet**, under the message box, turns it into an ephemeral
   chat: the model searches the web, runs commands and makes files in a sandbox (every right inside, read only
   everywhere else); a new chat, another page or closing the app deletes the sandbox and the conversation, not even
@@ -55,7 +61,11 @@ the Internet behind HTTPS.
   Figma, Stripe, Playwright, databases...; a service with its own sign-in opens its page, a key goes to the server's
   vault), and **one Google account** for Gmail, Drive, Calendar, Docs, Sheets, Slides, Forms, Tasks, Contacts and Chat:
   its OAuth client pasted once, one sign-in, then a switch per service. **Plugins**: Claude Code's own marketplaces
-  (the official catalogue, Anthropic's skills, any GitHub repository such as Ponytail), install, turn on or off.
+  (the official catalogue, Anthropic's skills, Ponytail, any GitHub repository): what a plugin adds and every command it
+  runs by itself are shown before installing, its commands join the "/" menu, and what it says appears in the session.
+  **MCP registry**: the official one, searched from the page, with the exact command shown first. **Messaging**:
+  Telegram and Discord with one key, WhatsApp with Meta's key or the phone's QR code. The guide can find and prepare all
+  of these; only you press the button.
   **Skills**: every skill the harnesses see, those of the plugins included. In the Windows app a sign-in opens in the
   browser and its return is caught by the app: nothing to paste.
 - **Import from Claude Code**: the MCP servers, skills, marketplaces and plugins of Claude Code (CLI or desktop) on

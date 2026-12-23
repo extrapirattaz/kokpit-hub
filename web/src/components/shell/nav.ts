@@ -5,6 +5,7 @@ import * as React from 'react'
 import { NamedIcon } from '@/components/ui/icon'
 import { useExtensions, useSettings, useWorkspace } from '@/lib/queries'
 import { cn } from '@/lib/utils'
+import { useFocusProject } from '@/features/desktop/focus'
 import { useInProjectMode, useProjectMode } from '@/features/kokpit/projectMode'
 
 /** A sidebar row (pages, extensions, Help / Feedback / Settings): one look everywhere; `collapsed` = the folded icon bar. */
@@ -170,14 +171,15 @@ export function useBadgeOn(route: (typeof BADGE_PAGES)[number]) {
   return !s?.nav_badges_hidden?.includes(route)
 }
 
-/** Unread/running/error counters of the sessions (from the workspace tree): the Sessions nav item, the ☰ button. */
+/** Unread/running/error counters of the sessions (from the workspace tree; the project on screen only, if any): the Sessions nav item, the ☰ button. */
 export function useSessionBadge() {
   const { data } = useWorkspace()
   const on = useBadgeOn('/sessions')
+  const focus = useFocusProject()
   let unread = 0
   let running = 0
   let errors = 0
-  for (const p of on ? data?.projects || [] : [])
+  for (const p of on ? (data?.projects || []).filter((x) => !focus || x.name === focus) : [])
     for (const tp of p.topics) {
       unread += tp.unread
       running += tp.running

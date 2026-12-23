@@ -13,6 +13,8 @@ import pytest
 
 from maxxing import config, engines, health, providers, vault
 
+pytestmark = pytest.mark.usefixtures("cloud_accounts")   # the sign-in code kept from upstream: shut in Kokpit Hub
+
 
 def _apply(env: dict, changes: dict) -> dict:
     """As the runner and engines.quick apply engine_env: "" removes."""

@@ -2,7 +2,7 @@
 // computers keep it, its helpers, its conversations, its agents and the ideas written in it.
 import * as React from 'react'
 import { Link, useParams } from 'react-router'
-import { Bot, CircleHelp, FileText, Folder, FolderOpen, FolderSync, Lightbulb, MessageCircle, Plus, Settings2 } from 'lucide-react'
+import { Bot, FileText, Folder, FolderOpen, FolderSync, Lightbulb, MessageCircle, Plus, Settings2 } from 'lucide-react'
 import { useLang, useT } from '@/i18n'
 import { errorMessage } from '@/lib/api'
 import { fmtRelative } from '@/lib/format'
@@ -10,6 +10,8 @@ import { AGENT_PATH_RE, agentRoute, useAgents, useSessions, useSettings, useWork
 import { Button, Card, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, EmptyState, Spinner, StatusDot, WithContextMenu } from '@/components/ui'
 import { Page, Section } from '@/components/shell/Page'
 import { AgentAvatarIcon } from '@/features/agents/Avatar'
+import { byFolder, FolderHead } from '@/features/agents/folders'
+import { AdviserTiles } from './AdvisersManager'
 import { useProjectPage, useTalk } from './api'
 import { usePickFolder } from './appBridge'
 import { canSync, keepFolder, thisDevice } from './FolderSync'
@@ -82,10 +84,9 @@ function OneProject({ name }: { name: string }) {
           </>
         }>
           <div className="grid grid-cols-1 gap-8">
-            <div className="grid gap-3 sm:grid-cols-2">
-              <Helper icon={Lightbulb} title={t('kok.adviserName.idea')} text={t('kok.helper.ideaDesc')} onClick={() => open(name, '/advisers?a=idea')} />
-              <Helper icon={CircleHelp} title={t('kok.adviserName.project')} text={t('kok.helper.projectDesc')} onClick={() => open(name, '/advisers?a=project')} />
-            </div>
+            <Section title={t('nav.advisers')} description={t('kok.helper.pageDesc')}>
+              <AdviserTiles project={name} onTalk={(a) => open(name, `/advisers?a=${a}`)} />
+            </Section>
             <Section title={t('kok.project.folder')} description={t('kok.project.folderDesc')}>
               <Computers name={name} page={page} />
             </Section>
@@ -109,28 +110,22 @@ function OneProject({ name }: { name: string }) {
             </Section>
             <Section title={t('nav.agents')} actions={<Button size="sm" variant="outline" onClick={() => ask({ what: 'agent', project: name })}><Bot /> {t('shell.mode.newAgent')}</Button>}>
               {mine.length ? (
-                <ul className="grid grid-cols-1 gap-0.5">
-                  {mine.map((a) => (
-                    <li key={a.path}><Link to={agentRoute(a)} className={LINE}><AgentAvatarIcon avatar={a.avatar} size={24} /><span className="min-w-0 flex-1 truncate">{a.display_name}</span></Link></li>
-                  ))}
-                </ul>
+                byFolder(mine).map(({ folder, agents: inside }) => (
+                  <React.Fragment key={folder}>
+                    {folder && <FolderHead name={folder} count={inside.length} />}
+                    <ul className="grid grid-cols-1 gap-0.5">
+                      {inside.map((a) => (
+                        <li key={a.path}><Link to={agentRoute(a)} className={LINE}><AgentAvatarIcon avatar={a.avatar} size={24} /><span className="min-w-0 flex-1 truncate">{a.display_name}</span></Link></li>
+                      ))}
+                    </ul>
+                  </React.Fragment>
+                ))
               ) : <p className="text-sm text-muted-foreground">{t('kok.project.noAgents')}</p>}
             </Section>
           </div>
         </Page>
       </div>
     </WithContextMenu>
-  )
-}
-
-function Helper({ icon: Icon, title, text, onClick }: { icon: React.ElementType; title: string; text: string; onClick: () => void }) {
-  return (
-    <button type="button" onClick={onClick} className="rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      <Card className="flex h-full items-start gap-3 p-4 hover:bg-fill-1">
-        <Icon className="mt-0.5 size-5 shrink-0 text-primary" />
-        <span className="grid gap-1"><span className="font-semibold">{title}</span><span className="text-sm text-muted-foreground">{text}</span></span>
-      </Card>
-    </button>
   )
 }
 

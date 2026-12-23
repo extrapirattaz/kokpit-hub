@@ -2,38 +2,39 @@
 // a chat into an ephemeral one in a sandbox (searches, commands, files to download) that leaves nothing once closed.
 // Advisers (/advisers, `advisers`): the same page, the conversations with an adviser and the advisers themselves. An
 // adviser reads the Internet; allowed to (the switch under the conversation), it prepares screens for the owner
-// (prepared.ts). Any of them can become an agent.
-// In a project (projectMode.ts) both show its conversations only, and the advisers are its helpers: one takes care of the
+// (prepared.ts). One click makes any of them an agent (AgentMaker.tsx).
+// In a project (projectMode.ts) both show its conversations only, and two more advisers know it: one takes care of the
 // ideas and asks questions shown as cards (QuestionCard.tsx), one answers about the project.
 // The conversations stay on this server (kokpit.db); dictation goes to the local Whisper.
 import * as React from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, Bot, CircleHelp, Download, Globe, Lightbulb, MessageCirclePlus, MousePointerClick, Square, Trash2 } from 'lucide-react'
+import { ArrowUp, Bot, Download, Globe, MessageCirclePlus, MousePointerClick, Square, Trash2, UsersRound } from 'lucide-react'
 import { useLang, useT, type TKey } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { fmtBytes, fmtRelative } from '@/lib/format'
-import { Button, Card, EmptyState, Select, Spinner, Textarea, Tooltip, confirm, toast } from '@/components/ui'
+import { Button, EmptyState, Select, Spinner, Textarea, Tooltip, confirm, toast } from '@/components/ui'
 import { Markdown } from '@/components/ui/markdown'
 import { api } from '@/lib/api'
 import { PageHeader } from '@/components/shell/Page'
 import { PageList } from '@/components/shell/PageList'
 import { VoiceButton } from '@/features/voice/VoiceButton'
-import { prepareTalk, sendTalk, talkKey, toolsChat, useAdvisers, useHideTalk, useMachines, useNewTalk, useTalk, useTalkChat, type BoxFile, type ChatMessage, type TalkLine } from './api'
-import { AdvisersManager, useAdviserName } from './AdvisersManager'
-import { AgentMaker, type AgentDraft } from './AgentMaker'
+import { prepareTalk, sendTalk, talkKey, toolsChat, useHideTalk, useMachines, useNewTalk, useTalk, useTalkChat, type BoxFile, type ChatMessage, type TalkLine } from './api'
+import { AgentAvatarIcon } from '@/features/agents/Avatar'
+import { AdvisersManager, AdviserTiles, useAdviserName, useAdviserText } from './AdvisersManager'
+import { AgentMaker, useAdviserAgent, type AgentDraft } from './AgentMaker'
 import { QuestionCard } from './QuestionCard'
 import { questionsIn } from './projectRules'
 import { useTopicOf } from './ModeBar'
 import { useFocusProject } from '@/features/desktop/focus'
 import { askModel } from './link'
-import { clearPrepared, prepareConversation, preparedFor, type TalkAction } from './prepared'
+import { clearPrepared, prepareConversation, installUrl, preparedFor, type TalkAction } from './prepared'
 
 const MODEL_KEY = 'kokpit-talk-model'
 const CONTROL_KEY = 'kokpit-adviser-control'
 const POLL_MS = 1500
 /** The screens an adviser may show (server kokpit_tools.SCREENS). */
-const SCREENS: Record<string, string> = { home: '/', overview: '/overview', connection: '/connection', chat: '/chat', sessions: '/sessions', agents: '/agents', advisers: '/advisers', 'local-models': '/local-models', machines: '/machines', files: '/files', connectors: '/connectors', people: '/people', settings: '/settings' }
+const SCREENS: Record<string, string> = { home: '/', overview: '/overview', connection: '/connection', chat: '/chat', sessions: '/sessions', agents: '/agents', advisers: '/advisers', 'local-models': '/local-models', machines: '/machines', files: '/files', connectors: '/connectors', plugins: '/connectors?tab=plugins', skills: '/connectors?tab=skills', mcp: '/connectors?tab=mcp', telegram: '/connectors?tab=messaging&app=telegram', discord: '/connectors?tab=messaging&app=discord', whatsapp: '/connectors?tab=messaging&app=whatsapp', people: '/people', settings: '/settings' }
 const CHIP = 'inline-flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2.5 text-xs font-medium whitespace-nowrap transition-colors outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50'
 
 /** What a tool looks up, in a few words: the first of its arguments. */
@@ -70,8 +71,9 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
   const { data: chat } = useTalkChat(id)
   const create = useNewTalk()
   const nameOf = useAdviserName()
+  const textOf = useAdviserText()
   const hide = useHideTalk()
-  const [adviser, setAdviser] = React.useState(() => params.get('a') || '')
+  const adviser = params.get('a') || ''
   const [model, setModel] = React.useState(() => (prepared?.mode === 'chat' && prepared.model) || localStorage.getItem(MODEL_KEY) || '')
   // the ephemeral chat with tools: only in this page's memory, its sandbox closed with it
   const [tools, setTools] = React.useState(prepared?.mode === 'sandbox')
@@ -96,7 +98,6 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
   const [looking, setLooking] = React.useState('')
   const [agent, setAgent] = React.useState<AgentDraft | null>(null)
   const [newAdviser, setNewAdviser] = React.useState<{ name: string; text: string } | null>(null)
-  const { data: roles } = useAdvisers()
   const [live, setLive] = React.useState<ChatMessage[]>([])
   const [waiting, setWaiting] = React.useState<number | null>(null)
   const [busy, setBusy] = React.useState(false)
@@ -111,9 +112,8 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
   const pickedAdviser = advisers ? (list.some((a) => a.id === adviser) ? adviser : '') : ''
   const ready = tools ? !!talk?.tools : !!chosen && (!advisers || !!id || !!pickedAdviser)
   const chats = (talk?.chats || []).filter((c) => (c.mode === 'advisers') === advisers && (c.project || '') === project)
-  const talkingTo = chat && advisers ? roles?.advisers.find((a) => a.id === chat.adviser) : undefined
-  const toAgent = (a: { id: string; name: string; prompt: string; builtin?: boolean }) =>
-    setAgent({ display: nameOf(a), mission: t('kok.advisers.agentMission', { name: nameOf(a), role: a.prompt }) })
+  const talkingTo = advisers ? list.find((a) => a.id === (id ? chat?.adviser : pickedAdviser)) : undefined
+  const { go: toAgent, making } = useAdviserAgent(project)
   const messages = tools ? [...(eph?.messages || []), ...live] : [...(chat?.messages || []), ...live]
 
   // closing the ephemeral chat: its sandbox and its conversation go (also when the page goes away)
@@ -143,8 +143,10 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
     closeEph()
     if (c) setTools(false)
     setNewAdviser(null)
-    setParams(c ? { c } : {}, { replace: false })
+    setParams(c ? { c } : talkingTo ? { a: talkingTo.id } : {}, { replace: false })
   }
+
+  const talkTo = (a: string) => setParams(a ? { a } : {})
 
   async function sendTools(body: string) {
     setText('')
@@ -204,6 +206,7 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
     if (a.do === 'screen' && a.screen === 'project') return void navigate(project ? `/project/${project}` : '/project')
     if (a.do === 'screen') return void (SCREENS[a.screen] && navigate(SCREENS[a.screen]))
     if (a.do === 'model') return void askModel(a, t)
+    if (a.do === 'install') return void navigate(installUrl(a))
     toast.info(t('kok.talk.prepared'))
     if (a.do === 'agent') setAgent({ display: a.name, mission: a.text })
     else if (a.do === 'adviser') {
@@ -324,30 +327,30 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
       <PageHeader
         title={chat && !tools ? (chat.title === 'New conversation' ? t('kok.talk.untitled') : chat.title) : t(advisers ? (project ? 'nav.helpers' : 'nav.advisers') : 'nav.chat')}
         description={t(tools ? 'kok.talk.toolsDesc' : advisers ? (project ? 'kok.helper.pageDesc' : 'kok.advisers.pageDesc') : project ? 'kok.helper.chatDesc' : 'kok.talk.desc')}
+        leading={talkingTo && <AgentAvatarIcon avatar={talkingTo.avatar} size={32} animate={busy} />}
         actions={talkingTo && (
-          <Button size="sm" variant="outline" title={t('kok.advisers.agentTip')} onClick={() => toAgent(talkingTo)}>
+          <Button size="sm" variant="outline" title={t('kok.advisers.agentTip')} loading={making === talkingTo.id} onClick={() => void toAgent(talkingTo)}>
             <Bot /> <span className="max-sm:hidden">{t('kok.advisers.agent')}</span>
           </Button>
         )}
       />
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto grid w-full max-w-3xl gap-5 px-4 py-6">
-          {messages.length === 0 && advisers && !id && project ? (
-            <div className="grid gap-3 sm:grid-cols-2" data-testid="kok-helpers">
-              {(talk?.helpers || []).map((h) => (
-                <button key={h.id} type="button" aria-pressed={pickedAdviser === h.id} onClick={() => setAdviser(h.id)} className="rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
-                  <Card className={cn('flex h-full items-start gap-3 p-4 hover:bg-fill-1', pickedAdviser === h.id && 'border-primary')}>
-                    {h.id === 'idea' ? <Lightbulb className="mt-0.5 size-5 shrink-0 text-primary" /> : <CircleHelp className="mt-0.5 size-5 shrink-0 text-primary" />}
-                    <span className="grid gap-1">
-                      <span className="font-semibold">{nameOf(h)}</span>
-                      <span className="text-sm text-muted-foreground">{t(`kok.helper.${h.id}Desc` as TKey)}</span>
-                    </span>
-                  </Card>
-                </button>
-              ))}
+          {messages.length === 0 && talkingTo ? (
+            <div className="grid justify-items-center gap-3 py-10 text-center" data-testid="adviser-hello">
+              <AgentAvatarIcon avatar={talkingTo.avatar} size={96} animate />
+              <h2 className="text-lg font-semibold">{nameOf(talkingTo)}</h2>
+              <p className="max-w-lg text-sm text-muted-foreground">{textOf(talkingTo)}</p>
+              {!id && (
+                <Button size="sm" variant="ghost" onClick={() => talkTo('')}>
+                  <UsersRound /> {t('kok.advisers.all')}
+                </Button>
+              )}
             </div>
+          ) : messages.length === 0 && advisers && !id && project ? (
+            <AdviserTiles project={project} onTalk={talkTo} />
           ) : messages.length === 0 && advisers && !id ? (
-            <AdvisersManager key={newAdviser?.name || ''} draft={newAdviser} onAgent={toAgent} onTalk={(a) => (setAdviser(a), setParams({ a }))} />
+            <AdvisersManager key={newAdviser?.name || ''} draft={newAdviser} onAgent={(a) => void toAgent(a)} making={making} onTalk={talkTo} />
           ) : messages.length === 0 ? (
             <EmptyState title={t(tools ? 'kok.talk.toolsEmpty' : 'kok.talk.empty')}
               description={tools ? t('kok.talk.toolsDesc') : models.length ? t('kok.talk.emptyDesc') : t('kok.talk.noModel')} />
@@ -358,7 +361,8 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
                   {m.content}
                 </div>
               ) : (
-                <div key={i} className="grid gap-1">
+                <div key={i} className="relative grid gap-1">
+                  {talkingTo && <AgentAvatarIcon avatar={talkingTo.avatar} size={28} className="absolute top-0 -left-10 max-lg:hidden" />}
                   {m.content ? questionsIn(m.content).map((part, n) =>
                     typeof part === 'string' ? <Markdown key={n}>{part}</Markdown>
                       : <QuestionCard key={n} q={part} onAnswer={i === messages.length - 1 && !busy ? (answer) => void send(answer) : undefined} />) : <Spinner />}
@@ -415,7 +419,7 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
           {tools && <p className="px-1 text-xs text-muted-foreground">{t('kok.talk.toolsNote')}</p>}
           <div className="flex min-w-0 flex-wrap items-center gap-2">
             {advisers && !id && (
-              <Select value={pickedAdviser} onValueChange={setAdviser} aria-label={t('kok.talk.adviser')} placeholder={t('kok.talk.adviser')}
+              <Select value={pickedAdviser} onValueChange={talkTo} aria-label={t('kok.talk.adviser')} placeholder={t('kok.talk.adviser')}
                 className="h-8 w-36 shrink-0 sm:w-44" options={list.map((a) => ({ value: a.id, label: nameOf(a) }))} />
             )}
             {advisers && (

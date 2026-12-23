@@ -749,10 +749,11 @@ def _excerpt(body: str, q: str, n_words: int) -> str:
 
 def search(q: str, kinds: list[str] | None = None, limit: int = 30,
            cancelled: Callable[[], bool] | None = None, *, loose: bool = False, not_session: str = "",
-           snippet: int = 16) -> dict:
+           snippet: int = 16, project: str = "") -> dict:
     """`cancelled`: True once nobody waits for the answer (the palette sent the next query): stops waiting for
     the reader and interrupts the query. `loose`: any word instead of all (fts_query_any); `not_session`: a session
-    left out (the one that asks); `snippet`: words shown around the hit (64 at most)."""
+    left out (the one that asks); `snippet`: words shown around the hit (64 at most); `project`: nothing of the other
+    projects."""
     t0 = time.perf_counter()
     gone = cancelled or (lambda: False)
     match = fts_query_any(q) if loose else fts_query(q)
@@ -776,6 +777,11 @@ def search(q: str, kinds: list[str] | None = None, limit: int = 30,
         if jarvis.hides(jarvis.PREFIX) else ("", ())
     if not_session:
         skip = (skip[0] + " AND NOT (items.kind = 'session' AND items.ref = ?)", (*skip[1], not_session))
+    if project:
+        for root in ("projects/", f"{config.workspace()}/projects/"):          # a session's path, a file's
+            mine = root + project
+            skip = (skip[0] + " AND (substr(items.path, 1, ?) != ? OR items.path = ? OR substr(items.path, 1, ?) = ?)",
+                    (*skip[1], len(root), root, mine, len(mine) + 1, mine + "/"))
     while not _rlock.acquire(timeout=0.05):                  # one reader: queries take turns
         if gone():
             return {"results": [], "took_ms": 0, "cancelled": True}

@@ -1209,7 +1209,7 @@ async def upload(dir: str, file: list[UploadFile] = File(...)):
 
 
 # ---- search --------------------------------------------------------------------------------
-def _search(q: str) -> list[dict]:
+def _search(q: str, project: str = "") -> list[dict]:
     term = q.strip().lower()
     if len(term) < 2:
         return []
@@ -1218,6 +1218,8 @@ def _search(q: str) -> list[dict]:
     base = workspace.root()
     for cur, dirs, files in os.walk(base):
         dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith(".cache"))
+        if project and cur == os.path.join(base, "projects"):    # Project mode: nothing of the other projects
+            dirs[:] = [d for d in dirs if d == project]
         for name in dirs + sorted(files):
             scanned += 1
             if term in name.lower():
@@ -1231,5 +1233,5 @@ def _search(q: str) -> list[dict]:
 
 
 @router.get("/search")
-async def search(q: str = ""):
-    return await _t(_search, q)
+async def search(q: str = "", project: str = ""):
+    return await _t(_search, q, project)

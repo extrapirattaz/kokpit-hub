@@ -262,6 +262,11 @@ function fold(st: LogState, evs: SessionEvent[], next: number, sid: string, keyP
             }
           }
         }
+        // What a plugin says when each turn starts: once is enough until it says something else.
+        if (ev.hook || ev.plugin) {
+          const before = items.findLast((it) => it.kind === 'note' && it.ev.hook === ev.hook && it.ev.plugin === ev.plugin)
+          if (before?.kind === 'note' && before.ev.text === ev.text) break
+        }
         // "Compacting…" then "Compacted" (or "Compaction failed"): one row, the outcome.
         if (!ev.failed && end?.kind === 'note' && end.ev.compacting && !ev.compacting) items[items.length - 1] = { kind: 'note', key, ev }
         else if (!ev.failed) items.push({ kind: 'note', key, ev })

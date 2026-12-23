@@ -1,50 +1,21 @@
-// Settings -> Voice -> Voice mode: which voice talks with the user during a call (local on this server, or a cloud
-// realtime model: OpenAI or Gemini, with the keys found in the vault). The session always does the work.
-import * as React from 'react'
-import { Link } from 'react-router'
-import { Check, Cloud, Cpu, Download } from 'lucide-react'
+// Settings -> Voice -> Voice mode: the voice that talks with the user during a call, on this server (Kokpit Hub is 100 %
+// local: the cloud voices of the server stay shut, providers.CLOUD_ACCOUNTS). The session always does the work.
+import { Download } from 'lucide-react'
 import { useLang, useT } from '@/i18n'
-import { Badge, Button, Input, SecretInput, Segmented, Select, Spinner, toast } from '@/components/ui'
-import { Callout, OptionCard, SettingRow } from '@/features/common'
-import { useCallSettings, useCallStatus, useInstallLocalVoice, useSaveCallKey, type CallProvider, type CallStatus } from './call/api'
+import { Button, Segmented, Select, Spinner } from '@/components/ui'
+import { Callout, SettingRow } from '@/features/common'
+import { useCallSettings, useCallStatus, useInstallLocalVoice, type CallStatus } from './call/api'
 import { WakeSettings } from './WakeSettings'
 
-const PROVIDER_NAME: Record<CallProvider, string> = { openai: 'OpenAI Realtime', gemini: 'Gemini Live' }
-const STD_KEY: Record<CallProvider, string> = { openai: 'OPENAI_API_KEY', gemini: 'GEMINI_API_KEY' }
 const SPEEDS = [1, 1.15, 1.3, 1.45]
 const SILENCES = [1200, 1800, 2500, 3500]
 
 export function VoiceCallSettings() {
-  const t = useT()
   const { data: st } = useCallStatus()
-  const save = useCallSettings()
   if (!st) return <Spinner className="size-4" />
-  const s = st.settings
   return (
     <div className="grid gap-4">
-      <div className="grid gap-2 sm:grid-cols-2">
-        <OptionCard
-          name="vmode-mode"
-          value="local"
-          icon={Cpu}
-          selected={s.mode === 'local'}
-          onSelect={() => save.mutate({ mode: 'local' })}
-          title={t('vmode.set.local')}
-          badge={st.local.ready ? <Badge variant="success">{t('vmode.set.ready')}</Badge> : null}
-          description={t('vmode.set.localDesc')}
-        />
-        <OptionCard
-          name="vmode-mode"
-          value="cloud"
-          icon={Cloud}
-          selected={s.mode === 'cloud'}
-          onSelect={() => save.mutate({ mode: 'cloud' })}
-          title={t('vmode.set.cloud')}
-          badge={st.cloud.ready ? <Badge variant="success">{st.provider ? PROVIDER_NAME[st.provider] : t('vmode.set.ready')}</Badge> : null}
-          description={t('vmode.set.cloudDesc')}
-        />
-      </div>
-      {s.mode === 'local' ? <LocalSettings st={st} /> : <CloudSettings st={st} />}
+      <LocalSettings st={st} />
       <WakeSettings st={st} />
     </div>
   )
@@ -128,107 +99,6 @@ function LocalSettings({ st }: { st: CallStatus }) {
           />
         </SettingRow>
       </div>
-    </div>
-  )
-}
-
-function CloudSettings({ st }: { st: CallStatus }) {
-  const t = useT()
-  const save = useCallSettings()
-  const s = st.settings
-  const chosen = s.provider
-  const both = st.keys.openai.found.length > 0 && st.keys.gemini.found.length > 0
-  const shown: CallProvider | null = chosen || st.provider
-  return (
-    <div className="grid gap-3">
-      {st.cloud.reason === 'choose' && <Callout tone="warning" title={t('vmode.set.chooseProvider')} />}
-      <div className="grid gap-2 sm:grid-cols-2">
-        {(['openai', 'gemini'] as const).map((p) => (
-          <OptionCard
-            key={p}
-            name="vmode-provider"
-            value={p}
-            selected={shown === p && (!!chosen || !both)}
-            onSelect={() => save.mutate({ provider: p })}
-            title={PROVIDER_NAME[p]}
-            badge={st.keys[p].found.length ? <Badge variant="success">{t('vmode.set.keyFound')}</Badge> : <Badge variant="muted">{t('vmode.set.noKey')}</Badge>}
-            description={t(`vmode.set.${p}Desc` as 'vmode.set.openaiDesc')}
-          />
-        ))}
-      </div>
-      {shown && (chosen || !both) && <ProviderSettings st={st} p={shown} />}
-    </div>
-  )
-}
-
-function ProviderSettings({ st, p }: { st: CallStatus; p: CallProvider }) {
-  const t = useT()
-  const save = useCallSettings()
-  const saveKey = useSaveCallKey()
-  const [value, setValue] = React.useState('')
-  const s = st.settings
-  const k = st.keys[p]
-  const model = p === 'openai' ? s.openai_model : s.gemini_model
-  const [m, setM] = React.useState(model)
-  React.useEffect(() => setM(model), [model])
-  return (
-    <div className="divide-y">
-      <SettingRow label={t('vmode.set.key')} description={k.found.length > 1 ? t('vmode.set.keyChoose') : t('vmode.set.keyDesc')} htmlFor="vmode-key">
-        {k.found.length > 0 ? (
-          <>
-            <Select
-              id="vmode-key"
-              className="w-64"
-              value={k.using || undefined}
-              placeholder={t('vmode.set.keyPick')}
-              onValueChange={(v) => save.mutate(p === 'openai' ? { openai_key: v } : { gemini_key: v })}
-              options={k.found.map((n) => ({ value: n, label: n }))}
-            />
-            {k.using && <Check className="size-4 text-success" />}
-          </>
-        ) : (
-          <form
-            className="flex flex-wrap items-center gap-2"
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (value.trim())
-                saveKey.mutate(
-                  { name: STD_KEY[p], value: value.trim() },
-                  { onSuccess: () => (setValue(''), toast.success(t('voice.keySaved', { name: STD_KEY[p] }))) },
-                )
-            }}
-          >
-            <SecretInput className="w-64" value={value} onChange={(e) => setValue(e.target.value)} placeholder={STD_KEY[p]} aria-label={STD_KEY[p]} />
-            <Button type="submit" disabled={!value.trim()} loading={saveKey.isPending}>
-              {t('common.save')}
-            </Button>
-          </form>
-        )}
-      </SettingRow>
-      <SettingRow label={t('vmode.set.voice')} htmlFor="vmode-cvoice">
-        <Select
-          id="vmode-cvoice"
-          className="w-44"
-          value={p === 'openai' ? s.openai_voice : s.gemini_voice}
-          onValueChange={(v) => save.mutate(p === 'openai' ? { openai_voice: v } : { gemini_voice: v })}
-          options={st.voices[p].map((v) => ({ value: v, label: v }))}
-        />
-      </SettingRow>
-      <SettingRow label={t('vmode.set.model')} description={t('vmode.set.modelDesc')} htmlFor="vmode-model">
-        <Input
-          id="vmode-model"
-          className="w-56"
-          value={m}
-          onChange={(e) => setM(e.target.value)}
-          onBlur={() => m.trim() && m !== model && save.mutate(p === 'openai' ? { openai_model: m.trim() } : { gemini_model: m.trim() })}
-        />
-      </SettingRow>
-      <p className="pt-3 text-[12px] text-muted-foreground">
-        {t('vmode.set.privacy')}{' '}
-        <Link to="/settings/keys" className="font-medium text-primary hover:underline">
-          {t('settings.keys')}
-        </Link>
-      </p>
     </div>
   )
 }

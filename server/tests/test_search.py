@@ -443,7 +443,7 @@ async def test_an_aborted_request_stops_its_query(monkeypatch):
     import time as _time
     from maxxing.api import search as search_api
 
-    def slow(q, kinds, limit, cancelled):                       # a query that only ends when cancelled
+    def slow(q, kinds, limit, cancelled, **_):                      # a query that only ends when cancelled
         while not cancelled():
             _time.sleep(0.01)
         return {"results": [], "cancelled": True}
@@ -630,3 +630,19 @@ def test_a_session_without_a_log_is_not_read_again_while_nothing_changes(client,
     search.refresh()
     search.refresh()
     assert reads == []
+
+
+def test_a_search_in_a_project_finds_nothing_of_the_others_even_when_they_fill_the_list(client, mx):
+    ws = config.workspace()
+    (ws / "memory.md").write_text("Le mot zircon est partout\n")
+    for project, n in (("alpha", 1), ("alphabet", 1), ("beta", 40)):
+        for i in range(n):
+            d = ws / "projects" / project / "topics" / "main"
+            d.mkdir(parents=True, exist_ok=True)
+            (d / f"zircon-{i}.md").write_text(f"zircon {project} {i}\n")
+    search.refresh()
+    found = client.get("/api/search", params={"q": "zircon", "project": "alpha", "limit": 10}).json()["results"]
+    assert {h["path"].split("/projects/")[1].split("/")[0] for h in found if "/projects/" in h["path"]} == {"alpha"}
+    assert any("/projects/" not in h["path"] for h in found)          # what belongs to no project stays
+    names = client.get("/api/files/search", params={"q": "zircon", "project": "alpha"}).json()
+    assert [n["name"] for n in names] == ["zircon-0.md"] and "/alpha/" in names[0]["path"]

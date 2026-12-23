@@ -1,5 +1,5 @@
 """Kokpit Hub: the Connectors page (owner only). Catalogue of MCP servers, Google account, Claude Code plugins and
-skills, import from Claude Code. See kokpit_connectors.py and kokpit_plugins.py."""
+skills, the MCP registry, import from Claude Code. See kokpit_connectors.py, kokpit_plugins.py, kokpit_market.py."""
 from __future__ import annotations
 
 import asyncio
@@ -9,7 +9,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from .. import bus, kokpit_connectors as conn, kokpit_plugins as plugins, skills
+from .. import bus, kokpit_connectors as conn, kokpit_market as market, kokpit_plugins as plugins, skills
 from ..security import require_auth
 
 router = APIRouter(prefix="/api/kokpit/connectors", tags=["kokpit"], dependencies=[Depends(require_auth)])
@@ -93,6 +93,31 @@ async def google_forget():
 @router.get("/plugins")
 async def plugin_list():
     return await _run(plugins.overview)
+
+
+@router.get("/plugins/contents")
+async def plugin_contents(id: str):
+    return await _run(market.contents, id)
+
+
+@router.get("/registry")
+async def registry_search(q: str = "", id: str = ""):
+    if id:
+        return {"servers": [await _run(market.registry_server, id)]}
+    return {"servers": await _run(market.registry_search, q)}
+
+
+class RegistryIn(BaseModel):
+    id: str = Field(max_length=410)
+    values: dict[str, str] = Field(default_factory=dict)
+    runs: str = Field(max_length=4000)
+
+
+@router.post("/registry")
+async def registry_install(body: RegistryIn):
+    out = await _run(market.registry_install, body.id, body.values, body.runs)
+    bus.invalidate("mcp")
+    return out
 
 
 class PluginIn(BaseModel):

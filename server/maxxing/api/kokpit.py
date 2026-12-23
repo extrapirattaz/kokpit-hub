@@ -579,7 +579,7 @@ async def talk_overview():
         await asyncio.to_thread(_tools_sweep)
     me = await _owner()
     return {"chats": await _run(access.chats, OWNER_ID), "advisers": chat.adviser_list(),
-            "helpers": [{"id": k, "name": v[0]} for k, v in chat.HELPERS.items()],
+            "helpers": chat.helper_list(),
             "models": [{"id": m["id"], "name": m["name"], "loaded": m["loaded"], "machine": m["machine"]}
                        for m in chat.one_per_model(await chat.text_models())],
             "features": me["features"], "tools": (await _run(_sandbox_ok))}

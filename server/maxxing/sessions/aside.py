@@ -82,7 +82,7 @@ def ask(sid: str, question: str) -> dict:
 
 
 def _run(m: dict, csid: str, cwd: str, cfg: dict, question: str, first: bool = False) -> dict:
-    model = (m.get("model") or cfg.get("default_model") or "").strip()
+    model = engines.local_only(engines.thread_engine(m), (m.get("model") or cfg.get("default_model") or "").strip(), cfg)
     # an agent's session: its thread is read inside the agent's own walls (secrets, private paths, rules, keys)
     from maxxing import agents
     menv = m.get("env") or {}

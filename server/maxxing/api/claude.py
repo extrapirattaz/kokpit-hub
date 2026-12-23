@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from .. import claude_auth, claude_models, claude_update, config
-from ..security import require_auth
+from ..security import no_cloud, require_auth
 from .. import engines
 from ..engines import accounts, claude_code
 from ..sessions import service, spawn
@@ -184,7 +184,7 @@ class AuthIn(BaseModel):
     value: str
 
 
-@router.post("/auth")
+@router.post("/auth", dependencies=[Depends(no_cloud)])
 async def set_auth(body: AuthIn):
     value = body.value.strip()
     # printable ASCII only: a NUL byte made every turn fail to start, a lone surrogate could not be stored
@@ -219,7 +219,7 @@ async def delete_auth():
     return {"ok": True}
 
 
-@router.post("/test")
+@router.post("/test", dependencies=[Depends(no_cloud)])
 async def test():
     return await asyncio.to_thread(run_test)
 

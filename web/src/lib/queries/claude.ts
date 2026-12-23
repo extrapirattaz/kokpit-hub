@@ -1,23 +1,12 @@
 import { useQuery } from '@tanstack/react-query'
 import { api } from '../api'
-import type { ClaudeAuthBody, ClaudeAuthResult, ClaudeSettingsBody, ClaudeStatus, ClaudeTestResult, Ok } from '../types'
+import type { ClaudeSettingsBody, ClaudeStatus, ClaudeTestResult, Ok } from '../types'
 import { qk } from './keys'
 import { useMut } from './util'
 
 export const claudeStatusQuery = () => ({ queryKey: qk.claude, queryFn: () => api.get<ClaudeStatus>('/api/claude/status') })
 export function useClaudeStatus() {
   return useQuery(claudeStatusQuery())
-}
-
-export function useClaudeAuth() {
-  return useMut((b: ClaudeAuthBody) => api.post<ClaudeAuthResult>('/api/claude/auth', b), {
-    invalidate: [qk.claude, qk.onboarding, qk.health],
-    errorToast: false,
-  })
-}
-
-export function useClaudeAuthRemove() {
-  return useMut(() => api.del<Ok>('/api/claude/auth'), { invalidate: [qk.claude, qk.onboarding, qk.health] })
 }
 
 export function useClaudeTest() {

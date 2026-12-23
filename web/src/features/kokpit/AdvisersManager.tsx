@@ -3,8 +3,10 @@
 import * as React from 'react'
 import { Bot, MessageCircle, Pencil, Plus, Sparkles, Trash2, UsersRound } from 'lucide-react'
 import { useT, type TKey } from '@/i18n'
-import { Badge, Button, Card, Checkbox, Input, Textarea, confirm } from '@/components/ui'
-import { usePatchMember, usePeople, useRemoveAdviser, useSaveAdviser, type Adviser, type Member } from './api'
+import { AgentAvatarIcon } from '@/features/agents/Avatar'
+import { Button, Card, Checkbox, Input, Textarea, confirm } from '@/components/ui'
+import { useAdviserAgent } from './AgentMaker'
+import { usePatchMember, usePeople, useRemoveAdviser, useSaveAdviser, useTalk, type Adviser, type AdviserFace, type Member } from './api'
 
 const slug = (n: string) =>
   n.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40)
@@ -27,9 +29,57 @@ export function useAdviserName() {
 }
 
 /** `draft`: a new adviser another one filled in; the owner saves it. */
-export function AdvisersManager({ onTalk, onAgent, draft }: { onTalk: (id: string) => void; onAgent: (a: Adviser) => void; draft?: { name: string; text: string } | null }) {
+/** What a built-in adviser is for, in the page's language; the owner's own say it in their instructions. */
+export function useAdviserText() {
+  const t = useT()
+  return (a: { id: string; builtin?: boolean; prompt?: string }) => (a.builtin === false ? a.prompt || '' : t(`kok.adviserText.${a.id}` as TKey) || a.prompt || '')
+}
+
+/** An adviser as a person to talk to, as the agents are: its face, its name, what it is for; one click makes it an agent. */
+export function AdviserTile({ a, onTalk, onAgent, making, children }: { a: AdviserFace & { prompt?: string }; onTalk: () => void; onAgent: () => void; /** its agent is being made */ making?: boolean; children?: React.ReactNode }) {
   const t = useT()
   const nameOf = useAdviserName()
+  const textOf = useAdviserText()
+  return (
+    <Card className="flex min-w-0 flex-col gap-3 p-4 transition-colors focus-within:border-primary/40 hover:border-primary/40" data-testid={`adviser-${a.id}`}>
+      <div className="flex items-start gap-3">
+        <button type="button" onClick={onTalk} className="flex min-w-0 flex-1 items-start gap-3 rounded-lg text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+          <AgentAvatarIcon avatar={a.avatar} size={44} animate />
+          <span className="grid min-w-0 gap-0.5">
+            <span className="truncate text-sm font-semibold">{nameOf(a)}</span>
+            <span className="line-clamp-3 text-xs text-muted-foreground">{textOf(a)}</span>
+          </span>
+        </button>
+        {children && <div className="flex shrink-0 gap-1">{children}</div>}
+      </div>
+      <div className="mt-auto flex flex-wrap gap-2">
+        <Button size="sm" variant="outline" onClick={onTalk}>
+          <MessageCircle /> {t('kok.advisers.talk')}
+        </Button>
+        <Button size="sm" variant="ghost" title={t('kok.advisers.agentTip')} loading={making} onClick={onAgent} data-testid={`adviser-agent-${a.id}`}>
+          <Bot /> {t('kok.advisers.agent')}
+        </Button>
+      </div>
+    </Card>
+  )
+}
+
+/** The advisers of a project: the guide, the two that know the project, then the others. */
+export function AdviserTiles({ project, onTalk }: { project: string; onTalk: (id: string) => void }) {
+  const { data: talk } = useTalk()
+  const { go, making } = useAdviserAgent(project)
+  const [guide, rest] = [(talk?.advisers || []).filter((a) => a.id === 'models'), (talk?.advisers || []).filter((a) => a.id !== 'models')]
+  return (
+    <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-3" data-testid="kok-helpers">
+      {[...guide, ...(talk?.helpers || []), ...rest].map((a) => (
+        <AdviserTile key={a.id} a={a} onTalk={() => onTalk(a.id)} onAgent={() => void go(a)} making={making === a.id} />
+      ))}
+    </div>
+  )
+}
+
+export function AdvisersManager({ onTalk, onAgent, making, draft }: { onTalk: (id: string) => void; onAgent: (a: Adviser) => void; making?: string; draft?: { name: string; text: string } | null }) {
+  const t = useT()
   const { data } = usePeople()
   const save = useSaveAdviser()
   const remove = useRemoveAdviser()
@@ -71,13 +121,8 @@ export function AdvisersManager({ onTalk, onAgent, draft }: { onTalk: (id: strin
         {list.map((a) => {
           const allowed = people.filter((m) => m.advisers === null || m.advisers.includes(a.id))
           return (
-            <Card key={a.id} className="grid min-w-0 content-start gap-3 p-4" data-testid={`adviser-${a.id}`}>
-              <div className="flex items-start justify-between gap-2">
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2 text-sm font-semibold">{nameOf(a)}{a.builtin && <Badge variant="muted">{t('kok.advisers.builtin')}</Badge>}</div>
-                  <p className="line-clamp-3 text-xs text-muted-foreground">{a.prompt}</p>
-                </div>
-                <div className="flex shrink-0 gap-1">
+            <div key={a.id} className="grid min-w-0 content-start gap-2">
+              <AdviserTile a={a} onTalk={() => onTalk(a.id)} onAgent={() => onAgent(a)} making={making === a.id}>
                   <Button size="icon-sm" variant="ghost" aria-label={t('kok.advisers.edit')} title={t('kok.advisers.edit')}
                     onClick={() => setEditing({ id: a.id, name: a.name, prompt: a.prompt, isNew: false })}>
                     <Pencil />
@@ -88,8 +133,7 @@ export function AdvisersManager({ onTalk, onAgent, draft }: { onTalk: (id: strin
                     }}>
                     <Trash2 />
                   </Button>
-                </div>
-              </div>
+              </AdviserTile>
               <div className="grid gap-1.5 rounded-lg bg-muted/50 p-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs font-medium">
                   <span className="flex items-center gap-1.5 whitespace-nowrap"><UsersRound className="size-3.5" />{t('kok.advisers.who')}</span>
@@ -113,17 +157,7 @@ export function AdvisersManager({ onTalk, onAgent, draft }: { onTalk: (id: strin
                   </div>
                 )}
               </div>
-              <div className="flex flex-wrap gap-2">
-                <Button size="sm" variant="outline" onClick={() => onTalk(a.id)}>
-                  <MessageCircle />
-                  {t('kok.advisers.talk')}
-                </Button>
-                <Button size="sm" variant="ghost" title={t('kok.advisers.agentTip')} onClick={() => onAgent(a)} data-testid={`adviser-agent-${a.id}`}>
-                  <Bot />
-                  {t('kok.advisers.agent')}
-                </Button>
-              </div>
-            </Card>
+            </div>
           )
         })}
       </div>

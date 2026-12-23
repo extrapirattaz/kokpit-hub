@@ -16,6 +16,7 @@ import pytest
 # a test without `mx` would otherwise write the server's own files (each test then gets its own, see `mx`)
 os.environ["MAXXING_STATE"] = os.path.join(tempfile.gettempdir(), "mx-test-boot-state")
 os.environ["MAXXING_SPAWN"] = "direct"
+os.environ["MAXXING_INFINITE_UNIT"] = "0"          # Infinite: a plain process, no unit of the real systemd
 # the vendors' own model lists and prices (models.dev) come from a small file, never from the network
 os.environ.setdefault("MAXXING_MODELS_DEV_URL", (pathlib.Path(__file__).parent / "data" / "models-dev.json").as_uri())
 os.environ["MAXXING_SYSTEM_TZ"] = "0"                # never switch the real system clock
@@ -120,6 +121,13 @@ def mx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     # upload_min_free_mb 0: tmp_path often sits on a small tmpfs; tests/test_uploads.py covers the reserve
     config.save_config({"workspace": str(ws), "files_root": str(files), "upload_min_free_mb": 0})
     return {"state": state, "ws": ws, "files": files, "tmp": tmp_path, "fake_dir": tmp_path / "fake-claude"}
+
+
+@pytest.fixture
+def cloud_accounts(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The sign-in code kept from upstream (Kokpit Hub shuts it: providers.CLOUD_ACCOUNTS), for its own tests."""
+    from maxxing import providers
+    monkeypatch.setattr(providers, "CLOUD_ACCOUNTS", True)
 
 
 @pytest.fixture

@@ -140,3 +140,26 @@ def test_a_project_without_a_linked_folder_shows_its_notes_and_every_topic(mx):
     (folder / "notes" / "choix.md").write_text("On garde le tourniquet.", encoding="utf-8")
     assert kokpit_projects.place("carnet") == folder.resolve()
     assert "notes/choix.md" in tools.run("search_files", {"words": "tourniquet"}, "carnet")[0]
+
+
+def test_an_adviser_brings_its_face_and_role_to_an_agent_kept_in_a_sub_folder(client, topic):
+    talk = client.get("/api/kokpit/talk").json()
+    guide = talk["advisers"][0]
+    assert guide["id"] == "models" and "kokpit_guide.md" in guide["role"]
+    for a in [*talk["advisers"], *talk["helpers"]]:
+        assert a["avatar"] and len(a["role"]) > 50 and "ask_question" not in a["role"]      # an agent has other tools
+    client.put("/api/settings", json={"agents_page": True})
+    made = client.post("/api/agents", json={"topic_path": topic, "name": "guide", "display_name": "Guide", "folder": " Conseillers\n",
+                                            "avatar": guide["avatar"], "description": guide["role"]})
+    assert made.status_code == 200, made.text
+    assert made.json()["folder"] == "Conseillers" and made.json()["avatar"] == guide["avatar"]
+    r = client.patch("/api/agents/acme/blog/guide", json={"folder": ""})
+    assert r.status_code == 200 and r.json()["folder"] == ""
+
+
+def test_what_belongs_to_another_project_is_known_by_its_path(tmp_path):
+    from test_web_logic import WEB, _run_ts
+    got = _run_ts(tmp_path, WEB / "features" / "kokpit" / "projectRules.ts", """return [
+        ['projects/a/topics/x', 'a'], ['projects/ab/topics/x', 'a'], ['/srv/ws/projects/b/CLAUDE.md', 'a'], ['notes.md', 'a'],
+        ['projects/b', null]].map(([p, on]) => m.elsewhere(p, on))""")
+    assert got == [False, True, True, False, False]

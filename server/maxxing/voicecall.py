@@ -32,7 +32,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Iterable, Iterator
 
-from . import config, tts, voice, wake
+from . import config, providers, tts, voice, wake
 from . import engines
 from .engines.contract import ConversationError
 from .voice import VoiceError
@@ -162,7 +162,7 @@ def settings() -> dict:
     for k in ("mode", "provider", "talker_model", "local_voice", "openai_voice", "gemini_voice"):
         if out[k] is not None and not isinstance(out[k], str):
             out[k] = DEFAULTS[k]                          # a hand-edited config never breaks the voice settings
-    if out["mode"] not in MODES:
+    if out["mode"] not in MODES or not providers.CLOUD_ACCOUNTS:
         out["mode"] = "local"
     if out["provider"] not in PROVIDERS:
         out["provider"] = None
@@ -189,8 +189,17 @@ def settings() -> dict:
     return out
 
 
+def _no_cloud() -> None:
+    try:
+        providers.refuse_cloud()
+    except PermissionError as e:
+        raise VoiceError(403, "local_only", str(e)) from None
+
+
 def update_settings(**kw: Any) -> dict:
     changes = {k: v for k, v in kw.items() if k in DEFAULTS}
+    if changes.get("mode") == "cloud":
+        _no_cloud()
     if "mode" in changes and changes["mode"] not in MODES:
         raise VoiceError(400, "invalid_mode", f"mode must be one of {', '.join(MODES)}")
     if "provider" in changes and changes["provider"] not in (*PROVIDERS, None):
@@ -396,6 +405,7 @@ def _gemini_token(s: dict, key: str, resume: str | None = None) -> dict:
 
 def cloud_token(resume: str | None = None) -> dict:
     """A short-lived token for the browser. `resume`: Gemini's handle of a connection that ended (same call)."""
+    _no_cloud()
     st = status()
     if not st["cloud"]["ready"]:
         raise VoiceError(409, "cloud_not_ready", {"choose": "Choose OpenAI or Gemini in Settings -> Voice",

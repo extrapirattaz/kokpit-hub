@@ -2,27 +2,28 @@
 // Claude Code's plugins and their marketplaces, the skills, and the import of what Claude Code has on a computer.
 // Every harness of Work and Agents uses them. Server: api/kokpit_connectors.py.
 import * as React from 'react'
-import { useSearchParams } from 'react-router'
-import { Download, ExternalLink, LogIn, Plug, Plus, Puzzle, Search, Sparkles, Trash2 } from 'lucide-react'
+import { Link, useSearchParams } from 'react-router'
+import { Download, ExternalLink, LogIn, MessagesSquare, Plug, Plus, Puzzle, Search, Sparkles, Trash2 } from 'lucide-react'
 import { useLang, useT } from '@/i18n'
 import { errorMessage } from '@/lib/api'
 import { useEngines } from '@/lib/queries/engines'
 import type { McpServer } from '@/lib/types'
-import { Badge, Button, Card, EmptyState, FormField, Input, Skeleton, Switch, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, toast } from '@/components/ui'
+import { Badge, Button, Card, FormField, Input, Skeleton, Switch, Tabs, TabsContent, TabsList, TabsTrigger, Textarea, toast } from '@/components/ui'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui'
 import { Page, Section } from '@/components/shell/Page'
 import { Callout } from '@/features/common'
 import { ConnectDialog } from '@/features/mcp/ConnectDialog'
 import { ImportDialog } from './ConnectorsImport'
+import { MessagingTab } from './MessagingTab'
+import { match, PluginsTab } from './PluginsTab'
+import { RegistrySearch } from './RegistrySearch'
 import {
-  googleFinish, googleStart, inApp, signInHere, useConnectors, useGoogleClient, useGoogleForget, useInstallConnector, usePluginAction,
-  usePlugins, useRemoveConnector, useRemoveMarketplace, useSkillList, type Connector,
+  googleFinish, googleStart, inApp, signInHere, useConnectors, useGoogleClient, useGoogleForget, useInstallConnector,
+  useRemoveConnector, useSkillList, type Connector,
 } from './connectorsApi'
 
-const TABS = ['mcp', 'plugins', 'skills'] as const
+const TABS = ['mcp', 'plugins', 'skills', 'messaging'] as const
 type Tab = (typeof TABS)[number]
-const SHOWN_MAX = 80
-const match = (q: string, ...texts: (string | undefined)[]) => !q || texts.some((x) => x?.toLowerCase().includes(q.toLowerCase()))
 
 export default function ConnectorsPage() {
   const t = useT()
@@ -41,14 +42,16 @@ export default function ConnectorsPage() {
       }
     >
       <Tabs value={tab} onValueChange={(v) => setParams({ tab: v })} className="grid gap-5">
-        <TabsList className="w-fit">
+        <TabsList className="w-fit max-w-full overflow-x-auto">
           <TabsTrigger value="mcp"><Plug className="size-4" /> {t('kok.conn.tab.mcp')}</TabsTrigger>
           <TabsTrigger value="plugins"><Puzzle className="size-4" /> {t('kok.conn.tab.plugins')}</TabsTrigger>
           <TabsTrigger value="skills"><Sparkles className="size-4" /> {t('kok.conn.tab.skills')}</TabsTrigger>
+          <TabsTrigger value="messaging"><MessagesSquare className="size-4" /> {t('kok.conn.tab.messaging')}</TabsTrigger>
         </TabsList>
         <TabsContent value="mcp"><McpTab /></TabsContent>
         <TabsContent value="plugins"><PluginsTab on={tab === 'plugins'} /></TabsContent>
         <TabsContent value="skills"><SkillsTab on={tab === 'skills'} /></TabsContent>
+        <TabsContent value="messaging"><MessagingTab /></TabsContent>
       </Tabs>
       <ImportDialog open={importing} onOpenChange={setImporting} />
     </Page>
@@ -59,8 +62,17 @@ function McpTab() {
   const t = useT()
   const lang = useLang()
   const { data, isLoading } = useConnectors()
+  const [params, setParams] = useSearchParams()
   const [q, setQ] = React.useState('')
   const [adding, setAdding] = React.useState<Connector | null>(null)
+  const asked = params.get('add') || ''          // a connector of the catalogue an adviser asked to show
+  React.useEffect(() => {
+    const c = asked && data?.connectors.find((x) => x.id === asked)
+    if (!c) return
+    setQ(c.name)
+    if (!c.installed && (c.fields?.length || c.token)) setAdding(c)
+    setParams({ tab: 'mcp' }, { replace: true })
+  }, [asked, data, setParams])
   const [connecting, setConnecting] = React.useState<McpServer | null>(null)
   if (isLoading || !data) return <Skeleton className="h-64" />
   const list = data.connectors.filter((c) => match(q, c.name, c.en, c.fr, c.cat))
@@ -90,6 +102,7 @@ function McpTab() {
           <Grid>{others.filter((c) => c.cat === cat).map((c) => <ConnectorCard key={c.id} c={c} lang={lang} onAdd={setAdding} onAdded={onAdded} onConnect={setConnecting} />)}</Grid>
         </Section>
       ))}
+      <RegistrySearch q={q} asked={params.get('server') || ''} onAsked={(server) => setParams({ tab: 'mcp', ...(server && { server }) }, { replace: true })} onAdded={setConnecting} />
       <AddDialog c={adding} lang={lang} onClose={() => setAdding(null)} onAdded={onAdded} />
       <ConnectDialog server={connecting} onClose={() => setConnecting(null)} />
     </div>
@@ -284,74 +297,6 @@ function GoogleCard({ services, lang, google }: { services: Connector[]; lang: s
   )
 }
 
-function PluginsTab({ on }: { on: boolean }) {
-  const t = useT()
-  const { data, isLoading, error } = usePlugins(on)
-  const act = usePluginAction()
-  const dropMarket = useRemoveMarketplace()
-  const [q, setQ] = React.useState('')
-  const [source, setSource] = React.useState('')
-  if (error) return <Callout tone="error">{errorMessage(error)}</Callout>
-  if (isLoading || !data) return <Skeleton className="h-64" />
-  const available = data.available.filter((p) => !p.installed && match(q, p.name, p.description, p.marketplaceName))
-  return (
-    <div className="grid gap-8">
-      <Section title={t('kok.conn.plugins.installed', { count: data.installed.length })} description={t('kok.conn.plugins.desc')}>
-        {data.installed.length ? (
-          <div className="divide-y rounded-xl border">
-            {data.installed.map((p) => (
-              <div key={p.id} className="flex flex-wrap items-center gap-3 px-4 py-2.5">
-                <span className="grid min-w-0 flex-1">
-                  <span className="font-mono text-[13px]">{p.id}</span>
-                  {p.summary && <span className="truncate text-xs text-muted-foreground">{p.summary}</span>}
-                </span>
-                <Switch checked={p.enabled} onCheckedChange={(v) => act.mutate({ path: 'enable', id: p.id, on: v })} aria-label={t('kok.conn.plugins.enabled')} />
-                <Button size="sm" variant="ghost" onClick={() => act.mutate({ path: 'uninstall', id: p.id })}><Trash2 /> {t('kok.conn.remove')}</Button>
-              </div>
-            ))}
-          </div>
-        ) : (
-          <EmptyState compact icon={Puzzle} title={t('kok.conn.plugins.none')} description={t('kok.conn.plugins.noneDesc')} />
-        )}
-      </Section>
-      <Section title={t('kok.conn.plugins.markets')} description={t('kok.conn.plugins.marketsDesc')}>
-        <div className="flex flex-wrap gap-2">
-          {data.marketplaces.map((m) => (
-            <Badge key={m.name} variant="outline" className="gap-1.5 py-1">
-              {m.name}
-              <button type="button" aria-label={t('kok.conn.remove')} onClick={() => dropMarket.mutate(m.name)} className="opacity-60 hover:opacity-100">×</button>
-            </Badge>
-          ))}
-        </div>
-        <form className="flex max-w-lg gap-2" onSubmit={(e) => { e.preventDefault(); act.mutate({ path: 'marketplaces', source }, { onSuccess: () => setSource('') }) }}>
-          <Input value={source} onChange={(e) => setSource(e.target.value)} placeholder="owner/repo · https://github.com/…" aria-label={t('kok.conn.plugins.addMarket')} />
-          <Button type="submit" variant="outline" disabled={!source.trim()} loading={act.isPending}><Plus /> {t('kok.conn.plugins.addMarket')}</Button>
-        </form>
-      </Section>
-      <Section title={t('kok.conn.plugins.catalog', { count: data.available.length })}>
-        <div className="relative max-w-md">
-          <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
-          <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('kok.conn.plugins.search')} className="pl-8" />
-        </div>
-        <Grid>
-          {available.slice(0, SHOWN_MAX).map((p) => (
-            <Card key={p.pluginId} className="grid content-between gap-2 p-4">
-              <div className="grid gap-1">
-                <span className="flex items-center gap-2 text-sm font-semibold">{p.name} <Badge variant="muted">{p.marketplaceName}</Badge></span>
-                <p className="line-clamp-3 text-xs text-muted-foreground">{p.description}</p>
-              </div>
-              <Button size="sm" className="w-fit" onClick={() => act.mutate({ path: 'install', id: p.pluginId }, { onSuccess: () => toast.success(t('kok.conn.added', { name: p.name })) })}>
-                <Plus /> {t('kok.conn.plugins.install')}
-              </Button>
-            </Card>
-          ))}
-        </Grid>
-        {available.length > SHOWN_MAX && <p className="text-xs text-muted-foreground">{t('kok.conn.plugins.more', { count: available.length - SHOWN_MAX })}</p>}
-      </Section>
-    </div>
-  )
-}
-
 function SkillsTab({ on }: { on: boolean }) {
   const t = useT()
   const { data, isLoading } = useSkillList(on)
@@ -361,6 +306,7 @@ function SkillsTab({ on }: { on: boolean }) {
   return (
     <Section title={t('kok.conn.skills.title', { count: data.skills.length })} description={t('kok.conn.skills.desc')}>
       <Reach need="skills" />
+      <Button size="sm" variant="outline" className="w-fit" asChild><Link to="/connectors?tab=plugins"><Puzzle /> {t('kok.conn.skills.find')}</Link></Button>
       <div className="relative max-w-md">
         <Search className="absolute top-2.5 left-2.5 size-4 text-muted-foreground" />
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder={t('kok.conn.skills.search')} className="pl-8" />

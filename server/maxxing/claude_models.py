@@ -82,6 +82,9 @@ def latest() -> list[str]:
 
 def _headers() -> dict[str, str] | None:
     """Anthropic headers for the server's Claude credentials, None when there are none usable."""
+    from . import providers
+    if not providers.CLOUD_ACCOUNTS:
+        return None
     h = {"anthropic-version": "2023-06-01"}
     s = config.load_secrets()
     tok = s.get("claude_oauth_token") or os.environ.get("CLAUDE_CODE_OAUTH_TOKEN")
