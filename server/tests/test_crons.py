@@ -654,6 +654,7 @@ def test_shell_job_drain_cat_is_reaped(org):
     assert not _zombie_cats(), "the drain cat was left as a zombie of the server"
 
 
+@pytest.mark.usefixtures("cloud_accounts")
 def test_shell_job_gets_the_claude_turn_environment(org, tmp_path):
     """A script started by a shell job can call `claude -p`: same Claude folder and credentials as a turn."""
     from maxxing import config

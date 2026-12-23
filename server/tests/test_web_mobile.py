@@ -143,7 +143,7 @@ def test_the_touch_tab_bar_is_the_menu():
     assert 'testid="tab-menu"' in bar
     assert 'data-testid="touch-tabbar"' in bar and "data-shell={shell || undefined}" in bar
     # the shell's bar under the page, and one in the session layer that covers the shell
-    assert "{touch && <TouchTabBar shell />}" in (shell / "AppShell.tsx").read_text()
+    assert "{touch && !infinite && <TouchTabBar shell />}" in (shell / "AppShell.tsx").read_text()
     assert "<TouchTabBar />" in (WEB / "pages" / "sessions" / "index.tsx").read_text()
     # the drawer holds only the page's list: no menu level left
     nav = (shell / "TouchNav.tsx").read_text()
@@ -297,14 +297,6 @@ def test_the_profile_settings_link_of_the_browser_panel_is_big_enough_to_touch()
     src = (WEB / "features" / "browser" / "BrowserPanel.tsx").read_text()
     link = re.search(r'<Link to=\{`/settings/browser\?[^`]*`\} className="([^"]*)">', src)
     assert link and {"pointer-coarse:inline-flex", "pointer-coarse:min-h-10"} <= set(link[1].split())
-
-
-def test_a_long_claude_sign_in_error_stays_inside_the_card():
-    src = (WEB / "features" / "claude" / "ClaudeConnect.tsx").read_text()
-    root = re.search(r'<div className="([^"]*)">\s*<Callout\s+tone=\{s\.auth\.ok', src)
-    assert root and "grid-cols-[minmax(0,1fr)]" in root[1].split()
-    detail = re.search(r'\{s\.auth\.detail && \(\s*<span className="([^"]*)">', src)
-    assert detail and "[overflow-wrap:anywhere]" in detail[1].split()
 
 
 def test_the_mail_folder_and_mailbox_menus_are_visible_and_big_enough_to_tap():

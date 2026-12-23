@@ -80,9 +80,9 @@ def test_health(client, org, services, monkeypatch):
     hist.write_text(json.dumps({"at": time.time() - 72 * 3600, "ok": True}) + "\n")
 
     # cached 30 s, force refresh
-    config.set_secret("anthropic_api_key", "sk-test")
-    assert client.get("/api/system/health").json()["claude_auth"] is False
-    assert client.get("/api/system/health?force=1").json()["claude_auth"] is True
+    monkeypatch.setattr(health, "disk", lambda path=None: {"total": 100e9, "free": 90e9, "pct": 10.0})
+    assert "disk_full" in {i["code"] for i in client.get("/api/system/health").json()["issues"]}
+    assert "disk_full" not in {i["code"] for i in client.get("/api/system/health?force=1").json()["issues"]}
 
 
 def test_health_issue_marked_seen(client, org, services, monkeypatch):
@@ -320,6 +320,7 @@ class _Resp:
         return self._data
 
 
+@pytest.mark.usefixtures("cloud_accounts")
 def test_usage(client, org, monkeypatch):
     assert client.get("/api/usage").json()["available"] is False                   # disabled by default
     config.update_config(usage_widget=True)
@@ -357,6 +358,7 @@ def test_map_usage_limits_shape():
     assert health.map_usage({})["available"] is False
 
 
+@pytest.mark.usefixtures("cloud_accounts")
 def test_usage_with_the_stored_long_lived_token_and_rate_limits(client, org, monkeypatch):
     """A server signed in with `claude setup-token` (no credentials file) still gets its usage; a 429 is waited
     out (no call before Retry-After, even forced) and the last good values stay, flagged stale."""
@@ -387,6 +389,7 @@ def test_usage_with_the_stored_long_lived_token_and_rate_limits(client, org, mon
     health._usage.update(at=0.0, data=None, blocked_until=0.0)                 # no rate limit left for other tests
 
 
+@pytest.mark.usefixtures("cloud_accounts")
 def test_usage_rate_limit_survives_a_restart(client, org, monkeypatch):
     """A 429 with Retry-After, then the service restarts (fresh in-memory cache): no call before the wait is over."""
     import httpx
@@ -423,6 +426,7 @@ def test_usage_from_the_turns(client, org, monkeypatch):
     assert client.get("/api/usage?force=1").json()["source"] == "turn"            # fresh: still no call
 
 
+@pytest.mark.usefixtures("cloud_accounts")
 def test_plan_names_and_an_ultra_plan_without_a_five_hour_window(client, org, monkeypatch):
     """Anthropic renamed its plans on 2026-10-31 (Max 5x -> Max, Max 20x -> Ultra) and dropped the 5-hour window of
     verified Ultra accounts: /api/usage says which plan, the dashboard widget says why the 5-hour bar is gone."""
@@ -451,6 +455,7 @@ def test_plan_names_and_an_ultra_plan_without_a_five_hour_window(client, org, mo
     assert client.get("/api/usage").json()["plan"] is None
 
 
+@pytest.mark.usefixtures("cloud_accounts")
 def test_a_deeply_nested_credentials_file_is_an_unknown_plan(client, org, monkeypatch):
     """A damaged ~/.claude/.credentials.json nested too deep for the JSON parser (RecursionError) reads as an unknown
     plan: /api/usage, the usage widget and the Claude status keep working."""
@@ -468,6 +473,7 @@ def test_a_deeply_nested_credentials_file_is_an_unknown_plan(client, org, monkey
     f.unlink()
 
 
+@pytest.mark.usefixtures("cloud_accounts")
 def test_usage_from_an_old_turn_survives_a_rate_limited_endpoint(client, org, monkeypatch):
     """Limits seen in a turn an hour ago, endpoint answering 429: every reading (the first, the cached ones while
     blocked) gives the turn's values, never `available: false` - the sidebar bars no longer vanish."""

@@ -878,6 +878,7 @@ def test_every_health_issue_has_an_open_button():
     table = src[src.index("const ISSUE_TO"):]
     keys = set(re.findall(r"^\s+([a-z_]+): '/", table[:table.index("\n}\n")], re.M))
     assert "claude_login_ends" in codes and "disk_full" in codes
+    codes -= {"claude_auth", "claude_login_ends"}         # never told here: no account to sign in to (providers.CLOUD_ACCOUNTS)
     assert codes <= keys, codes - keys
 
 

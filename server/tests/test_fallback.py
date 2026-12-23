@@ -124,6 +124,7 @@ def test_an_agent_run_carries_on_and_posts_one_result(client, topic, mx, cx, mon
     assert agents.get(path)["fallback"] == ["codex"]
 
 
+@pytest.mark.usefixtures("cloud_accounts")
 def test_an_engine_not_set_up_is_skipped(mx):
     """Codex not installed here (no fake CLI): never handed a run it would refuse; a ready engine after it is taken."""
     assert fallback.ready("codex") is False

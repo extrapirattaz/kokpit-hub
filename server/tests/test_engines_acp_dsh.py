@@ -150,7 +150,7 @@ def test_dsh_uses_a_node_recent_enough_or_its_own(mx, monkeypatch, tmp_path):
     monkeypatch.setattr(dsh.shutil, "which", lambda name: f"/usr/bin/{name}")
     monkeypatch.setattr(helper, "node_version", lambda node: (22, 3, 0))
     assert dsh.node() is None and dsh.binary() is None and dsh.version() is None      # too old: not usable
-    monkeypatch.setattr(helper, "node_version", lambda node: (24, 9, 0))
+    monkeypatch.setattr(helper, "node_version", lambda node: dsh.NODE_MIN)
     assert dsh.node() == "/usr/bin/node"
     own = dsh.home() / "node" / "bin"
     own.mkdir(parents=True)
