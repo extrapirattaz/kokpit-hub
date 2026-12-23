@@ -99,3 +99,19 @@ def test_the_page_reads_and_writes_it(client, window):
     assert client.get("/api/kokpit/context", params={"model": "ollama/m"}).json()["choice"] == 64000
     assert client.put("/api/kokpit/context", json={"model": "m", "at": 5}).status_code == 422
     assert client.put("/api/kokpit/context", json={"model": "m", "at": None}).json()["choice"] is None
+
+
+@pytest.mark.parametrize("engine_window,used,summarized", [
+    (258_400, 188_000, False), (258_400, 189_000, True),    # Codex caps the model: before its end, not never
+    (429_384, 399_000, False), (429_384, 401_000, True), (400_000, 399_000, False)])
+def test_an_engine_that_caps_the_model_is_summarized_before_its_own_end(monkeypatch, engine_window, used, summarized):
+    from contextlib import nullcontext
+    from types import SimpleNamespace
+    from maxxing.sessions import runner, store
+    meta: dict = {}
+    monkeypatch.setattr(kw, "threshold", lambda model: 400_000)
+    monkeypatch.setattr(store, "edit", lambda sid: nullcontext(meta))
+    me = SimpleNamespace(sid="x", note=lambda text: None)
+    a = SimpleNamespace(stopped=False, context_tokens=used, result={"context_window": engine_window}, real_model="m")
+    runner.Runner._auto_compact(me, {"kind": "user"}, a, None, {"auto_compact_tokens": 400_000}, "delta/m")
+    assert bool(meta.get("queue")) is summarized

@@ -1204,6 +1204,8 @@ class Runner:
             return
         asked = max(limit, AUTO_COMPACT_MIN)
         window = store.context_window_of(a.result or {}, a.real_model) or store.known_windows().get(a.real_model or "")
+        if chosen and window and chosen > window:      # the engine caps the model lower (Codex): never reached otherwise
+            asked, chosen = chosen, None
         limit = chosen or resume.fit(asked, window)    # a model with a small window: summarized well before its end
         if a.context_tokens < limit or (item.get("kind") or "user") not in ("user", "seed"):
             return

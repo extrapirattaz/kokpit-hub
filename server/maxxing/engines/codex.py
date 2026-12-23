@@ -263,7 +263,7 @@ def profile(run: "helper.Run", model: str) -> tuple[str, dict[str, str]]:
         if window:
             lines.append(f"model_context_window = {window}")
             from maxxing import kokpit_window
-            at = kokpit_window.limit(f"{pid}/{_own_id(model)}", window)
+            at = kokpit_window.threshold(f"{pid}/{_own_id(model)}")
             if at:
                 lines.append(f"model_auto_compact_token_limit = {at}")
     secrets: dict[str, str] = {}
