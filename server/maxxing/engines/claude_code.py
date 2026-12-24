@@ -1313,6 +1313,13 @@ class Driver(C.Engine):
         return _json.dumps({"type": "control_request", "request_id": "mx-" + uuid.uuid4().hex[:12],
                             "request": {"subtype": "interrupt"}}) + "\n"
 
+    def encode_background(self, tool_use_id: str) -> str | None:
+        """Ctrl+B of the CLI. Always with the id: without it the commands the sub-agent runs are moved too, and end
+        with it (tried on 2.1.352)."""
+        import uuid
+        return _json.dumps({"type": "control_request", "request_id": "mx-" + uuid.uuid4().hex[:12],
+                            "request": {"subtype": "background_tasks", "tool_use_id": tool_use_id}}) + "\n"
+
     def encode_answer(self, ask: dict, allow: bool, message: str = "") -> str:
         r = {"behavior": "allow", "updatedInput": ask.get("input") or {}} if allow else \
             {"behavior": "deny", "message": message}

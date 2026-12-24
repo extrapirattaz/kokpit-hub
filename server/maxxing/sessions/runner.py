@@ -234,6 +234,8 @@ class _Proc:
                                                        # confirmation (None: the call has not answered yet)
     fg: set[str] = field(default_factory=set)          # tasks seen in the foreground (one may move to the background)
     said: set[str] = field(default_factory=set)        # waits already told the user (once each)
+    moving: dict = field(default_factory=dict)         # sub-agent call -> [first, last] time it was asked to go to the
+                                                       # background (monotonic), so that a message can be read now
 
     def track(self, ev: dict) -> None:
         """Follows the engine's turns and background tasks on its events (contract: init, result, task, tasks).
@@ -1523,9 +1525,11 @@ class Runner:
             return
         if head.get("inject") == self.turn_id and pr.stream and not pr.stdin.closed and pr.alive() \
                 and not pr.turn_done and not self.stop_flag.is_set() and not self._deliverable(pr):
-            # Claude Code ends a sub-agent at once (a partial "hand-back") when a message comes in: the message waits
-            # for its result (the reading loop comes back here on each line). Nothing written meanwhile (P1).
-            self._say_once(pr, "inject", INJECT_WAITS)
+            # Claude Code ends a sub-agent at once (a partial "hand-back") when a message comes in: the sub-agents go to
+            # the background first, where they work on. An engine that cannot do it: the message waits for their result
+            # (the reading loop comes back here on each line). Nothing written to the meta meanwhile (P1).
+            if not self._agents_to_background(pr):
+                self._say_once(pr, "inject", INJECT_WAITS)
             return
         self.inject_pending = False
         try:
@@ -1566,6 +1570,23 @@ class Runner:
             pass
         except KeyError:                               # the session was deleted
             pass
+
+    def _agents_to_background(self, pr: _Proc) -> bool:
+        """The sub-agents the turn waits for are asked to go on in the background: each call then answers at once
+        (`track` lets go of it) and the message can be written. True while that is about to happen; False when only
+        time can free the turn (the engine cannot do it, or it did not within MOVE_WAIT_S)."""
+        if not getattr(self.driver, "inject_keeps_tasks", False) \
+                or not self._same_settings(store.read_cached(self.sid) or {}):
+            return False                               # the message could not be written afterwards either
+        now = time.monotonic()
+        for uid in pr.agents:
+            first, last = pr.moving.get(uid) or (now, 0.0)
+            if not last or now - last >= MOVE_RETRY_S:     # again: the call may not have been running yet
+                line = self.driver.encode_background(uid)
+                if line is None or not pr.stdin.send(line):
+                    return False
+                pr.moving[uid] = (first, now)
+        return all(now - pr.moving[uid][0] < MOVE_WAIT_S for uid in pr.agents)
 
     def _inject_lost(self, head: dict) -> None:
         """An injected message Claude's stdin could not take (closed just after the checks): back at the head of the
@@ -2440,6 +2461,7 @@ STDOUT_BUDGET = 8 * 1024 * 1024                        # characters of an engine
 # Prompts go to Claude as stream-json user messages with stdin kept open (a steer reaches the same process);
 # MAXXING_STREAM_INPUT=0 = the old way (text prompt, stdin closed at once; a steer kills the turn).
 STREAM_INPUT = os.environ.get("MAXXING_STREAM_INPUT", "1") != "0"
+MOVE_RETRY_S, MOVE_WAIT_S = 3.0, 12.0                  # a sub-agent asked to go on in the background (_agents_to_background)
 INTERRUPT_WAIT_S = float(os.environ.get("MAXXING_INTERRUPT_WAIT_S") or 15)
 TASK_SETTLE_S = float(os.environ.get("MAXXING_TASK_SETTLE_S") or 8)   # see _Proc.settle
 # A background launch (run_in_background) is protected from its call until its task is announced; an engine that

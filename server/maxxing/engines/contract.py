@@ -578,6 +578,11 @@ class Engine:
         """The line that stops the running step and keeps the process (None: Harness kills the turn instead)."""
         return cmd_interrupt()
 
+    def encode_background(self, tool_use_id: str) -> str | None:
+        """The line that moves a sub-agent the turn waits for to the background, where it goes on (its call answers at
+        once, its result comes later): a message can then be read now. None: the engine cannot, the message waits."""
+        return None
+
     def encode_answer(self, ask: dict, allow: bool, message: str = "") -> str:
         """The answer to an `ask` event."""
         return cmd_answer(str(ask.get("id") or ""), allow, message, ask.get("input") if allow else None)

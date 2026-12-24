@@ -482,7 +482,7 @@ def test_an_inject_waits_without_rewriting_the_meta(monkeypatch):
     r.inject_pending = True
     for _ in range(5):
         r._inject_step(pr)
-    assert sent == [] and r.inject_pending
+    assert [json.loads(x)["type"] for x in sent] == ["control_request"] and r.inject_pending   # asked once, no message
 
 
 def test_an_inject_after_a_settings_change_waits_for_the_next_process(monkeypatch):
@@ -514,12 +514,44 @@ def test_a_message_added_to_the_turn_waits_for_the_sub_agent_result(monkeypatch)
     r, pr, meta, sent = _steer_runner(monkeypatch, {"text": "and also X", "inject": "turn1"})
     r.steer_pending = False
     monkeypatch.setattr(runner_mod.store, "append_log", lambda *a, **k: None)
+    monkeypatch.setattr(r.driver, "encode_background", lambda uid: None)              # an engine that cannot move it
     r.inject_pending = True
     r._inject_step(pr)
     assert sent == [] and r.inject_pending and meta["queue"]                          # waits, still queued
     pr.agents.clear()                                                                 # the sub-agent's result came
     r._inject_step(pr)
     assert len(sent) == 1 and not r.inject_pending and meta["queue"] == []
+
+
+def test_a_steer_moves_the_sub_agents_to_the_background_and_is_read_at_once(monkeypatch):
+    """The sub-agents go on in the background (each asked by its id): the message does not wait for their end."""
+    r, pr, meta, sent = _steer_runner(monkeypatch, {"text": "and also X", "steer": True})
+    notes: list = []
+    monkeypatch.setattr(r, "note", lambda text, *a, **k: notes.append(text))
+    monkeypatch.setattr(runner_mod.store, "append_log", lambda *a, **k: None)
+    pr.agents = {"t1", "t2"}
+    r._steer_step(pr)
+    r._inject_step(pr)
+    asked = [json.loads(x)["request"] for x in sent]
+    assert sorted(x["tool_use_id"] for x in asked) == ["t1", "t2"] and {x["subtype"] for x in asked} == {"background_tasks"}
+    for uid in ("t1", "t2"):                                                          # what Claude Code 2.1.352 answers
+        pr.track({"type": "task", "id": "a" + uid, "background": True})
+        pr.track({"type": "tool_result", "tool_use_id": uid, "text": "Async agent launched successfully."})
+    r._inject_step(pr)
+    assert "and also X" in sent[-1] and len(sent) == 3 and meta["queue"] == [] and notes == []
+    assert pr.tasks == {"at1", "at2"} and pr.busy()                                   # still protected
+    assert pr.interrupt_at is None and not r.stop_flag.is_set()
+
+
+def test_a_sub_agent_that_does_not_move_is_waited_for(monkeypatch):
+    r, pr, meta, sent = _steer_runner(monkeypatch, {"text": "and also X", "inject": "turn1"})
+    r.steer_pending, r.inject_pending = False, True
+    notes: list = []
+    monkeypatch.setattr(r, "note", lambda text, *a, **k: notes.append(text))
+    monkeypatch.setattr(runner_mod, "MOVE_WAIT_S", 0.0)
+    r._inject_step(pr)
+    r._inject_step(pr)
+    assert notes == [runner_mod.INJECT_WAITS] and meta["queue"] and len(sent) == 1
 
 
 def test_a_message_added_to_the_turn_that_stdin_cannot_take_goes_back_in_the_queue(monkeypatch):
@@ -642,6 +674,7 @@ def test_a_steer_behind_a_sub_agent_says_it_waits_never_that_it_was_added(monkey
     from maxxing.sessions import normalize, service
     r, pr, meta, _ = _steer_runner(monkeypatch, {"text": "and also X", "steer": True})
     said: list = []
+    monkeypatch.setattr(r.driver, "encode_background", lambda uid: None)
     monkeypatch.setattr(r, "note", lambda text, *a, **k: said.append(text))
     monkeypatch.setattr(runner_mod.store, "append_log", lambda *a, **k: None)
     for text in ("and also X", "and also Y"):

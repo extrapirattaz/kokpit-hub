@@ -247,6 +247,7 @@ a helper engine (`helper.HelperEngine` fills in more); every method carries its 
 |---|---|
 | `launch(spec)`, `stream()` | the process that runs the turn (a `LaunchPlan`); a `Stream` whose `feed(line)` turns one output line into Harness events and `raw(line)` says what the raw log keeps |
 | `encode_message(text)`, `encode_interrupt()`, `encode_answer(ask, allow, message)` | the commands of 2.4 in the engine's form |
+| `encode_background(tool_use_id)` | the line that moves a sub-agent the turn waits for to the background, where it goes on: Steer and Add to task are then read at once. None (the default): the message waits for the sub-agent |
 | `quick(prompt, ...)`, `fork_ask(thread, question, ...)` | a short internal call (the default runs an ephemeral turn through `launch`); the side question on a copy of the thread (`CAPS` `aside` only) |
 | `converse(system, model, cwd)` | a `Conversation`: a process kept to answer short messages in a row, no tools, no saved thread (the voice mode, `CAPS` `voice`); fails with `ConversationError` (`stopped`, `failed`, `timeout`) |
 | `enforces(walled=True)`, `unenforceable(tools_off, deny)` | how each rule of a `Policy` is applied (2.3); the forbidden-tool rules this engine cannot apply as written: the turn is refused naming them |
