@@ -37,6 +37,6 @@ def test_an_ollama_model_has_its_own_window_capped_by_the_server(monkeypatch):
     monkeypatch.setattr(providers, "get", lambda pid: {"openai": "http://127.0.0.1:11434/v1"})
     shown = {"model_info": {"glm.context_length": 1048576}, "parameters": "temperature 0.2"}
     monkeypatch.setattr(providers.urllib.request, "urlopen", lambda *a, **k: _Reply(json.dumps(shown).encode()))
-    assert providers.local_context_window("ollama", "m") == providers.OLLAMA_CONTEXT
+    assert providers.served_window("ollama", "m") == providers.OLLAMA_CONTEXT
     shown["parameters"] = "num_ctx                        524288"
-    assert providers.local_context_window("ollama", "m") == 524288
+    assert providers.served_window("ollama", "m") == 524288
