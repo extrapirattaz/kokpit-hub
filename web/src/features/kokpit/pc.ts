@@ -75,12 +75,15 @@ export async function startHarness() {
   if (device) setTimeout(() => void api.get(`/api/devices/${seg(device)}/harnesses`, { look: true }, { noAuthRedirect: true }).catch(() => undefined), LOOK_AFTER_MS)
 }
 
+/** The place of the conversations without a project: the one that has a folder on a computer for them. */
+export const LOOSE = 'projects/general/topics/inbox'
+
 /** Where a conversation of `path` can run: on this server, or on the computer that has its project's folder. */
 export function usePlace(path: string) {
   const { data: ws } = useWorkspace()
   const { data: machines } = useMachines()
   const pcs = usePcs()
-  const project = ws?.projects.find((p) => p.name === /^projects\/([^/]+)/.exec(path)?.[1])
+  const project = ws?.projects.find((p) => p.name === /^projects\/([^/]+)/.exec(path || LOOSE)?.[1])
   const pc = pcs.find((d) => d.id === project?.pc?.device)
   const { data: found } = usePcHarnesses(pc?.id)
   return {

@@ -237,3 +237,11 @@ def test_a_fallback_names_the_model_it_goes_on_with(engine, monkeypatch):
     cfg = {"engines": {"codex": {"model": "ollama/a"}}}
     item = fallback.plan({"model": "vllm/qwen"}, cfg, None, {"text": "x"}, "opencode", "vllm/qwen", "", "", refused=True)
     assert "ollama/a" in item["fallback"]["note"] and item["fallback"]["model"] == ""
+
+
+def test_the_model_menu_calls_a_model_by_the_name_its_engine_gives(client, monkeypatch):
+    named = {"id": "delta/sglang/qwen-max", "name": "Qwen · maximum context", "inference": "sglang"}
+    monkeypatch.setattr(providers, "catalog", lambda pid, *a, **k: [named] if pid == "delta" else [])
+    client.put("/api/engines", json={"settings": {"opencode": {"model": named["id"]}}})
+    models = client.get("/api/engines/models", params={"engine": "opencode"}).json()["models"]
+    assert [(m["label"], m["inference"], m["base"]) for m in models] == [(named["name"], "sglang", True)]

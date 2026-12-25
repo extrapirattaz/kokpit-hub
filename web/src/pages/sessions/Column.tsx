@@ -106,7 +106,7 @@ import { absTopicDir, fileQuote, findAgent, fmtCost, placeOptions, topicLabel, t
 import { AgentAvatarIcon } from '@/features/agents/Avatar'
 import { PermissionPicker, type PermissionPatch } from '@/features/kokpit/PermissionPicker'
 import { PlacePicker, type Place as Where } from '@/features/kokpit/PlacePicker'
-import { usePlace } from '@/features/kokpit/pc'
+import { LOOSE, usePlace } from '@/features/kokpit/pc'
 import { TempBoxToggle } from '@/features/kokpit/WorkToggles'
 import { clearPrepared, preparedFor } from '@/features/kokpit/prepared'
 import { CONTENT_MIME, contentDragLeave, contentDragOver, contentDrop, useContentDrag, type Dropped } from './contentDrag'
@@ -1032,7 +1032,7 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
             toolbar={
               session ? (
                 <>
-                  {!agentRun && <PlacePicker path={path} on={session.on || ''} onChange={(on, engines) => patch.mutate({ id: sid, on, ...(on && engines.length && !engines.includes(eng.id) ? { engine: engines[0] } : {}) })} />}
+                  {!agentRun && <PlacePicker path={path} on={session.on || ''} onChange={(on, engines) => patch.mutate({ id: sid, on, ...(on && !path ? { path: LOOSE } : {}), ...(on && engines.length && !engines.includes(eng.id) ? { engine: engines[0] } : {}) })} />}
                   <ModelPicker only={session.on ? where.engines : null} chosen={session.model} real={session.real_model} contextTokens={session.context_tokens} onChange={actions.model} effort={session.effort || ''} onEffort={actions.effort} engine={session.engine_choice || ''} onEngine={actions.engine} lastEngine={session.engine} />
                   <CompactGauge tokens={session.context_tokens} window={session.context_window} model={session.model} realModel={session.real_model} setting={session.compact_tokens} engine={session.engine_choice || ''} />
                   {!agentRun && !isAgentPath(path) && <NativeButton sid={sid} tool={eng.id} model={session.model || eng.caps?.settings?.model || ''} cwd={termPlaces[0]?.path ?? ''} on={!!settings?.code_mode} />}
@@ -1424,7 +1424,7 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
     }
     if (copy.failed) toast.info(t('copy.detectFailed'))
     try {
-      const s = await create.mutateAsync({ path: col.path, title: title.trim() || undefined, model: model || undefined, effort: (effort && eng.caps?.effort.includes(effort) && effort) || undefined, plan_mode: (planOk && planMode) || undefined, worktree: on ? undefined : copy.value, harness: there || harness.pick, on: on || undefined, full_access: perm.full_access || undefined, permission: perm.permission || undefined, ...body })
+      const s = await create.mutateAsync({ path: col.path || (on ? LOOSE : ''), title: title.trim() || undefined, model: model || undefined, effort: (effort && eng.caps?.effort.includes(effort) && effort) || undefined, plan_mode: (planOk && planMode) || undefined, worktree: on ? undefined : copy.value, harness: there || harness.pick, on: on || undefined, full_access: perm.full_access || undefined, permission: perm.permission || undefined, ...body })
       made.current = s.id
       const task = takeTask(`new:${col.path}`, body.message || '')
       if (task) void api.post(`/api/tasks/${seg(task)}/session`, { session: s.id }).catch(() => undefined)   // the task follows this session
@@ -1549,7 +1549,8 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
           toolbar={
             <>
               <PlacePicker path={col.path} on={on} onChange={setOn} />
-              <ModelPicker chosen={model} onChange={setModel} effort={effort} onEffort={setEffort} engine={engine} onEngine={(e) => { harness.set(e); setModel(''); setPerm({}) }} only={on ? where.engines : null} />
+              <ModelPicker chosen={model} onChange={setModel} effort={effort} onEffort={setEffort} engine={engine} onEngine={(e) => { harness.set(e); setPerm({}) }} only={on ? where.engines : null} />
+              <CompactGauge tokens={null} model={model} engine={engine} />
               <PermissionPicker engine={eng.caps} path={col.path} value={perm.permission} full={!!perm.full_access} plan={planMode} onChange={(p) => { setPerm(p); setPlanMode(!!p.plan_mode) }} />
               {/* plan mode (`/plan`) shows once on, as in a session: a click turns it off */}
               {planOk && planMode && (

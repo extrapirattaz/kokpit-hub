@@ -4,6 +4,7 @@
     maxxing engines use ENGINE             switch the WHOLE of Harness to ENGINE (sessions, agents, crons...): refused
                                            when it is not ready (not installed, no key, not signed in)
     maxxing engines install ENGINE         install (or move to) its pinned version (opencode: a download of ~260 MB)
+                                           --pc [NAME]: on the owner's Windows computer instead of this server
     maxxing engines model ENGINE MODEL     an engine's default model ("" = its own default); --small: its small model
                                            (titles, summaries); claude-code / codex accept openrouter/<vendor>/<model>
     maxxing engines favorite ENGINE MODEL [--remove]   a model shown in the chat's model picker
@@ -32,6 +33,8 @@ def _configure(p) -> None:
                    help="switch even if it is not signed in yet (the installer): its sessions say what is missing")
     s = sub.add_parser("install", help="install the pinned version of an engine")
     s.add_argument("engine")
+    s.add_argument("--pc", nargs="?", const="*", default="", metavar="NAME",
+                   help="on the owner's Windows computer (its name when there are several) instead of this server")
     s = sub.add_parser("model", help="an engine's default model")
     s.add_argument("engine")
     s.add_argument("model")
@@ -100,6 +103,35 @@ def _accounts(a) -> int:
             lim = f"  limit reached, back at {time.strftime('%H:%M', time.localtime(i['limited_until']))}" \
                 if i["limited_until"] else ""
             print(f"  {i['id']}  {i['label']}{'  [active]' if i['active'] else ''}{lim}")
+    return 0
+
+
+def _install_on_pc(engine: str, name: str) -> int:
+    """Through the server, which holds the connection of that computer (devices/runs.py)."""
+    import socket
+
+    from .devices import render, runs, store
+    pcs = [d for d in store.devices() if d.get("confirmed") and "run" in (d.get("caps") or [])]
+    hit = [d for d in pcs if name == "*" or name.lower() in (str(d["id"]).lower(), str(d.get("name")).lower())]
+    if len(hit) != 1:
+        print("several computers, name one: " + ", ".join(str(d.get("name")) for d in hit) if hit else
+              "no Windows computer" + ("" if name == "*" else f" named {name}") + " whose harnesses Kokpit Hub may run: its "
+              "owner allows it in the Windows app, Settings -> Engine -> This computer -> Allow", file=sys.stderr)
+        return 2
+    print(f"Installing {engine} on {hit[0].get('name')} (a few minutes)...", flush=True)
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    s.settimeout(runs.INSTALL_S + 60)
+    try:
+        with s:
+            s.connect(str(runs.sock()))
+            s.sendall(json.dumps({"token": render.local_token(), "device": hit[0]["id"], "install": engine}).encode() + b"\n")
+            r = json.loads(s.makefile("rb").readline() or b'{"error": "the server did not answer"}')
+    except (OSError, ValueError) as e:
+        r = {"error": f"the server did not answer ({e})"}
+    if r.get("error"):
+        print(r["error"], file=sys.stderr)
+        return 1
+    print("Installed there: " + ", ".join(f"{e} {v['version']}" for e, v in r["harnesses"].items()))
     return 0
 
 
@@ -183,6 +215,8 @@ def _handler(a) -> int:
             for n in e.get("note") or []:
                 print(f"{e['label']}: {n}")
         return 0
+    if c == "install" and a.pc:
+        return _install_on_pc(a.engine, a.pc)
     if c == "install":
         mod = engines.module(a.engine)
         if mod is None or not hasattr(mod, "install"):

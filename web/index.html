@@ -21,7 +21,8 @@
       // Apply theme/accent/density before first paint (no flash). Mirrors src/stores/ui.ts.
       (function () {
         try {
-          var s = JSON.parse(localStorage.getItem('mx-ui') || '{}').state || {};
+          var kept = JSON.parse(localStorage.getItem('mx-ui') || '{}'), s = kept.state || {};
+          if (kept.version < 3 && s.accent === 'blue') s.accent = 'clay';
           var t = s.theme || 'dark';
           var dark = t === 'dark' || (t === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
           var r = document.documentElement;

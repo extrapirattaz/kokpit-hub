@@ -194,7 +194,13 @@ async def _there(fn, *a) -> dict:
 @router.get(P + "/{device_id}/harnesses", dependencies=AUTH)
 async def harnesses(device_id: str, look: bool = False) -> dict:
     """The harnesses found on this computer; `look`: ask it again now."""
-    return await _there(runs.find, device_id) if look else {"harnesses": await asyncio.to_thread(runs.known, device_id)}
+    if look:
+        return await _there(runs.find, device_id)
+    got = await asyncio.to_thread(runs.known, device_id)
+    dev = await asyncio.to_thread(store.get, device_id) or {}
+    if dev.get("os") == "windows" and dev.get("confirmed"):
+        runs.look_again(device_id)
+    return {"harnesses": got}
 
 
 class HarnessIn(BaseModel):

@@ -50,14 +50,13 @@ export function useSlashCommands(path: string, a: SlashActions): SlashCommand[] 
         kind: 'action',
         description: t('slash.model'),
         args: [
-          { value: '', label: t('sessions.model.default'), hint: def ? modelLabel(def, models) : '', current: !a.model },
-          ...models.map((m) => ({ value: m.id, label: m.label || modelLabel(m.id), hint: m.id, current: a.model === m.id })),
+          ...models.map((m) => ({ value: m.id, label: m.label || modelLabel(m.id), hint: m.id, current: (a.model || def) === m.id })),
         ],
         // "/model opus" works too: an alias, an id or the beginning of a label
         run: (arg) => {
           const q = arg.trim().toLowerCase()
           const hit = !q ? '' : models.find((m) => m.id === q || (m.label || '').toLowerCase().startsWith(q))?.id ?? q
-          live.current.onModel(hit === t('sessions.model.default').toLowerCase() ? '' : hit)
+          live.current.onModel(hit)
         },
       },
     ]

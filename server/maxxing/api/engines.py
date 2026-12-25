@@ -258,11 +258,13 @@ def chat_models(eid: str) -> dict:
               "label": m.get("name") or m["id"], "inference": m.get("inference", p["id"])}
              for p in providers.for_engine(eid) if p.get("local")
              for m in providers.catalog(p["id"])]
+    named = {m["id"]: m for m in local}                  # the harness's own model has the name its engine gives it
     for m in _base_models(eid, cfg) + [{"id": f, "provider": engines.provider_of(f) or "", "base": False}
                                        for f in st["favorites"]] + local:
         if m["id"] in seen or not engines.is_local(m["id"]) or not engines.model_fits(eid, m["id"]):
             continue
         seen.add(m["id"])
+        m = {**named.get(m["id"], {}), **{k: v for k, v in m.items() if v}, "base": m["base"]}
         m["missing"] = providers.missing_for(cfg, eid, m["id"])   # a provider without its key: shown, not usable
         m["free"] = m["id"].endswith(":free") or m["id"].endswith("/free")
         m["inference"] = m.get("inference") or (m["id"].split("/")[1] if m["provider"] == "delta" and "/" in m["id"] else m["provider"])

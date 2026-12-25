@@ -182,10 +182,12 @@ export const useUI = create<UIState>()(
     }),
     {
       name: 'mx-ui',
-      version: 2,
+      version: 3,
       // v2: the teal and graphite accents were removed; unknown values fall back to the defaults.
-      migrate: (old) => {
+      // v3: Kokpit 1.0's orange replaces the blue every browser had stored as the former default (index.html does the same).
+      migrate: (old, from) => {
         const s = (old || {}) as Partial<UIState>
+        if (from < 3 && s.accent === 'blue') s.accent = 'clay'
         if (!ACCENTS.includes(s.accent as Accent)) s.accent = 'clay'
         return s as UIState
       },

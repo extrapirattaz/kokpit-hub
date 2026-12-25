@@ -128,7 +128,7 @@ export const BUS_KEYS: Record<BusTopic, readonly (readonly unknown[])[]> = {
   // a browser started / stopped / moved to another page, an ask_human request came or was answered
   browser: [['browser']],
   // a device paired, came online / went away, was paused, used by Claude or taken over; an ask_human on a device
-  devices: [['devices']],
+  devices: [['devices'], ['kokpit', 'pc']],
   // Jarvis's conversation changed, its work board moved, its settings
   jarvis: [['jarvis']],
   // a webhook or an event was added, changed, removed, or one of them was called (Settings -> Webhooks / Events)

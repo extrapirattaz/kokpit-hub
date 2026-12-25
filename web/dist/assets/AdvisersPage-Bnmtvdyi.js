@@ -1,0 +1,1 @@
+import e from"./shared~index~index~index~Desktop~AdvisersPage~InfinitePage~ProjectPage~TalkPage~CommandPale~o2okpfxf-BXiqeggy.js";import{t}from"./vendor-react-atJqy6ht.js";var n=t();function r(){return(0,n.jsx)(e,{advisers:!0})}export{r as default};

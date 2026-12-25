@@ -20,7 +20,7 @@ import re
 import time
 from pathlib import Path
 
-from .. import config
+from .. import bus, config
 from . import home, store
 from .hub import DeviceError, Offline, hub
 from .relay import Socks
@@ -29,6 +29,7 @@ from .render import token_ok
 log = logging.getLogger("maxxing.devices")
 HEAD_WAIT_S = 10
 INSTALL_S = 15 * 60
+LOOK_S = 60                                   # a harness installed another way is seen after this long
 DEVICE_RE = re.compile(r"[A-Za-z0-9_-]{1,80}")
 
 _server: asyncio.AbstractServer | None = None
@@ -62,6 +63,10 @@ async def _client(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
         head = json.loads(await asyncio.wait_for(r.readline(), HEAD_WAIT_S))
         if not token_ok(str(head.get("token") or "")):
             return
+        if head.get("install"):                          # `maxxing engines install <id> --pc`
+            w.write(json.dumps(await _install(str(head.get("device") or ""), str(head["install"]))).encode() + b"\n")
+            await w.drain()
+            return
         try:
             s = await hub().open_stream(str(head.get("device") or ""), "run")
             error = ""
@@ -84,6 +89,17 @@ async def _client(r: asyncio.StreamReader, w: asyncio.StreamWriter) -> None:
             w.close()
 
 
+async def _install(device: str, engine: str) -> dict:
+    try:
+        return {"harnesses": await install(device, engine)}
+    except Offline:
+        return {"error": "this computer is not connected (open Kokpit Hub on it)"}
+    except (DeviceError, ValueError) as e:
+        return {"error": str(getattr(e, "message", "") or e)}
+    except asyncio.TimeoutError:
+        return {"error": "this computer did not answer in time"}
+
+
 # ---- the harnesses of a computer ---------------------------------------------------------------------------------
 # {engine: (npm package for this computer, version, its program in the package, started by Node.js)}
 def packages(arch: str = "x64") -> dict[str, tuple[str, str, str, bool]]:
@@ -104,12 +120,15 @@ def packages(arch: str = "x64") -> dict[str, tuple[str, str, str, bool]]:
 _FIND = r"""
 $ErrorActionPreference='SilentlyContinue'; [Console]::OutputEncoding=[Text.Encoding]::UTF8
 $h=Join-Path $(if($env:HARNESS_LINK_WORK_DIR){$env:HARNESS_LINK_WORK_DIR}else{Join-Path $env:LOCALAPPDATA 'HarnessLink'}) 'harness'; $node=Join-Path $h 'node\node.exe'; $out=@{}
+$own=(Get-Command node.exe -CommandType Application | Select-Object -First 1).Source
 $asked=ConvertFrom-Json '%s'; foreach($p in $asked){   # (looped over directly, Windows' PowerShell 5.1 gives the whole list at once)
   $m=Join-Path $h ('npm\'+$p.id+'\node_modules'); $f=Join-Path $m $p.at
-  if($p.node){
-    $j=Get-Content -Raw -Encoding UTF8 (Join-Path $f 'package.json') | ConvertFrom-Json
-    if($j){ $b=$j.bin; if($b -isnot [string]){$b=@($b.PSObject.Properties)[0].Value}
-      if(Test-Path $node){ $out[$p.id]=@{argv=@($node,(Join-Path $f $b)); version=$j.version} } }
+  if($p.node){   # Kokpit Hub's, else the one its person installed with npm
+    foreach($r in @(@($node,$f),@($own,(Join-Path $env:APPDATA ('npm\node_modules\'+$p.at))))){
+      if($out[$p.id] -or -not $r[0] -or -not (Test-Path $r[0])){ continue }
+      $j=Get-Content -Raw -Encoding UTF8 (Join-Path $r[1] 'package.json') | ConvertFrom-Json
+      if($j){ $b=$j.bin; if($b -isnot [string]){$b=@($b.PSObject.Properties)[0].Value}
+        $out[$p.id]=@{argv=@($r[0],(Join-Path $r[1] $b)); version=$j.version} } }
   } elseif(Test-Path $f){
     $j=Get-Content -Raw -Encoding UTF8 (Join-Path $m ((($p.at -split '/')[0..1] -join '/')+'/package.json')) | ConvertFrom-Json
     $out[$p.id]=@{argv=@($f); version=($j.version -replace '-win32.*$','')} }
@@ -160,6 +179,24 @@ def known(device: str) -> dict:
         return dict(json.loads(_file(device).read_text())["harnesses"])
     except (OSError, ValueError, KeyError, TypeError):
         return {}
+
+
+_looking: dict[str, asyncio.Task] = {}
+
+
+def look_again(device: str) -> None:
+    """Asks the computer again, aside, when the last answer is old: the page is told when something changed."""
+    async def look() -> None:
+        before = known(device)
+        with contextlib.suppress(Offline, DeviceError, asyncio.TimeoutError):
+            if await find(device) != before:
+                bus.invalidate("devices")
+    try:
+        at = float(json.loads(_file(device).read_text())["at"])
+    except (OSError, ValueError, KeyError, TypeError):
+        at = 0.0
+    if time.time() - at > LOOK_S and (device not in _looking or _looking[device].done()):
+        _looking[device] = asyncio.create_task(look())
 
 
 async def _exec(device: str, cmd: str, timeout: int) -> str:

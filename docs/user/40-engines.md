@@ -34,6 +34,8 @@ your computer. In a project that has a folder on the PC, the conversation's harn
 - on **Windows**, the harness runs on the PC, in the PC's folder, with your rights there; only the model is on the server;
 - on **Ubuntu**, everything is on the server.
 
+You can also ask an AI of Kokpit Hub: "install Copilot on my Windows". It runs `maxxing engines install copilot --pc`.
+
 The app must stay open while a harness works on the PC. To have the same files on both sides, press **Synchronize** in the
 project and choose the two folders.
 

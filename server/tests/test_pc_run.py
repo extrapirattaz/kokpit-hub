@@ -291,3 +291,36 @@ def test_the_search_goes_through_the_harnesses_one_by_one():
     """Windows' own PowerShell (5.1) gives a JSON list as ONE item when `foreach` reads ConvertFrom-Json directly: every
     harness installed from the Hub was "not found on this computer"."""
     assert "in ConvertFrom-Json" not in runs._FIND and "ConvertFrom-Json '%s'; foreach" in runs._FIND
+
+
+def test_an_ai_installs_a_harness_on_the_computer(mx, monkeypatch, capsys):
+    """`maxxing engines install <id> --pc` goes through the server; without an allowed computer it says what to do."""
+    import asyncio
+    import threading
+
+    from maxxing import cli
+    from maxxing.devices import store
+    assert cli.main(["engines", "install", "copilot", "--pc"]) == 2 and "Allow" in capsys.readouterr().err
+    monkeypatch.setattr(store, "devices", lambda: [{"id": "dev_1", "name": "Desk", "confirmed": True, "caps": ["run"]},
+                                                   {"id": "dev_2", "name": "Phone", "confirmed": True, "caps": []}])
+    asked = []
+
+    async def install(device, engine):
+        asked.append((device, engine))
+        if engine == "vibe":
+            raise runs.DeviceError("unsupported", "this harness does not run on a Windows computer")
+        return {engine: {"argv": ["x"], "version": "1.2.3"}}
+    monkeypatch.setattr(runs, "install", install)
+    loop = asyncio.new_event_loop()
+    threading.Thread(target=loop.run_forever, daemon=True).start()
+    asyncio.run_coroutine_threadsafe(runs.startup(), loop).result(5)
+    try:
+        assert cli.main(["engines", "install", "copilot", "--pc", "desk"]) == 0
+        assert "copilot 1.2.3" in capsys.readouterr().out
+        assert cli.main(["engines", "install", "vibe", "--pc"]) == 1
+        assert "does not run on a Windows" in capsys.readouterr().err
+        assert cli.main(["engines", "install", "copilot", "--pc", "Phone"]) == 2
+    finally:
+        asyncio.run_coroutine_threadsafe(runs.shutdown(), loop).result(5)
+        loop.call_soon_threadsafe(loop.stop)
+    assert asked == [("dev_1", "copilot"), ("dev_1", "vibe")]

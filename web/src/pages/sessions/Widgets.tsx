@@ -138,21 +138,24 @@ export function ModelPicker({
   }
   const all = data?.models || []
   const models = all.map((m) => ({ ...m, label: m.label || shortModel(m.id) }))
-  const backends = [...new Set(models.map((m) => m.inference || inferenceOf(m.id)).filter(Boolean))]
-  const [pickedBackend, setPickedBackend] = useState('')
-  const backend = backends.includes(pickedBackend) ? pickedBackend : ''
   const def = defaultModel || data?.default || ''
   const next = chosen || def
+  // one inference engine at a time, then its models: first the engine of the model in use
+  const engineOf = (m: { id: string; inference?: string }) => m.inference || inferenceOf(m.id)
+  const backends = [...new Set([...models.map(engineOf), chosen && !models.some((m) => m.id === chosen) ? inferenceOf(chosen) : ''].filter(Boolean))]
+  const [pickedBackend, setPickedBackend] = useState('')
+  const inUse = models.find((m) => m.id === next)
+  const backend = [pickedBackend, inUse ? engineOf(inUse) : inferenceOf(next)].find((b) => backends.includes(b)) || backends[0] || ''
   const moved = !!real && !!lastEngine && !!eng.id && lastEngine !== eng.id   // the next turn changes engine
   const shown = moved ? next : real || next
   const differs = !moved && !!real && !!next && !matchesModel(real, next)
-  const label = shown ? modelLabel(shown, models) : moved || eng.own ? caps?.label || eng.id : t('sessions.model.default')   // no model named: the engine's name says more than "Default"
+  const label = shown ? modelLabel(shown, models) : moved || eng.own ? caps?.label || eng.id : t('sessions.model.label')   // no model named: the engine's name says more
   const canEffort = !!onEffort && !!caps?.effort.length
   const tip = differs
     ? t('sessions.model.differs', { real: modelLabel(real, models), next: modelLabel(next, models) })
     : real
       ? t('sessions.model.answered', { model: modelLabel(real, models) })
-      : t('sessions.model.next', { model: next ? modelLabel(next, models) : t('sessions.model.default') })
+      : t('sessions.model.next', { model: next ? modelLabel(next, models) : '-' })
   const pick = async (model: string) => {
     const target = model || def
     const ctx = contextTokens ?? 0
@@ -169,19 +172,16 @@ export function ModelPicker({
   const known = models.some((m) => m.id === chosen) || !chosen
   const own = known ? models.filter((m) => m.base) : [...models.filter((m) => m.base), { id: chosen, label: shortModel(chosen), provider: '', base: true, missing: '', free: false }]
   const favs = models.filter((m) => !m.base)
-  const filter = (m: (typeof models)[number]) => !backend || (m.inference || inferenceOf(m.id)) === backend
+  const filter = (m: (typeof models)[number]) => !backend || engineOf(m) === backend
   const item = (m: (typeof models)[number]) => (
     <DropdownMenuItem key={m.id} disabled={!!m.missing} onSelect={() => void pick(m.id)}>
-      <span className="flex size-4 items-center justify-center">{chosen === m.id && <Check className="!text-foreground" />}</span>
-      <span className="min-w-0 flex-1 truncate" title={m.id}>{m.label || modelLabel(m.id)}</span>
+      <span className="flex size-4 items-center justify-center">{next === m.id && <Check className="!text-foreground" />}</span>
+      {/* the whole name: two models often differ only by its end; its engine is the one chosen just above */}
+      <span className="min-w-0 flex-1 break-words" title={m.id}>{(m.label || modelLabel(m.id)).replace(` · ${inferenceLabel(engineOf(m))}`, '')}</span>
       {real === m.id && <span className="text-[10px] text-muted-foreground">{t('sessions.model.lastUsed')}</span>}
       {m.free && <span className="text-[10px] text-success">free</span>}
       {/* a favourite whose provider has no key: greyed, the reason written (no tooltip on a touch screen) */}
-      {m.missing ? (
-        <span className="shrink-0 text-[10px] text-warning">{t('engoff.noKey', { provider: m.provider || '?' })}</span>
-      ) : (
-        m.provider && <span className="shrink-0 text-[10px] text-muted-foreground">{inferenceLabel(m.inference || inferenceOf(m.id))}</span>
-      )}
+      {m.missing && <span className="shrink-0 text-[10px] text-warning">{t('engoff.noKey', { provider: m.provider || '?' })}</span>}
     </DropdownMenuItem>
   )
   return (
@@ -209,7 +209,7 @@ export function ModelPicker({
           </button>
         </DropdownMenuTrigger>
       </Tooltip>
-      <DropdownMenuContent align="start" className="w-72">
+      <DropdownMenuContent align="start" className="w-80 max-w-[calc(100vw-1rem)]">
         <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">
           {data?.label && <span className="block font-medium text-foreground" data-testid="model-engine">{data.label}</span>}
           {real ? t('sessions.model.answered', { model: modelLabel(real, models) }) : t('sessions.model.nextTurn')}
@@ -227,24 +227,17 @@ export function ModelPicker({
                 </DropdownMenuItem>
               ))}
             </div>
-            <DropdownMenuLabel className="pt-2 text-xs font-normal text-muted-foreground">{t('sessions.model.label')}</DropdownMenuLabel>
           </>
         )}
-        {engines.length === 0 && <DropdownMenuSeparator />}
-        <DropdownMenuItem onSelect={() => void pick('')}>
-          <span className="flex size-4 items-center justify-center">{!chosen && <Check className="!text-foreground" />}</span>
-          <span className="flex-1">{t('sessions.model.default')}</span>
-          {def && <span className="text-xs text-muted-foreground">{modelLabel(def, models)}</span>}
-        </DropdownMenuItem>
-        {backends.length > 1 && <div role="group" aria-label={t('inference.label')} className="px-2 py-1" data-testid="inference-choice">
+        <DropdownMenuSeparator />
+        {backends.length > 0 && <div role="group" aria-label={t('inference.label')} className="px-2 py-1" data-testid="inference-choice">
           <div className="mb-1 text-[11px] font-medium text-muted-foreground">{t('inference.label')}</div>
           <div className="flex flex-wrap gap-1">
-            {['', ...backends].map((id) => <button key={id || 'all'} type="button" className={cn('rounded border px-2 py-1 text-xs', backend === id ? 'border-primary text-primary' : 'border-border text-muted-foreground')} onClick={(event) => { event.stopPropagation(); setPickedBackend(id) }} data-testid={`inference-${id || 'all'}`}>{id ? inferenceLabel(id) : t('inference.all')}</button>)}
+            {backends.map((id) => <button key={id} type="button" className={cn('rounded border px-2 py-1 text-xs', backend === id ? 'border-primary text-primary' : 'border-border text-muted-foreground')} onClick={(event) => { event.stopPropagation(); setPickedBackend(id) }} data-testid={`inference-${id}`}>{inferenceLabel(id)}</button>)}
           </div>
         </div>}
-        {own.filter(filter).map(item)}
-        {favs.some(filter) && <DropdownMenuSeparator />}
-        {favs.filter(filter).map(item)}
+        <DropdownMenuLabel className="text-xs font-normal text-muted-foreground">{t('sessions.model.label')}</DropdownMenuLabel>
+        {[...own, ...favs].filter(filter).map(item)}
         {canEffort && <EffortRow effort={effort || ''} onEffort={onEffort!} levels={caps?.effort || []} />}
       </DropdownMenuContent>
     </DropdownMenu>

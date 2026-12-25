@@ -194,6 +194,7 @@ under the answer: diff, Undo a file, commit, push, pull request); a branch and a
 | `maxxing-theme` | a theme (other colours, a brand's look, a wallpaper behind the glass), install one from Community, a theme that looks wrong |
 | `maxxing-avatar` | a special character for the agents (a robot, an animal, a mascot... instead of the head), asked from the + of Name and look -> Special |
 | `maxxing-devices` | Claude does something on the user's computer or phone (Harness Link), adds a device, a device is offline, view only or on the wrong screen |
+| `maxxing-harnesses` | install a coding harness (Copilot, Pi + Oppi, Qwen Code, Codex...) on this server or on the user's Windows computer |
 | `maxxing-local-models` | a local, free or private model (Ollama, LocalAI images), an API key for the models of this server, a script or job that uses one |
 | `maxxing-accounts` | several users on this server, an account for a colleague or a family member, a white-label Kokpit for a company (the Accounts page), or this Kokpit says it is managed by an organization |
 | `maxxing-browser` | Claude opens a site, signs in or fills in a form (Kokpit Browser), its tools are missing, a page is refused or a connection is down |
