@@ -1,25 +1,28 @@
-"""Kokpit Hub plugins, skills and the import from Claude Code.
+"""Kokpit Hub plugins, skills and the import from Claude Code and Codex.
 
 Plugins are Claude Code's own (`claude plugin ...`, run with Harness's Claude Code folder): the same marketplaces,
 the same format (skills, commands, agents, hooks, MCP servers), installed for every Work session. The skills of the
 installed plugins are also given to the other harnesses (engines/skills.folders -> plugin_skill_dirs).
 
-The import reads what Claude Code (CLI or desktop) keeps on a computer and adds the parts picked:
-  mcp            `~/.claude.json` "mcpServers" and the desktop app's `claude_desktop_config.json`
-  skills         `~/.claude/skills/<name>/...`
+The import (Settings -> Import) reads what Claude Code and Codex, terminal and desktop, keep on a computer:
+  mcp            `~/.claude.json` (every folder's servers), the desktop app's `claude_desktop_config.json`,
+                 `~/.codex/config.toml` [mcp_servers]
+  skills         SKILL_ROOTS
   marketplaces   `~/.claude/plugins/known_marketplaces.json` (GitHub or git sources; a folder of that computer cannot be)
   plugins        `~/.claude/plugins/installed_plugins.json`
-Source "server": this server's own user (the Ubuntu machine); source "bundle": the files the Windows app read on the
-PC (apps/windows: op `claude`), sent by the page. Nothing is overwritten: a skill of the same name is kept, the
-imported one is written as `<name>-imported`; a literal secret in an MCP server goes to the vault.
+from this server's own user, or from the PC: the files the Windows app read (op `claude`), sent by the page, one skill at
+a time. The page asks `preview`, then `add_one` for each thing. Doing it again changes nothing: what is here stays, a
+skill is only replaced when it is still as the last import wrote it. A literal secret goes to the vault.
 """
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 import subprocess
 import threading
+import tomllib
 from pathlib import Path, PurePosixPath
 from typing import Any
 
@@ -33,7 +36,11 @@ DEFAULT_MARKETS = {"claude-plugins-official": "anthropics/claude-plugins-officia
                    "ponytail": "DietrichGebert/ponytail"}
 ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,99}(@[A-Za-z0-9][A-Za-z0-9._-]{0,99})?\Z")
 SOURCE_RE = re.compile(r"\A(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_.-]{1,100}|https://\S{1,400})\Z")
-SKILL_FILES_MAX, SKILL_BYTES_MAX = 4000, 20 * 1024 * 1024
+SKILL_FILES_MAX, SKILL_BYTES_MAX = 4000, 60 * 1024 * 1024
+# The first folder that has a name wins. `synced`: the skills of the Claude account (one folder per account).
+SKILL_ROOTS = (".claude/skills", ".claude/skills/synced/*", ".codex/skills", ".agents/skills")
+SKIPPED = ("node_modules", "__pycache__")
+KEPT_BY_CLAUDE = "outside the Services"          # LICENSE.txt of Anthropic's own document skills: not to be copied out
 _defaults_once = threading.Lock()
 _defaults_done = False
 
@@ -166,34 +173,46 @@ def plugin_skill_dirs(kind: str = "skills") -> list[Path]:
 
 
 # ---- the import ------------------------------------------------------------------------------
-def _home_bundle() -> dict:
-    """What Claude Code keeps for this server's user, in the shape the Windows app sends."""
-    home = Path.home()
-    files: dict[str, str] = {}
+def _home_skills() -> dict[str, Path]:
+    out: dict[str, Path] = {}
+    for pattern in SKILL_ROOTS:
+        for root in sorted(p for p in Path.home().glob(pattern) if p.is_dir()):
+            for p in sorted(root.iterdir()):
+                if not p.name.startswith(".") and (p / "SKILL.md").is_file():
+                    out.setdefault(p.name, p)
+    return out
 
-    def add(rel: str, p: Path) -> None:
-        try:
-            if p.is_file() and not p.is_symlink() and p.stat().st_size <= 2 * 1024 * 1024:
-                files[rel] = base64.b64encode(p.read_bytes()).decode()
-        except OSError:
-            pass
-    try:
-        cj = json.loads((home / ".claude.json").read_text(encoding="utf-8"))
-        files["claude.json"] = base64.b64encode(json.dumps({"mcpServers": cj.get("mcpServers") or {}}).encode()).decode()
-    except (OSError, ValueError):
-        pass
-    add("desktop.json", home / ".config" / "Claude" / "claude_desktop_config.json")
-    add("plugins/installed_plugins.json", home / ".claude" / "plugins" / "installed_plugins.json")
-    add("plugins/known_marketplaces.json", home / ".claude" / "plugins" / "known_marketplaces.json")
-    skills = home / ".claude" / "skills"
-    n = 0
-    for p in sorted(skills.rglob("*")) if skills.is_dir() else []:
-        if n >= SKILL_FILES_MAX:
-            break
-        if p.is_file() and not any(x.startswith(".") or x in ("node_modules", "__pycache__") for x in p.relative_to(skills).parts):
-            add(f"skills/{p.relative_to(skills).as_posix()}", p)
-            n += 1
-    return {"from": "server", "files": files}
+
+def _skill_files(folder: Path) -> list[tuple[str, Path]]:
+    out = []
+    for p in sorted(folder.rglob("*")):
+        rel = p.relative_to(folder)
+        if p.is_file() and not p.is_symlink() and not any(x.startswith(".") or x in SKIPPED for x in rel.parts):
+            out.append((rel.as_posix(), p))
+    return out
+
+
+def _home_bundle(skill: str = "") -> dict:
+    """What this server's user has, in the shape the Windows app sends: the lists, or the files of one skill."""
+    home = Path.home()
+    files: dict[str, bytes] = {}
+    if skill:
+        folder = _home_skills().get(skill)
+        files = {f"skills/{skill}/{rel}": p.read_bytes() for rel, p in _skill_files(folder)} if folder else {}
+    else:
+        for rel, p in (("desktop.json", home / ".config" / "Claude" / "claude_desktop_config.json"),
+                       ("codex.toml", home / ".codex" / "config.toml"),
+                       ("plugins/installed_plugins.json", home / ".claude" / "plugins" / "installed_plugins.json"),
+                       ("plugins/known_marketplaces.json", home / ".claude" / "plugins" / "known_marketplaces.json")):
+            if p.is_file():
+                files[rel] = p.read_bytes()
+        cj = config.read_json(home / ".claude.json", {})
+        if isinstance(cj, dict):
+            projects = cj.get("projects") if isinstance(cj.get("projects"), dict) else {}
+            every = [cj, *(p for p in projects.values() if isinstance(p, dict))]
+            servers = {k: v for d in reversed(every) for k, v in (d.get("mcpServers") or {}).items()}
+            files["claude.json"] = json.dumps({"mcpServers": servers}).encode()
+    return {"from": "server", "files": {k: base64.b64encode(v).decode() for k, v in files.items()}}
 
 
 def _read(bundle: dict, rel: str) -> Any:
@@ -206,13 +225,36 @@ def _read(bundle: dict, rel: str) -> Any:
         return None
 
 
-WINDOWS_PATH = re.compile(r"^[A-Za-z]:[\\/]|\\")
+# A path of a Windows PC (C:\\x, D:/x, %APPDATA%), or a server that listens on the computer it was read from
+WINDOWS_PATH = re.compile(r"(?:^|[\s\"'=])[A-Za-z]:[\\/]|\\|%\w+%")
+LOOPBACK = re.compile(r"\Ahttps?://(?:localhost|127\.\d+\.\d+\.\d+|\[::1\])(?:[:/]|\Z)", re.I)
+
+
+def _codex_servers(bundle: dict) -> dict[str, dict]:
+    """Codex's [mcp_servers] in Claude Code's words; the ones turned off there are left out."""
+    raw = (bundle.get("files") or {}).get("codex.toml")
+    try:
+        servers = tomllib.loads(base64.b64decode(raw).decode("utf-8")).get("mcp_servers") if raw else {}
+    except ValueError:                                                   # not TOML, not UTF-8, not base64
+        return {}
+    out = {}
+    for name, s in servers.items() if isinstance(servers, dict) else []:
+        if not isinstance(s, dict) or s.get("enabled") is False:
+            continue
+        headers = {**(s.get("http_headers") or {}), **{k: f"${{{v}}}" for k, v in (s.get("env_http_headers") or {}).items()}}
+        if s.get("bearer_token_env_var"):
+            headers["Authorization"] = f"Bearer ${{{s['bearer_token_env_var']}}}"
+        out[name] = {"url": s["url"], "headers": headers} if s.get("url") else \
+            {"command": s.get("command"), "args": s.get("args") or [], "env": s.get("env") or {}}
+    return out
 
 
 def _mcp_items(bundle: dict) -> dict[str, dict]:
     out: dict[str, dict] = {}
-    for rel, origin in (("claude.json", "Claude Code"), ("desktop.json", "Claude desktop")):
-        servers = (_read(bundle, rel) or {}).get("mcpServers") or {}
+    here = bundle.get("from") == "server"
+    for origin, servers in (("Claude Code", (_read(bundle, "claude.json") or {}).get("mcpServers")),
+                            ("Claude desktop", (_read(bundle, "desktop.json") or {}).get("mcpServers")),
+                            ("Codex", _codex_servers(bundle))):
         for name, cfg in servers.items() if isinstance(servers, dict) else []:
             if not isinstance(cfg, dict) or name in out:
                 continue
@@ -221,27 +263,11 @@ def _mcp_items(bundle: dict) -> dict[str, dict]:
             if str(cfg.get("command", "")).lower() in ("cmd", "cmd.exe") and len(cfg.get("args") or []) >= 2 \
                     and str(cfg["args"][0]).lower() == "/c":
                 cfg["command"], cfg["args"] = cfg["args"][1], cfg["args"][2:]
-            target = cfg.get("url") or " ".join([str(cfg.get("command") or ""), *map(str, cfg.get("args") or [])])
-            local_only = bool(cfg.get("command")) and bool(WINDOWS_PATH.search(" ".join([str(cfg.get("command")), *map(str, cfg.get("args") or [])])))
+            target = str(cfg.get("url") or " ".join([str(cfg.get("command") or ""), *map(str, cfg.get("args") or [])]))
+            local_only = not here and bool((LOOPBACK if cfg.get("url") else WINDOWS_PATH).search(target))
             out[name] = {"name": name, "origin": origin, "target": target[:200], "config": cfg,
                          "works_here": not local_only}
     return out
-
-
-def _skill_items(bundle: dict) -> dict[str, dict]:
-    out: dict[str, dict] = {}
-    for rel in (bundle.get("files") or {}):
-        parts = PurePosixPath(rel).parts
-        if len(parts) >= 3 and parts[0] == "skills" and ".." not in parts:
-            out.setdefault(parts[1], {"name": parts[1], "files": 0, "description": ""})["files"] += 1
-            if parts[2] == "SKILL.md" and len(parts) == 3:
-                from .skills import _front
-                try:
-                    out[parts[1]]["description"] = (_front(base64.b64decode(bundle["files"][rel]).decode("utf-8", "replace"))
-                                                    .get("description") or "")[:300]
-                except ValueError:
-                    pass
-    return {k: v for k, v in out.items() if re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}", k)}
 
 
 def _market_items(bundle: dict) -> dict[str, dict]:
@@ -261,29 +287,31 @@ def _plugin_items(bundle: dict) -> dict[str, dict]:
 
 
 def preview(bundle: dict | None) -> dict:
-    """What can be imported, and what is already here."""
+    """What can be imported, and what is already here. `skills`: this server's (the app lists the PC's itself)."""
+    skills = [] if bundle else sorted(_home_skills())
     bundle = bundle or _home_bundle()
     from . import mcp
     try:
         have_mcp = {s["name"] for s in mcp.servers()}
     except Exception:  # noqa: BLE001
         have_mcp = set()
-    have_skills = {p.name for p in (config.claude_dir() / "skills").iterdir()} if (config.claude_dir() / "skills").is_dir() else set()
-    try:
-        have_markets = {m.get("name") for m in marketplaces()}
-        listed = _json("list", "--json")
-        have_plugins = {p.get("id") for p in (listed.get("installed", []) if isinstance(listed, dict) else [])}
-    except PluginError:
-        have_markets, have_plugins = set(), set()
-    markets = _market_items(bundle)
+    markets, plugins = _market_items(bundle), _plugin_items(bundle)
+    have_markets, have_plugins, why = set(), set(), ""
+    if markets or plugins:
+        try:
+            have_markets = {m.get("name") for m in marketplaces()}
+            listed = _json("list", "--json")
+            have_plugins = {p.get("id") for p in (listed.get("installed", []) if isinstance(listed, dict) else listed or [])}   # a list without --available
+        except PluginError as e:
+            why = e.message                                  # no Claude Code here: its plugins cannot be installed
     return {
-        "from": bundle.get("from", "pc"),
         "mcp": [{**{k: v for k, v in i.items() if k != "config"}, "exists": n in have_mcp} for n, i in _mcp_items(bundle).items()],
-        "skills": [{**i, "exists": n in have_skills} for n, i in _skill_items(bundle).items()],
+        "skills": [{"name": n} for n in skills],
         "marketplaces": [{**i, "exists": n in have_markets} for n, i in markets.items()],
         "plugins": [{**i, "exists": pid in have_plugins,
                      "works_here": markets.get(pid.split("@")[1], {}).get("works_here", pid.split("@")[1] in have_markets)}
-                    for pid, i in _plugin_items(bundle).items()],
+                    for pid, i in plugins.items()],
+        "no_plugins": why,
     }
 
 
@@ -297,74 +325,74 @@ def _secret_to_vault(server: str, key: str, value: str) -> str:
     return "${" + name + "}"
 
 
+def _marks(files: dict[str, bytes]) -> str:
+    return hashlib.sha256(json.dumps({k: hashlib.sha256(v).hexdigest() for k, v in sorted(files.items())}).encode()).hexdigest()
+
+
 def _write_skill(bundle: dict, name: str) -> str:
-    root = config.claude_dir() / "skills"
-    dest = root / name
-    if dest.exists():
-        dest = root / f"{name}-imported"
-        if dest.exists():
-            return "exists"
-    total = 0
+    """"added", "updated", "same", "kept" (another one of that name, or changed here since) or "reserved"."""
+    files: dict[str, bytes] = {}
     for rel, raw in (bundle.get("files") or {}).items():
         parts = PurePosixPath(rel).parts
-        if len(parts) < 3 or parts[0] != "skills" or parts[1] != name or ".." in parts \
-                or any(p.startswith("/") or "\\" in p or ":" in p for p in parts):
+        if len(parts) < 3 or parts[0] != "skills" or parts[1] != name \
+                or any(p in ("..", ".") or "\\" in p or ":" in p or "\0" in p for p in parts):
             continue
-        try:
-            data = base64.b64decode(raw, validate=True)
-        except ValueError:
-            continue
-        total += len(data)
-        if total > SKILL_BYTES_MAX:
-            break
-        f = dest.joinpath(*parts[2:])
-        if not f.resolve().is_relative_to(dest.resolve()):
-            continue
-        f.parent.mkdir(parents=True, exist_ok=True)
-        f.write_bytes(data)
-    return dest.name
+        files["/".join(parts[2:])] = base64.b64decode(raw)
+    if not ID_RE.match(name) or "@" in name or "SKILL.md" not in files:
+        raise PluginError(400, "bad_skill", "no SKILL.md in it")
+    if sum(map(len, files.values())) > SKILL_BYTES_MAX:
+        raise PluginError(413, "too_big", f"more than {SKILL_BYTES_MAX // 1024 // 1024} MB")
+    if KEPT_BY_CLAUDE.encode() in files.get("LICENSE.txt", b""):
+        return "reserved"
+    dest, memo = config.claude_dir() / "skills" / name, config.STATE / "imported-skills.json"
+    new = _marks(files)
+    have = {rel: p.read_bytes() for rel, p in _skill_files(dest)} if dest.exists() else None
+    if have is not None and _marks(have) == new:
+        return "same"
+    marks = config.read_json(memo, {})
+    marks = marks if isinstance(marks, dict) else {}
+    if have is not None and marks.get(name) not in (_marks(have), "writing"):
+        return "kept"
+    config.write_json(memo, {**marks, name: "writing"})            # cut short here: the next import finishes it
+    for rel in set(have or {}) - set(files):
+        (dest / rel).unlink()
+    for rel, data in files.items():
+        (dest / rel).parent.mkdir(parents=True, exist_ok=True)
+        (dest / rel).write_bytes(data)
+    config.write_json(memo, {**marks, name: new})
+    return "updated" if have is not None else "added"
 
 
-def apply(bundle: dict | None, pick: dict) -> dict:
-    """Imports the items picked: {mcp: [names], skills: [names], marketplaces: [names], plugins: [ids]}."""
-    bundle = bundle or _home_bundle()
+_one_import = threading.Lock()                       # two pages importing at once: one thing at a time
+
+
+def add_one(bundle: dict | None, kind: str, name: str) -> str:
+    """Imports one thing: what _write_skill says, or "added" / "same" for the others."""
+    with _one_import:
+        bundle = bundle or _home_bundle(name if kind == "skills" else "")
+        if kind == "skills":
+            return _write_skill(bundle, name)
+        item = {"mcp": _mcp_items, "marketplaces": _market_items, "plugins": _plugin_items}.get(kind, dict)(bundle).get(name)
+        if not item or item.get("works_here") is False:
+            raise PluginError(404, "not_found", f"{name}: nothing to import")
+        if kind == "marketplaces":
+            add_marketplace(item["source"])
+        elif kind == "plugins":
+            install(name)
+        else:
+            return _add_server(name, item["config"])
+        return "added"
+
+
+def _add_server(name: str, cfg: dict) -> str:
     from . import mcp
-    done: dict[str, list] = {"mcp": [], "skills": [], "marketplaces": [], "plugins": [], "errors": []}
-    servers = _mcp_items(bundle)
-    for name in pick.get("mcp") or []:
-        item = servers.get(name)
-        if not item:
-            continue
-        cfg = item["config"]
-        try:
-            spec = {"type": cfg.get("type") or ("stdio" if cfg.get("command") else "http"), "url": cfg.get("url"),
-                    "command": cfg.get("command"), "args": [str(a) for a in cfg.get("args") or []],
-                    "headers": {k: _secret_to_vault(name, k, str(v)) for k, v in (cfg.get("headers") or {}).items()},
-                    "env": {k: _secret_to_vault(name, k, str(v)) for k, v in (cfg.get("env") or {}).items()}}
-            mcp.add(name, spec, None)
-            done["mcp"].append(name)
-        except Exception as e:  # noqa: BLE001 - one server that fails does not stop the others
-            done["errors"].append(f"{name}: {getattr(e, 'message', None) or e}")
-    skills = _skill_items(bundle)
-    for name in pick.get("skills") or []:
-        if name in skills:
-            done["skills"].append(_write_skill(bundle, name))
-    markets = _market_items(bundle)
-    for name in pick.get("marketplaces") or []:
-        m = markets.get(name)
-        if m and m["works_here"]:
-            try:
-                add_marketplace(m["source"])
-                done["marketplaces"].append(name)
-            except PluginError as e:
-                done["errors"].append(f"{name}: {e.message}")
-    for pid in pick.get("plugins") or []:
-        try:
-            install(pid)
-            done["plugins"].append(pid)
-        except PluginError as e:
-            done["errors"].append(f"{pid}: {e.message}")
-    return done
+    if any(s["name"] == name and s["scope"] == "user" for s in mcp.servers()):
+        return "same"                                # before the vault: a second import never rewrites its secret
+    mcp.add(name, {"type": cfg.get("type") or ("stdio" if cfg.get("command") else "http"), "url": cfg.get("url"),
+                   "command": cfg.get("command"), "args": [str(a) for a in cfg.get("args") or []],
+                   "headers": {k: _secret_to_vault(name, k, str(v)) for k, v in (cfg.get("headers") or {}).items()},
+                   "env": {k: _secret_to_vault(name, k, str(v)) for k, v in (cfg.get("env") or {}).items()}}, None)
+    return "added"
 
 
 def check_bundle(bundle: Any) -> dict:
@@ -376,9 +404,11 @@ def check_bundle(bundle: Any) -> dict:
     for rel, raw in bundle["files"].items():
         if not isinstance(rel, str) or not isinstance(raw, str):
             continue
-        ok = rel in ("claude.json", "desktop.json", "plugins/installed_plugins.json", "plugins/known_marketplaces.json") \
+        ok = rel in ("claude.json", "desktop.json", "codex.toml", "plugins/installed_plugins.json", "plugins/known_marketplaces.json") \
             or (rel.startswith("skills/") and ".." not in PurePosixPath(rel).parts and not rel.startswith("skills//"))
         total += len(raw)
-        if ok and total <= 4 * SKILL_BYTES_MAX and len(files) < SKILL_FILES_MAX + 4:
+        if total > 2 * SKILL_BYTES_MAX or len(files) >= SKILL_FILES_MAX:
+            raise PluginError(413, "too_big", "too many files to import at once")
+        if ok:
             files[rel] = raw
     return {"from": "pc", "files": files}

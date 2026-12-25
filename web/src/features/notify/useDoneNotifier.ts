@@ -91,6 +91,9 @@ export function showSystemNotification(title: string, body: string, onClick?: ()
   }
 }
 
+/** A conversation open in a column of the sessions page (its address is /sessions, not the conversation's own). */
+export const onScreen = (id: string) => location.pathname.startsWith('/sessions') && useSessionsUI.getState().cols.some((c) => c.kind === 'session' && c.id === id)
+
 export function useDoneNotifier() {
   const t = useT()
   const navigate = useNavigate()
@@ -111,7 +114,6 @@ export function useDoneNotifier() {
     if (!finished.length) return
     const { notifySound } = useUI.getState()
     const away = document.hidden || !document.hasFocus()
-    const onScreen = (id: string) => location.pathname.startsWith('/sessions') && useSessionsUI.getState().cols.some((c) => c.kind === 'session' && c.id === id)
     let rang = false
     for (const s of finished) {
       const open = () => navigate(`/sessions?path=${encodeURIComponent(s.path)}&session=${s.id}`)

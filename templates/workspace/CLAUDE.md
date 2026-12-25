@@ -28,12 +28,12 @@ A session at the workspace root only gets the global level.
 | Project | Topics | Purpose |
 |---|---|---|
 | `general` | `inbox` | starter project: quick questions, one-off tasks, the task board, the subscriptions inventory (on demand); default topic of Telegram messages |
-| `system` | `tutorial`, `help`, `harness` | Harness Maxxing itself: interactive 5-minute lessons (delete the topic when done, never re-created), answers from the installed docs + server administration, updates + workspace upgrade notes + extensions + starter packs |
+| `system` | `tutorial`, `help`, `harness` | Kokpit Hub itself: interactive 5-minute lessons (delete the topic when done, never re-created), answers from the installed docs + server administration, updates + workspace upgrade notes + extensions + starter packs |
 
 Starter packs (`ecommerce`, `affiliate`, `creator`, `apps`, `second-brain`, `freelance`) can be added
 any time from Settings -> Templates or by asking in `system/harness`.
 
-When the user asks how to do something in Harness Maxxing, the answer is in the product docs
+When the user asks how to do something in Kokpit Hub, the answer is in the product docs
 (`{{CODE_DIR}}/docs/user/`); the topic `system/help` is dedicated to that.
 
 ## Memory rules
@@ -81,9 +81,9 @@ Everything a tool prints stays in the conversation and is re-sent on every follo
 - images and screenshots: shrink them before reading (`magick in.png -resize 1280x out.png`), never read the same
   image twice.
 
-## Harness Maxxing
+## Kokpit Hub
 
-This workspace is driven by Harness Maxxing, a web control room for Claude Code (URL: see
+This workspace is driven by Kokpit Hub, an app for AI work on its owner's machines (URL: see
 `maxxing status`). Sessions, files, tasks, scheduled jobs, Telegram and backups are managed from the
 UI; the server CLI is `maxxing`:
 
@@ -102,28 +102,28 @@ UI; the server CLI is `maxxing`:
 | `maxxing keys list\|get\|set\|delete` | the Keys vault from a script: `printf %s "$V" \| maxxing keys set NAME` (value on stdin); scripts read keys as env vars (`$NAME`) |
 | `maxxing packs list\|add <id>` | starter packs: ready-made projects (only missing files are added) |
 | `maxxing infra status\|list\|site\|db\|bucket\|server` | where every site / database / bucket / domain / server is; create them on this server the standard way |
-| `maxxing engines list\|use\|install\|model\|favorite\|provider\|accounts` | the engine that runs the whole of Harness (Claude Code by default; Codex, OpenCode and others in beta), its models and keys, as in Settings -> Engine and Providers |
+| `maxxing engines list\|use\|install\|model\|favorite\|provider\|accounts` | the engine that runs the whole of Kokpit (Claude Code by default; Codex, OpenCode and others in beta), its models and keys, as in Settings -> Engine and Providers |
 | `maxxing mcp list\|add\|remove` | MCP servers of Claude Code (every session or one topic), as in Settings -> MCP |
 | `maxxing team send NAME "message" [--file PATH]` / `team list` | write to a Team contact or group (Settings -> Features -> Team) by their name, as the user: only when the user asks for it |
 | `maxxing sessions send SESSION "message"` / `sessions new PROJECT/TOPIC "message"` / `sessions list` | write to another session (id or title), as a message typed in it, or start a new one in a topic: when the user asks for it (an `@` mention tells you which) |
 | `maxxing agents list\|run\|send\|on\|off` | agents (Settings -> Features -> Agents): start one, hand work from one agent to another (`send`), switch on / off |
 | `maxxing video new DIR` / `video render DIR` / `video status` | Remotion video project (Frame Maxxing with `--fm`) / render it (background priority, the finished video posted to the feed) / tools check |
 | `maxxing heavy COMMAND…` | run a long CPU-hungry command (ffmpeg, a build, a compression) after the UI and the sessions when the processor is full; same output and exit code |
-| `maxxing browser status\|enable\|show PATH\|set PATH on\|off` | the Harness Browser (Settings -> Features, skill `maxxing-browser`): a Chromium on this server for pages without an API (sign-ins, forms, clicks); on for every project's sessions unless turned off, an agent only once its owner turns it on; its tools come at the next message. The user finds it in Settings -> Browser (profiles, connections), Ctrl+K "my browser" (their own browser) and **Watch** above the message box (this session's) |
+| `maxxing browser status\|enable\|show PATH\|set PATH on\|off` | the Kokpit Browser (Settings -> Features, skill `maxxing-browser`): a Chromium on this server for pages without an API (sign-ins, forms, clicks); on for every project's sessions unless turned off, an agent only once its owner turns it on; its tools come at the next message. The user finds it in Settings -> Browser (profiles, connections), Ctrl+K "my browser" (their own browser) and **Watch** above the message box (this session's) |
 | `maxxing devices list\|add\|confirm\|mode\|screen\|access\|rename\|remove\|enable\|disable` | Devices (Settings -> Features, skill `maxxing-devices`): the user's own computers and Android phones running Harness Link, that Claude sees and drives with its `mcp__harness-devices__*` tools (several screens: `devices` lists them, the `screen` tool switches); the user adds, accepts and watches them in Settings -> Devices |
-| `maxxing local-models status\|url\|key\|server\|enable\|disable` | Local models (page of Settings -> Features, skill `maxxing-local-models`): the AI models of this server (text, vision, search: Ollama & co.; images: LocalAI; dictation and voice: Harness's Whisper and Piper) behind one address and API keys; scripts read the default key as `$LOCAL_MODELS_API_KEY` |
-| `maxxing hub check\|setup\|org\|status\|create\|set\|rule\|enter\|update\|delete` | Accounts (page of Settings -> Features, skill `maxxing-accounts`): several people on this server, each with a Harness of their own in a container, managed from this one (limits, features, keys, brand) |
+| `maxxing local-models status\|pull NAME\|url\|key\|server\|enable\|disable` | Local models (page of Settings -> Features, skill `maxxing-local-models`): the AI models of this server (text, vision, search: Ollama & co.; images: LocalAI; dictation and voice: Kokpit's Whisper and Piper) behind one address and API keys; scripts read the default key as `$LOCAL_MODELS_API_KEY` |
+| `maxxing hub check\|setup\|org\|status\|create\|set\|rule\|enter\|update\|delete` | Accounts (page of Settings -> Features, skill `maxxing-accounts`): several people on this server, each with a Kokpit of their own in a container, managed from this one (limits, features, keys, brand) |
 | `maxxing pdf IN.html OUT.pdf` | print an HTML page (or URL) to PDF |
 | `maxxing setup-link` / `maxxing password` | first sign-in link / change the UI password |
 
 Never restart the `claude-maxxing` service in the middle of a task without saying so: the UI is
 served by it (running turns survive, they live in their own units).
 
-## Customizing Harness Maxxing
+## Customizing Kokpit Hub
 
 This installation is the user's own copy: they may change anything, including the product itself (on
 this server - the public product is not theirs to change, and they do not need it to be). Never answer
-"I can't modify Harness Maxxing", "ask the authors" or "an update would erase it": find the way, in this order:
+"I can't modify Kokpit Hub", "ask the authors" or "an update would erase it": find the way, in this order:
 0. **A setting**: Settings -> Appearance (theme, colours, fonts, layout; a new theme: skill `maxxing-theme`), Features (which pages are on), the Apps
    panel (which pages show in the sidebar, their order, groups and icons), Widgets and Pages, the dashboard's Edit layout. Point to it before writing anything.
 1. **Extension** (`{{WORKSPACE}}/extensions/`, skill `maxxing-extension`): widgets - Card or free
@@ -135,13 +135,13 @@ this server - the public product is not theirs to change, and they do not need i
    `system/harness`. The interface too: edit its sources under `web/src`, `maxxing custom build`, then
    `custom save` (never `web/dist`, the shipped build); the update rebuilds it on each new version.
 
-## Use what Harness already has
+## Use what Kokpit already has
 
-Before building something, check whether Harness Maxxing already does it: a to-do list -> Tasks; a lasting
+Before building something, check whether Kokpit Hub already does it: a to-do list -> Tasks; a lasting
 role or a bot -> an agent (skill `maxxing-agents`); something at set times -> a cron; "tell me when…" ->
 the Notifications feed (`maxxing-feed`); something that must happen when a service calls or when something happens in
-Harness, without AI -> Webhooks / Events (`maxxing-webhooks`); e-mail -> the E-mail page (`maxxing-mail`); sites, databases,
-servers -> Infra (`maxxing-infra`); a site with no API, a sign-in or a form to fill in -> the Harness Browser
+Kokpit, without AI -> Webhooks / Events (`maxxing-webhooks`); e-mail -> the E-mail page (`maxxing-mail`); sites, databases,
+servers -> Infra (`maxxing-infra`); a site with no API, a sign-in or a form to fill in -> the Kokpit Browser
 (`maxxing-browser`); an app on the user's own computer or phone -> Devices (`maxxing-devices`); a video -> Remotion (skill
 `video-motion-design`), music or sound effects -> `fm` (skill `frame-maxxing`); repositories -> Git; a chat with other people -> Team; talking out loud
 with a session or an agent -> the voice mode (sound-waves button; Settings -> Voice -> Voice mode); a card on the
@@ -180,12 +180,12 @@ under the answer: diff, Undo a file, commit, push, pull request); a branch and a
 |---|---|
 | `memory` | end of a significant exchange: record durable facts in the right memory.md |
 | `memory-compaction` | memory files are long, redundant or contradictory (also run daily) |
-| `maxxing-setup` | "set up Harness Maxxing": finish or check an installation |
+| `maxxing-setup` | "set up Kokpit Hub": finish or check an installation |
 | `maxxing-doctor` | something does not work (UI down, sessions failing, crons not running...) |
 | `maxxing-telegram` | configure or troubleshoot the Telegram bridge |
 | `maxxing-backup` | configure, run or restore the memory backup, move to a new server |
 | `maxxing-cron` | create or change a scheduled job |
-| `maxxing-webhooks` | a URL a service calls (Stripe, GitHub, a phone Shortcut, n8n...) or "when X happens in Harness, do Y", without AI: run a script, call a URL, store the data, notify |
+| `maxxing-webhooks` | a URL a service calls (Stripe, GitHub, a phone Shortcut, n8n...) or "when X happens in Kokpit, do Y", without AI: run a script, call a URL, store the data, notify |
 | `maxxing-tasks` | read or edit the task board (tasks.json) |
 | `maxxing-extension` | build a dashboard widget (Card or HTML/game) or a page extension |
 | `maxxing-infra` | put a site online, create a database or a bucket on this server, add another server, "where is X / is it up" |
@@ -195,8 +195,8 @@ under the answer: diff, Undo a file, commit, push, pull request); a branch and a
 | `maxxing-avatar` | a special character for the agents (a robot, an animal, a mascot... instead of the head), asked from the + of Name and look -> Special |
 | `maxxing-devices` | Claude does something on the user's computer or phone (Harness Link), adds a device, a device is offline, view only or on the wrong screen |
 | `maxxing-local-models` | a local, free or private model (Ollama, LocalAI images), an API key for the models of this server, a script or job that uses one |
-| `maxxing-accounts` | several users on this server, an account for a colleague or a family member, a white-label Harness for a company (the Accounts page), or this Harness says it is managed by an organization |
-| `maxxing-browser` | Claude opens a site, signs in or fills in a form (Harness Browser), its tools are missing, a page is refused or a connection is down |
+| `maxxing-accounts` | several users on this server, an account for a colleague or a family member, a white-label Kokpit for a company (the Accounts page), or this Kokpit says it is managed by an organization |
+| `maxxing-browser` | Claude opens a site, signs in or fills in a form (Kokpit Browser), its tools are missing, a page is refused or a connection is down |
 | `maxxing-agents` | create or configure an agent (a lasting role in a topic, started by a schedule, a webhook, the feed, Telegram or another agent, with a budget) |
 | `maxxing-customize` | change the product itself and keep it through updates; adapt customizations when an update conflicts |
 | `video-motion-design` | a video, an animation, a short / reel, a trailer (Remotion: `maxxing video new DIR`) |

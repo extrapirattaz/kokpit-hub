@@ -1,6 +1,6 @@
 ---
 name: maxxing-cron
-description: Create, change, disable or debug Harness Maxxing scheduled jobs (shell commands or Claude prompts run in a topic on a cron schedule, with Telegram reports). Use when the user wants something to happen every day/hour/week or once later ("remind me in 30 min", "tomorrow at 9, check…"), asks about crons, or a job did not run.
+description: Create, change, disable or debug Kokpit Hub scheduled jobs (shell commands or Claude prompts run in a topic on a cron schedule, with Telegram reports). Use when the user wants something to happen every day/hour/week or once later ("remind me in 30 min", "tomorrow at 9, check…"), asks about crons, or a job did not run.
 ---
 
 # Scheduled jobs
@@ -9,7 +9,7 @@ Not at set times but **when something happens** (a service calls, a notification
 ends) -> a webhook or an event, without AI: skill `maxxing-webhooks` (e.g. "when the backup job fails, post to ntfy").
 With judgement (AI) on an event -> an agent (skill `maxxing-agents`).
 
-Jobs are managed by Harness Maxxing and stored in `{{STATE_DIR}}/crons/jobs.json`. Each
+Jobs are managed by Kokpit Hub and stored in `{{STATE_DIR}}/crons/jobs.json`. Each
 enabled job is one line of a **managed block** in root's crontab calling `maxxing cron run <id>`;
 lines outside the block are never touched. Run history: `crons/runs.jsonl` (shown in Settings -> Crons).
 

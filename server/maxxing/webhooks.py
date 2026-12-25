@@ -779,7 +779,7 @@ def _check_auth(h: dict, s: dict, headers: dict, query: dict, body: bytes) -> tu
     from . import feed, feedhooks
     if src in SIGNED and not secret:
         feed.system(f"Webhook {h['name']} refused: no signing secret",
-                    f"Give it the {src.capitalize()} signing secret (ask Harness, or `maxxing webhooks secret {h['id']}`); "
+                    f"Give it the {src.capitalize()} signing secret (ask Kokpit, or `maxxing webhooks secret {h['id']}`); "
                     "calls are refused until then.", "warning", "security", f"/settings/webhooks?hook={h['id']}",
                     group=f"wh-secret-{h['id']}")
         return 401, {"error": "secret_required"}
@@ -1258,7 +1258,7 @@ def _shell(h: dict, cid: str, units: bool) -> dict:
         env_args = [f"--setenv={k}={v}" for k, v in os.environ.items() if k.startswith("MAXXING_")]
         try:
             subprocess.run(["systemd-run", "--wait", "--collect", "--quiet", "--unit", _unit(h["id"], cid),
-                            "--description", f"Harness Maxxing webhook {h['id']}",
+                            "--description", f"Kokpit Hub webhook {h['id']}",
                             *crons.unit_properties({"timeout_s": h["action"].get("timeout_s") or SHELL_TIMEOUT}),
                             *env_args, "--", *cmd],
                            capture_output=True, text=True, timeout=int(h["action"].get("timeout_s") or SHELL_TIMEOUT) + 180)

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from maxxing import deps
 from maxxing.engines import acp, contract, vibe
 from test_engines_acp_more import _kept, _run
 
@@ -89,6 +90,7 @@ def test_vibe_is_listed_and_installs_with_uv_or_a_python_of_its_own(mx, monkeypa
     assert caps["status"] == "beta" and caps["cost"] == "estimated" and caps["models"] == "provider"
     assert {k for k, _ in vibe.TOOLS.values()} <= set(contract.TOOL_KINDS)
     ran: list[list[str]] = []
+    asked: list = []
 
     def fake_run(argv, **kw):
         ran.append(argv)
@@ -102,8 +104,9 @@ def test_vibe_is_listed_and_installs_with_uv_or_a_python_of_its_own(mx, monkeypa
     assert vibe.install() == (True, vibe.PIN)
     assert ran[0][:4] == ["/x/uv", "venv", "--python", "3.12"] and f"mistral-vibe=={vibe.PIN}" in ran[1]
     monkeypatch.setattr(vibe.shutil, "which", lambda n: None)
+    monkeypatch.setattr(deps, "update", lambda names, log: asked.append(names) or [])
     ok, why = vibe.install()
-    assert not ok and "Python 3.12" in why
+    assert not ok and "Python 3.12" in why and asked == [["uv"]]             # the Hub's own is fetched before giving up
 
 
 def test_a_failed_reinstall_of_vibe_keeps_the_one_that_works(mx, monkeypatch):
@@ -112,6 +115,7 @@ def test_a_failed_reinstall_of_vibe_keeps_the_one_that_works(mx, monkeypatch):
     exe = vibe.home() / vibe.BIN_PATH
     exe.parent.mkdir(parents=True)
     exe.write_text("working")
+    asked: list = []
 
     def fake_run(argv, **kw):
         if argv[1] == "venv":
@@ -123,6 +127,7 @@ def test_a_failed_reinstall_of_vibe_keeps_the_one_that_works(mx, monkeypatch):
     assert vibe.install() == (False, "network is unreachable")
     assert exe.read_text() == "working" and vibe.binary() == str(exe)
     monkeypatch.setattr(vibe.shutil, "which", lambda n: None)
+    monkeypatch.setattr(deps, "update", lambda names, log: asked.append(names) or [])
     monkeypatch.setattr(vibe, "_python", lambda: None)
     assert not vibe.install()[0] and exe.read_text() == "working"
     assert [p.name for p in vibe.home().iterdir()] == ["venv"]

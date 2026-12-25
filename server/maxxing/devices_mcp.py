@@ -48,7 +48,7 @@ def server(method: str, params: dict, timeout: float = CALL_TIMEOUT_S) -> dict:
             return _server(method, params, timeout)
         except ConnectionRefusedError:
             if time.monotonic() > end:
-                raise RuntimeError("the server of Harness Maxxing did not answer (it is restarting or stopped): "
+                raise RuntimeError("the server of Kokpit Hub did not answer (it is restarting or stopped): "
                                    "try again in a minute") from None
             time.sleep(2.0)
 
@@ -72,13 +72,13 @@ def _server(method: str, params: dict, timeout: float) -> dict:
     except urllib.error.URLError as e:
         if isinstance(e.reason, ConnectionRefusedError):
             raise e.reason from None
-        raise RuntimeError(f"the server of Harness Maxxing did not answer ({e})") from None
+        raise RuntimeError(f"the server of Kokpit Hub did not answer ({e})") from None
     except ConnectionRefusedError:
         raise
     except (OSError, ValueError) as e:
-        raise RuntimeError(f"the server of Harness Maxxing did not answer ({e})") from None
+        raise RuntimeError(f"the server of Kokpit Hub did not answer ({e})") from None
     if not isinstance(msg, dict):
-        raise RuntimeError("the server of Harness Maxxing gave an answer that is not an object")
+        raise RuntimeError("the server of Kokpit Hub gave an answer that is not an object")
     if "error" in msg:
         err = msg["error"]
         raise RuntimeError(str((err.get("message") if isinstance(err, dict) else None) or err))

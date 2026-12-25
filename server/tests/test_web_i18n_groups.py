@@ -41,6 +41,10 @@ KNOWN = {
 }
 
 
+# parts of features/kokpit/ no page of that folder shows by itself: the pages that show them declare their groups
+ELSEWHERE = {"PcHarnesses.tsx": "Settings -> Engine, the first start", "AgentMaker.tsx": "the chat, the advisers, a project"}
+
+
 def test_lazy_groups_used_by_a_page_are_declared_on_its_route():
     groups = _groups()
     routes = (WEB / "routes.tsx").read_text(encoding="utf-8")
@@ -53,6 +57,8 @@ def test_lazy_groups_used_by_a_page_are_declared_on_its_route():
         folder = base if base.is_dir() else base.parent
         files = list(folder.rglob("*.tsx")) if base.is_dir() or base.parent.name != "pages" else [base.with_suffix(".tsx")]
         for f in files:
+            if f.name in ELSEWHERE:
+                continue
             for ns in set(re.findall(r"\bt\('(\w+)\.", f.read_text(encoding="utf-8"))):
                 g = groups.get(ns)
                 if g and g not in declared and g not in ON_DEMAND:

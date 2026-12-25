@@ -1,5 +1,6 @@
 ---
-section: Using Harness Maxxing
+hidden: yes
+section: Using Kokpit Hub
 ---
 # Webhooks
 
@@ -14,10 +15,10 @@ phone. Each webhook does **one thing** when it is called, by itself, at once:
 | **Store the data** | keep every sale in a table, export it as CSV, show it in a dashboard widget |
 | **Post a notification** | a line in your [notifications](feed) (and on Telegram, by its rule) |
 
-**Without AI.** A webhook never starts Claude: it costs nothing and does the same thing every time. When the work
+**Without AI.** A webhook never starts Kokpit: it costs nothing and does the same thing every time. When the work
 needs judgement (read an order, decide, write an answer), use an [agent](agents): agents have their own webhook
 trigger. Something that must happen at set times is a [cron job](crons); something that must happen when something
-happens *inside* Harness (a notification, an agent or a cron job that ends) is an [event](events).
+happens *inside* Kokpit (a notification, an agent or a cron job that ends) is an [event](events).
 
 ## Make one
 
@@ -36,7 +37,7 @@ happens *inside* Harness (a notification, an agent or a cron job that ends) is a
 **Create** shows the URL and where to paste it in the service. **Edit** on an open webhook opens the same form; what
 the form does not show (filters, headers, stored columns, a reply template) is kept as it is.
 
-For those options, or to have the script written for you, ask Harness in any session: it creates the webhook, tests
+For those options, or to have the script written for you, ask Kokpit in any session: it creates the webhook, tests
 it and tells you where to paste the URL. For example:
 
 - *"When I push to main on GitHub, update the blog on this server."*
@@ -47,7 +48,7 @@ it and tells you where to paste the URL. For example:
 - *"Pass the calls of this URL to my n8n workflow and send back what n8n answers."*
 
 Each webhook has a sentence that says what it does ("When GitHub gets a push on main, update the blog");
-**Fix with Harness** appears on a webhook whose last call failed and opens a session about it.
+**Fix with Kokpit** appears on a webhook whose last call failed and opens a session about it.
 
 ## What you see on the page
 
@@ -77,11 +78,11 @@ agent**). Open one: its URL, where to paste it in the service, **Send a test**, 
 - **The URL is the key.** Anyone who knows it can call the webhook: paste it only in the service, never in a public
   place. If it leaks, **New URL**.
 - **Signing secret.** Stripe, Shopify and GitHub sign what they send: their webhooks **refuse every call until you
-  give the secret** (Harness asks for it; with Stripe you get it once the URL is added there). Other services: a
+  give the secret** (Kokpit asks for it; with Stripe you get it once the URL is added there). Other services: a
   webhook with a secret accepts only requests signed with the header `X-Signature: sha256=<hex HMAC-SHA256 of the
   body>`. Secrets are kept with your server's keys, never shown on the page.
 - **Keys of other services** used when calling a URL (a token for ntfy, an API key) come from Settings -> Keys;
-  Harness never writes them in the webhook.
+  Kokpit never writes them in the webhook.
 
 ## Your phone: send something, get an answer
 
@@ -96,7 +97,7 @@ the command (a link, a text, a picture) instead of a plain "OK". On an iPhone, i
 3. Add **Copy to Clipboard** (or **Show Result**): the answer of the server.
 
 Share a photo to the Shortcut: the link comes back in a second. On Android, Tasker's **HTTP Request** does the same; an
-NFC tag can start the Shortcut or the task. Harness gives you the exact steps for your webhook.
+NFC tag can start the Shortcut or the task. Kokpit gives you the exact steps for your webhook.
 
 ## Good to know
 
@@ -109,6 +110,6 @@ NFC tag can start the Shortcut or the task. Harness gives you the exact steps fo
 - **Failures** show in your notifications (source *Webhooks*) with a link to the webhook, and on Telegram (as for
   cron jobs: only failures by default).
 - **Safety**: what a service sends is data, never orders. The command gets the request as files, never pasted in its
-  command line, so a crafted request cannot run anything. The command runs with the rights of your server: Harness
+  command line, so a crafted request cannot run anything. The command runs with the rights of your server: Kokpit
   keeps it to what you asked for. **Agents cannot create or change webhooks.**
 - From a terminal: `maxxing webhooks` (see [Command line](cli-reference#webhooks-and-events)).

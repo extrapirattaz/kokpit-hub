@@ -1,4 +1,4 @@
-import { Box, ShieldAlert, ShieldCheck, ShieldHalf, ShieldQuestion } from 'lucide-react'
+import { ShieldAlert, ShieldCheck, ShieldHalf, ShieldQuestion, Sparkles } from 'lucide-react'
 import { useClaudeSettings, useClaudeStatus } from '@/lib/queries'
 import type { PermissionMode } from '@/lib/types'
 import { useLang, useT } from '@/i18n'
@@ -37,8 +37,8 @@ export function ClaudeDefaults({ part = 'all', unsupported }: { part?: 'all' | '
   const models = s.models.filter((m) => m.id)
   if (s.default_model && !models.some((m) => m.id === s.default_model)) models.unshift({ id: s.default_model, label: s.default_model })
   const modes: { id: PermissionMode; icon: typeof ShieldAlert; title: string; desc: string; badge?: string }[] = [
+    { id: 'auto', icon: Sparkles, title: t('claude.mode.auto'), desc: t('claude.mode.autoDesc') },
     { id: 'bypass', icon: ShieldAlert, title: t('claude.mode.bypass'), desc: t('claude.mode.bypassDesc'), badge: t('claude.mode.recommendedVps') },
-    { id: 'sandbox', icon: Box, title: t('pbox.mode'), desc: t('pbox.modeDesc') },
     { id: 'acceptEdits', icon: ShieldHalf, title: t('claude.mode.acceptEdits'), desc: t('claude.mode.acceptEditsDesc') },
     { id: 'ask', icon: ShieldQuestion, title: t('claude.mode.ask'), desc: t('claude.mode.askDesc') },
     { id: 'default', icon: ShieldCheck, title: t('claude.mode.default'), desc: t('claude.mode.defaultDesc') },

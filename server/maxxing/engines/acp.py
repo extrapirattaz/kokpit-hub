@@ -172,6 +172,7 @@ class Turn(helper.Turn):
         def hard() -> None:
             time.sleep(helper.GRACE_S)
             if p is not None and p.poll() is None:
+                self.broken = self.broken or self.finished      # its answer is whole: stopping it is not a failure
                 try:
                     os.killpg(p.pid, signal.SIGKILL)
                 except OSError:
@@ -261,7 +262,7 @@ class Turn(helper.Turn):
                 threading.Timer(END_GRACE_S, self._close_when_done).start()
 
     def _open(self) -> None:
-        p = {"cwd": self.cwd, "mcpServers": servers(self.mcp)}
+        p = {"cwd": self.there, "mcpServers": servers(self.mcp)}
         if self.spec.fork and self.thread:   # a side question: a copy of the session (ACP session/fork)
             self._call("session", "session/fork", {"sessionId": self.thread, **p})
         elif self.thread:
@@ -280,7 +281,8 @@ class Turn(helper.Turn):
         """The requests to send once the session is open, before the message: [(method, params)] (the session id is
         added). By default the module's MODE, which a short internal call does not get (`allows`): a module that
         gives its own keeps that rule for what makes the agent ask nothing."""
-        return [("session/set_mode", {"modeId": self.MODE})] if self.MODE and self.allows() else []
+        mode = self.spec.native or self.MODE
+        return [("session/set_mode", {"modeId": mode})] if mode and self.allows() else []
 
     def name_of(self, up: dict) -> str:
         """The name of the tool of a tool call (the key of TOOLS). By default its title."""

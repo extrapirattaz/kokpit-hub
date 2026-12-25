@@ -57,11 +57,11 @@ def test_first_account_keeps_pseudo_and_email(mx):
     tok = security.ensure_setup_token()
     with TestClient(create_app()) as c:
         c.headers["X-Maxxing"] = "1"
-        r = c.post("/api/auth/setup", json={"token": tok, "password": "correct horse battery", "name": "Taz",
-                                            "email": "taz@example.com"})
+        r = c.post("/api/auth/setup", json={"token": tok, "password": "correct horse battery", "name": "Alex",
+                                            "email": "alex@example.com"})
         assert r.status_code == 200, r.text
     cfg = config.load_config()
-    assert cfg["profile"]["name"] == "Taz" and cfg["about"]["email"] == "taz@example.com"
+    assert cfg["profile"]["name"] == "Alex" and cfg["about"]["email"] == "alex@example.com"
 
 
 def test_owner_advisers_and_who_may_ask_them(client, mx, ollama):

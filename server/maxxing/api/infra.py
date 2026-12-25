@@ -271,7 +271,7 @@ async def check_remote(body: RemoteIn):
         else:
             tgt = await asyncio.to_thread(remote_run.target, body.path.strip("/"))
             if tgt is None:
-                raise remote_run.RemoteError("this topic runs on the Harness server", "not_remote")
+                raise remote_run.RemoteError("this topic runs on the Kokpit server", "not_remote")
     except remote_run.RemoteError as e:
         raise _remote_err(e) from None
     return await asyncio.to_thread(remote_run.check, tgt)

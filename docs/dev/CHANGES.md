@@ -5,6 +5,44 @@ Private, technical counterpart of `CHANGELOG.md`. `CHANGELOG.md` is **public**: 
 `maxxing update`. This file is for us: API, data formats, migrations, internals, gotchas. It is never
 shown in the product. Newest first, same version headings as `CHANGELOG.md`.
 
+## 1.0.0 - 2026-12-25
+
+Kokpit Hub counts its own versions: `maxxing.__version__` = 1.0.0, `BASE_VERSION` = 2.3.0 (Harness Maxxing, shown in Settings ->
+About, NOTICE.md 1 and 2). `CHANGELOG.md` is Kokpit's; the original's is `CHANGELOG-harness-maxxing.md`: a merge of upstream
+brings its new entries there. The sections below 1.0.0 in this file are Harness Maxxing's.
+
+- **First start** (`kokpit_first.py`, `kokpit_lan.py`, `api/first.py`, `pages/onboarding/FirstSteps.tsx`): machines, engines and
+  models, harnesses. Ollama is installed by the Hub when no engine is found (deps.toml pin, SHA-256), linked in
+  `<state>/tools/commands` for the agents. `install.sh` no longer asks for an engine nor a count, and a refused Claude Code never
+  stops it. The default workspace has no project of the user nor conversation.
+- **Native permissions**: CAPS `permissions` per engine, session field `permission`, `Policy.native`; `PermissionPicker.tsx`
+  replaces the Allow everything switch (ENGINES.md 7.7). Each harness starts in its automatic mode.
+- **Permission mode `auto`** is the default (`config.DEFAULTS`); `sandbox` is read as `auto` outside a temporary environment
+  (`runner.effective_mode`): a topic has worked without walls since Kokpit Hub exists, the choice only said otherwise. `bypass`
+  chosen for the server or a topic is full access again, no longer the automatic mode. `do_init` writes no mode any more.
+- **One harness per conversation**: `engines.of_session` reads the meta `harness` first, `Session.engine_choice` shows it, choosing
+  another one drops it, a continuation keeps it with `permission` and `on`.
+- **Local judge** for Claude Code's Auto (`approval_mcp.py judge`, `runner.judge_file`): `CLAUDE_CODE_AUTO_MODE_SERVER=0` with
+  `CLAUDE_CODE_AUTO_MODE_MODEL` was not kept, the publisher ends it on 2027-02-16.
+- **Harnesses on Windows** (`pc_run.py`, `devices/runs.py`, `link/run.go`, `apps/windows/src/harness.rs`): session field `on`,
+  Harness Link 0.4.0 (stream kind `run`), their own interface in a terminal (`pty`, frame 8).
+  The ports opened there serve the harness and what it started only (a Windows job, `link/rungroup_windows.go`); a path in a
+  message is sent there when the log says it was attached (`pc_run.attachments`).
+- **Sync per project** (`SyncDialog.tsx`, `kokpit_sync.py`): the two folders are picked; the global switches are gone, and with
+  them `GET/PUT /api/kokpit/.../shared`. Old pairs stop; no file is removed.
+- **Compatibility** (`harness_check.py`, `harness_update.py`, INTERNALS.md): a version is judged by one whole turn of the real
+  program. `claude_auto_update` and `harness_auto_update` are on by default. An installation keeps its place until it ends
+  (`api/engines.install`): closing the page let a second one start in the same folder.
+- `engines/helper.version_of` uses `spawn.base_env()`: harnesses that are Node scripts were seen as not installed on a server
+  without a Node of its own. Vibe is installed with the Hub's `uv` when the system Python has no `venv`.
+- **Speed**: `BASH_OUTPUT_MAX` removed (the harness's own limits apply), `CLAUDE_CODE_MCP_STARTUP_WAIT_MS` bounds the wait for a
+  silent MCP server at the first turn.
+- **Import** in one button (`ImportEverything.tsx`, `/api/kokpit/connectors/import/one`): each thing on its own, `same` when it is
+  there already, so it can be run again.
+- **KNO** in Settings (`Kno.tsx`), **People** with the current account and its devices.
+- Docs: `hidden: yes` in the front matter of a page of `docs/user` serves it without listing it (parts of Harness Maxxing without a
+  page here); one page for all the harnesses instead of one each.
+
 ## 2.3.0 - 2026-12-18
 
 - Browser stop: `unit.stop(slug, proc, run)` first asks Chromium to quit (`unit.close`: DevTools `Browser.close` sent

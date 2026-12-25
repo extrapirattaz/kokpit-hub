@@ -126,7 +126,7 @@ def _mcp(path: str, a: dict, text: str) -> list[dict]:
     ref = _ref(path)
     browser_on = bool((a.get("browser") or {}).get("enabled"))
     if mcp_auto.norm(BROWSER_SERVER) in found and not browser_on:
-        out.append(_item("warning", "browser_off", "Its role uses the Harness Browser, which "
+        out.append(_item("warning", "browser_off", "Its role uses the Kokpit Browser, which "
                                                    "is off for this agent: its runs do not get those tools.",
                          f"maxxing agents set {ref} browser.enabled=true  (or Browser on its settings)"))
     if mcp_auto.norm(DEVICES_SERVER) in found and not a.get("devices"):

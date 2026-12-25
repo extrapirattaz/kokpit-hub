@@ -58,6 +58,7 @@ func (a *agent) functionsChanged(changed []string) {
 			a.models.clear()
 		case "terminal":
 			a.relay.closeKind("pty", true)
+			a.relay.closeKind("run", true)
 			a.jobs.cancel("exec")
 		case "compute":
 			a.jobs.cancel("job")

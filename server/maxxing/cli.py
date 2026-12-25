@@ -43,7 +43,8 @@ def cmd_serve(a) -> int:
     behind = corelink.inherited()
     if behind:                                       # started by the Rust front, which holds the port
         return corelink.serve(behind, port, **common)
-    opts = dict(host=a.host or cfg["bind"], port=port, proxy_headers=True, forwarded_allow_ips="127.0.0.1", **common)
+    from . import kokpit_lan
+    opts = dict(host=a.host or kokpit_lan.follow(cfg), port=port, proxy_headers=True, forwarded_allow_ips="127.0.0.1", **common)
     extra = proxylisten.configured(cfg)
     if extra and extra[1] == port:
         print(f"proxy address {extra[0]}:{extra[1]} not opened: same port as the server", flush=True)

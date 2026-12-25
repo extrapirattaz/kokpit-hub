@@ -1,5 +1,4 @@
-// SSH and synchronisation (/connection): the link of this computer with the server and what goes through it, the folders
-// kept the same on both, and the models VS Code shows.
+// SSH (/connection): the link of this computer with the server and what goes through it, and the models VS Code shows.
 import * as React from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Code2, FolderOpen, Plus, X } from 'lucide-react'
@@ -7,12 +6,11 @@ import { useT, type TKey } from '@/i18n'
 import { api, errorMessage } from '@/lib/api'
 import { Button, Card, EmptyState, FormField, Input, Select, StatusDot, Switch, toast } from '@/components/ui'
 import { Page, Section } from '@/components/shell/Page'
-import { usePickFolder } from './appBridge'
+import { pickFolder } from './appBridge'
 import { ConnectionCard } from './ConnectionCard'
-import { canSync, FolderSync } from './FolderSync'
 import { canLink, makeModel, thousands, useApplied, useLink, useLinkAction, applyVscode, vscodeKey, type LinkState, type ListedModel } from './link'
 
-const PORT_NAMES: Record<string, string> = { ollama: 'Ollama', hermes: 'Hermès', n8n: 'n8n', comfyui: 'ComfyUI', cockpit: 'Cockpit' }
+const PORT_NAMES: Record<string, string> = { ollama: 'Ollama', hermes: 'Hermes', n8n: 'n8n', comfyui: 'ComfyUI', cockpit: 'Cockpit' }
 const SIZES = [16, 32, 64, 128, 256, 512]
 
 export default function ConnectionPage() {
@@ -25,9 +23,6 @@ export default function ConnectionPage() {
         {link && <LinkSettings key={link.to} link={link} />}
         {link && <Ports link={link} />}
         {link?.share.possible && <Share link={link} />}
-        {canSync() ? <FolderSync /> : !canLink() && (
-          <Section title={t('kok.sync.title')}><p className="text-sm text-muted-foreground">{t('kok.link.syncApp')}</p></Section>
-        )}
         <VscodeModels />
       </div>
     </Page>
@@ -77,7 +72,7 @@ function Ports({ link }: { link: LinkState }) {
 function Share({ link }: { link: LinkState }) {
   const t = useT()
   const act = useLinkAction(t)
-  const pick = usePickFolder((share) => act.mutate({ do: 'set', share }))
+  const pick = () => void pickFolder().then((share) => share && act.mutate({ do: 'set', share }))
   const { dir, up, error } = link.share
   return (
     <Section title={t('kok.link.share')} description={t('kok.link.shareDesc')}>

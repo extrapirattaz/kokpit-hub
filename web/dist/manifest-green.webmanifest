@@ -2,7 +2,7 @@
   "id": "/",
   "name": "Kokpit Hub",
   "short_name": "Kokpit",
-  "description": "Your Claude Code workspace: sessions, files, tasks and crons on your own server.",
+  "description": "Your AI workspace on your own machines: projects, sessions, files and local models.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -35,6 +35,9 @@ CAPS: dict = {
     "sandbox": "harness", "memory": "injected", "skills": True, "mcp": False, "cost": "estimated", "quotas": False,
     "effort": [], "models": "provider", "images": False, "thinking": True, "agents": True, "oneshot": True,
     "via": list(providers.LOCAL_PROVIDER_IDS), "subagents": False, "ask_user": False, "voice": True,
+    "permissions": [
+        {"id": "none", "name": "No permission system", "kind": "full", "default": True},
+    ],
 }
 BIN_ENV, BIN_PATH = "MAXXING_PI_BIN", "npm/node_modules/.bin/pi"
 FORWARDED_ENV = (BIN_ENV, "FAKE_PI_DIR", "MAXXING_PRICES_URL")

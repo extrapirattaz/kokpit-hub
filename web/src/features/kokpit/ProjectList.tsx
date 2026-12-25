@@ -14,6 +14,8 @@ import { useFocusProject } from '@/features/desktop/focus'
 
 const SHOWN = 8
 const CLOSED_KEY = 'kokpit-closed-projects'
+/** Made with the workspace: the place of conversations without a project, and Kokpit's own. Shown once used. */
+export const BUILT_IN = ['general', 'system']
 const topicOf = (p: Project) => p.topics[0]?.path ?? `projects/${p.name}/topics/main`
 const projectOf = (path: string) => /^projects\/([^/]+)/.exec(path)?.[1] ?? ''
 
@@ -54,7 +56,7 @@ export function ProjectList({
   )
   // the ones being worked on first (`mine` is newest first); the others keep the server's order
   const latest = (name: string) => mine.find((s) => projectOf(s.path) === name)?.updated ?? 0
-  const projects = (ws?.projects || []).filter((p) => !focus || p.name === focus).sort((a, b) => latest(b.name) - latest(a.name))
+  const projects = (ws?.projects || []).filter((p) => (focus ? p.name === focus : !BUILT_IN.includes(p.name) || latest(p.name) > 0)).sort((a, b) => latest(b.name) - latest(a.name))
   const loose = mine.filter((s) => !projects.some((p) => p.name === projectOf(s.path)))
 
   const toggle = (name: string) => {

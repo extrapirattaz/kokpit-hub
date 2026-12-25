@@ -40,7 +40,7 @@ from .engines.contract import Policy
 log = logging.getLogger("maxxing.agent_guard")
 
 APPARMOR_FILE = Path("/etc/apparmor.d/bwrap-maxxing")
-APPARMOR_PROFILE = """# Harness Maxxing: lets bubblewrap (Claude Code sandbox of agents) create user namespaces on Ubuntu 24.04+
+APPARMOR_PROFILE = """# Kokpit Hub: lets bubblewrap (Claude Code sandbox of agents) create user namespaces on Ubuntu 24.04+
 abi <abi/4.0>,
 include <tunables/global>
 profile bwrap-maxxing /usr/bin/bwrap flags=(unconfined) {
@@ -132,7 +132,7 @@ def _probe() -> bool:
            "--die-with-parent", "--", "unshare", "--user", "--map-root-user", "true"]
     if os.environ.get("MAXXING_SPAWN") != "direct" and shutil.which("systemd-run"):
         from .sessions import spawn
-        cmd = ["systemd-run", "--wait", "--quiet", "--collect", "--description", "Harness Maxxing sandbox check",
+        cmd = ["systemd-run", "--wait", "--quiet", "--collect", "--description", "Kokpit Hub sandbox check",
                *spawn.hardening_properties(), "--", *cmd]
     try:
         return subprocess.run(cmd, capture_output=True, timeout=20).returncode == 0
@@ -933,11 +933,11 @@ OWNER_SUBS = {      # command -> (sub-commands of the owner only in any agent tu
     "webhooks": (WEBHOOKS_OWNER_ONLY, "webhooks and events run commands and calls with the owner's rights, without "
                                       "an agent's budget or guards. Say what should be done in your answer."),
     "messaging": (frozenset({"link", "on", "off", "restart"}), "the messaging apps are the owner's: a link code lets "
-                                                               "someone talk to Harness. Say what should change in "
+                                                               "someone talk to Kokpit. Say what should change in "
                                                                "your answer."),
     "backup": (frozenset({"restore", "release"}), "restoring the memory or turning on what a restore kept off is the "
                                                   "owner's call. Say what should be done in your answer."),
-    "engines": (frozenset({"use", "install", "provider", "model", "favorite"}), "the engine of the whole of Harness, "
+    "engines": (frozenset({"use", "install", "provider", "model", "favorite"}), "the engine of the whole of Kokpit, "
                 "its models and its keys are the owner's. Say what should change in your answer."),
 }
 

@@ -17,10 +17,10 @@ from .logs import redact
 
 # key: (name, port on 127.0.0.1, user unit or "" when the page only shows it)
 SERVICES: dict[str, tuple[str, int, str]] = {
-    "router": ("Delta - moteurs locaux", 9940, "kokpit-inference-router.service"),
+    "router": ("Model router", 9940, "kokpit-inference-router.service"),
     "ollama": ("Ollama", 11434, ""),
     "comfyui": ("ComfyUI", 8188, "hermes-comfyui.service"),
-    "hermes": ("Hermès", 9119, "kokpit-hermes.service"),
+    "hermes": ("Hermes", 9119, "kokpit-hermes.service"),
     "n8n": ("n8n", 5678, ""),
     "cockpit": ("Cockpit", 9090, ""),
 }

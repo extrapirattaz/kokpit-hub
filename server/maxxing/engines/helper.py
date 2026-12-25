@@ -44,7 +44,7 @@ import subprocess
 import sys
 import threading
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from maxxing.engines import contract, mcp_bridge, sandbox
@@ -69,11 +69,14 @@ class HelperEngine(contract.Engine):
         env = spawn.base_env()
         env.update(spawn.vault_env(keys=spec.keys, path=spec.path))
         env.update({str(k): str(v) for k, v in spec.env.items() if spawn.ENV_NAME_RE.match(str(k))})
-        for k, v in providers.engine_env(config.load_config(), self.id, spec.model, agent=spec.agent).items():
+        own = providers.engine_env(config.load_config(), self.id, spec.model, agent=spec.agent)
+        for k, v in own.items():
             if v:
                 env[k] = v
             else:
                 env.pop(k, None)
+        if spec.pc:                           # the key of its model: the only variable of this server that goes there
+            spec = replace(spec, pc={**spec.pc, "env": [k for k, v in own.items() if v]})
         return contract.LaunchPlan(argv=list(engines.command(self.id)), env=env, cwd=spec.cwd,
                                    first=contract.cmd_start(spec))
 
@@ -143,6 +146,7 @@ class Run:
     box: sandbox.Box = field(default_factory=sandbox.Box)
     servers: dict | None = None           # the MCP servers the engine gets (servers_of)
     stale: list = field(default_factory=list)    # servers to reconnect (mcp_bridge.note)
+    trip: object = None                   # the harness runs on a computer of the owner: pc_run.Trip
 
 
 # -- memory and MCP servers --------------------------------------------------------------------------------------
@@ -263,6 +267,9 @@ def servers_of(run: Run) -> dict:
             for name, s in list(out.items()):
                 if s.get("type") == "local" and s.get("command"):
                     out[name] = {"type": "local", "command": relay.add_mcp(name, s["command"], s.get("environment"))}
+        if run.trip is not None:
+            from maxxing import pc_run
+            out = pc_run.servers(run.trip, out)
         run.servers = out
     return run.servers
 
@@ -430,6 +437,7 @@ class Turn:
     def __init__(self, run: Run, thread: str | None, prompt: str):
         self.run, self.spec, self.eng = run, run.spec, run.eng
         self.thread, self.model, self.prompt, self.cwd = thread, run.model, prompt, run.cwd
+        self.there = run.spec.pc.get("dir") or run.cwd       # the folder as the engine knows it
         self.real_model = ""                  # the model that answered, when the engine says
         self.window = 0                       # its context window, when the engine says
         self.text = ""                        # the last answer
@@ -445,7 +453,7 @@ class Turn:
         self.over_budget = False
         self.started = False                  # the engine printed something: the thread is there
         self.lost = False                     # the engine said the thread to resume is gone
-        self.broken = False                   # its output could not be read: killed, the turn ends as an error
+        self.broken = False                   # killed by us (its output could not be read, or it stayed after its answer): its exit code says nothing
 
     # what a subclass gives
     def argv(self, binary: str) -> list[str]:
@@ -473,7 +481,7 @@ class Turn:
         """The `init` event, once: the CLI really started (or failed after saying something)."""
         if not self.started:
             self.started = True
-            emit(contract.ev("init", model=self.real_model or self.model or self.eng.ID, cwd=self.cwd,
+            emit(contract.ev("init", model=self.real_model or self.model or self.eng.ID, cwd=self.there,
                              engine=self.eng.ID))
 
     def spend(self, cost: float) -> None:
@@ -517,7 +525,10 @@ class Turn:
         if mine.is_dir() and not mine.is_symlink():
             own.append(str(mine))
         try:
-            self.proc = sandbox.popen(self.argv(binary), self.run.box, own, self.eng.API_DOMAINS,
+            argv = self.argv(binary)
+            if self.run.trip is not None:
+                argv = self.run.trip.write(argv, pc_env(self.run, env))
+            self.proc = sandbox.popen(argv, self.run.box, own, self.eng.API_DOMAINS,
                                       cwd=self.cwd, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                       stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                                       preexec_fn=_child)
@@ -549,7 +560,7 @@ class Turn:
                 if isinstance(ev, dict):
                     self.seen(ev)
         except Exception as e:  # noqa: BLE001 - an event the translator did not expect: the turn ends WITH a result
-            self.errors.append(f"{self.eng.LABEL}: Harness could not read its output "
+            self.errors.append(f"{self.eng.LABEL}: Kokpit could not read its output "
                                f"({type(e).__name__}: {e})"[:300])
             self.broken = True
             self.kill()
@@ -559,7 +570,7 @@ class Turn:
             self.done()
         except Exception as e:  # noqa: BLE001 - same: the figures are missing, the result is still said
             if not self.errors:
-                self.errors.append(f"{self.eng.LABEL}: Harness could not read its final figures "
+                self.errors.append(f"{self.eng.LABEL}: Kokpit could not read its final figures "
                                    f"({type(e).__name__}: {e})"[:300])
         rc = self.proc.returncode
         if rc and not self.interrupted and not self.broken:
@@ -623,8 +634,8 @@ def read_start() -> contract.TurnSpec | None:
         d = json.loads(sys.stdin.readline())
         if isinstance(d, dict) and d.get("cmd") == "start" and isinstance(d.get("spec"), dict):
             if d.get("protocol", contract.VERSION) != contract.VERSION:      # said, never guessed
-                sys.stderr.write(f"harness: this helper speaks protocol {contract.VERSION}, Harness sent "
-                                 f"{d.get('protocol')}: the engine's module and Harness are not the same version\n")
+                sys.stderr.write(f"harness: this helper speaks protocol {contract.VERSION}, Kokpit sent "
+                                 f"{d.get('protocol')}: the engine's module and Kokpit are not the same version\n")
                 return None
             return contract.TurnSpec.from_json(d["spec"])
     except contract.SpecError:
@@ -655,7 +666,11 @@ def main(argv: list[str], eng) -> int:
     cwd = spec.cwd or os.getcwd()
     tid = f"oneshot-{time.time_ns()}" if spec.ephemeral else spec.thread
 
-    b = eng.binary()
+    if spec.pc:
+        from maxxing import pc_run
+        b = pc_run.PROGRAM
+    else:
+        b = eng.binary()
     if not b:
         return fail(f"{eng.LABEL} is not installed: Settings -> Engine -> {eng.LABEL} -> Install "
                     f"(or `maxxing engines install {eng.ID}`).")
@@ -669,7 +684,7 @@ def main(argv: list[str], eng) -> int:
     if not spec.ephemeral:
         thread = threads.get(tid).get("thread")
         alive = getattr(eng, "thread_alive", None)
-        if not spec.fresh and thread and alive and not alive(thread):
+        if not spec.fresh and thread and alive and not spec.pc and not alive(thread):
             threads.drop(tid)                 # gone on the engine's side: Harness starts a new one and catches up
             thread = None
         if not spec.fresh and not thread:
@@ -683,7 +698,13 @@ def main(argv: list[str], eng) -> int:
     if err:
         return fail(err)
     relay = sandbox.make_relay(run.box, cwd)  # before its config: its MCP servers are pointed at it
+    if spec.pc:
+        run.trip = pc_run.Trip(spec.pc, eng.ID if hasattr(eng, "there") else f"{eng.ID}-{safe_name(tid)}", cwd)
+        run.trip.provider(run.model)
+        run.trip.with_skills(cwd)
     env = eng.setup(run)
+    if run.trip is not None:
+        pack(run)
     if relay is not None:
         relay.use_env(env)
         import atexit
@@ -765,7 +786,7 @@ def main(argv: list[str], eng) -> int:
                 messages[:0] = getattr(turn, "unsent", [])      # messages written during it that it refused
             for path in created.sweep():      # where the policy forbids writing: a file that was not there
                 emit(contract.ev("note", level="warn", text=f"{eng.LABEL} created {path}, which this turn may not "
-                                                             f"write: Harness moved it to {created.moved.get(path)} "
+                                                             f"write: Kokpit moved it to {created.moved.get(path)} "
                                                              "(if you made it meanwhile, move it back)."))
             if turn.lost:                     # the engine lost the thread: said by the marker, no init printed
                 threads.drop(tid)
@@ -844,9 +865,11 @@ _versions: dict[tuple, str] = {}
 
 def version_of(binary: str | None, env: dict[str, str] | None = None) -> str | None:
     """`<binary> --version` -> its x.y.z, kept until the file changes (the engines page asks at each visit).
-    `env`: the environment of that one call (never the server's own, shared by its threads)."""
+    `env`: the environment of that one call, by default a session's (most harnesses are Node.js scripts, and the
+    server's own PATH may have no `node`)."""
     if not binary:
         return None
+    from maxxing.sessions import spawn
     try:
         st = os.stat(binary)
         key = (binary, st.st_dev, st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)   # ctime: npm keeps mtime
@@ -856,7 +879,7 @@ def version_of(binary: str | None, env: dict[str, str] | None = None) -> str | N
         return _versions[key]
     try:
         out = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=30,
-                             env=env).stdout.strip()
+                             env=env or spawn.base_env()).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
     m = re.search(r"(\d+\.\d+\.\d+\S*)", out)
@@ -874,6 +897,31 @@ def thread_home(run: Run) -> Path:
     h = run.eng.home() / "homes" / safe_name(run.tid)
     h.mkdir(parents=True, exist_ok=True, mode=0o700)
     return h
+
+
+def pack(run: Run) -> None:
+    """What `setup` wrote for this turn, for the harness's home on the computer: the files of the thread's home, or
+    those the engine names (`there(run)` -> (its home here, [files]))."""
+    named = getattr(run.eng, "there", None)
+    root, files = named(run) if named else (run.eng.home() / "homes" / safe_name(run.tid), None)
+    run.trip.maps.append((str(root), pc_run_home()))
+    run.trip.maps.append((str(run.eng.home() / "cache"), pc_run_home() + "/cache"))
+    for n, f in enumerate(files if files is not None else sorted(p for p in root.rglob("*") if p.is_file())):
+        rel = f.relative_to(root).as_posix() if f.is_relative_to(root) else f"given/{n}-{f.name}"
+        run.trip.maps.append((str(f), f"{pc_run_home()}/{rel}"))
+    for a, b in [m for m in run.trip.maps if Path(m[0]).is_file()]:
+        run.trip.add(b.removeprefix(pc_run_home() + "/"), Path(a).read_text(encoding="utf-8", errors="replace"))
+
+
+def pc_run_home() -> str:
+    from maxxing import pc_run
+    return pc_run.HOME
+
+
+def pc_env(run: Run, env: dict[str, str]) -> dict[str, str]:
+    """Of the engine's environment, what goes with it to the computer: what its `setup` added and its model's key."""
+    return {k: v for k, v in env.items()
+            if k not in ("PATH", "PWD") and (os.environ.get(k) != v or k in (run.spec.pc.get("env") or []))}
 
 
 def forget_home(run: Run) -> None:

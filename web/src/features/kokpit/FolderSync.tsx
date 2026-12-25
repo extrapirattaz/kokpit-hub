@@ -1,19 +1,12 @@
-// Folders of this computer kept the same as folders of the server, both ways, in the background while the Windows app
-// is open: the server decides what to carry (core/src/sync.rs), the app reads and writes this computer's
-// side (apps/windows/src/files.rs), this module carries the files every PERIOD_MS. A project of the server can then
-// work in the server's copy; what its agents change comes back here.
-import { useEffect, useState, useSyncExternalStore } from 'react'
-import { useNavigate } from 'react-router'
-import { FolderOpen, FolderPlus } from 'lucide-react'
-import { useT } from '@/i18n'
+// Projects kept the same on this computer and on the server ("Sync", SyncDialog.tsx), both ways, in the background while
+// the Windows app is open: the server decides what to carry (core/src/sync.rs), the app reads and writes this computer's
+// side (apps/windows/src/files.rs), this module carries the files every PERIOD_MS.
+import { useSyncExternalStore } from 'react'
 import { api, errorMessage } from '@/lib/api'
-import { Button, Card, Switch } from '@/components/ui'
-import { Section } from '@/components/shell/Page'
-import { ask, call, newId, useAppFolders } from './appBridge'
-import { NewProjectDialog } from './ProjectDialog'
+import { call } from './appBridge'
 
 type Stat = [number, number]
-type Pair = { id: string; dir: string; folder: string; skip: string[]; files: number; at: number; shared?: boolean }
+type Pair = { id: string; dir: string; folder: string; skip: string[]; files: number; at: number }
 type Action = { op: 'up' | 'down' | 'conflict' | 'trash-pc' | 'trash-srv' | 'big'; path: string; pc: Stat | null; srv: Stat | null; to?: string; as?: string }
 type Status = { busy: boolean; at?: number; big: number; errors: string[]; count?: number }
 
@@ -91,7 +84,7 @@ async function syncPair(p: Pair) {
   } catch (e) {
     errors.push(errorMessage(e))
   }
-  setStatus(p.id, { busy: false, at: Date.now(), big, errors, count })
+  setStatus(p.id, { busy: false, at: Date.now(), big, errors: errors.slice(0, ERRORS_SHOWN), count })
 }
 
 let running = false
@@ -121,98 +114,18 @@ export function startSync() {
 /** This page runs in the Windows app of a computer that may keep folders the same as the server's. */
 export const canSync = () => !!window.ipc && !!device()
 
-/** Keep `dir` of this computer the same as a folder of the server: one of its own, the one of `project`, or the folder
- *  shared by every computer. A folder inside one already kept keeps its place there (`folder`), with no second pair. */
-export async function keepFolder(dir: string, into: { project?: string; shared?: boolean } = {}) {
-  const made = await api.post<Pair>('/api/kokpit/sync', { device: device(), dir, ...into })
+/** Keep `dir` of this computer the same as the folder of `project`. */
+export async function keepFolder(dir: string, project: string) {
+  const made = await api.post<Pair>('/api/kokpit/sync', { device: device(), dir, project })
   if (!store.pairs.some((p) => p.id === made.id)) set({ pairs: [...store.pairs, made] })
   void syncNow()
-  return made
 }
-export const shareFolder = (dir: string) => keepFolder(dir, { shared: true })
 
-export function FolderSync() {
-  const t = useT()
-  const navigate = useNavigate()
-  const { pairs, status, error } = useSyncExternalStore(subscribe, () => store)
-  const { list: folders } = useAppFolders()
-  const [busy, setBusy] = useState('')
-  const [fail, setFail] = useState('')
-  const [project, setProject] = useState<Pair | null>(null)
-  useEffect(() => ask({ op: 'folders', id: newId() }), [])
-  if (!window.ipc || !device()) return null
-  const dirs = [...new Set([...folders, ...pairs.map((p) => p.dir)])]
-
-  const toggle = async (dir: string, on: boolean) => {
-    setBusy(dir)
-    setFail('')
-    try {
-      const pair = pairs.find((p) => p.dir === dir)
-      if (on) {
-        await keepFolder(dir)
-      } else if (pair) {
-        await api.del(base(pair.id))
-        set({ pairs: store.pairs.filter((p) => p.id !== pair.id) })
-      }
-      void syncNow()
-    } catch (e) {
-      setFail(errorMessage(e))
-    } finally {
-      setBusy('')
-    }
-  }
-  return (
-    <Section title={t('kok.sync.title')} description={t('kok.sync.desc')}>
-      <Card className="grid gap-3 p-4 text-sm">
-        {dirs.map((dir) => {
-          const pair = pairs.find((p) => p.dir === dir)
-          const s = pair ? status[pair.id] : undefined
-          return (
-            <div key={dir} className="grid gap-1 border-b pb-3 last:border-0 last:pb-0">
-              <div className="flex items-center gap-3">
-                <span className="min-w-0 flex-1 truncate font-mono text-xs" title={dir}>
-                  {dir}
-                </span>
-                <Switch checked={!!pair} disabled={busy === dir} onCheckedChange={(on) => void toggle(dir, on)} aria-label={t('kok.sync.toggle', { dir })} />
-              </div>
-              {pair && (
-                <>
-                  <p className="text-muted-foreground">
-                    {t(pair.shared ? 'kok.sync.shared' : 'kok.sync.server')} <span className="font-mono text-xs">{pair.folder}</span>
-                  </p>
-                  <p className="text-muted-foreground">
-                    {s?.busy ? t('kok.sync.busy') : s?.at ? t('kok.sync.at', { time: new Date(s.at).toLocaleTimeString(), files: s.count ?? pair.files }) : t('kok.sync.waiting')}
-                  </p>
-                  {s?.big ? <p className="text-warning">{t('kok.sync.big', { n: s.big })}</p> : null}
-                  {s?.errors.slice(0, ERRORS_SHOWN).map((e, i) => (
-                    <p key={i} className="text-destructive">
-                      {e}
-                    </p>
-                  ))}
-                  <Button size="sm" variant="outline" className="justify-self-start" onClick={() => setProject(pair)}>
-                    <FolderPlus />
-                    {t('kok.sync.project')}
-                  </Button>
-                </>
-              )}
-            </div>
-          )
-        })}
-        {dirs.length === 0 && <p className="text-muted-foreground">{t('kok.sync.none')}</p>}
-        <Button variant="outline" className="justify-self-start" onClick={() => ask({ op: 'pick', id: newId() })}>
-          <FolderOpen />
-          {t('kok.here.pick')}
-        </Button>
-        {(fail || error) && <p className="text-destructive">{fail || error}</p>}
-      </Card>
-      {project && (
-        <NewProjectDialog
-          name={project.folder.split('/').pop()}
-          folder={project.folder}
-          onClose={() => setProject(null)}
-          onCreated={(path) => navigate(`/sessions?path=${encodeURIComponent(path)}&new=1`)}
-        />
-      )}
-    </Section>
-  )
+/** Both folders stay as they are. */
+export async function stopSync(id: string) {
+  await api.del(base(id))
+  set({ pairs: store.pairs.filter((p) => p.id !== id) })
 }
+
+/** What this computer's exchanges say, by pair. */
+export const useSyncStatus = () => useSyncExternalStore(subscribe, () => store).status

@@ -4,13 +4,13 @@
 const TEXT = {
   en: {
     title: "Pages made for you, just by asking",
-    lead: "A page extension is a whole page of the app, built for your business. Ask in any session; Harness writes it, it shows up in the menu, and updates never touch it.",
+    lead: "A page extension is a whole page of the app, built for your business. Ask in any session; Kokpit writes it, it shows up in the menu, and updates never touch it.",
     try: "Try one",
     tryHint: "Click an example: a new session opens with the request already typed. Change it if you like, then send.",
     how: "How it works",
     steps: [
       ["Ask", "In any session: \"create a page that...\". Say what you want to see and do on it."],
-      ["Harness builds it", "It writes the page in extensions/<name>/ on your server, with its own data if needed, and tests it."],
+      ["Kokpit builds it", "It writes the page in extensions/<name>/ on your server, with its own data if needed, and tests it."],
       ["Use it", "It appears under Extensions in the menu. Pin it to the sidebar, and ask for changes the same way: \"add a filter by city\"."],
     ],
     safe: "Your pages live in your workspace: updates never overwrite them, and the memory backup keeps them.",
@@ -24,18 +24,18 @@ const TEXT = {
       ["calendar-days", "Content calendar", "Posts and videos, week by week", "Create a page extension: a content calendar with my planned articles, videos and posts, week by week."],
       ["receipt", "Invoices", "Sent, paid, overdue", "Create a page extension to follow my invoices: sent, paid, overdue, with the totals of the month."],
       ["book-open", "Reading list", "Books, notes, quotes", "Create a page extension for my reading: books to read and read, my notes and favourite quotes."],
-      ["sparkles", "Something else", "Describe it, Harness asks the right questions", "I would like a new page in the app. Ask me the questions you need to build it."],
+      ["sparkles", "Something else", "Describe it, Kokpit asks the right questions", "I would like a new page in the app. Ask me the questions you need to build it."],
     ],
   },
   fr: {
     title: "Des pages sur mesure, simplement en les demandant",
-    lead: "Une page d'extension est une page entière de l'app, construite pour votre activité. Demandez-la dans n'importe quelle session : Harness l'écrit, elle apparaît dans le menu, et les mises à jour n'y touchent jamais.",
+    lead: "Une page d'extension est une page entière de l'app, construite pour votre activité. Demandez-la dans n'importe quelle session : Kokpit l'écrit, elle apparaît dans le menu, et les mises à jour n'y touchent jamais.",
     try: "Essayez",
     tryHint: "Cliquez sur un exemple : une nouvelle session s'ouvre avec la demande déjà écrite. Modifiez-la si vous voulez, puis envoyez.",
     how: "Comment ça marche",
     steps: [
       ["Demandez", "Dans n'importe quelle session : « crée une page qui… ». Dites ce que vous voulez y voir et y faire."],
-      ["Harness la construit", "Il écrit la page dans extensions/<nom>/ sur votre serveur, avec ses propres données si besoin, et la teste."],
+      ["Kokpit la construit", "Il écrit la page dans extensions/<nom>/ sur votre serveur, avec ses propres données si besoin, et la teste."],
       ["Utilisez-la", "Elle apparaît sous Extensions dans le menu. Épinglez-la dans la barre latérale, et demandez des changements de la même façon : « ajoute un filtre par ville »."],
     ],
     safe: "Vos pages vivent dans votre espace de travail : les mises à jour ne les écrasent jamais, et la sauvegarde de la mémoire les garde.",
@@ -49,7 +49,7 @@ const TEXT = {
       ["calendar-days", "Calendrier éditorial", "Articles et vidéos, semaine par semaine", "Crée une page d'extension : un calendrier éditorial avec mes articles, vidéos et posts prévus, semaine par semaine."],
       ["receipt", "Factures", "Envoyées, payées, en retard", "Crée une page d'extension pour suivre mes factures : envoyées, payées, en retard, avec les totaux du mois."],
       ["book-open", "Bibliothèque", "Livres, notes, citations", "Crée une page d'extension pour mes lectures : livres à lire et lus, mes notes et mes citations préférées."],
-      ["sparkles", "Autre chose", "Décrivez-la, Harness pose les bonnes questions", "Je voudrais une nouvelle page dans l'app. Pose-moi les questions utiles pour la construire."],
+      ["sparkles", "Autre chose", "Décrivez-la, Kokpit pose les bonnes questions", "Je voudrais une nouvelle page dans l'app. Pose-moi les questions utiles pour la construire."],
     ],
   },
 };

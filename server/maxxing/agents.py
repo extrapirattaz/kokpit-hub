@@ -636,7 +636,7 @@ def clean(data: Any, strict: bool = False, own: str = "") -> dict:
             # its requests (approvals, e-mails to OK) still do: they wait for the user
             "silent": bool(d.get("silent")),
             "trust_outside": bool(d.get("trust_outside")), "keys": _clean_keys(d.get("keys"), strict),
-            # Kokpit Hub: an agent always works on the computer itself, never in a sandbox (Taz, 20/12/2026)
+            # Kokpit Hub: an agent always works on the computer itself, never in a sandbox
             "sandbox": False, "domains": _clean_domains(d.get("domains"), strict),
             # full_access: "Allow everything" - its turns act without limit (root commands too), until turned off
             "full_access": bool(d.get("full_access")),
@@ -750,7 +750,7 @@ RUN_NOTE = ("Each run is one pass: do the work that can be done now, then end th
             "something to happen (sleep, polling loops, waiting for background jobs, sub-agents, replies or mails): "
             "start long work in the background, then `maxxing agents later <you> 20m \"check X\"` (a run of yours "
             "then; 5m to 7d) and end. A run stopped by its time limit loses its answer but still costs its tokens.")
-OWNER_NOTE = ("You run as a Harness Maxxing agent. Your memory.md is yours: keep there what will matter next time. "
+OWNER_NOTE = ("You run as a Kokpit Hub agent. Your memory.md is yours: keep there what will matter next time. "
               "Your role (CLAUDE.md) and settings (agent.json) belong to the owner: never edit them. If something you "
               "need is missing (a key, a site, the browser, a device, a tool), ask for it once with `maxxing agents "
               "need <you> keys=NAME --why \"reason\"` (or domains=, browser.enabled=true, devices=, writable=, "
@@ -770,7 +770,7 @@ SECURITY_FIELDS = ("sandbox", "domains", "keys", "permission_mode", "approvals",
                    "allowed_tools", "disallowed_tools", "mail", "subagent", "browser", "devices", "mcp", "full_access")
 SECURITY_LIMITS = ("usd_per_day", "runs_per_hour", "timeout_s")
 
-MANAGER_NOTE = ("You run as a Harness Maxxing agent, in a conversation with your owner: you are the manager of this "
+MANAGER_NOTE = ("You run as a Kokpit Hub agent, in a conversation with your owner: you are the manager of this "
                 "agent. Your routine (the work your role describes for each run) never runs in this conversation: "
                 "when the owner asks for it now (\"run your routine\", \"launch your automation\", \"write today's "
                 "article\"...), run `maxxing agents run {path}` (alone on its line; a short instruction after it if "
@@ -781,7 +781,7 @@ MANAGER_NOTE = ("You run as a Harness Maxxing agent, in a conversation with your
                 "`on`, `off`; a schedule: `maxxing agents cron {path} --schedule \"0 8 * * *\" --prompt \"what to do\"`; "
                 "never edit agent.json by hand; run each `maxxing` command alone on its line, without "
                 "pipe, `;` or `&&`). A safety setting (sandbox, domains, keys, permission mode, approvals, trusting "
-                "outside events, writable folders, rules, tool lists, mailboxes, the Harness Browser (`set "
+                "outside events, writable folders, rules, tool lists, mailboxes, the Kokpit Browser (`set "
                 "browser.enabled=true`: on, with its project's profile; `browser.profile=<id>` another profile, "
                 "`browser.profile=` its project's again), the person's devices (`set devices='[\"dev_…\"]'`, ids from "
                 "`maxxing devices list`), budget, runs per hour, timeout) that only makes you safer (your sandbox on, "
@@ -1190,7 +1190,7 @@ def change_problem(d: dict) -> str:
     if not exists(path):
         return f"The agent {path or '?'} no longer exists (deleted or moved): nothing applied."
     if not isinstance(d.get("change"), dict):
-        return "This request was made by an older version of Harness Maxxing: nothing applied. Ask again."
+        return "This request was made by an older version of Kokpit Hub: nothing applied. Ask again."
     try:
         a = load(path)
         _not_broken(path, a)

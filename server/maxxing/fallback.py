@@ -165,7 +165,9 @@ def plan(meta: dict, cfg: dict, agent: dict | None, item: dict, engine: str, mod
     to = engines.caps(eng)["label"]
     why = WHY.get(kind, "it cannot run this turn")
     keep = {k: item[k] for k in ("refs", "silent_ok", "relay") if item.get(k)}
-    to_m = to + (f" ({mdl})" if mdl else "")
+    runs = mdl or pick({"fallback": {"engine": eng}}, engine, model, str(meta.get("model") or ""),
+                       str((agent or {}).get("model") or ""), cfg)[1]
+    to_m = to + (f" ({runs})" if mdl or runs != model else "")          # another model is never a surprise
     said = CONTINUE_TEXT.format(label=frm, why=why)
     files: list = []
     if kind == "refused":           # the engine never started: the next one has not seen the task, it gets it whole
@@ -185,11 +187,14 @@ def pick(item: dict, engine: str, model: str, own_model: str, agent_model: str, 
     if not eng or not engines.usable(eng):
         return engine, model
     mdl = str(fb.get("model") or "").strip()
-    if mdl and engines.model_fits(eng, mdl):
+    if mdl and (engines.model_fits(eng, mdl) or engines.mismatch(eng, mdl)):       # (the turn then says why it cannot)
         return eng, mdl
     if own_model and engines.model_fits(eng, own_model):
         return eng, own_model
-    return eng, engines.resolve_model(eng, agent_model, cfg)
+    ref = "" if engines.mismatch(eng, agent_model) else agent_model
+    if engines.unusable(eng, ref, cfg):                 # (the turn then says why it cannot)
+        return eng, engines.settings_of(cfg, eng)["model"]
+    return eng, engines.resolve_model(eng, ref, cfg)
 
 
 def handed(meta: dict, at: float | None) -> bool:

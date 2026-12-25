@@ -1,4 +1,5 @@
 ---
+hidden: yes
 section: Extending
 ---
 # Dashboard widgets
@@ -8,8 +9,7 @@ right edge to make it one, two or three columns wide (with a mouse; saved at onc
 its buttons (move, width, hide: the way of a phone and of the keyboard) and lists the hidden widgets under the grid,
 to show them again; **Done** leaves it. Refresh a card with its refresh button. In the
 [Windows layout](11-settings-and-keys.md) a widget can also sit on the desktop. **Settings -> Widgets** lists the widgets your extensions bring (switch one
-off, **Rescan** after a change) and its **Customize the dashboard** button opens the dashboard in edit mode. Widgets
-shared by other users are on the website: [harness-maxxing.com/community](https://harness-maxxing.com/community).
+off, **Rescan** after a change) and its **Customize the dashboard** button opens the dashboard in edit mode.
 
 Cards build themselves as they appear: numbers count up to their value, lists and tables rise in row by row,
 chart bars grow and lines draw, progress bars fill, and **Today's schedule** opens each job's line and drops its
@@ -22,7 +22,7 @@ until you need them (**Edit layout** shows them).
 
 **Make it yours** is the card at the end: click an example ("Today's Shopify sales", "Visitors on my
 website"...) and a new session opens in `system/harness` with the request already typed - send it, and
-Harness writes the widget in your extensions. Any request works the same way from any session: "add a widget
+Kokpit writes the widget in your extensions. Any request works the same way from any session: "add a widget
 that shows ...". Hide the card with **Edit layout** once you have yours.
 
 ## Built-in widgets
@@ -33,12 +33,12 @@ that shows ...". Hide the card with **Edit layout** once you have yours.
 | Tasks | a ring of the tasks done over 7 days with a bar per day, in progress, due today, overdue, the urgent tasks with their due date (red when late) and priority |
 | Today's schedule | the day of your scheduled jobs on a 00:00 - 24:00 line: one row per job, runs done (green, red if failed), runs still to come (hollow), the one running now (pulsing) and a "now" line; a job that runs too often for round dots gets thin bars, one per run at its exact time, and a job that runs every minute or so a band (done up to now, planned after); hover a dot or a bar for its time and duration |
 | Scheduled jobs | next runs and recent failures |
-| Server and usage | the usage of the active engine as round gauges - a Claude plan (5-hour window, week; the same figures as the bottom of the sidebar), a ChatGPT plan with Codex (its windows, once a turn has run), the credits of an OpenRouter key - then CPU, memory and disk as bars, uptime, health issues; an engine on an API key has no quota to show: only the server |
+| Server and usage | the usage of the active engine as round gauges - a Kokpit plan (5-hour window, week; the same figures as the bottom of the sidebar), a ChatGPT plan with Codex (its windows, once a turn has run), the credits of an OpenRouter key - then CPU, memory and disk as bars, uptime, health issues; an engine on an API key has no quota to show: only the server |
 | Memory backup | last run, age, repository |
 | Telegram | bot and link status |
 | Make it yours | how to get your own widgets, with examples that open a session ready to send |
 
-Your shop's sales (Shopify, WooCommerce, Stripe, PrestaShop…), your site's visitors, an ads account: ask Claude
+Your shop's sales (Shopify, WooCommerce, Stripe, PrestaShop…), your site's visitors, an ads account: ask Kokpit
 for a widget, it builds an extension that reads them (see below).
 
 ## Writing your own widget
@@ -48,7 +48,7 @@ HTML: the card is drawn by the app's design system, so it always looks right in 
 mode, on desktop and phone. (Need free-form drawing or interaction - a game, a canvas? See
 [HTML widgets](#html-widgets-games-custom-drawings) below.)
 
-The fastest way: ask Claude in a session, "create a dashboard widget that shows ...". The
+The fastest way: ask Kokpit in a session, "create a dashboard widget that shows ...". The
 `maxxing-extension` skill knows everything below.
 
 ### 1. Create the folder
@@ -99,7 +99,7 @@ def card(ctx):
 
 `card(ctx)` runs inside the server: use only the Python standard library, keep network calls short
 (timeout ≤ 10 s). Extension code runs on 4 threads of its own: code that never returns (a network call without a
-timeout) only blocks other extensions ("extensions are busy" until it returns), never the rest of Harness. An
+timeout) only blocks other extensions ("extensions are busy" until it returns), never the rest of Kokpit. An
 `api.py` must load in under 10 s (no network call at import time), or the extension shows an error. `ctx` contains:
 
 | Key | Value |
@@ -209,8 +209,3 @@ load libraries from a CDN `<script src="https://...">`); no `localStorage`/cooki
 none: save through `api.py` and `ctx["state_dir"]`). The refresh button of the card reloads the
 frame. Full example: `examples/extensions/snake-widget/` in the code directory.
 
-## Share a widget
-
-Widgets you made can go to the [community library](https://harness-maxxing.com/community): push the folder to a public
-GitHub repository and list it, or let Claude do it with an API key. The rules and the steps are in
-[Page extensions -> Publish yours](page-extensions#publish-yours).

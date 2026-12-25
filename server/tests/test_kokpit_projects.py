@@ -80,7 +80,16 @@ def test_link_and_unlink_an_existing_project(client, mx, monkeypatch):
     r = client.patch(f"/api/kokpit/projects/{name}", json={"kno": "prj_01a"})
     assert r.status_code == 200 and r.json()["kno"]["id"] == "prj_01a"
     r = client.patch(f"/api/kokpit/projects/{name}", json={"kno": "", "folder": ""})
-    assert r.json() == {"name": name, "folder": "", "kno": None}
+    assert r.json() == {"name": name, "folder": "", "kno": None, "pc": None}
+
+
+def test_a_new_folder_for_a_project(client, mx):
+    at = str(mx["tmp"])
+    r = client.post("/api/kokpit/folders", json={"parent": at, "name": "Mon jeu"})
+    assert r.status_code == 200 and r.json()["path"] == f"{at}/Mon jeu" and (mx["tmp"] / "Mon jeu").is_dir()
+    for body, code in (({"parent": at, "name": "Mon jeu"}, 409), ({"parent": at, "name": "../x"}, 422),
+                       ({"parent": at + "/nope", "name": "x"}, 404), ({"parent": "relative", "name": "x"}, 422)):
+        assert client.post("/api/kokpit/folders", json=body).status_code == code, body
 
 
 def test_connect_kno_in_one_click(client, mx, monkeypatch):
@@ -93,6 +102,34 @@ def test_connect_kno_in_one_click(client, mx, monkeypatch):
     assert r.status_code == 200, r.text
     assert r.json()["connected"] and "mcp --vault" in added[0]["command"]
     assert config.load_config()["memory_provider"] == "kno"
+
+
+def test_connecting_makes_the_first_vault_and_disconnecting_leaves_it(client, mx, monkeypatch):
+    from maxxing import kokpit_memory, mcp
+    exe, home = mx["tmp"] / "kno", mx["tmp"] / "home"
+    home.mkdir()
+    exe.write_text('#!/bin/sh\n[ "$1" = init ] && mkdir -p "$2" && touch "$2/kno.toml"\nexit 0\n')
+    exe.chmod(0o755)
+    monkeypatch.setattr(kokpit_projects, "kno_bin", lambda: str(exe))
+    monkeypatch.setattr(kokpit_projects.Path, "home", staticmethod(lambda: home))
+    monkeypatch.delenv("KNO_VAULT", raising=False)
+    kept = []
+    monkeypatch.setitem(mcp.__dict__, "servers", lambda: list(kept))
+    monkeypatch.setitem(mcp.__dict__, "add", lambda name, spec, where: kept.append({"id": "k", "name": name, "where": {"path": ""}}) or {"exposed": []})
+    monkeypatch.setitem(mcp.__dict__, "remove", lambda i: kept.clear())
+    s = client.get("/api/kokpit/kno").json()
+    assert s["installed"] and not s["available"] and not s["connected"]
+    (home / "KNO").mkdir()
+    (home / "KNO" / "mine.txt").write_text("not a vault")
+    assert client.post("/api/kokpit/kno/connect").status_code == 409             # never mixed with someone's files
+    (home / "KNO" / "mine.txt").unlink()
+    s = client.post("/api/kokpit/kno/connect").json()
+    assert s["connected"] and s["vault"] == str(home / "KNO")
+    # a harness without MCP servers gets the command, the others the tools
+    assert "kno_context then" in kokpit_memory.note() and f"{exe} -C {home / 'KNO'}" in kokpit_memory.note(mcp=False)
+    s = client.post("/api/kokpit/kno/disconnect").json()
+    assert not s["connected"] and s["available"] and (home / "KNO" / "kno.toml").is_file()
+    assert kokpit_memory.note() == "" == kokpit_memory.note(mcp=False)
 
 
 def test_kno_without_an_mcp_store_says_so_instead_of_failing(client, mx, monkeypatch):

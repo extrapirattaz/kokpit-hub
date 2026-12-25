@@ -283,4 +283,7 @@ def main(fl: dict) -> int:
             finish(rid, "end_turn", 12130)
         elif rid is not None:
             send(id=rid, error={"code": -32601, "message": "Method not found"})
+    if (store / "lingers").exists():                       # an agent that stays once its input is closed
+        import time
+        time.sleep(60)
     return 0

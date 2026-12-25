@@ -51,6 +51,10 @@ CAPS: dict = {
     "sandbox": "harness", "memory": "injected", "skills": True, "mcp": True, "cost": "reported", "quotas":
     False, "effort": [], "models": "provider", "images": False, "thinking": True, "agents": True, "oneshot": True, "via": list(providers.LOCAL_PROVIDER_IDS),
     "subagents": False, "ask_user": False, "voice": True,
+    "permissions": [
+        {"id": "auto", "name": "Auto", "kind": "full", "default": True, "cli": ["--auto"]},
+        {"id": "plan", "name": "Plan", "kind": "read", "cli": ["--agent", "plan"]},
+    ],
 }
 FORWARDED_ENV = ("MAXXING_OPENCODE_BIN", "FAKE_OPENCODE_DIR")   # what the runner unit receives (the binary, the test double)
 PIN = "2.6.7"                       # the OpenCode version Harness was tested with (bump: docs/dev/ENGINES.md)
@@ -275,6 +279,7 @@ class Turn(helper.Turn):
 
     def argv(self, binary: str) -> list[str]:
         b = [binary, "run", "--standalone", "--format", "json", "--thinking", "--auto", "-m", self.model]
+        b += ["--agent", "plan"] if self.spec.native == "plan" else []
         if self.thread:
             b += ["-s", self.thread]
         return b                                             # the message goes on stdin (it may start with "-")
@@ -336,6 +341,13 @@ def setup(run: "helper.Run") -> dict[str, str]:
     env["OPENCODE_CONFIG_CONTENT"] = json.dumps(config_for(run))
     env["PWD"] = run.cwd                                 # OpenCode takes its project from $PWD, not the real cwd
     return env
+
+
+def there(run: "helper.Run") -> tuple[Path, list[Path]]:
+    """What an OpenCode on a computer of the owner needs of its home here (helper.pack): the instructions files."""
+    named = [] if run.spec.ephemeral else helper.imported_files(run.cwd, run.spec.policy)
+    prompts = home() / "prompts" / f"{helper.safe_name(run.tid)}.md"
+    return home() / "home", [Path(f) for f in named] + ([prompts] if prompts.is_file() else [])
 
 
 def cleanup(run: "helper.Run") -> None:

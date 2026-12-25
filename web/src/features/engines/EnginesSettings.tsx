@@ -5,17 +5,20 @@
 import * as React from 'react'
 import { useSearchParams } from 'react-router'
 import { Check, Columns3, Download, Minus, Plus, X } from 'lucide-react'
-import { tDyn, useT, type TKey } from '@/i18n'
+import { tDyn, useLang, useT, type TKey } from '@/i18n'
 import { api } from '@/lib/api'
-import { useEngineCatalog, useEngines, useInstallEngine, useSaveEngines } from '@/lib/queries'
+import { useCheckEngine, useEngineCatalog, useEngines, useInstallEngine, useSaveEngines, useUpdateEngine } from '@/lib/queries'
 import type { Engine, EngineImpact } from '@/lib/types'
+import { fmtDate } from '@/lib/format'
 import { cn } from '@/lib/utils'
-import { Badge, Button, confirm, Skeleton, Spinner } from '@/components/ui'
+import { Badge, Button, confirm, Skeleton, Spinner, Switch } from '@/components/ui'
 import { Combobox } from '@/components/ui/combobox'
 import { Callout, SettingRow } from '@/features/common'
 import { ENGINE_UI } from '@/engines'
 import { SectionStack, SettingsCard } from '@/pages/settings/sections/ui'
 import { EngineLogo } from '@/engines/EngineLogo'
+import { inApp, usePcs } from '@/features/kokpit/pc'
+import { OnPcs, ThisPc } from '@/features/kokpit/PcHarnesses'
 import { inferenceOf, inferenceLabel } from '@/engines/inference'
 import { FallbackCard } from './FallbackCard'
 import { ProvidersSettingsSection } from './ProvidersSettings'
@@ -26,6 +29,7 @@ const COMPARE = 'compare'
 export function EngineSettingsSection() {
   const t = useT()
   const { data: st } = useEngines()
+  const pcs = usePcs()
   const [params, setParams] = useSearchParams()
   if (!st) return <Skeleton className="h-40" />
   const active = st.engines.find((e) => e.id === st.active) || st.engines[0]
@@ -49,7 +53,7 @@ export function EngineSettingsSection() {
             <Columns3 /> {t('engines.compare')}
           </Button>
         </div>
-        <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5" role="tablist" aria-label={t('engines.choose')} data-tour="engines">
+        <div className="mt-2 grid grid-cols-[repeat(auto-fill,minmax(10.75rem,1fr))] gap-2" role="tablist" aria-label={t('engines.choose')} data-tour="engines">
           {st.engines.map((e) => {
             const on = !compare && e.id === shown.id
             return (
@@ -73,14 +77,15 @@ export function EngineSettingsSection() {
                     <span className="truncate text-xs text-muted-foreground">{e.vendor}</span>
                   </span>
                 </span>
-                <span className="flex min-w-0 items-center justify-between gap-1.5">
-                  <TileState e={e} active={e.id === st.active} />
-                  {isBeta(e) && <span className="shrink-0 rounded bg-warning/15 px-1 text-[10px] font-medium uppercase text-warning">{t('engines.status.beta')}</span>}
-                </span>
+                <TileState e={e} active={e.id === st.active} />
               </button>
             )
           })}
         </div>
+      </SettingsCard>
+      <SettingsCard title={t('kok.pc.harness', { os: 'Windows' })} description={t('kok.pc.desc')}>
+        {inApp() ? <ThisPc /> : !pcs.length && <p className="text-sm text-muted-foreground">{t('kok.pc.openApp')}</p>}
+        {!inApp() && pcs.length > 0 && <p className="text-sm text-muted-foreground">{pcs.map((p) => p.name).join(' · ')}</p>}
       </SettingsCard>
       {compare ? <Matrix /> : <Panel key={shown.id} e={shown} active={active} />}
       <FallbackCard />
@@ -97,7 +102,7 @@ function TileState({ e, active }: { e: Engine; active: boolean }) {
       ? ['bg-muted-foreground/40', t('engines.status.planned')]
       : e.ready
         ? ['bg-success', t('engines.tile.ready')]
-        : e.pinned && !e.installed
+        : !e.installed
           ? ['bg-muted-foreground/40', t('engines.tile.missing')]
           : ['bg-warning', t('engines.tile.setup')]
   return (
@@ -180,11 +185,60 @@ export function ActiveEngineSetup() {
   )
 }
 
+/** The harness on this server: its version, whether it does a whole job through Kokpit, the newer one to move to. */
+function Program({ e }: { e: Engine }) {
+  const t = useT()
+  const lang = useLang()
+  const install = useInstallEngine()
+  const update = useUpdateEngine()
+  const check = useCheckEngine()
+  const save = useSaveEngines()
+  const busy = install.isPending || update.isPending || check.isPending || e.installing
+  const u = e.update
+  const v = String(e.installed || '')
+  const said = !e.installed
+    ? (e.pinned ? t('engines.install.missing', { pin: String(e.pinned) }) : t('engines.tile.missing'))
+    : !u?.tested
+      ? t('engines.install.installed', { v })
+      : u.tested.ok
+        ? t('engines.update.ok', { v, date: fmtDate(u.tested.at, lang) })
+        : t('engines.update.broken', { v, why: u.tested.error })
+  return (
+    <>
+      <SettingRow
+        label={t('engines.install.row')}
+        description={<>{said}{u?.refused && <span className="block">{t('engines.update.refused', { v: u.refused.version })}</span>}</>}
+      >
+        <span className="flex flex-wrap justify-end gap-2">
+          {!!e.installed && (
+            <Button size="sm" variant="ghost" onClick={() => check.mutate(e.id)} disabled={busy} loading={check.isPending} data-testid="engines-check">
+              {t('engines.update.check')}
+            </Button>
+          )}
+          {u?.available && (
+            <Button size="sm" variant="outline" onClick={() => update.mutate(e.id)} disabled={busy} data-testid="engines-update">
+              {update.isPending ? <Spinner /> : <Download />} {update.isPending ? t('engines.install.busy') : t('engines.update.to', { v: u.available })}
+            </Button>
+          )}
+          {(u ? u.install : !e.installed) && (
+            <Button size="sm" variant="outline" onClick={() => install.mutate(e.id)} disabled={busy} data-testid="engines-install">
+              {install.isPending || e.installing ? <Spinner /> : <Download />} {t(install.isPending || e.installing ? 'engines.install.busy' : 'engines.install.btn')}
+            </Button>
+          )}
+        </span>
+      </SettingRow>
+      {!!e.pinned && u && (
+        <SettingRow label={t('engines.update.auto')} description={t('engines.update.autoDesc')} htmlFor="engines-auto-update">
+          <Switch id="engines-auto-update" checked={u.auto} onCheckedChange={(on) => save.mutate({ auto_update: on })} />
+        </SettingRow>
+      )}
+    </>
+  )
+}
+
 /** One engine: the same blocks for all - state (program, sign-in, providers, the switch), models, its own settings. */
 function Panel({ e, active }: { e: Engine; active: Engine }) {
   const t = useT()
-  const install = useInstallEngine()
-  const busy = install.isPending || e.installing
   const ui = ENGINE_UI[e.id]
   return (
     <div className="grid gap-6" data-testid={`engine-panel-${e.id}`}>
@@ -202,18 +256,8 @@ function Panel({ e, active }: { e: Engine; active: Engine }) {
               <SwitchButton e={e} active={active} />
             </SettingRow>
           )}
-          {e.pinned && (
-            <SettingRow
-              label={t('engines.install.row')}
-              description={e.installed ? t('engines.install.installed', { v: String(e.installed), pin: e.pinned }) : t('engines.install.missing', { pin: e.pinned })}
-            >
-              {(!e.installed || e.installed !== e.pinned) && (
-                <Button size="sm" variant="outline" onClick={() => install.mutate(e.id)} disabled={busy} data-testid="engines-install">
-                  {busy ? <Spinner /> : <Download />} {t(busy ? 'engines.install.busy' : 'engines.install.btn')}
-                </Button>
-              )}
-            </SettingRow>
-          )}
+          <Program e={e} />
+          {e.status !== 'planned' && <OnPcs e={e} />}
           {e.providers.length > 0 && (
             <SettingRow label={t('engines.providers.row')}>
               <span className="flex flex-wrap justify-end gap-1.5">

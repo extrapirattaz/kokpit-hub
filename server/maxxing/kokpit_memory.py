@@ -26,6 +26,10 @@ NOTES = {
             "kno_log. " + _NO_FILES),
     "off": "This installation keeps no memory between sessions. " + _NO_FILES,
 }
+# a harness without MCP servers reaches the same vault with the program itself
+KNO_CLI = ("Your long-term memory is the KNO vault, through the `kno` command ({kno}; `--help` after a command lists its "
+           "options). At the start of a task run `{kno} context \"YOUR QUESTION\"` then `{kno} search \"WORDS\"`; record durable "
+           "facts with `{kno} write` (kno_write_note) and log finished work with `{kno} log` (kno_log). " + _NO_FILES)
 
 
 def provider(cfg: dict | None = None) -> str:
@@ -33,9 +37,16 @@ def provider(cfg: dict | None = None) -> str:
     return value if value in PROVIDERS else "files"
 
 
-def note(cfg: dict | None = None) -> str:
-    """Added to every turn's instructions; "" with the product's own files."""
-    return NOTES.get(provider(cfg), "")
+def note(cfg: dict | None = None, mcp: bool = True) -> str:
+    """Added to every turn's instructions; "" with the product's own files. `mcp`: the harness has MCP servers."""
+    name = provider(cfg)
+    if name == "kno" and not mcp:
+        import shlex
+
+        from . import kokpit_projects
+        exe, vault = kokpit_projects.kno_bin(), kokpit_projects.kno_vault(cfg)
+        return KNO_CLI.format(kno=shlex.join([exe, "-C", vault, "--agent", "kokpit-hub"])) if exe and vault else NOTES["off"]
+    return NOTES.get(name, "")
 
 
 AUTO_AGENT = ("You are an automatic agent: when a request will need looking at again later (new releases of the "
@@ -54,7 +65,7 @@ def auto_note(cfg: dict) -> str:
 
 def who_note(cfg: dict, model: str, sid: str, title: str, mode: str) -> str:
     """With KNO as memory: how this turn signs what it writes there, so the vault shows which model wrote it, from
-    which conversation, in which mode and for what (Taz, 19/12/2026)."""
+    which conversation, in which mode and for what."""
     if provider(cfg) != "kno":
         return ""
     goal = " ".join(str(title or "").split())[:120] or "not named yet"
@@ -113,6 +124,15 @@ def connect_kno(vault: str, kno_bin: str = "kno") -> int:
     mcp.add("kno", spec, None)
     config.update_config(memory_provider="kno", kno_vault=str(Path(vault).expanduser().resolve()))
     return sync(config.workspace(), "kno")
+
+
+def disconnect_kno() -> int:
+    """Back to the memory.md files. The vault itself is not touched."""
+    from . import mcp
+    for old in [s for s in mcp.servers() if s["name"] == "kno" and not s["where"]["path"]]:
+        mcp.remove(old["id"])
+    config.update_config(memory_provider="files")
+    return sync(config.workspace(), "files")
 
 
 ABOUT_FIELDS = {"full_name": 80, "email": 120, "phone": 40}

@@ -134,4 +134,4 @@ def test_the_engine_catalogue_reads_folded_values_and_leaves_manual_skills_out(m
         (d / name / "SKILL.md").write_text(f"---\nname: {name}\n{body}---\nbody\n")
     monkeypatch.setattr(config, "claude_dir", lambda: mx["tmp"] / "no-claude")
     text = eskills.catalogue(str(mx["ws"]))
-    assert "manual" not in text and "- auto: Write the weekly report (" in text
+    assert "- manual" not in text and "- auto: Write the weekly report\n" in text + "\n"

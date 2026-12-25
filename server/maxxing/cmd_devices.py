@@ -1,4 +1,4 @@
-"""`maxxing devices` - the person's devices Claude may use (maxxing/devices), from a terminal.
+"""`maxxing devices` - the person's devices Kokpit may use (maxxing/devices), from a terminal.
 Claude uses them with the tools of the `harness-devices` MCP server, never with this command.
 
     maxxing devices list [--json]               devices (online, rights, access), codes and requests waiting
@@ -45,11 +45,11 @@ def _configure(p) -> None:
     s = sub.add_parser("rename", help="rename a device")
     s.add_argument("id")
     s.add_argument("name")
-    s = sub.add_parser("mode", help="view (Claude looks), power (+ the computer's models, renders and connection) or "
+    s = sub.add_parser("mode", help="view (Kokpit looks), power (+ the computer's models, renders and connection) or "
                                     "control (+ clicks, typing, terminal)")
     s.add_argument("id")
     s.add_argument("mode", choices=["view", "power", "control"])
-    s = sub.add_parser("screen", help="several screens, Harness Link before 0.2: the one Claude sees and uses")
+    s = sub.add_parser("screen", help="several screens, Harness Link before 0.2: the one Kokpit sees and uses")
     s.add_argument("id")
     s.add_argument("screen", help="the screen number (maxxing devices list) or main")
     s = sub.add_parser("access", help="which projects and agents may use it")
@@ -57,7 +57,7 @@ def _configure(p) -> None:
     s.add_argument("--all", action="store_true", help="every project and agent")
     s.add_argument("--project", action="append", default=[], help="a project name (repeatable)")
     s.add_argument("--agent", action="append", default=[], help="an agent path, projects/<p>/topics/<t>/agents/<a>")
-    s = sub.add_parser("functions", help="what Claude may use on it now: its mode, and what the device itself turned off "
+    s = sub.add_parser("functions", help="what Kokpit may use on it now: its mode, and what the device itself turned off "
                                          "(there: harness-link deny / allow ...)")
     s.add_argument("id")
     sub.add_parser("enable", help="switch the feature on (Settings -> Features)")
@@ -152,7 +152,7 @@ def _handler(a) -> int:
             if _local_only(base):
                 print(f"Warning: {base} only works on this server itself, not from another device. Give the address "
                       "the device reaches this server at: maxxing devices add --url https://ui.example.com (or set the "
-                      "public address of Harness).", file=sys.stderr)
+                      "public address of Kokpit).", file=sys.stderr)
             cmds = dist.commands(base, code)
             print(f"Code {code} - valid 15 minutes, once. Do not share it.")
             if a.os in ("", "linux", "darwin"):
@@ -167,7 +167,7 @@ def _handler(a) -> int:
             print("Then accept the device: maxxing devices confirm <id> (or Settings -> Devices).")
             if a.os != "android":
                 print("On a computer, Harness Link runs only in that terminal window; later, type harness-link in a "
-                      "terminal whenever Claude may use it.")
+                      "terminal whenever Kokpit may use it.")
             return 0
         dev = store.resolve(a.id)
         if dev is None:
@@ -198,7 +198,7 @@ def _handler(a) -> int:
             n = -1 if want == "main" else int(want)
             if "follow" in (dev.get("caps") or []):
                 print(f"{dev['name']}: Harness Link shows the screen of the active window by itself, nothing to choose "
-                      "(Claude looks at another one with screenshot `screen`)")
+                      "(Kokpit looks at another one with screenshot `screen`)")
                 return 0
             out = store.update(dev["id"], display=n)
             print(f"{dev['name']}: " + ("the main screen" if out.get("display", -1) < 0 else f"screen {out['display']}") +
@@ -224,4 +224,4 @@ def _handler(a) -> int:
     return 2
 
 
-cli.register("devices", "the person's devices Claude may use (computers, phones with Harness Link)", _configure, _handler)
+cli.register("devices", "the person's devices Kokpit may use (computers, phones with Harness Link)", _configure, _handler)

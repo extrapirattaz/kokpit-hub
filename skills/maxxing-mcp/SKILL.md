@@ -1,11 +1,11 @@
 ---
 name: maxxing-mcp
-description: Add, connect, check or remove an MCP server for Claude Code in Harness Maxxing (Settings -> MCP). Use when the user wants Claude to use a service through MCP ("connect the Google Ads MCP", "add the Notion MCP", "install this MCP server", a URL ending in /mcp or /sse, an `npx …-mcp` command), when an MCP tool is missing or "needs authentication", or asks which MCP servers exist.
+description: Add, connect, check or remove an MCP server for Claude Code in Kokpit Hub (Settings -> MCP). Use when the user wants Claude to use a service through MCP ("connect the Google Ads MCP", "add the Notion MCP", "install this MCP server", a URL ending in /mcp or /sse, an `npx …-mcp` command), when an MCP tool is missing or "needs authentication", or asks which MCP servers exist.
 ---
 
 # MCP servers
 
-Harness lists every MCP server of Claude Code in **Settings -> MCP**: where it applies (every session, or one
+Kokpit lists every MCP server of Claude Code in **Settings -> MCP**: where it applies (every session, or one
 topic), its state (Connected / To connect / Error / To approve) and the buttons Connect and Remove.
 Docs: `docs/user/28-mcp.md` (Docs -> MCP servers).
 
@@ -26,7 +26,7 @@ maxxing mcp remove notion [--where …]
   or ask the user to add it in Settings -> Keys) and reference it as `${NAME}`. `maxxing mcp add` makes the
   referenced keys available to sessions (vault flag `expose`).
 - Do not edit `.claude.json` by hand, and do not use `claude mcp add` directly: `maxxing mcp` writes in the
-  Claude Code folder Harness uses (it can differ from `~/.claude`).
+  Claude Code folder Kokpit uses (it can differ from `~/.claude`).
 - The new server is loaded by the **next** turn: say so ("it will be available from your next message").
 
 ## Connect (OAuth)

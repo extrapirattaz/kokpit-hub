@@ -225,7 +225,7 @@ def _copy(src: Path, dst: Path) -> int:
     return n
 
 
-RULES = """# Jarvis's rules (Settings of Jarvis: written by Harness, do not edit)
+RULES = """# Jarvis's rules (Settings of Jarvis: written by Kokpit, do not edit)
 
 - Rights: {rights}
 - Ask first: {ask}
@@ -251,7 +251,7 @@ def _write_rules(tdir: Path) -> None:
              "follow-up of it gets the work (`maxxing sessions send <id>`), never one of another topic; `sessions new` refuses "
              "while there are reusable ones, closest first (`--fresh \"<why>\"` = another subject on purpose, shown to the owner)" if s["reuse"]
              else "new work always gets a new session (a follow-up of work on your board still goes to its session)")
-    archive = ("when you close work (`maxxing jarvis work close`), Harness archives its session if you started it and "
+    archive = ("when you close work (`maxxing jarvis work close`), Kokpit archives its session if you started it and "
                "the owner never wrote in it; it comes back by itself when you send to it again" if s["archive_done"]
                else "closing work leaves its session as it is")
     text = RULES.format(rights=rights, ask=ask, daily=daily, reuse=reuse, archive=archive)

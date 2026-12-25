@@ -95,6 +95,7 @@ export function ApprovalCard({ approval: a, className, plain }: { approval: Appr
             <ToolInput name={a.tool} kind={kind} input={a.input} diff={diff} display={null} />
           )}
         </Sensitive>
+        {a.why && <p className="text-xs text-muted-foreground" data-testid="approval-why">{t('approval.why', { why: a.why })}</p>}
         {a.clipped && <p className="text-xs text-warning">{t('approval.clipped')}</p>}
         <div className="flex min-w-0 flex-wrap items-center gap-2">
           <Input

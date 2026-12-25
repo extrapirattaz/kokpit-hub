@@ -1,15 +1,16 @@
 ---
-section: Using Harness Maxxing
+hidden: yes
+section: Using Kokpit Hub
 ---
 # Tasks
 
 The **Tasks** page shows your tasks by project, as a kanban board (To do / Doing / Done), a week, a
-calendar or a list. It is stored in a plain JSON file in your workspace, `tasks.json`, so Claude can read
+calendar or a list. It is stored in a plain JSON file in your workspace, `tasks.json`, so Kokpit can read
 and update it too.
 
 Tasks is optional: switch it on or off in **Settings -> Features -> Tasks**. It is off on a new install and
 stays on for installs that already had it. Off hides the **Tasks** entry of the sidebar (and its shortcut) and
-the dashboard widget; nothing is deleted: `tasks.json` stays in the workspace, Claude can still read and change it
+the dashboard widget; nothing is deleted: `tasks.json` stays in the workspace, Kokpit can still read and change it
 (skill `maxxing-tasks`), and everything is back as it was when you switch it on again.
 
 ## Projects
@@ -62,14 +63,14 @@ At the top right of the page: the view switch, **By project** (board, All tasks)
   filters show as chips above the tasks, × removes one. To find a task by its words, use **Ctrl/⌘+K**.
 - The dashboard widget **Tasks** summarizes what is in progress and due.
 
-## Asking Claude
+## Asking Kokpit
 
 In any session: "add a task to call the accountant on Friday", "what is due this week?", "close
 the launch tasks". The `maxxing-tasks` skill knows the file format and writes it safely. The page
 refreshes by itself within seconds.
 
-When Claude changes the file while you edit a task on the page, both changes are kept: yours is applied
-on top of the file as Claude left it.
+When Kokpit changes the file while you edit a task on the page, both changes are kept: yours is applied
+on top of the file as Kokpit left it.
 
 ## From a task to a merged pull request
 
@@ -83,11 +84,11 @@ From there the task follows its session by itself:
 - it moves to **In progress** when the session starts;
 - its card shows the branch, then the pull request and its checks (passed, failed, still running) once the
   session opened one (Changes -> Pull request);
-- when the pull request is merged - in Harness or on GitHub - the task moves to **Done** and the copy is
+- when the pull request is merged - in Kokpit or on GitHub - the task moves to **Done** and the copy is
   removed. A copy that holds work not saved is kept: the session says so.
 - merging the copy from the session (without a pull request) delivers the task the same way.
 
-GitHub is read every 3 minutes, and at once when Harness opens or merges the pull request. A task whose
+GitHub is read every 3 minutes, and at once when Kokpit opens or merges the pull request. A task whose
 topic has no repository is still linked to its session (**Open its session**), without the rest.
 
 ## Tasks that wait for others
@@ -99,7 +100,7 @@ on a separate copy of the same repository, whose base then holds what was merged
 A task that has been waiting for more than 24 hours says so once in the notifications: nothing waits forever
 without you knowing.
 
-**Split into smaller tasks** (a task with a topic and no session yet) asks Claude, in a session in plan mode that
+**Split into smaller tasks** (a task with a topic and no session yet) asks Kokpit, in a session in plan mode that
 changes no file, to read the code and propose 2 to 8 smaller tasks, each able to wait for the ones before it. The
 proposal shows in the sheet: **Add them to the board** creates them (same topic, project and labels, with their
 waits), **Discard** drops it. Nothing is created before you accept.
@@ -121,7 +122,7 @@ waits), **Discard** drops it. Nothing is created before you accept.
 
 - `status`: `todo`, `doing`, `done`; `priority`: 0–3; `due`: `YYYY-MM-DD` or `null`.
 - A started task also has `session` (the id of its session) and `work` (branch, pull request, checks),
-  written by Harness: leave them as they are.
+  written by Kokpit: leave them as they are.
 - A project with `workspace` follows that workspace project; `hidden: true` leaves it out of the projects
   column.
 - Unknown fields are preserved, so you can add your own.
@@ -131,4 +132,4 @@ waits), **Discard** drops it. Nothing is created before you accept.
   default (to do, no date) but stays as written in the file until you change that field in the page; a
   project written without an `id` gets one instead of being dropped.
 - If the file is not valid JSON, the page shows an error and never overwrites it: fix the file
-  (or ask Claude to) and reload.
+  (or ask Kokpit to) and reload.

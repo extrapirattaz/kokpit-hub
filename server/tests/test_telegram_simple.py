@@ -46,7 +46,7 @@ async def test_simple_mode_no_threads_and_replies_continue(api, tg, svc):
     assert gateway.mode() == "simple" and gateway.status()["mode"] == "simple"
     await asyncio.sleep(0.3)
     assert not tg.sent("createForumTopic")                       # no Crons / Alerts / Notifications either
-    assert "reply to a message" in _bot("Linked to Harness", tg)["text"]
+    assert "reply to a message" in _bot("Linked to Kokpit", tg)["text"]
     sid, mid = await _start(tg, svc)
     assert svc.sessions[sid]["path"] == TOPIC and svc.sessions[sid]["source"] == "telegram"
     assert not tg.sent("createForumTopic")

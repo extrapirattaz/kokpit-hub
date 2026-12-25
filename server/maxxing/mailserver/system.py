@@ -58,7 +58,7 @@ def _sh(*cmd: str, timeout: int = 120, input: str | None = None, env: dict | Non
 
 # ---- can this machine host it? ------------------------------------------------------------------------------------
 
-WHY_NOT = {"not_root": "the mail server needs Harness to run as root",
+WHY_NOT = {"not_root": "the mail server needs Kokpit to run as root",
            "not_debian": "the mail server installs on Debian and Ubuntu (apt and systemd)"}
 
 

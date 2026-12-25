@@ -91,8 +91,8 @@ def _opts(**kw):
 
 
 def _in_channel(ch, core, conv=f"{CHAN};messageid=1699", user=OWNER, mention=True, team=None, text="hi bot"):
-    ents = [{"type": "mention", "text": "<at>Harness</at>", "mentioned": {"id": f"28:{APP}"}}] if mention else []
-    act = activity(text=("<at>Harness</at> " if mention else "") + text, entities=ents,
+    ents = [{"type": "mention", "text": "<at>Kokpit</at>", "mentioned": {"id": f"28:{APP}"}}] if mention else []
+    act = activity(text=("<at>Kokpit</at> " if mention else "") + text, entities=ents,
                    **{"from": {"id": "29:u", "aadObjectId": user, "name": "Ada"}},
                    conversation={"id": conv, "conversationType": "channel"},
                    channelData={"team": team or {"id": TEAMID}, "channel": {"id": conv.split(";")[0]}})

@@ -17,6 +17,7 @@ type ptyShell struct {
 	f    *os.File
 	cmd  *exec.Cmd
 	once sync.Once
+	done chan struct{} // closed once the program ended
 }
 
 func startPty(cols, rows int) (endpoint, error) {
@@ -24,14 +25,30 @@ func startPty(cols, rows int) (endpoint, error) {
 	if sh == "" || !filepath.IsAbs(sh) {
 		sh = "/bin/sh"
 	}
-	c := exec.Command(sh, "-l")
-	c.Dir = homeDir()
-	c.Env = append(os.Environ(), "TERM=xterm-256color", "HARNESS_LINK=1")
+	return startPtyOf([]string{sh, "-l"}, homeDir(), append(os.Environ(), "TERM=xterm-256color", "HARNESS_LINK=1"), cols, rows)
+}
+
+func startPtyOf(argv []string, dir string, env []string, cols, rows int) (terminal, error) {
+	c := exec.Command(argv[0], argv[1:]...)
+	c.Dir, c.Env = dir, env
 	f, err := pty.StartWithSize(c, &pty.Winsize{Cols: uint16(cols), Rows: uint16(rows)})
 	if err != nil {
 		return nil, &opError{"failed", "cannot open a terminal: " + shortErr(err)}
 	}
-	return &ptyShell{f: f, cmd: c}, nil
+	p := &ptyShell{f: f, cmd: c, done: make(chan struct{})}
+	go func() {
+		_ = c.Wait()
+		close(p.done)
+	}()
+	return p, nil
+}
+
+// wait says the program's exit code once it ended.
+func (p *ptyShell) pid() int { return p.cmd.Process.Pid }
+
+func (p *ptyShell) wait() int {
+	<-p.done
+	return p.cmd.ProcessState.ExitCode()
 }
 
 func (p *ptyShell) Read(b []byte) (int, error)  { return p.f.Read(b) }
@@ -49,7 +66,6 @@ func (p *ptyShell) Close() error {
 			_ = p.cmd.Process.Kill()
 		}
 		p.f.Close()
-		go p.cmd.Wait()
 	})
 	return nil
 }

@@ -4046,7 +4046,7 @@ def feed_message(ev: dict) -> tuple[str, dict]:
     parts = fmt.render(fmt.head(raw, 700), fmt.LIMIT - _u16(top) - _u16(foot) - 3)
     body = (parts[0] + "\n…" if len(parts) > 1 else parts[0]) if parts else ""
     text = top + (f"\n{body}" if body else "") + foot
-    row = [{"text": "🤖 Ask Harness", "callback_data": f"f:{ev['id']}"}]
+    row = [{"text": "🤖 Ask Kokpit", "callback_data": f"f:{ev['id']}"}]
     url = _https_url(ev.get("url") or "")
     if url:
         row.append({"text": "Open", "url": url})
@@ -4095,7 +4095,7 @@ def send_test() -> dict:
     Sending only proves the bot can WRITE; what it receives depends on the poller (running, last
     successful getUpdates) and on no webhook being set -> {ok, sent, poller:{running, last_poll_ok,
     last_poll_age, error, error_code}, webhook:{url, pending_updates, last_error}|None, problems:[str]}."""
-    sent = _send_sync(ROOT, ["✅ <b>Kokpit Hub</b> is connected. Write here to talk to Harness."], False)
+    sent = _send_sync(ROOT, ["✅ <b>Kokpit Hub</b> is connected. Write here to talk to Kokpit."], False)
     st = status()
     webhook = None
     tok = token()

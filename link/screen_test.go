@@ -34,12 +34,12 @@ func TestScreenFollowsTheActiveWindow(t *testing.T) {
 	a.claude.Store(true)
 	a.serve(request{T: "shot", ID: []byte(`3`), Live: true})
 	if be.info.Display != 1 {
-		t.Fatal("the live view changed Claude's screen")
+		t.Fatal("the live view changed Kokpit's screen")
 	}
 	a.claude.Store(false)
 	a.serve(request{T: "shot", ID: []byte(`4`), Live: true})
 	if be.info.Display != 0 {
-		t.Fatal("the live view does not follow the active window when Claude is not acting")
+		t.Fatal("the live view does not follow the active window when Kokpit is not acting")
 	}
 	// Claude looks at a given screen once
 	a.serve(request{T: "shot", ID: []byte(`5`), Display: &one})
@@ -47,12 +47,12 @@ func TestScreenFollowsTheActiveWindow(t *testing.T) {
 		t.Fatal("display of a shot ignored")
 	}
 	// a click goes to the screen of Claude's last picture
-	a.serve(request{T: "shot", ID: []byte(`6`), Live: true}) // focus 0, Claude not acting: back to 0
+	a.serve(request{T: "shot", ID: []byte(`6`), Live: true}) // focus 0, Kokpit not acting: back to 0
 	x, y := 10.0, 10.0
 	be.ops = nil
 	a.serve(request{T: "input", ID: []byte(`7`), A: "click", X: &x, Y: &y, SW: 1280, SH: 1024, Display: &one})
 	if be.info.Display != 1 || !strings.Contains(strings.Join(be.ops, ","), "display 1") {
-		t.Fatalf("the click was not on Claude's screen: %v", be.ops)
+		t.Fatalf("the click was not on Kokpit's screen: %v", be.ops)
 	}
 }
 

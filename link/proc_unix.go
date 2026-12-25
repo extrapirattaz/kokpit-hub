@@ -18,3 +18,11 @@ func killTree(c *exec.Cmd) {
 	}
 	c.WaitDelay = killGrace
 }
+
+// ownConsole: nothing to do, killTree gave it its own process group.
+func ownConsole(*exec.Cmd) {}
+
+// interruptRun is Ctrl+C for c and what it started.
+func interruptRun(c *exec.Cmd) { _ = syscall.Kill(-c.Process.Pid, syscall.SIGINT) }
+
+func pressCtrlC(int) error { return nil }

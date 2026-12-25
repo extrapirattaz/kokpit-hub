@@ -53,7 +53,7 @@ VENDOR_MODELS = "openrouter/x-ai/"           # its vendor's models in the catalo
 WINDOW = 256_000
 API_DOMAINS = ["openrouter.ai", "api.x.ai"]
 NOTE = ["Its cost is an estimate at list prices, from the tokens it reports.",
-        "Its sub-agents, workflows and memory are off, its own scheduled tasks stop with the message (use Harness's "
+        "Its sub-agents, workflows and memory are off, its own scheduled tasks stop with the message (use Kokpit's "
         "scheduled jobs), and each new session sends about 15,000 tokens of its own instructions.",
         "It takes about 200 MB of disk once installed."]
 

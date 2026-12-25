@@ -56,7 +56,7 @@ func TestTrailerParsing(t *testing.T) {
 			t.Errorf("%s: accepted %+v", name, tr)
 		}
 	}
-	for _, s := range []string{"http://127.0.0.1:8787", "http://localhost", "https://x.y/sub"} {
+	for _, s := range []string{"http://127.0.0.1:8787", "http://localhost", "http://192.168.1.6:8787", "http://10.0.0.2", "https://x.y/sub"} {
 		if _, err := validateServer(s); err != nil {
 			t.Errorf("%s refused: %v", s, err)
 		}

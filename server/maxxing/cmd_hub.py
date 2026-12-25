@@ -53,7 +53,7 @@ def _configure(p) -> None:
     s.add_argument("--name")
     s.add_argument("--domain")
     s.add_argument("--brand")
-    s.add_argument("--share", choices=["on", "off"], help="a folder every account and this Harness read and write")
+    s.add_argument("--share", choices=["on", "off"], help="a folder every account and this Kokpit read and write")
     _limits_args(s)
     s = sub.add_parser("rule", help="who decides a feature: all (everyone the same), account (you, one by one), free")
     s.add_argument("feature")
@@ -108,7 +108,7 @@ def _run(a, cmd, config, hub) -> int:   # noqa: C901 - one branch per sub-comman
     if cmd in ("enable", "disable"):
         from . import managed
         if cmd == "enable" and managed.active():
-            print("This Harness is itself an account of a Hub: it cannot host accounts", file=sys.stderr)
+            print("This Kokpit is itself an account of a Hub: it cannot host accounts", file=sys.stderr)
             return 1
         config.update_config(accounts_feature=cmd == "enable")
         print("Accounts: " + ("on (the Accounts page; next: maxxing hub check)" if cmd == "enable" else "off"))
@@ -125,7 +125,7 @@ def _run(a, cmd, config, hub) -> int:   # noqa: C901 - one branch per sub-comman
                  "no_domain": "no domain for the accounts: maxxing hub org --domain example.com "
                               "(DNS: *.example.com -> this server)",
                  "no_caddy": "Caddy is not serving this server (accounts need HTTPS addresses): install with ACCESS=domain",
-                 "managed": "this Harness is itself an account of a Hub"}
+                 "managed": "this Kokpit is itself an account of a Hub"}
         print(f"Incus: {c['version'] or 'missing'}   pool: {(c['pool'] or {}).get('driver') or '-'}   "
               f"network: {'yes' if c['network'] else 'no'}   domain: {c['domain'] or '-'}")
         for p in c["problems"]:
@@ -205,7 +205,7 @@ def _run(a, cmd, config, hub) -> int:   # noqa: C901 - one branch per sub-comman
         return 0
     if cmd == "create":
         acc = hub.create(a.id, a.name, _stdin_secret("Password of the account"), _limits(a), None, a.claude)
-        print(f"Creating {acc['id']} (several minutes: the container, then Harness inside)...")
+        print(f"Creating {acc['id']} (several minutes: the container, then Kokpit inside)...")
         acc = hub.provision(acc["id"])
         print(f"Ready: {hub.url_of(acc['id'])}")
         return 0
@@ -288,14 +288,14 @@ def _managed_handler(a) -> int:
         return 0
     if cmd == "release":
         if not a.yes:
-            print("This Harness leaves its organization's rules (keys and connection of the organization are "
+            print("This Kokpit leaves its organization's rules (keys and connection of the organization are "
                   "removed, your data stays). Add --yes to do it.", file=sys.stderr)
             return 2
-        print("Released" if managed.release() else "This Harness is not an account of a Hub")
+        print("Released" if managed.release() else "This Kokpit is not an account of a Hub")
         return 0
     pub = managed.public()
     if not pub:
-        print("This Harness is its own (not an account of a Hub)")
+        print("This Kokpit is its own (not an account of a Hub)")
         return 0
     print(f"Account {pub['account']} of {pub['org'] or 'an organization'}")
     for k, v in pub["locked"].items():
@@ -307,7 +307,7 @@ def _managed_handler(a) -> int:
     return 0
 
 
-cli.register("hub", "several accounts on this server, each with a Harness of its own (the Accounts page)",
+cli.register("hub", "several accounts on this server, each with a Kokpit of its own (the Accounts page)",
              _configure, _handler)
-cli.register("managed", "this Harness as an account of a Hub: what its organization decides",
+cli.register("managed", "this Kokpit as an account of a Hub: what its organization decides",
              _managed_configure, _managed_handler)

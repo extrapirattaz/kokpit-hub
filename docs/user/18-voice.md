@@ -4,8 +4,8 @@ section: Connectivity
 # Voice messages
 
 Talk instead of typing - in the browser with the mic button, and from your phone with Telegram voice
-notes. Claude cannot listen to audio, so your recording is first turned into text **on your server**;
-the transcript is what Claude reads.
+notes. Kokpit cannot listen to audio, so your recording is first turned into text **on your server**;
+the transcript is what Kokpit reads.
 
 ## Choose an engine (Settings -> Voice)
 
@@ -45,13 +45,13 @@ Language) if you always speak the same one, or for very short or noisy notes.
   while holding, press **Esc** or ✕ to cancel.
 - **When you stop, the voice message is sent right away**, like on Telegram: it appears in the
   conversation as one bubble: a round mic button (tap it to listen to the recording, again to pause)
-  and, next to it, the transcript once the server has made it; the transcript then goes to Claude. You can keep talking or typing meanwhile: the next messages wait their turn.
+  and, next to it, the transcript once the server has made it; the transcript then goes to Kokpit. You can keep talking or typing meanwhile: the next messages wait their turn.
   The recording is saved in the topic (`attachments/YYYY-MM/voice-….webm`).
 - Prefer to read the text before sending? Turn off **Settings -> Voice -> Send voice messages right
   away**: the transcript is then inserted at the cursor so you can fix it, or sent as text with
   **Send automatically**.
 - If the transcription fails (or nothing was heard), the recording stays in the conversation and
-  nothing is sent to Claude; send it again or type your message.
+  nothing is sent to Kokpit; send it again or type your message.
 - Browsers only give access to the microphone on **HTTPS** pages (or `localhost`). With a domain
   (Caddy) it just works; over plain `http://<tailscale-ip>` it does not - use an HTTPS access mode or
   an SSH tunnel to `localhost`.
@@ -65,7 +65,7 @@ Language) if you always speak the same one, or for very short or noisy notes.
   took.
 
 ## Listen to an answer
-**Right click** an answer (a **long press** on a phone) -> **Listen**. Harness reads it aloud with Piper, the voice of
+**Right click** an answer (a **long press** on a phone) -> **Listen**. Kokpit reads it aloud with Piper, the voice of
 this server (the one of the voice mode: install it from Settings -> Voice -> Voice mode), in the language of the answer
 - English, French, German, Spanish or Chinese - with the voice you chose for that language, else the default one. The
 voice is downloaded the first time a language is read (about 60 MB; the message tells you and offers to install it).
@@ -80,7 +80,7 @@ Send a **voice note** or a **round video note** in a session thread (an audio fi
 1. the bot replies with `🎤 <transcript>`,
 2. the transcript is sent to the topic's session as your message (the audio file is attached, saved
    under `<topic>/attachments/voice/YYYY-MM/`),
-3. Claude answers as usual.
+3. Kokpit answers as usual.
 
 If voice messages are off, the bot replies with a short hint instead.
 
@@ -91,10 +91,10 @@ second notification). A long answer is spoken from its start - about a minute an
 Code blocks and addresses are skipped. It uses the local voice of Settings -> Voice -> Voice mode (Piper must be
 installed there), in the language of the answer; nothing is sent if the voice is not ready.
 
-## Voice mode (talk with Harness)
+## Voice mode (talk with Kokpit)
 The **voice mode** button (sound waves, in the bar of a session, or next to *Send* on an agent's page) starts a call. A voice answers you at once and
 talks with you; anything real (look something up, check, change, create...) it hands to the session - the same
-Claude, with its files and tools - **in your own words**, and tells you the outcome when the session is done.
+Kokpit, with its files and tools - **in your own words**, and tells you the outcome when the session is done.
 Everything handed over appears in the session as your messages, so nothing happens out of sight.
 
 - **While it works**, keep talking: ask where it is at, or add something ("also check the blog"): what you add
@@ -110,13 +110,13 @@ Everything handed over appears in the session as your messages, so nothing happe
 - A short rising tone tells you the call is connected, a falling one that it ended.
 - **Hang up** with the red button.
 - **Settings -> Voice -> Voice mode** also chooses the voice:
-  - **On this server** (default): free and private. It hears you with the engine above, talks with a Claude model
-    (Sonnet by default: better decisions; Haiku answers faster) and speaks with Piper (install it from the card:
+  - **On this server** (default): free and private. It hears you with the engine above, talks with a
+    local model and speaks with Piper (install it from the card:
     about 150 MB). Choose its **voice** (French, English, German, Spanish and Chinese voices, each downloaded when chosen: about 60 MB,
     Chinese 210 MB) and its **speed**. The voice always matches the language of what it says. There is **no Japanese
     voice**: the only free one forbids commercial use, so Japanese text is not read aloud (use a cloud voice for a call in Japanese).
   - **Cloud (realtime)**: OpenAI Realtime or Gemini Live, under a second, very natural, about 1 to 5 cents a minute
-    on your own key, with the same rules. Harness finds the keys in the Keys vault (`OPENAI_API_KEY`,
+    on your own key, with the same rules. Kokpit finds the keys in the Keys vault (`OPENAI_API_KEY`,
     `GEMINI_API_KEY`, or any key whose name contains OPENAI / GEMINI) and asks which one to use when there are
     several. Your key never leaves the server: each call gets a short-lived token. The audio goes to that provider.
     A long call goes on by itself when the provider renews its connection (Gemini every 10 minutes or so), and
@@ -126,9 +126,9 @@ Everything handed over appears in the session as your messages, so nothing happe
 
 **Settings -> Voice -> Voice mode -> Wake word** (off by default): choose a phrase (1 to 5 words, in any language),
 turn it on, and saying it starts the voice mode of the session open in front of you, hands free. What you say right
-after the phrase ("Hey Harness, what is on my list today?") is your first message of the call.
+after the phrase ("Hey Kokpit, what is on my list today?") is your first message of the call.
 
-- It listens only while a Harness tab is **visible** and the microphone was allowed (turning it on asks once).
+- It listens only while a Kokpit tab is **visible** and the microphone was allowed (turning it on asks once).
 - It needs the **local dictation** (Whisper on this server, Settings -> Voice): each burst of speech goes to your
   server only, is heard there and deleted at once. Nothing goes to an outside service, nothing is kept or logged.
 - A noisy room may start it now and then: choose a phrase of 2 or 3 words that you do not say otherwise.

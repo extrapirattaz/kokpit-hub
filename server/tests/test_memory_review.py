@@ -205,7 +205,7 @@ def test_by_default_the_daily_look_creates_the_skill_and_never_overwrites_one(cl
     model.answers = [SKILL]
     assert [x["level"] for x in mr.daily()] == ["skill", "topic"]
     f = config.workspace() / T / ".claude" / "skills" / "new-product-sheet" / "SKILL.md"
-    assert "Written by Harness from repeated sessions" in f.read_text()
+    assert "Written by Kokpit from repeated sessions" in f.read_text()
     assert "- Weights are written without a unit." in (config.workspace() / T / "memory.md").read_text()
     sk = next(e for e in _events() if e["title"].startswith("Skill created for acme / blog: new-product-sheet"))
     assert client.post(f"/api/feed/{sk['id']}/act/undo").status_code == 200

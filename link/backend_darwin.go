@@ -363,7 +363,7 @@ func terminalApp() string {
 
 func screenOffText() string {
 	t := terminalApp()
-	return "Screen Recording is off for " + t + ": Claude cannot see the screen. In System Settings > Privacy & " +
+	return "Screen Recording is off for " + t + ": Kokpit cannot see the screen. In System Settings > Privacy & " +
 		"Security > Screen Recording, turn on " + t + ", quit " + t + " (cmd+Q), open it again and type harness-link."
 }
 
@@ -389,13 +389,13 @@ func (b *macBackend) Info() backendInfo {
 	t := terminalApp()
 	switch {
 	case !scr && !inf.Input:
-		notes = append(notes, "Screen Recording and Accessibility are off for "+t+": Claude cannot see the screen "+
+		notes = append(notes, "Screen Recording and Accessibility are off for "+t+": Kokpit cannot see the screen "+
 			"nor use the mouse or keyboard. In System Settings > Privacy & Security, turn on "+t+" under Screen "+
 			"Recording and under Accessibility, quit "+t+" (cmd+Q), open it again and type harness-link.")
 	case !scr:
 		notes = append(notes, screenOffText())
 	case !inf.Input:
-		notes = append(notes, "Accessibility is off for "+t+": Claude cannot use the mouse or keyboard. In System "+
+		notes = append(notes, "Accessibility is off for "+t+": Kokpit cannot use the mouse or keyboard. In System "+
 			"Settings > Privacy & Security > Accessibility, turn on "+t+", quit "+t+" (cmd+Q), open it again and "+
 			"type harness-link.")
 	}

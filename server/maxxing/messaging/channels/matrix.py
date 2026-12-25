@@ -64,7 +64,7 @@ from ..base import Button, Caps, Channel, ChannelError, Field, FileIn, Incoming,
 log = logging.getLogger("maxxing.messaging")
 
 CID = "matrix"
-DEVICE_NAME = "Harness Maxxing"
+DEVICE_NAME = "Kokpit Hub"
 SYNC_TIMEOUT_MS = 30000
 DOWNLOAD_MAX = 200 * 1024 * 1024
 BACKOFF_MAX = 120.0
@@ -78,11 +78,11 @@ _sleep = asyncio.sleep                                # tests: no real waits
 TIMELINE_TYPES = ["m.room.message", "m.reaction", "m.room.member", "m.room.encryption", "m.room.encrypted",
                   "m.room.redaction"]
 STATE_TYPES = ["m.room.member", "m.room.encryption"]
-E2EE_NOTICE = ("Harness Maxxing cannot read end-to-end encrypted rooms, so this room is ignored. Create a new room "
+E2EE_NOTICE = ("Kokpit Hub cannot read end-to-end encrypted rooms, so this room is ignored. Create a new room "
                "with encryption turned off (Element: + -> New room -> untick \"Enable end-to-end encryption\"; it "
                "cannot be turned off later), invite me there and write to me in it.")
 PLACES = ("rooms", "threads")
-SPACE_NAME = "Harness Maxxing"
+SPACE_NAME = "Kokpit Hub"
 E2EE_FORCED_FOR = 6 * 3600         # a homeserver that forces encryption: not tried again before (or a new setup)
 E2EE_FORCED = ("Your Matrix homeserver turns end-to-end encryption on in every new private room, and the bot cannot "
                "read encrypted rooms: one room per session is not possible there. Choose \"threads\" in Settings -> "
@@ -274,9 +274,9 @@ class MatrixChannel(Channel):
                   help="Element (signed in as the bot): Settings -> Help & About -> Access token. Or leave it empty "
                        "and give the password."),
             Field("password", "Password", secret=True, kind="password", required=False,
-                  help="Used once to sign in (device \"Harness Maxxing\"); only the resulting token is kept."),
+                  help="Used once to sign in (device \"Kokpit Hub\"); only the resulting token is kept."),
             Field("places", "Places", kind="select", options=list(PLACES), required=False,
-                  help="Modes threads / mirror: \"rooms\" = one room per session in a private space \"Harness "
+                  help="Modes threads / mirror: \"rooms\" = one room per session in a private space \"Kokpit "
                        "Maxxing\"; \"threads\" = one thread per session in your conversation with the bot."),
         ]
 
@@ -970,7 +970,7 @@ class MatrixChannel(Channel):
             if not sp.get("room"):
                 try:
                     got = await self._call("POST", "/_matrix/client/v3/createRoom", body={
-                        "name": SPACE_NAME, "topic": "Your Harness Maxxing sessions, one room each",
+                        "name": SPACE_NAME, "topic": "Your Kokpit Hub sessions, one room each",
                         "preset": "private_chat", "visibility": "private", "invite": owners,
                         "creation_content": {"type": "m.space"},
                         # only the bot adds rooms to it (as Element does for spaces)
@@ -1028,7 +1028,7 @@ class MatrixChannel(Channel):
         via = await self._server()
         try:
             got = await self._call("POST", "/_matrix/client/v3/createRoom", body={
-                "name": group[:255], "topic": "Harness Maxxing sessions of this project",
+                "name": group[:255], "topic": "Kokpit Hub sessions of this project",
                 "preset": "private_chat", "visibility": "private", "invite": store.settings(CID)["owners"],
                 "creation_content": {"type": "m.space"},
                 "initial_state": [{"type": "m.space.parent", "state_key": chat,

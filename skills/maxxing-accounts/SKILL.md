@@ -1,6 +1,6 @@
 ---
 name: maxxing-accounts
-description: Set up, use or troubleshoot Accounts - several people on this server, each with a Harness of their own in a container (the Accounts page, `maxxing hub`), managed by the owner of the server - prepare the server (Incus, network, storage pool, wildcard DNS), create, change, suspend, update or delete an account, decide the features, keys, Claude connection and brand of the organization. Use when the Accounts page sends "Prepare this server for the Accounts page", or the user asks for several users, multi-account, an account for a colleague or a family member, a white-label Harness for a company, why an account is not created or not reachable, or says this Harness is "managed by an organization".
+description: Set up, use or troubleshoot Accounts - several people on this server, each with a Kokpit of their own in a container (the Accounts page, `maxxing hub`), managed by the owner of the server - prepare the server (Incus, network, storage pool, wildcard DNS), create, change, suspend, update or delete an account, decide the features, keys, Claude connection and brand of the organization. Use when the Accounts page sends "Prepare this server for the Accounts page", or the user asks for several users, multi-account, an account for a colleague or a family member, a white-label Kokpit for a company, why an account is not created or not reachable, or says this Kokpit is "managed by an organization".
 ---
 
 # Accounts (the Hub)
@@ -9,10 +9,10 @@ Docs: `docs/user/55-accounts.md` (Docs -> Accounts). Module: `maxxing/hub` (the 
 
 - Off by default: `"accounts_feature"` in config.json. When off, say in one line that Settings -> Features -> Accounts
   turns it on (or `maxxing hub enable` if the user agrees).
-- One account = one Incus system container `hm-<id>` with a full Harness inside (same code as this server, pushed from
+- One account = one Incus system container `hm-<id>` with a full Kokpit inside (same code as this server, pushed from
   the install folder), reached at `https://<id>.<domain of the accounts>` through a Caddy site `account-<id>` of this
   server. Never create, change or delete these containers or sites by hand: use `maxxing hub`.
-- This Harness is itself an account when `maxxing managed status` says so: then it cannot host accounts, its updates
+- This Kokpit is itself an account when `maxxing managed status` says so: then it cannot host accounts, its updates
   and locked features are its organization's (tell the user to ask their administrator), and you never run
   `maxxing managed release` unless the user, as the owner of the whole server, asks for it.
 

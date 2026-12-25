@@ -681,7 +681,7 @@ def _load(d: Path) -> tuple[dict | None, list[str], str | None]:
     schema = raw.get("schema", SCHEMA)
     if schema != SCHEMA:
         if isinstance(schema, int) and schema > SCHEMA:
-            warn.append(f"schema {schema} is newer than this Harness Maxxing ({SCHEMA}): what it does not know is "
+            warn.append(f"schema {schema} is newer than this Kokpit Hub ({SCHEMA}): what it does not know is "
                         "ignored (update to get all of it)")
         else:
             return None, warn, f"schema must be {SCHEMA}"

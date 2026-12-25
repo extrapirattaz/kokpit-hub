@@ -90,7 +90,7 @@ any engine), `claude_code.py` (Claude Code's driver; with `claude_costfix.py`, `
 Around it: `providers.py`, `api/engines.py`, `api/providers.py`, `cmd_engines.py`; the runner `sessions/runner.py`; the
 journal readers `sessions/journal.py` and `sessions/normalize.py`; the policies `agent_guard.py`; the UI
 `web/src/features/engines/` and `web/src/engines/`. HTTP contract: API.md. User docs: `docs/user/40-engines.md` and one
-page per engine (`41-` to `46-engine-*.md`). Starting points for a new engine: `docs/dev/engine-template/` and
+page for all of them (`40-engines.md`). Starting points for a new engine: `docs/dev/engine-template/` and
 `docs/dev/engine-template-api/`.
 
 **An engine is four things:** a row of `CAPS` and a `Driver` in its module (no list to edit), a panel in Settings ->
@@ -296,7 +296,7 @@ a promise.
 | `quotas` | yes | no | no | shown (the plan's 5-hour / weekly usage in the sidebar; else the provider's credits, or nothing) |
 | `effort` | low, medium, high, xhigh, max | none | low, medium, high, xhigh | enforced: `api/engines` (only these levels are offered) and the runner (a level not listed is dropped) |
 | `models` | default | provider | default | enforced: `model_fits`, `thread_key`, `providers.cli_model` (a model of another engine is never passed: the engine's default runs) |
-| `via` | openrouter | none | openrouter | enforced: `model_fits` (the providers a model may go through) |
+| `via` | openrouter + local engines | none | openrouter + local engines | enforced: `model_fits` (the providers a model may go through); a local engine must also speak the harness's protocol: `providers.speaks` asks it (`/v1/messages` for Claude Code, `/v1/responses` for Codex, compared with an address that does not exist). A chosen local model that does not fit, or that its engine does not serve (`providers.unserved`), stops the turn with the reason: no other model takes its place |
 | `images` | yes | no | no | enforced: `limits` (a note: pictures are given as files) |
 | `thinking` | yes | yes | yes | shown |
 | `agents` | yes | yes | yes | enforced: `unsupported` (the agent's turn is refused with the reason) |
@@ -993,6 +993,21 @@ the release notes, run a real turn (text, a tool, a resume, an unknown resume, a
 `MAXXING_STATE=/tmp/…`, compare its JSON (and, for Codex, its rollout file: `turn_context`, `token_count`) with the
 fake's shapes, update the fake and the translation (`Turn.on`) if a tool, a field or an error text was renamed, run
 `tests/test_engines.py` and `tests/test_engine_conformance.py`, then move `PIN`.
+
+The PIN is where a new installation starts. An installed harness then follows its publisher by itself
+(harness_update.py): the same whole turn (harness_check.py) decides, on the user's own machine. Moving a PIN is only needed
+when a driver must change, or so that a new installation does not begin with an old version.
+
+### 7.7 The harness's own permissions
+
+CAPS `permissions`: `[{id, name, kind, default?, asks?, cli?...}]`, the modes of the harness under its own names; `kind` (auto,
+full, edits, ask, refuse, folder, read, root) only chooses the sentence under the name. The session keeps `permission`,
+`TurnSpec.policy.native` carries it, the driver gives it to the harness as it is. The default is its automatic mode.
+
+A mode with `judge` (Claude Code's Auto) is decided at home: Claude Code would ask Anthropic's servers, so the runner starts it
+with its own permission prompt tool (`approval_mcp.py judge`), which first settles the plain cases (reads go through; the grave
+ones - administrator rights, secrets, deleting outside the project, a script run straight from the Internet, a shared history
+rewritten - always go to the person), then asks the conversation's model. Anything but a clear yes goes to the person.
 
 ## 8. What is still engine-specific outside the gateway
 

@@ -85,7 +85,7 @@ def test_an_upgrade_note_does_not_hold_the_update_back(fake, mx):
     assert au.tick(fake["spawn"], now=1000.0) == "started" and fake["spawned"] == 1
     assert au.public()["last"] == {"at": 1000.0, "result": "started"}
     assert au.public()["tried"] == {"target": "abc123", "version": "2.0.0a99", "at": 1000.0}
-    assert [e["title"] for e in feed.list_events()["events"]] == ["Harness is updating to 2.0.0a99"]
+    assert [e["title"] for e in feed.list_events()["events"]] == ["Kokpit is updating to 2.0.0a99"]
 
 
 def test_an_update_that_cannot_start_is_said_and_not_announced(fake, mx):
@@ -107,7 +107,7 @@ def test_adapting_off_one_notification_per_target(fake, mx):
     assert au.tick(fake["spawn"]) == "needs_review"                 # same target: told once
     fake["rep"] = {**fake["rep"], "target": "def456"}               # a new commit of the same version (beta)
     assert au.tick(fake["spawn"]) == "needs_review"
-    assert [e["title"] for e in feed.list_events()["events"]] == ["Harness 2.0.0a99 is available but needs you"] * 2
+    assert [e["title"] for e in feed.list_events()["events"]] == ["Kokpit 2.0.0a99 is available but needs you"] * 2
     assert fake["assisted"] == [] and fake["spawned"] == 0
 
 
@@ -117,7 +117,7 @@ def test_changes_to_adapt_open_the_update_session_once(fake, mx, monkeypatch):
     assert au.tick(fake["spawn"], now=1000.0) == "adapting"
     assert len(fake["assisted"]) == 1 and fake["spawned"] == 0
     ev = feed.list_events()["events"]
-    assert ev[0]["title"] == "Harness is adapting your changes to 2.0.0a99" and ev[0]["url"] == "/sessions/s1"
+    assert ev[0]["title"] == "Kokpit is adapting your changes to 2.0.0a99" and ev[0]["url"] == "/sessions/s1"
     assert au.load()["tried"]["kind"] == "adapt" and au.public()["last"]["result"] == "adapting"
     # the same target never again; a newer one only after ADAPT_RETRY_S (beta moves every day)
     assert au.tick(fake["spawn"], now=1000.0 + 10 * 86400) == "adapt_tried"

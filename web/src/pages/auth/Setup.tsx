@@ -30,7 +30,8 @@ export default function SetupPage() {
     setup.mutate(
       { token: token.trim(), password, name: name.trim(), email: email.trim() },
       {
-        onSuccess: () => navigate('/welcome', { replace: true }),
+        // a new Hub starts at its first step, wherever this browser had stopped on a Hub of before
+        onSuccess: () => navigate('/welcome?step=language', { replace: true }),
         onError: (err) =>
           setErrors(isApiError(err, 'bad_token') ? { token: t('setup.badToken') } : isApiError(err, 'invalid') ? { password: errorMessage(err) } : { form: errorMessage(err) }),
       },

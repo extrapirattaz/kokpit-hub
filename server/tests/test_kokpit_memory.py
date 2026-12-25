@@ -90,3 +90,15 @@ def test_a_real_turn_gets_the_note_and_loses_the_import(client, topic, mx):
         claude_md = folder / "CLAUDE.md"
         if claude_md.is_file():
             assert b"\n@memory.md" not in claude_md.read_bytes()
+
+
+def test_the_mark_ends_a_description_as_the_import_does(tmp_path):
+    """The mark was shown as the text of the project, and saving a description brought `@memory.md` back."""
+    from maxxing import workspace
+    f = tmp_path / "CLAUDE.md"
+    f.write_bytes(b"# Project shop\n\nSells bread.\n\n" + kokpit_memory.DETACHED + b"\n\nMy own rules.\n")
+    assert workspace.read_description(tmp_path) == "Sells bread."
+    workspace._write_claude_md(tmp_path, "project", "shop", "Sells cakes.")
+    text = f.read_text()
+    assert "Sells cakes." in text and "My own rules." in text and "Sells bread." not in text
+    assert kokpit_memory.DETACHED.decode() in text and "@memory.md" not in text

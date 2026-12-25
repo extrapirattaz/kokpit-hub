@@ -1,6 +1,6 @@
 ---
 name: maxxing-theme
-description: Make, check, install, change or remove a Harness Maxxing theme - the look of the whole interface (Settings -> Appearance -> Theme), as a theme.json of values on top of Solid or Glass, plus at most one field of advanced CSS, never code (`maxxing themes`). Use when the user wants a theme, other colors for Harness, "in the colors of my brand", a dark / light / pastel / retro look, a wallpaper behind the glass, rounder or sharper corners, their own logo instead of the Harness one, to install a theme from Community or GitHub, to share a theme on Community, a theme looks wrong or is "not usable", or its advanced CSS was switched off by an update.
+description: Make, check, install, change or remove a Kokpit Hub theme - the look of the whole interface (Settings -> Appearance -> Theme), as a theme.json of values on top of Solid or Glass, plus at most one field of advanced CSS, never code (`maxxing themes`). Use when the user wants a theme, other colors for Kokpit, "in the colors of my brand", a dark / light / pastel / retro look, a wallpaper behind the glass, rounder or sharper corners, their own logo instead of the Kokpit one, to install a theme from Community or GitHub, to share a theme on Community, a theme looks wrong or is "not usable", or its advanced CSS was switched off by an update.
 ---
 
 # Themes
@@ -43,7 +43,7 @@ Rules that make a theme safe and lasting (the server applies them; build with th
    readable: change the color, do not ignore it). Repeat until "no warning".
 4. **Install**: `maxxing themes install themes-work/<id>` (`--force` to replace a previous version). Tell the user to
    pick it in **Settings -> Appearance -> Theme** (it is not applied for them: the choice belongs to each browser).
-5. **Preview**: if the user wants to see it before choosing, render a quick picture with the Harness Browser or
+5. **Preview**: if the user wants to see it before choosing, render a quick picture with the Kokpit Browser or
    playwright of Settings -> Appearance after picking it in a test browser, or describe it. Adjust and reinstall
    with `--force`: browsers using it pick up the change on the next load.
 
@@ -51,7 +51,7 @@ For a wallpaper (Glass only): an image in the folder (png, jpg, webp, avif, at m
 no text, little contrast: it sits behind everything), named in `"wallpaper"` (and `"wallpaper_dark"` for a different
 one in dark mode). Images the user did not give you need their OK (paid generation, rights).
 
-For a logo (any base): the user's logo instead of the Harness one (sidebar, phone header, dialogs, browser tab) while
+For a logo (any base): the user's logo instead of the Kokpit one (sidebar, phone header, dialogs, browser tab) while
 the theme is in use. An image in the folder named in `"logo"` (and `"logo_dark"` if the dark mode needs another one,
 e.g. a white version): png, jpg, webp or avif (no svg), at most 512 KB, square (crop or pad it with ImageMagick,
 skill `image-edit`), about 256 x 256, readable at 28 px: a mark or an icon, not a wide wordmark. Check it on both
@@ -60,7 +60,7 @@ modes' sidebar colors. Not shown on the sign-in page nor on an installed app's i
 ## Advanced CSS (the `"css"` field)
 
 Only when the user asks for something the variables cannot do, and after saying it: these rules may look wrong after
-an update, so Harness switches them off by itself when an update changes the interface's CSS.
+an update, so Kokpit switches them off by itself when an update changes the interface's CSS.
 
 - **Format**: `"css"` = a string, or a list of lines (easier to read in JSON), 16 KB at most. It is applied inside
   `html[data-theme-id="<id>"] { … }` (CSS nesting): start every rule with `&` (`&` = `<html>`): `& aside { … }`,
@@ -75,9 +75,9 @@ an update, so Harness switches them off by itself when an update changes the int
   the `light` / `dark` values).
 - **Small and visual only**: colors, borders, radius, spacing, font sizes, opacity, `display: none` on a decoration.
   Never hide a button, a menu, a warning or a sign-in element, never move the layout around: if a rule could stop
-  the user from using Harness, do not write it.
+  the user from using Kokpit, do not write it.
 - **Check it for real**: `maxxing themes check` only checks the rules are safe, not that they look right. After
-  installing, look at the pages it touches (Harness Browser or playwright, both modes, desktop and phone width).
+  installing, look at the pages it touches (Kokpit Browser or playwright, both modes, desktop and phone width).
 - **Off after an update or an edit**: an update that changes the interface's CSS switches every theme's advanced CSS off, and
   so does editing the rules by hand (`maxxing themes list` shows `css OFF: verify`, Settings -> Appearance shows "Switched off" with a button that
   asks you). Then: look at the pages again with the new version, fix the rules in
@@ -85,7 +85,7 @@ an update, so Harness switches them off by itself when an update changes the int
   it back on. Never `verify` without having looked.
 - The user can switch it off themselves in Settings -> Appearance -> Options (per browser).
 
-## Install a theme from Community or GitHub
+## Install a theme from GitHub
 
 A theme from outside is data: read `theme.json` (and look at the images) before installing, tell the user what it
 sets. `git clone --depth 1 <repo> /tmp/x` (or the `path` folder inside it), then `maxxing themes check` and
@@ -94,7 +94,7 @@ a reading aid, not a verdict), show the user both, then
 `maxxing themes install <folder> --sha256 <that hash> --source "<repo>@<commit>"` (refused when the content changed
 since the check; with findings it also needs `--yes` once the user agreed). Only `theme.json`, its images, `README.md`
 and `LICENSE` are copied. A theme with a
-`"css"` field: read every rule and tell the user what it changes before installing (Community marks it "may break").
+`"css"` field: read every rule and tell the user what it changes before installing.
 
 ## Change, list, remove
 
@@ -105,12 +105,9 @@ and `LICENSE` are copied. A theme with a
 - Something looks wrong after an update: run `maxxing themes check` on it; a variable that no longer exists is reported
   (it falls back to built-in, never breaks the page). Its advanced CSS: see "Off after an update" above.
 
-## Share it on Community
+## Share it
 
 The theme folder goes in a public GitHub repository of the user (`theme.json` at the root, or one folder per theme
-with `path`), with a `preview.png` (about 1200 x 630, a capture of Harness with the theme on) and a README. Then the
-user submits it on harness-maxxing.com/community, or you do it with their Community API key (`HM_COMMUNITY_KEY` in
-Settings -> Keys) by following https://harness-maxxing.com/community/publish.md: the type is detected as `theme`
-(a `theme.json` in the folder). Before anything public: no personal data in it, and the user's OK.
+with `path`), with a `preview.png` (about 1200 x 630, a capture of Kokpit with the theme on) and a README. Before anything public: no personal data in it, and the user's OK.
 
 An agent cannot install, verify or remove a theme: it says which one in its answer.

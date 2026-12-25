@@ -219,7 +219,7 @@ def render_on_device(project: Path, comp: str, out: str, device: str) -> int | N
     except OSError as e:
         if device == "auto":                              # the server is not running: render here
             return None
-        print(f"Render on a device failed: the server of Harness Maxxing did not answer ({e})")
+        print(f"Render on a device failed: the server of Kokpit Hub did not answer ({e})")
         return 1
     return 1
 

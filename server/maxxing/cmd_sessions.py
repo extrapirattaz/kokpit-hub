@@ -45,7 +45,7 @@ def _configure(p) -> None:
     n.add_argument("text", nargs="*", help="the first message (none: an empty session)")
     n.add_argument("--title", default="", help="its title (default: made from the first message)")
     n.add_argument("--engine", default="", help="its own engine, e.g. codex (default: the engine of the whole of "
-                                                "Harness, Settings -> Engine); see `maxxing engines list`")
+                                                "Kokpit, Settings -> Engine); see `maxxing engines list`")
     n.add_argument("--model", default="", help="its model (default: the server's)")
     n.add_argument("--effort", default="", help="low, medium, high, xhigh, max (default: Claude Code's)")
     n.add_argument("--file", action="append", default=[], help="attach a file (absolute path), repeatable")

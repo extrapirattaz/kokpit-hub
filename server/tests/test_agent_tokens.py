@@ -62,7 +62,7 @@ def test_a_run_is_told_before_its_time_limit(client, topic, mx, monkeypatch):
     done = service.wait_turn(s["id"], 20)
     assert done["state"] == "idle"
     text = " ".join(e["text"] for e in all_events(client, s["id"]) if e["type"] == "assistant")
-    assert "Read mid-turn: [Harness] About 1 min left" in text and "give your answer now" in text
+    assert "Read mid-turn: [Kokpit] About 1 min left" in text and "give your answer now" in text
     assert "Turn stopped after" not in str(store.read(s["id"]))
 
 

@@ -1845,7 +1845,7 @@ R('POST', '/api/git/pull/check-rerun', () => ({ ok: true }))
 R('POST', '/api/code/fix-checks', () => {
   const tk = S.tasks.tasks.find((x) => x.session) || fail(409, 'no_failed_check', 'no check of this pull request has failed')
   const s = findSession(tk.session)
-  startTurn(s, '[GitHub, pull request #12 of acme/app, watched by Harness]\n\nChecks failed on aaaaaaaaa:\n- tests: failure')
+  startTurn(s, '[GitHub, pull request #12 of acme/app, watched by Kokpit]\n\nChecks failed on aaaaaaaaa:\n- tests: failure')
   bus('sessions')
   return { session: s.id, path: s.path, started: false }
 })
@@ -1904,7 +1904,7 @@ R('POST', '/api/code/verify/stop', verifyOut)
 R('POST', '/api/code/verify/fix', ({ body }) => {
   const s = findSession(body.session)
   verifyState.fixed = true
-  startTurn(s, '[Harness, verification of this repository]\n\nThe verification command `npm test` failed (exit 1) in /srv/app.')
+  startTurn(s, '[Kokpit, verification of this repository]\n\nThe verification command `npm test` failed (exit 1) in /srv/app.')
   bus('sessions')
   return { session: s.id }
 })
@@ -2040,7 +2040,7 @@ const F = (key, label, o = {}) => ({ key, label, secret: false, required: true, 
 const MSG_DEFS = { // fields and caps as the real adapters (server/maxxing/messaging/channels/*.py)
   whatsapp: { name: 'WhatsApp', caps: { threads: false, buttons: true, edit: false, voice_out: true }, webhook: true,
     fields: [F('mode', 'Connection', { kind: 'select', options: ['cloud', 'web'], placeholder: 'cloud', help: 'cloud = official WhatsApp Cloud API of Meta (recommended). web = your own number as a linked device by QR code (unofficial).' }), F('phone_id', 'Phone number ID', { required: false, placeholder: '123456789012345' }),
-      F('token', 'Access token', { secret: true, kind: 'password', required: false }), F('app_secret', 'App secret', { secret: true, kind: 'password', required: false }), F('verify_token', 'Webhook verify token', { secret: true, kind: 'password', required: false, help: 'Cloud API: leave empty, Harness makes one and shows it below.' })] },
+      F('token', 'Access token', { secret: true, kind: 'password', required: false }), F('app_secret', 'App secret', { secret: true, kind: 'password', required: false }), F('verify_token', 'Webhook verify token', { secret: true, kind: 'password', required: false, help: 'Cloud API: leave empty, Kokpit makes one and shows it below.' })] },
   discord: { name: 'Discord', caps: { threads: true, buttons: true, edit: true, voice_out: false }, places: ['channels', 'forum', 'threads'], fields: [F('token', 'Bot token', { secret: true, kind: 'password', placeholder: 'MTEx…', help: 'Developer Portal -> Bot -> Reset Token' }),
     F('places', 'Session places', { kind: 'select', options: ['channels', 'forum', 'threads'], required: false, help: 'Modes threads / mirror: channels = one private channel per session in a "Harness Maxxing" category of your server; forum = one post per session in a private forum; threads = one thread per session in a server channel.' }),
     F('server', 'Server id', { required: false, placeholder: '123456789012345678', help: 'Only when the bot is in several servers: the one where the session channels go (Discord: right-click the server -> Copy Server ID, with Developer Mode on).' }),
@@ -2070,10 +2070,10 @@ function msgSetup(id) {
   if (id === 'discord') return { app_id: '1234567890', invite_url: 'https://discord.com/oauth2/authorize?client_id=1234567890&scope=bot', intent: 'Turn on "Message Content Intent" (Developer Portal -> your application -> Bot -> Privileged Gateway Intents): without it Discord refuses the connection.', steps: ['https://discord.com/developers/applications -> New Application', 'Bot -> Reset Token -> paste it here', 'Bot -> Privileged Gateway Intents -> Message Content Intent: on', 'Open the invite link to add the bot to your server (or DM the bot)'] }
   if (id === 'slack') return { manifest: 'display_information:\n  name: Harness Maxxing\nsettings:\n  socket_mode_enabled: true\n', manifest_json: '{\n  "display_information": {"name": "Harness Maxxing"},\n  "settings": {"socket_mode_enabled": true}\n}', steps: ['Open api.slack.com/apps -> Create New App -> From a manifest, pick your workspace.', 'Paste the manifest below, then Create.', 'Install App -> Install to Workspace. Copy the Bot User OAuth Token (xoxb-…).'] }
   if (id === 'whatsapp') return st.options.mode === 'web' ? { mode: 'web', state: 'waiting_qr', qr: '2@mockQrPayloadForWhatsAppLinkedDevice,abc,def', me: '', warning: 'Unofficial connection: WhatsApp may ban the number. Use a number you can afford to lose, or the official Cloud API mode.', error: '', steps: ['On your phone: WhatsApp -> Settings -> Linked devices -> Link a device.', 'Scan this QR code.'] } : { mode: 'cloud', webhook_url: hook, verify_token: 'vt_8f2c1d', subscribe: ['messages'] }
-  if (id === 'signal') return { mode: 'link', state: 'not_installed', error: '', number: '', version: '0.14.10', steps: ['On the phone of the account Harness should use: Signal -> Settings -> Linked devices -> Link new device.', 'Scan the QR code shown here.'], captcha_url: 'https://signalcaptchas.org/registration/generate.html', qr: '' }
+  if (id === 'signal') return { mode: 'link', state: 'not_installed', error: '', number: '', version: '0.14.10', steps: ['On the phone of the account Kokpit should use: Signal -> Settings -> Linked devices -> Link new device.', 'Scan the QR code shown here.'], captcha_url: 'https://signalcaptchas.org/registration/generate.html', qr: '' }
   if (id === 'teams') return { webhook_url: hook, steps: ['Azure portal -> Create a resource -> Azure Bot.', 'Fill the form here and save.'], manifest_file: 'harness-maxxing-teams.zip',
     ...(st.options.app_id ? { manifest: JSON.stringify({ manifestVersion: '1.17', id: st.options.app_id, bots: [{ botId: st.options.app_id, scopes: ['personal', 'team', 'groupChat'] }] }, null, 2) } : {}) }
-  if (id === 'line') return { ...(st.enabled ? { bot: 'Harness', basic_id: '@123abcde', add_friend_url: 'https://line.me/R/ti/p/@123abcde', qr: 'https://line.me/R/ti/p/@123abcde' } : {}), webhook_url: '', webhook_note: 'This server has no public HTTPS address (Settings -> public URL): LINE only calls an https:// webhook reachable from the internet.', steps: ['LINE Official Account Manager: create an account.', 'Fill the form here and save.'], quota_note: 'The first answer to each of your messages is a free reply; the rest counts against your monthly limit.' }
+  if (id === 'line') return { ...(st.enabled ? { bot: 'Kokpit', basic_id: '@123abcde', add_friend_url: 'https://line.me/R/ti/p/@123abcde', qr: 'https://line.me/R/ti/p/@123abcde' } : {}), webhook_url: '', webhook_note: 'This server has no public HTTPS address (Settings -> public URL): LINE only calls an https:// webhook reachable from the internet.', steps: ['LINE Official Account Manager: create an account.', 'Fill the form here and save.'], quota_note: 'The first answer to each of your messages is a free reply; the rest counts against your monthly limit.' }
   if (id === 'matrix') return { steps: ['Create a separate Matrix account for the bot.', 'Give its homeserver, user id and password, then save.'] }
   if (id === 'wechat') return { state: st.enabled ? 'waiting_scan' : 'not_connected', qr: st.enabled ? 'https://liteapp.weixin.qq.com/q/mock' : '', error: '', steps: ['On your phone, open WeChat and scan this QR code.', 'Confirm in WeChat.'], account: '' }
   return {}
@@ -2115,7 +2115,7 @@ R('PUT', '/api/messaging/:cid/setup', async ({ params, body }) => {
   if (id === 'discord' && st.secrets.token === 'bad') { st.secrets.token = ''; fail(400, 'bad_token', 'Discord refused the token (401): copy it again from the Developer Portal') }
   st.enabled = true
   bus('messaging')
-  return { ok: true, info: { name: 'Harness bot' }, app: msgView(id) }
+  return { ok: true, info: { name: 'Kokpit bot' }, app: msgView(id) }
 })
 R('PUT', '/api/messaging/:cid/settings', ({ params, body }) => {
   const id = msgId(params.cid), st = MSG[id]
@@ -2198,7 +2198,7 @@ R('POST', '/api/settings/feedback/check', async ({ body }) => {
   if (/bug|crash|id[ée]e|idea/i.test(msg)) return out('send')
   const topic = `projects/${WORKSPACE[0].name}/topics/${WORKSPACE[0].topics[0][0]}`
   if (/mod[èe]le?|api|endpoint/i.test(msg))
-    return out('self', 'This is specific to **your installation**, so your Harness can set it up here: nothing has to change in the product.\n\n1. Open a session with the request below.\n2. It edits the configuration of this server and tells you what it changed.', `Set this up on this installation, then tell me what you changed: ${msg}`, topic)
+    return out('self', 'This is specific to **your installation**, so your Kokpit can set it up here: nothing has to change in the product.\n\n1. Open a session with the request below.\n2. It edits the configuration of this server and tells you what it changed.', `Set this up on this installation, then tell me what you changed: ${msg}`, topic)
   return out('answer', 'It is already there: **Settings -> Voice -> Microphone** picks the microphone.\n\nIf the list is empty, allow the microphone in the browser first (`https` is needed).', msg, topic)
 })
 R('POST', '/api/settings/feedback', async ({ body }) => {

@@ -38,7 +38,7 @@ def _configure(p) -> None:
     r.add_argument("--where", help="workspace folder (topic) - default: every session")
     ld = sub.add_parser("load", help="(in a session) load a server from the session's next turn on")
     ld.add_argument("name")
-    ld.add_argument("--session", help="session id (default: $MAXXING_SESSION, set by Harness for its turns)")
+    ld.add_argument("--session", help="session id (default: $MAXXING_SESSION, set by Kokpit for its turns)")
 
 
 def _pairs(items: list[str], sep: str) -> dict[str, str]:
@@ -56,7 +56,7 @@ def _load(a) -> int:
     from .sessions import store
     sid = (a.session or os.environ.get("MAXXING_SESSION") or "").strip()
     if not store.is_valid_id(sid) or store.read(sid) is None:
-        print("mcp load: run it from a Harness session (no session found: $MAXXING_SESSION, or --session ID)",
+        print("mcp load: run it from a Kokpit session (no session found: $MAXXING_SESSION, or --session ID)",
               file=sys.stderr)
         return 2
     meta = store.read(sid) or {}
@@ -75,7 +75,7 @@ def _load(a) -> int:
         added = name not in loaded
         if added:
             m["mcp_loaded"] = (loaded + [name])[-mcp_auto.LOADED_MAX:]
-    print(f"{name} is loaded from the next turn of this session on. End your turn now (say so): Harness "
+    print(f"{name} is loaded from the next turn of this session on. End your turn now (say so): Kokpit "
           "continues automatically." if added else f"{name} is already loaded for this session.")
     return 0
 

@@ -12,14 +12,14 @@ val keystoreFile = layout.buildDirectory.file("signing/release.keystore").get().
 android {
     namespace = "com.harnessmaxxing.link"
     compileSdk = 37
-    buildToolsVersion = "37.0.0"
+    buildToolsVersion = "36.0.0"
 
     defaultConfig {
-        applicationId = "com.harnessmaxxing.link"
+        applicationId = "app.kokpithub.link"
         minSdk = 30
         targetSdk = 37
-        versionCode = 5
-        versionName = "0.3.0"
+        versionCode = 6
+        versionName = "0.4.0"
     }
 
     signingConfigs {

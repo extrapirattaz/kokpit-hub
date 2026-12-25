@@ -1,9 +1,9 @@
 ---
 name: maxxing-doctor
-description: Diagnose and repair a Harness Maxxing installation. Use when the UI does not load, sign-in fails, sessions do not start or stay stuck, scheduled jobs do not run, Telegram is silent, backups fail, or the user asks "what is wrong" / "check the server".
+description: Diagnose and repair a Kokpit Hub installation. Use when the UI does not load, sign-in fails, sessions do not start or stay stuck, scheduled jobs do not run, Telegram is silent, backups fail, or the user asks "what is wrong" / "check the server".
 ---
 
-# Diagnose & repair Harness Maxxing
+# Diagnose & repair Kokpit Hub
 
 Principle: **observe first, then fix the smallest thing**. Never delete data, reset the password,
 purge or reinstall without the user's explicit OK. Tell the user what you found and what you changed.

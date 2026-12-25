@@ -131,7 +131,7 @@ def test_check_validates_both_tokens(api):
 def test_manifest_has_everything_needed(mx):
     info = chan().setup_info()
     for m in (yaml.safe_load(info["manifest"]), json.loads(info["manifest_json"])):
-        assert m["display_information"]["name"] == "Harness Maxxing"
+        assert m["display_information"]["name"] == "Kokpit Hub"
         assert m["settings"]["socket_mode_enabled"] is True and m["settings"]["interactivity"]["is_enabled"] is True
         assert set(m["settings"]["event_subscriptions"]["bot_events"]) == {
             "message.im", "app_mention", "message.channels", "message.groups", "channel_archive", "channel_deleted",

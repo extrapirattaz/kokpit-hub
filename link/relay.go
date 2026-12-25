@@ -10,9 +10,10 @@ package main
 // network, this computer and its on-link networks, a VPN's private range), never port 25 (mail), and only while this
 // computer is accepted. Nothing listens; the app only connects out.
 //
-// The same streams carry two more kinds (protocol v3, {"t":"stream","kind",...}), each only while its function is on
+// The same streams carry more kinds (protocol v3, {"t":"stream","kind",...}), each only while its function is on
 // on this computer (functions.go): `local` = a model server of this computer (127.0.0.1, only a port found by
-// models.go), `pty` = an interactive terminal (the Terminal function, pty_*.go), resized by {"t":"pty_size"}.
+// models.go), `pty` = an interactive terminal (the Terminal function, pty_*.go), resized by {"t":"pty_size"}, `run` = a
+// harness of this computer (the Terminal function, run.go).
 
 import (
 	"context"
@@ -51,6 +52,14 @@ type endpoint interface {
 
 type resizer interface {
 	Resize(cols, rows int) error
+}
+
+// terminal is a program on a terminal (pty_*.go); its output ends with it.
+type terminal interface {
+	endpoint
+	resizer
+	wait() int // its exit code, once it ended
+	pid() int
 }
 
 // refusedNets are not on the public internet, or reach something private through a translation.
@@ -271,7 +280,7 @@ func (r *relay) open(ws *websocket.Conn, req request) {
 			reply(&opError{"refused", "not a public internet address"})
 			return
 		}
-		said = "Browser exit: Harness Browser pages go out through this device's internet connection"
+		said = "Browser exit: Kokpit Browser pages go out through this device's internet connection"
 		connect = func() (endpoint, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), relayDial)
 			defer cancel()
@@ -287,7 +296,7 @@ func (r *relay) open(ws *websocket.Conn, req request) {
 			reply(&opError{"refused", "no model server of this computer on that port"})
 			return
 		}
-		said = "Models: Harness uses " + srv.Name + " on this computer"
+		said = "Models: Kokpit uses " + srv.Name + " on this computer"
 		connect = func() (endpoint, error) {
 			ctx, cancel := context.WithTimeout(context.Background(), relayDial)
 			defer cancel()
@@ -299,9 +308,15 @@ func (r *relay) open(ws *websocket.Conn, req request) {
 			return
 		}
 		connect = func() (endpoint, error) {
-			r.a.say(lClaude, "Terminal opened from Harness Maxxing")
+			r.a.say(lClaude, "Terminal opened from Kokpit Hub")
 			return startPty(clampSize(req.Cols, 100), clampSize(req.Rows, 30))
 		}
+	case "run":
+		if err := r.a.need("terminal"); err != nil {
+			reply(err)
+			return
+		}
+		connect = func() (endpoint, error) { return newHarnessRun(r.a.say), nil }
 	default:
 		reply(&opError{"unsupported", "unknown stream kind " + strconv.Quote(req.Kind)})
 		return
@@ -351,7 +366,7 @@ func (r *relay) open(ws *websocket.Conn, req request) {
 	reply(nil)
 	go safely(r.a.logf, "relay write", func() { r.toSite(rc) })
 	go safely(r.a.logf, "relay read", func() { r.fromSite(rc) })
-	if _, ok := tcp.(net.Conn); !ok {
+	if req.Kind == "pty" {
 		go safely(r.a.logf, "relay idle", func() { r.idleWatch(rc) })
 	}
 }

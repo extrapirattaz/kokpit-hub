@@ -123,10 +123,10 @@ def test_note_to_self_reaches_the_core_when_finish_link_gave_only_the_number(mx)
         await ch._linked({"number": ME})                     # the real answer of finishLink
         assert store.settings("signal")["owners"] == [ME]
         await ch._on_message({"jsonrpc": "2.0", "method": "receive",
-                              "params": {"account": ME, "envelope": _note("hello Harness", 5001)}})
+                              "params": {"account": ME, "envelope": _note("hello Kokpit", 5001)}})
         await _settle(core)
     run(go())
-    assert [i.text for i in core.received] == ["hello Harness"]
+    assert [i.text for i in core.received] == ["hello Kokpit"]
     inc = core.received[0]
     assert inc.user in store.settings("signal")["owners"] and inc.chat == ME and inc.private
 

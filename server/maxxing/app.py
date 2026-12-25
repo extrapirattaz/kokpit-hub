@@ -125,7 +125,7 @@ def create_app() -> FastAPI:
                 except Exception:
                     log.exception("shutdown of %s failed", m.__name__)
 
-    app = FastAPI(title="Harness Maxxing", version=__version__, lifespan=lifespan,
+    app = FastAPI(title="Kokpit Hub", version=__version__, lifespan=lifespan,
                   docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.exception_handler(HTTPException)

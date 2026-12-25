@@ -28,6 +28,12 @@ def test_list_and_read(client, docs):
     assert client.get("/api/docs/..%2F..%2Fetc").status_code == 404
 
 
+def test_a_hidden_page_is_served_not_listed(client, docs):
+    (docs / "04-old.md").write_text("---\nhidden: yes\n---\n# Old\n")
+    assert "old" not in [x["slug"] for x in client.get("/api/docs").json() + client.get("/api/docs", params={"full": 1}).json()]
+    assert client.get("/api/docs/old").json()["title"] == "Old"
+
+
 def test_missing_dir(client, monkeypatch, tmp_path):
     monkeypatch.setattr(config, "DOCS_DIR", tmp_path / "none")
     assert client.get("/api/docs").json() == []

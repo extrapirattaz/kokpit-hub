@@ -30,7 +30,7 @@ export type TwoFactorChallenge = { challenge: string; expires_in: number; method
 export type SecondFactor = { telegram: boolean; totp: boolean; recovery_left: number }
 export type TotpEnrol = { secret: string; uri: string }
 export type RecoveryCodes = { recovery_codes: string[] }
-export type SignedInBrowser = { id: string; label: string; ip: string; created: number; seen: number; current: boolean }
+export type SignedInBrowser = { id: string; label: string; ip: string; created: number; seen: number; /** The admin account of People ('' = the owner). */ who?: string; current: boolean }
 export type SignedInBrowsers = { devices: SignedInBrowser[]; legacy: boolean; legacy_current: boolean }
 export type LoginResult = { ok: boolean; two_factor?: TwoFactorChallenge }
 export type TwoFactorPoll = { ok: boolean; status: 'pending' | 'approved'; expires_in?: number }
@@ -43,7 +43,7 @@ export type OnboardingState = { completed: boolean; steps: Record<OnboardingStep
 /* ---------------------------------------------------------------- Claude */
 export type ClaudeAuthMethod = 'oauth_token' | 'credentials' | 'api_key' | null
 /** `ask`: what is not pre-allowed waits for the user's Allow / Deny (topics, global setting, jobs; not agents). */
-export type PermissionMode = 'bypass' | 'sandbox' | 'acceptEdits' | 'default' | 'ask'
+export type PermissionMode = 'auto' | 'bypass' | 'sandbox' | 'acceptEdits' | 'default' | 'ask'
 export type ClaudeModel = { id: string; label: string; /** Last context window Claude Code reported for this model here. */ context_window?: number | null }
 export type ClaudeStatus = {
   installed: boolean
@@ -104,7 +104,7 @@ export type Topic = {
   /** Agents of the topic (Settings -> Features -> agents_page), without their status fields. */
   agents?: Agent[]
 }
-export type Project = { name: string; path: string; description: string; /** "" when none. */ emoji: string; /** Sidebar color, "hue/chroma" in OKLCH ("" when none). */ color: string; topics: Topic[]; session_count: number; /** Kokpit: its folder on the server ("" = in the workspace), its KNO project. */ folder?: string; kno?: { id: string; name: string } | null }
+export type Project = { name: string; path: string; description: string; /** "" when none. */ emoji: string; /** Sidebar color, "hue/chroma" in OKLCH ("" when none). */ color: string; topics: Topic[]; session_count: number; /** Kokpit: its folder on the server ("" = in the workspace), its KNO project. */ folder?: string; kno?: { id: string; name: string } | null; /** Its folder on a computer, where a Windows harness works. */ pc?: { device: string; dir: string } | null }
 export type WorkspaceTree = { root: string; projects: Project[] }
 
 /* ---------------------------------------------------------------- Agents (Settings -> Features -> agents_page) */
@@ -434,6 +434,10 @@ export type Session = {
   temp_box?: string | null
   /** "Allow everything": root commands too, no wall around the topic. */
   full_access?: boolean
+  /** The harness's own permission mode ("" = its automatic one). */
+  permission?: string
+  /** Where its harness runs: this server (""), the computer that has its project's folder. */
+  on?: '' | 'pc'
   /** A plan-mode turn finished: its plan waits for the user's validation. */
   plan_ready: boolean
   /** Tool calls waiting for the user's Allow / Deny (an agent with approvals; GET /api/approvals?session=). */
@@ -484,6 +488,8 @@ export type Approval = {
   tool_kind?: ToolKind
   /** The tool's input, long strings clipped, secrets redacted. */
   input: Record<string, unknown>
+  /** Automatic mode: why the local model did not let it run by itself ("" = it was not asked, or gave no reason). */
+  why?: string
   /** One line: "Bash: git push". */
   summary: string
   at: number
@@ -500,8 +506,8 @@ export type Approval = {
 }
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 export type Effort = (typeof EFFORTS)[number]
-export type CreateSessionBody = { path: string; message?: string; title?: string; model?: string; /** This conversation's engine (Kokpit). */ harness?: string; /** Its own engine (none: the engine of the whole of Harness). */ engine?: string; effort?: Effort | ''; attachments?: string[]; plan_mode?: boolean; /** false: never rings the phones. */ push?: boolean; /** Absolute path of a voice message sent directly. */ voice?: string; /** This page's id for the first message (see SendMessageBody). */ client_id?: string; /** Work on a separate copy (Code mode). */ worktree?: { repo: string; base?: string; prepare?: string; copy_env?: boolean; remember?: boolean }; temp_box?: boolean; full_access?: boolean }
-export type PatchSessionBody = { title?: string; model?: string; /** Its own engine for the next turns; "" = back to the engine of the whole of Harness. */ engine?: string; effort?: Effort | ''; archived?: boolean; notify?: boolean; push?: boolean; plan_mode?: boolean; favorite?: boolean; /** Move to another topic (idle sessions only). */ path?: string; full_access?: boolean }
+export type CreateSessionBody = { path: string; message?: string; title?: string; model?: string; /** This conversation's engine (Kokpit). */ harness?: string; /** Its own engine (none: the engine of the whole of Harness). */ engine?: string; effort?: Effort | ''; attachments?: string[]; plan_mode?: boolean; /** false: never rings the phones. */ push?: boolean; /** Absolute path of a voice message sent directly. */ voice?: string; /** This page's id for the first message (see SendMessageBody). */ client_id?: string; /** Work on a separate copy (Code mode). */ worktree?: { repo: string; base?: string; prepare?: string; copy_env?: boolean; remember?: boolean }; temp_box?: boolean; full_access?: boolean; permission?: string; /** Where its harness runs: this server, the project's computer. */ on?: '' | 'pc' }
+export type PatchSessionBody = { title?: string; model?: string; /** Its own engine for the next turns; "" = back to the engine of the whole of Harness. */ engine?: string; effort?: Effort | ''; archived?: boolean; notify?: boolean; push?: boolean; plan_mode?: boolean; favorite?: boolean; /** Move to another topic (idle sessions only). */ path?: string; full_access?: boolean; permission?: string; on?: '' | 'pc' }
 export type SendMessageBody = { text: string; attachments?: string[]; /** Sent during a voice call, in that language: Claude answers short and easy to say. */ call?: string; /** Absolute path of a voice message sent directly: the server transcribes it, then sends it. */ voice?: string; /** This page's id for the message, found again in `client_ids` of its queue item and its log event (a reload mid-send checks it). */ client_id?: string; /** The @ of the composer: the server tells Claude how to write to each. */ mentions?: Mention[] }
 export type SendMessageResult = { queued: boolean; session: Session }
 /** Who the composer's @ can name (GET /api/sessions/{id}/mentions). */
@@ -1252,6 +1258,8 @@ export type TurnStep =
   | { kind: 'note'; at: number | null; level: string; text: string }
 export type TurnDetail = TurnInfo & { steps: TurnStep[]; steps_dropped: number }
 export type VersionInfo = {
+  /** of Harness Maxxing, the original work this one is made from */
+  base_version?: string
   /** An account of a Hub: its organization updates it (no Update button). */
   managed?: boolean
   version: string
@@ -2114,6 +2122,16 @@ export interface JarvisStatus {
 
 /** Engines (GET /api/engines): the capability matrix and each engine's state. */
 /** `beta`: a secondary engine (what differs from Claude Code is declared); `preview` is its old name. */
+/** `asks`: it waits for Allow / Deny; `cloud`: its check runs on its maker's service only (not with a local model). */
+/** How a harness is kept up to date (harness_update.py). `tested`: the whole turn done by the version installed. */
+export type HarnessUpdate = {
+  tested: { version: string; ok: boolean; error: string; at: number } | null
+  refused: { version: string; error: string; at: number } | null
+  available: string | null
+  install: boolean
+  auto: boolean
+}
+export type HarnessPermission = { id: string; name: string; kind: 'auto' | 'full' | 'edits' | 'ask' | 'refuse' | 'folder' | 'read'; asks?: boolean; default?: boolean }
 export type EngineStatus = 'ready' | 'beta' | 'preview' | 'planned'
 export type Engine = {
   id: string
@@ -2128,6 +2146,8 @@ export type Engine = {
   plan_mode: boolean
   approvals: boolean
   modes: string[]
+  /** Its own permission modes, by their official names (engines.permissions). */
+  permissions?: HarnessPermission[]
   sandbox: 'native' | 'none'
   /** Deny rules and "Protect the secrets": `native` = applied by the engine itself, `sandbox` = only in Sandbox mode (Harness's sandbox). */
   rules: 'native' | 'sandbox'
@@ -2169,6 +2189,7 @@ export type Engine = {
   account_count?: number
   /** What its module says of its limits (English), shown as they are after the generated lines of the box. */
   note?: string | string[]
+  update?: HarnessUpdate
 }
 /** ONE active engine for the whole of Harness; `default`: the engine of an installation that never chose. */
 export type EnginesState = { active: string; default: string; engines: Engine[]; problems?: Record<string, string>; fallback?: string[] }

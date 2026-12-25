@@ -1,6 +1,6 @@
 ---
 name: maxxing-feed
-description: Send things to the Harness Maxxing notifications feed (dashboard panel + optional Telegram "Notifications" thread) instead of chat messages. Use when the user says "notify me when…", "tell me if…", "alert me", "keep an eye on…", wants sales / orders / deployments / important e-mails / stock / any script result reported, or asks to connect Stripe, Shopify, GitHub or a webhook.
+description: Send things to the Kokpit Hub notifications feed (dashboard panel + optional Telegram "Notifications" thread) instead of chat messages. Use when the user says "notify me when…", "tell me if…", "alert me", "keep an eye on…", wants sales / orders / deployments / important e-mails / stock / any script result reported, or asks to connect Stripe, Shopify, GitHub or a webhook.
 ---
 
 # Notifications feed

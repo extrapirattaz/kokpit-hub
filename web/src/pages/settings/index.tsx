@@ -27,6 +27,7 @@ import { AlertsSection, FeedSection } from './sections/Notifications'
 import { UsageSection } from './sections/Usage'
 import { AboutSection } from './sections/About'
 import { MemorySection } from './sections/Memory'
+import { KnoSection } from './sections/Kno'
 import { UpdatesSection } from './sections/Updates'
 
 // The browser section: its own chunk (and texts), loaded when it opens.
@@ -53,6 +54,7 @@ const COMPONENTS: Record<SettingsSectionId, React.ComponentType> = {
   usage: UsageSection,
   about: AboutSection,
   memory: MemorySection,
+  kno: KnoSection,
   security: SecuritySection,
   engine: EngineSection,
   voice: VoiceSection,

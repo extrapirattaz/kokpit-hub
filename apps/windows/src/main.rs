@@ -15,6 +15,8 @@ use windows::core::PWSTR;
 use wry::{WebViewExtWindows, WebContext, WebView, WebViewBuilder};
 
 mod files;
+mod find;
+mod harness;
 mod hub;
 mod notify;
 mod pc;
@@ -39,15 +41,13 @@ fn device_script() -> String {
     let quote = |s: &str| format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\"").replace('<', "\\u003c"));
     let name = env::var("COMPUTERNAME").unwrap_or_default();
     let found: Vec<String> = HARNESSES.iter().filter(|(p, _)| on_path(p)).map(|(_, label)| quote(label)).collect();
-    // what this app can run here for the owner (runner.rs); the member edition runs nothing
-    let runners: Vec<String> = runner::HARNESSES.iter().filter(|(p, _)| !MEMBER_ONLY && runner::program(p).is_some())
-        .map(|(p, label)| format!("{{id:{},name:{}}}", quote(p), quote(label))).collect();
     // sync: this app can keep a folder here the same as a server folder (files.rs); not the member edition
     // windows: this app can open a page of the Hub in a second window (op "window")
     // link: this app keeps the SSH link with the server and VS Code's models (ssh.rs, vscode.rs)
+    // harness: the Hub can run harnesses on this computer once its person said yes (harness.rs)
     // admin: this app runs with the administrator's rights ("Allow everything" on this computer, pc.rs)
-    format!("window.__KOKPIT_DEVICE__={{name:{},os:\"Windows\",harnesses:[{}],runners:[{}],sync:{},windows:{},link:{},admin:{}}};", quote(&name),
-            found.join(","), runners.join(","), !MEMBER_ONLY, !MEMBER_ONLY, !MEMBER_ONLY, !MEMBER_ONLY && pc::is_admin())
+    format!("window.__KOKPIT_DEVICE__={{name:{},os:\"Windows\",harnesses:[{}],sync:{},windows:{},link:{},harness:{},admin:{}}};", quote(&name),
+            found.join(","), !MEMBER_ONLY, !MEMBER_ONLY, !MEMBER_ONLY, !MEMBER_ONLY && harness::here(), !MEMBER_ONLY && pc::is_admin())
 }
 /// Built with `--features member`: the limited edition for the people the owner adds.
 const MEMBER_ONLY: bool = cfg!(feature = "member");
@@ -176,6 +176,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let proxy = events.create_proxy();
     let back = events.create_proxy();
     let mut runner = runner::Runner::new(folder("APPDATA").join("folders.txt"), (!MEMBER_ONLY).then(|| folder("APPDATA").join("ssh.json")));
+    let harness = harness::Harness::new(folder("APPDATA").join("harness"), folder("LOCALAPPDATA").join("harness"));
     let kept = folder("APPDATA").join("window.json");
     let window = window(if MEMBER_ONLY { "Kokpit" } else { "Kokpit Hub" }, 1280.0, 820.0).with_visible(false).build(&events)?;
     place::restore(&window, &kept);
@@ -193,7 +194,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .with_new_window_req_handler(|_, _| wry::NewWindowResponse::Deny)
         .with_ipc_handler(move |message| {
             if message.uri().scheme_str().is_some_and(|s| s.starts_with("http")) {
-                // the Hub's own page, in the owner edition, may ask to run a harness here (runner.rs)
+                // the Hub's own page, in the owner edition, may ask this computer for something (runner.rs, harness.rs)
                 let from_hub = hub.lock().map(|h| h.is_some() && origin(&message.uri().to_string()) == *h).unwrap_or(false);
                 if from_hub && !MEMBER_ONLY {
                     if let Ok(v) = serde_json::from_str(message.body()) {
@@ -202,7 +203,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 }
                 return;
             }
-            // only the built-in setup page may choose the server
+            // only the built-in setup page may look for a Hub and choose the server
+            if message.body() == "find" {
+                let found = proxy.clone();
+                std::thread::spawn(move || {
+                    let _ = found.send_event(Ev::Script(format!("window.found&&window.found({})", serde_json::Value::from(find::hubs()))));
+                });
+                return;
+            }
             let (owner, text) = message.body().split_once(' ').unwrap_or(("", ""));
             if let Some(url) = page(text, owner == "owner") {
                 let _ = proxy.send_event(Ev::Open(url));
@@ -273,6 +281,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 let send = move |v: serde_json::Value| {
                     let _ = back.send_event(Ev::Script(format!("window.__kokpitRun&&window.__kokpitRun({v})")));
                 };
+                if message["op"] == "harness" {
+                    return harness.answer(&message, &window, allowed.lock().ok().and_then(|g| g.clone()), send);
+                }
                 runner.handle(&message, &window, host, send);
             }
             Event::UserEvent(Ev::Open(url)) => {

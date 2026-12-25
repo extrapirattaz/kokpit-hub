@@ -33,7 +33,7 @@ def test_slice_texts_follow_the_setting():
     assert "CPUWeight=100\nIOWeight=100\n" in cpu.slice_text(cpu.NORMAL, on)
     assert "CPUWeight=100\n" in cpu.slice_text(cpu.LIVE, off)          # off: equal weights, the files stay
     jobs = cmd_core.jobs_slice_text({"jobs_memory_max": "60%", "cpu_priorities": True})
-    assert "Description=Harness Maxxing scheduled jobs\n\n[Slice]\nMemoryMax=60%\nCPUWeight=30\nIOWeight=30\n" in jobs
+    assert "Description=Kokpit Hub scheduled jobs\n\n[Slice]\nMemoryMax=60%\nCPUWeight=30\nIOWeight=30\n" in jobs
     assert "CPUWeight=100" in cmd_core.jobs_slice_text({"jobs_memory_max": "", "cpu_priorities": False})
     assert config.DEFAULT_CONFIG["cpu_priorities"] is True
 
@@ -60,7 +60,7 @@ def test_init_writes_the_slices_and_the_server_drop_in(systemd):
 
 def test_doctor_tells_slices_out_of_date(systemd):
     c = cmd_core.check_cpu_priorities()
-    assert c["level"] == cmd_core.WARN and c["fix"] == "maxxing init" and "maxxing-live.slice" in c["detail"]
+    assert c["level"] == cmd_core.WARN and c["fix"] == "kokpit init" and "maxxing-live.slice" in c["detail"]
     cmd_core.ensure_cpu_slices()
     config.update_config(cpu_priorities=False)                           # setting changed by hand
     assert cmd_core.check_cpu_priorities()["level"] == cmd_core.WARN
@@ -163,7 +163,7 @@ def test_unit_names(mx):
     from maxxing.sessions import store
     s = store.create(store.new_meta("projects/acme/topics/blog", "Launch post"))
     a = store.create(store.new_meta("projects/acme/topics/blog/agents/writer", "Writer"))
-    assert cpu.describe("claude-maxxing.service") == ("harness", "Harness")
+    assert cpu.describe("claude-maxxing.service") == ("harness", "Kokpit")
     assert cpu.describe(f"maxxing-{s['id'][:8]}.service") == ("session", "Launch post")
     assert cpu.describe(f"maxxing-{a['id'][:8]}-12345.service") == ("agent", "writer")
     assert cpu.describe(f"maxxing-heavy-session-{s['id'][:8]}-42.scope") == ("heavy", "Launch post")
@@ -171,7 +171,7 @@ def test_unit_names(mx):
     assert cpu.describe("maxxing-br-acme.service")[0] == "browser"
     assert cpu.describe("docker-1d59a7.scope") == ("docker", "")
     assert cpu.describe("cron-runner.service") == ("other", "cron-runner")
-    assert cpu.label("session", "Launch post") == "Session · Launch post" and cpu.label("harness", "Harness") == "Harness"
+    assert cpu.label("session", "Launch post") == "Session · Launch post" and cpu.label("harness", "Kokpit") == "Kokpit"
     assert cpu.level_of("maxxing-turns.slice") == "normal" and cpu.level_of("system.slice") == "other"
 
 

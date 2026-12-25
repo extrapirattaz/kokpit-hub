@@ -1,4 +1,4 @@
-"""Discord session places (option "places"): a private channel per session in a "Harness Maxxing" category (default),
+"""Discord session places (option "places"): a private channel per session in a "Kokpit Hub" category (default),
 a post per session in a private forum, or a public thread per session in a server channel - driven by the real core
 and sync against a fake guild behind httpx.MockTransport: the category created / checked / found again by name, the
 overwrites (private), names, renames (a long 429 is not waited), closing (DELETE / archive + lock), a message in a
@@ -186,7 +186,7 @@ def test_space_creates_a_private_category_once_and_checks_it_again(env, monkeypa
     c, ch, svc, guild = env
     cat = run(ch.space("dm1"))
     made = guild.made(dc.CATEGORY)
-    assert [x["id"] for x in made] == [cat] and made[0]["name"] == "Harness Maxxing"
+    assert [x["id"] for x in made] == [cat] and made[0]["name"] == "Kokpit Hub"
     ow = {o["id"]: o for o in made[0]["permission_overwrites"]}
     assert ow[G]["type"] == 0 and int(ow[G]["deny"]) & dc.VIEW_CHANNEL                    # @everyone: no view
     for uid in (ME, OWNER):
@@ -437,7 +437,7 @@ def test_a_category_per_project_moved_renamed_and_removed_when_empty(env):
         assert guild.channels[t1["thread"]]["parent_id"] == groups["acme"]
         assert guild.channels[t1["thread"]]["name"] == "blog-plan-the-launch"
         assert guild.channels[store.thread_of("discord", b1["id"])["thread"]]["parent_id"] == groups["zeta"]
-        # reports stay in the "Harness Maxxing" category
+        # reports stay in the "Kokpit Hub" category
         sp = await c.sync.ensure_special("discord", "crons")
         assert guild.channels[sp[1]]["parent_id"] == cat
         # a message in a project channel goes to its session, no mention needed (after a restart too)

@@ -14,7 +14,7 @@ import { useUI } from '@/stores/ui'
 import { useT } from '@/i18n'
 import { toast } from '@/components/ui'
 import { ask, newId, onAppMessage } from '@/features/kokpit/appBridge'
-import { playChime, showSystemNotification } from './useDoneNotifier'
+import { onScreen, playChime, showSystemNotification } from './useDoneNotifier'
 
 type News = { now: number; items: { key: string; at: number; title: string; body: string; url: string }[] }
 
@@ -38,12 +38,14 @@ export function useNewsNotifier() {
       const away = document.hidden || !document.hasFocus()
       for (const n of items.slice(-RING_MAX)) {
         const open = () => navigate(n.url)
-        const banner = () => toast.action(n.title, n.body.slice(0, 160), { label: t('notify.open'), onClick: open })
+        const at = new URL(n.url, location.origin)
+        const sid = at.searchParams.get('session')
+        const shown = sid ? onScreen(sid) : location.pathname === at.pathname
+        const banner = () => shown || toast.action(n.title, n.body.slice(0, 160), { label: t('notify.open'), onClick: open })
         // the Windows app gets each one: it alone knows whether its window is minimized or behind another
         if (window.ipc) ask({ op: 'notify', id: newId(), title: n.title, body: n.body, url: n.url })
-        if (!away) {
-          if (location.pathname !== n.url.split('?')[0]) banner()
-        } else if (!window.ipc && !showSystemNotification(n.title, n.body, open, `mx-news-${n.key}`, n.url)) banner()
+        if (!away) banner()
+        else if (!window.ipc && !showSystemNotification(n.title, n.body, open, `mx-news-${n.key}`, n.url)) banner()
       }
       if (items.length && useUI.getState().notifySound) playChime()
     },

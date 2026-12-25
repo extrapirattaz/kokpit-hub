@@ -304,3 +304,25 @@ def test_the_queue_serves_by_priority(monkeypatch):
         assert chat._free == 1
 
     asyncio.run(scenario())
+
+
+def test_an_admin_accounts_browsers_are_told_apart_and_end_with_it(client):
+    pw = "a long enough password"
+    m = _add(client, "Alex", role="admin", password=pw)
+
+    def sign_in() -> TestClient:
+        c = TestClient(client.app, headers={"X-Maxxing": "1"})
+        assert c.post("/api/auth/login", json={"name": "Alex", "password": pw}).json()["ok"]
+        return c
+    alex = sign_in()
+    mine = lambda c: [d["who"] for d in c.get("/api/auth/devices").json()["devices"] if d["current"]]      # noqa: E731
+    assert mine(alex) == [m["id"]] and mine(client) == [""]
+    client.patch(f"/api/kokpit/members/{m['id']}", json={"priority": 2})
+    assert mine(alex) == [m["id"]]                                                  # another setting ends nothing
+    for change in ({"paused": True}, {"role": "user"}, None):
+        client.patch(f"/api/kokpit/members/{m['id']}", json={"paused": False, "role": "admin"})
+        alex = sign_in()
+        url = f"/api/kokpit/members/{m['id']}"
+        assert (client.patch(url, json=change) if change else client.delete(url)).status_code == 200
+        assert alex.get("/api/auth/devices").status_code == 401, change
+    assert mine(client) == [""]                                                     # the owner stays signed in

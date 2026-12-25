@@ -254,7 +254,7 @@ def test_link_shows_the_uri_then_records_the_account_and_owner(mx, monkeypatch):
         assert any("second phone number" in s for s in info["steps"])
         proc = procs[0]
         fin = proc.calls("finishLink")[0]
-        assert fin["params"] == {"deviceLinkUri": uri, "deviceName": "Harness Maxxing"}
+        assert fin["params"] == {"deviceLinkUri": uri, "deviceName": "Kokpit Hub"}
         proc.feed({"jsonrpc": "2.0", "id": fin["id"], "result": {"number": ME, "aci": ACI}})
         return await asyncio.wait_for(task, 2)
     assert run(go()) == "again"

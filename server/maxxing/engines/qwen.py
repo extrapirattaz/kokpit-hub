@@ -35,6 +35,13 @@ CAPS: dict = {
     "modes": ["bypass", "sandbox"], "sandbox": "harness", "memory": "injected", "skills": True, "mcp": True,
     "cost": "estimated", "quotas": False, "effort": [], "models": "provider", "images": False, "thinking": True,
     "agents": True, "oneshot": True, "via": list(providers.LOCAL_PROVIDER_IDS), "subagents": False, "ask_user": False, "voice": True,
+    "permissions": [
+        {"id": "auto", "name": "Auto", "kind": "auto", "asks": True, "default": True, "cli": ["--approval-mode", "auto"]},
+        {"id": "yolo", "name": "YOLO", "kind": "full", "cli": ["--approval-mode", "yolo"]},
+        {"id": "auto-edit", "name": "Auto edit", "kind": "edits", "asks": True, "cli": ["--approval-mode", "auto-edit"]},
+        {"id": "default", "name": "Default", "kind": "ask", "asks": True, "cli": ["--approval-mode", "default"]},
+        {"id": "plan", "name": "Plan", "kind": "read", "asks": True, "cli": ["--approval-mode", "plan"]},
+    ],
 }
 BIN_ENV, BIN_PATH = "MAXXING_QWEN_BIN", "npm/node_modules/.bin/qwen"
 FORWARDED_ENV = (BIN_ENV, "FAKE_QWEN_DIR")   # what the runner unit receives (the binary, the test double)
@@ -48,7 +55,7 @@ VENDOR_MODELS = "openrouter/qwen/"           # its vendor's models in the catalo
 WINDOW = 262_144
 API_DOMAINS = ["openrouter.ai", "dashscope-intl.aliyuncs.com", "coding-intl.dashscope.aliyuncs.com"]
 NOTE = ["Its cost is an estimate at list prices, from the tokens it reports.",
-        "Its own scheduled tasks and the memory it writes by itself are off: use Harness's scheduled jobs and the "
+        "Its own scheduled tasks and the memory it writes by itself are off: use Kokpit's scheduled jobs and the "
         "folder's memory."]
 
 # what Qwen Code is told once per thread home: nothing leaves, nothing updates, one instructions file, MCP tools

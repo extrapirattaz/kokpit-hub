@@ -4,16 +4,15 @@
 // address (a NAS, a rented VPS): it is then shown online when it answers on 22, 443 or 80.
 import * as React from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Building2, Cloud, HardDrive, Monitor, Pencil, Plus, RefreshCw, Server, Smartphone, type LucideIcon } from 'lucide-react'
+import { Building2, Cloud, HardDrive, Laptop, Monitor, Pencil, Plus, RefreshCw, Server, Smartphone, type LucideIcon } from 'lucide-react'
 import { useT, type TKey } from '@/i18n'
-import { Badge, Button, Card, EmptyState, FormField, Input, Select, Skeleton, StatusDot } from '@/components/ui'
+import { Badge, Button, Card, FormField, Input, Select, Skeleton, StatusDot } from '@/components/ui'
 import { Page, Section } from '@/components/shell/Page'
 import { useForgetMachine, useMachines, useNameMachine, type Machine, type MachinesOverview } from './api'
 import { call } from './appBridge'
-import { HereAgent } from './HereAgent'
 
-const ICON: Record<string, LucideIcon> = { server: Server, storage: HardDrive, center: Monitor, datacenter: Building2, vps: Cloud, phone: Smartphone, other: Monitor }
-const ROLES = ['server', 'storage', 'center', 'datacenter', 'vps', 'phone', 'other'] as const     // = kokpit_machines.ROLES
+export const ICON: Record<string, LucideIcon> = { main: Laptop, server: Server, storage: HardDrive, center: Monitor, datacenter: Building2, vps: Cloud, phone: Smartphone, other: Monitor }
+export const ROLES = ['main', 'server', 'storage', 'center', 'datacenter', 'vps', 'phone', 'other'] as const     // = kokpit_machines.ROLES
 const HOST_RE = /^[a-z0-9][a-z0-9-]*(\.[a-z0-9-]+)+$/                                           // = kokpit_machines.HOST_RE
 
 export default function MachinesPage() {
@@ -37,13 +36,8 @@ export default function MachinesPage() {
           {!data.local_models && <p className="text-sm text-muted-foreground">{t('kok.machines.localOff')}</p>}
           <MachineGrid data={data} editable />
           <AddMachine />
-          <div id="here" className="grid gap-4">
-            <HereAgent />
-          </div>
-          <Section title={t('kok.machines.sync')} description={t('kok.machines.syncDesc')}>
-            {data.sync.length === 0 ? (
-              <EmptyState compact title={t('kok.machines.noSync')} />
-            ) : (
+          {data.sync.length > 0 && (
+            <Section title={t('kok.machines.sync')} description={t('kok.machines.syncDesc')}>
               <Card className="divide-y">
                 {data.sync.map((s) => (
                   <div key={s.unit} className="flex items-center justify-between px-4 py-2.5 text-sm">
@@ -55,8 +49,8 @@ export default function MachinesPage() {
                   </div>
                 ))}
               </Card>
-            )}
-          </Section>
+            </Section>
+          )}
         </div>
       )}
     </Page>
@@ -69,7 +63,7 @@ export function MachineCard({ m, harnesses, editable }: { m: Machine; harnesses?
   const Icon = ICON[m.role] || Monitor
   const gb = (mb: number) => (mb / 1024).toFixed(1)
   return (
-    <Card className="grid gap-3 p-4">
+    <Card className="grid grid-cols-1 content-start gap-3 p-4">
       <div className="flex items-center justify-between gap-2">
         <span className="flex min-w-0 items-center gap-2">
           <Icon className="size-4 shrink-0 text-primary" />
@@ -99,8 +93,8 @@ export function MachineCard({ m, harnesses, editable }: { m: Machine; harnesses?
         <div key={`${g.name}-${i}`} className="grid gap-1 text-xs">
           <div className="flex justify-between text-muted-foreground">
             <span className="truncate">{g.name}</span>
-            <span className="tabular-nums">
-              {gb(g.used_mb)} / {gb(g.total_mb)} Go · {g.busy} %
+            <span className="shrink-0 pl-2 tabular-nums">
+              {t('kok.machines.gbOf', { used: gb(g.used_mb), total: gb(g.total_mb) })} · {g.busy} %
             </span>
           </div>
           <div className="h-1.5 overflow-hidden rounded-full bg-muted">
@@ -128,7 +122,7 @@ function Meter({ label, value, pct }: { label: string; value: string; pct: numbe
     <div className="grid gap-1 text-xs">
       <div className="flex justify-between text-muted-foreground">
         <span className="truncate">{label}</span>
-        <span className="tabular-nums">{value}</span>
+        <span className="shrink-0 pl-2 tabular-nums">{value}</span>
       </div>
       <div className="h-1.5 overflow-hidden rounded-full bg-muted">
         <div className={pct >= 90 ? 'h-full rounded-full bg-destructive' : 'h-full rounded-full bg-primary'} style={{ width: `${Math.min(100, Math.max(0, pct))}%` }} />
@@ -145,15 +139,15 @@ function Stats({ m }: { m: Machine }) {
   return (
     <>
       {s.cpu !== undefined && <Meter label={t('kok.machines.cpu')} value={`${s.cpu} %`} pct={s.cpu} />}
-      {!!s.ram_total_gb && <Meter label={t('kok.machines.memory')} value={`${s.ram_used_gb} / ${s.ram_total_gb} Go`} pct={((s.ram_used_gb || 0) / s.ram_total_gb) * 100} />}
+      {!!s.ram_total_gb && <Meter label={t('kok.machines.memory')} value={t('kok.machines.gbOf', { used: s.ram_used_gb || 0, total: s.ram_total_gb })} pct={((s.ram_used_gb || 0) / s.ram_total_gb) * 100} />}
       {disks.map((d) => (
-        <Meter key={d.name} label={d.name} value={`${d.used_gb} / ${d.total_gb} Go`} pct={(d.used_gb / Math.max(d.total_gb, 1)) * 100} />
+        <Meter key={d.name} label={d.name} value={t('kok.machines.gbOf', { used: d.used_gb, total: d.total_gb })} pct={(d.used_gb / Math.max(d.total_gb, 1)) * 100} />
       ))}
     </>
   )
 }
 
-type PcInfo = Omit<Machine, 'key' | 'label' | 'role' | 'online' | 'servers'> & { name: string; admin?: boolean }
+export type PcInfo = Omit<Machine, 'key' | 'label' | 'role' | 'online' | 'servers'> & { name: string; admin?: boolean }
 
 /** The machines, with the computer this page runs on first: read by the Windows app (nothing more in a browser). When it
  *  is paired, its card gets these figures; otherwise its name, role and note are kept by the server under its name. */
@@ -167,7 +161,7 @@ export function MachineGrid({ data, editable }: { data: MachinesOverview; editab
   const named = data.labels?.[key] || {}
   const mine: Machine | null = !pc ? null
     : paired ? { ...paired, ...pc, key: paired.key, label: paired.label, role: paired.role, note: paired.note, online: true }
-    : { ...pc, key, label: named.label || pc.name, role: named.role || 'center', note: named.note, online: true, servers: [] }
+    : { ...pc, key, label: named.label || pc.name, role: named.role || 'main', note: named.note, online: true, servers: [] }
   return (
     <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
       {mine && (

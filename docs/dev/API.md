@@ -86,11 +86,11 @@ at startup and at most every 6 h; a background timeout/network error does not ma
 | PUT | `/api/workspace/projects/{project}/topics/{topic}/sessions-order` | `{names: [session id]}` | `{sessions}` (only ids of this topic's sessions are kept; stored in the topic's `.maxxing.json`; unlisted sessions come first, by activity) · `404` |
 | DELETE | `/api/workspace/projects/{project}` | – | moves to trash · `409 has_running_sessions` |
 | POST | `/api/workspace/projects/{project}/topics` | `{name, description?}` | `Topic` |
-| PATCH / DELETE | `/api/workspace/projects/{project}/topics/{topic}` | `{name?, description?, permission_mode?}` | `Topic` · `permission_mode` ∈ `bypass` \| `acceptEdits` \| `default` \| `""` (the global setting), else `400 bad_permission_mode`; stored in `topics/<t>/.maxxing.json` |
+| PATCH / DELETE | `/api/workspace/projects/{project}/topics/{topic}` | `{name?, description?, permission_mode?}` | `Topic` · `permission_mode` ∈ `auto` (each harness's own automatic mode; `sandbox` of an older install is read as it) \| `bypass` \| `acceptEdits` \| `default` \| `""` (the global setting), else `400 bad_permission_mode`; stored in `topics/<t>/.maxxing.json` |
 
 ```
 Project = {name, path, description, topics:[Topic], session_count}
-Topic   = {name, project, path, description, permission_mode:""|"bypass"|"acceptEdits"|"default", session_count, archived_count:int, running:int, unread:int, errors:int (the unread ones whose last turn failed: red counter), telegram_thread:int|null, agents:[Agent]}
+Topic   = {name, project, path, description, permission_mode:""|"auto"|"bypass"|"acceptEdits"|"default"|"ask", session_count, archived_count:int, running:int, unread:int, errors:int (the unread ones whose last turn failed: red counter), telegram_thread:int|null, agents:[Agent]}
 ```
 `Topic.agents` = the agents of the topic (`[]` when none, see [Agents](#agents)); a session `path` may be an agent path
 `projects/<p>/topics/<t>/agents/<a>` (3rd level: same rules as a topic path).
@@ -285,7 +285,7 @@ Cron = {id, name, schedule,            // 5-field cron expression ("" for a one-
         topic_path, prompt, model, reuse_session:bool,  // claude
         check:string,                  // claude: shell command run first (60 s); exit 1 = run skipped (run.nothing), else != 0 = failed
         fallback:["engine"|"engine:model"],  // claude: ≤ 4, engines carrying the run on after a usage limit / API error ([] = config engine_fallback; 400 invalid_fallback)
-        permission_mode:""|"bypass"|"acceptEdits"|"default",  // claude; "" = the topic's, else the global mode
+        permission_mode:""|"auto"|"bypass"|"acceptEdits"|"default"|"ask",  // claude; "" = the topic's, else the global mode
         enabled, notify:"never"|"failure"|"always", timeout_s,
         last_run:{at, ok, code, duration_s, trigger, attempt, silent, nothing}|null, next_run:float|null, human:string,
         running:bool}                  // a run is in progress (flock held); overlapping runs are skipped
@@ -510,11 +510,13 @@ the capabilities, for an engine it has no translated text for).
 | Method | Path | Body | Response |
 |---|---|---|---|
 | GET | `/api/engines` | – | `{active, default, engines:[Engine], problems:{<id>: reason}}` (`problems`: engine modules that could not be loaded) |
-| PUT | `/api/engines` | `{engine?, settings?: {<id>: {model?, small_model?, favorites?:[model]}}, fallback?: ["engine" \| "engine:model"] (≤ 4, [] = off: fallback.py)}` | same as GET (+ `fallback`) · `400 bad_fallback` (unknown engine, bad entry) · `settings` first (`engines.settings_changes`: at most 40 favourites), then `engine` switches the whole of Harness (every session without its own engine, at its next message) · `400 bad_engine` (unknown), `400 bad_model` (not a model that engine runs: `engines.model_fits`), `409 not_ready` (message = what it lacks: not installed, not signed in, its model's provider key not selected, not available yet) |
+| PUT | `/api/engines` | `{auto_update?:bool, engine?, settings?: {<id>: {model?, small_model?, favorites?:[model]}}, fallback?: ["engine" \| "engine:model"] (≤ 4, [] = off: fallback.py)}` | same as GET (+ `fallback`) · `400 bad_fallback` (unknown engine, bad entry) · `settings` first (`engines.settings_changes`: at most 40 favourites), then `engine` switches the whole of Harness (every session without its own engine, at its next message) · `400 bad_engine` (unknown), `400 bad_model` (not a model that engine runs: `engines.model_fits`), `409 not_ready` (message = what it lacks: not installed, not signed in, its model's provider key not selected, not available yet) |
 | GET | `/api/engines/{id}/impact` | – | `{engine, plan_sessions, agents, agents_boxed, modes:[mode], aside:bool}` - what a switch would refuse (non-archived sessions in plan mode that follow the active engine, agents if it has none, agents with a sandbox / approvals / forbidden tools / own rules it cannot give (`rules: sandbox` engine and the Sandbox off), permission modes in use it cannot do): counts only · `404 bad_engine` |
 | GET | `/api/engines/models?engine=` | – | `{engine, label, default, models:[{id, provider, base:bool, missing:"" \| reason, free:bool}]}` - the chat's model list (composer, new session, Telegram) of the active engine (or `engine`): its own models, then its favourites; `missing` = its provider has no key selected (shown, not usable) · `404 bad_engine` |
 | GET | `/api/engines/{id}/catalog` | – | `{engine, groups:[{provider, label, connected:bool\|null, models:[{id, name, free}]}]}` - every model it could run, by provider (to pick favourites: OpenCode's catalogue; the engine's own list + the catalogues of its `via` providers) · `404 bad_engine` |
 | POST | `/api/engines/{id}/install` | – | same as GET, once the pinned version is installed (a download: minutes) · `400 bad_engine` (its module has no `install`: Claude Code updates itself), `409 busy`, `502 install_failed` |
+| POST | `/api/engines/{id}/check` | – | same as GET, once the installed harness did one whole turn (harness_check.py, seconds) · `400 bad_engine` |
+| POST | `/api/engines/{id}/update` | – | same as GET, once the publisher's newest version took the place of the one in use · `400 bad_engine`, `409 busy` (it is working, or another update runs), `502 no_version` (its publisher does not answer), `502 not_compatible` (it did not do its turn: nothing changed) |
 | POST | `/api/engines/{id}/login` | – | `{state:"waiting"\|"done"\|"failed"\|"idle", url, code, error}` - starts the engine's sign-in by a code (its module's `login_device`; Codex: `codex login --device-auth`) · `404 no_login` (the engine has no sign-in of its own) · `409 not_installed` |
 | GET | `/api/engines/{id}/login` | – | the same object: `waiting` until the code is entered, then `done` (bus `engines`) or `failed` (`error`: what to do) |
 | DELETE | `/api/engines/{id}/login` | – | the same object, the sign-in in progress cancelled (`login_cancel`) |
@@ -578,6 +580,8 @@ They answer `404 off` while the feature is off.
 | POST | `/api/devices/{id}/confirm` | `{ok}` | `{ok}` - yes: the device may be used; no: it is dropped and its app gets `unpair` · `ok:false` when it does not wait |
 | PUT | `/api/devices/{id}` | `{name?, mode?: view\|power\|control, scope?, display?: -1..15 (screen used, -1 = main)}` | `Device` (+ `screens`: the last `hello.screens`, kept offline); the mode gives the functions Harness uses (`devices.MODE_FUNCTIONS`: view = screen; power = + browser, models, compute; control = all), a function the new mode leaves out ends its streams at once · `400 bad_scope`, `404`, `422` |
 | POST | `/api/devices/{id}/update` | – | `{status: sent\|offline\|unsupported, version?}` - offers the latest Harness Link (`dist.latest_version()`) to a connected computer whose hello has the cap `update`: its window asks the person to type `update`; `unsupported` for a phone or an older app (the UI opens Add a device instead) · `404` |
+| GET | `/api/devices/{id}/harnesses?look=0` | – | `{harnesses:{<engine>: {version, path, ...}}}` found on this computer (`look=1`: asked again now, it must be connected) |
+| POST | `/api/devices/{id}/harnesses` | `{engine}` | the same object, once that harness is installed there, at the version this server uses |
 | DELETE | `/api/devices/{id}` | – | `{ok}` - its token is revoked at once, its app gets `unpair` (forgets this server, stops), its requests are skipped |
 | GET | `/api/devices/session/{sid}` | – | `{using:[{id,name,os,online,human,at}], asks:[DeviceAsk]}` - the session's line ("Claude is using …") |
 | GET | `/api/devices/asks?session=` | – | `{asks:[DeviceAsk]}` (pending) |
@@ -1554,12 +1558,23 @@ described in [../kokpit/MEMBERS.md](../kokpit/MEMBERS.md).
 | GET | `/api/kokpit/sync/shared` | – | `{path, exists}`: the folder shared by every computer (`kokpit_shared`, default `<workspace>/projects`, where the agents work; a computer keeps one shared folder: choosing another replaces it) |
 | PUT | `/api/kokpit/sync/shared` | `{path}` (absolute, no `..`) | `{path, exists}`; the folder is made · `422` |
 | DELETE | `/api/kokpit/machines/{key}` | – | `{ok}`: takes a declared machine off the list (nothing is done on the machine) · owner only |
+| GET / PUT | `/api/kokpit/about` | PUT: `{name, email, phone}` | the same three, "" when unset: who the owner is, for the models of this server only · `422` |
+| GET | `/api/kokpit/kno` | – | `{installed, available, vault, connected, projects, ...}`: the KNO program and vault of this server |
+| POST | `/api/kokpit/kno/connect` | – | the same: KNO becomes the memory of every harness (`memory_provider`) |
+| POST | `/api/kokpit/projects` | `{name, folder?, kno?}` (`kno`: "" = found or made, `none`, or a project id) | the project, `name` as its folder is called · `404` no such folder · `409 taken` · `422` |
+| PATCH | `/api/kokpit/projects/{name}` | `{folder?, kno?, pc? (null, or {device, dir})}` | `{name, folder, kno, pc}` |
+| GET | `/api/kokpit/folders?path=` | – | `{path, parent, folders}`: the sub-folders of a folder of the server (default: home), hidden ones left out · `403` `404` `422` |
+| GET / PUT | `/api/kokpit/context` | GET: `?model=` · PUT: `{model, at (tokens, "max" or null)}` | `{model, window, choice, at, auto, least}`: how far a conversation goes with this model before it is summarized (kokpit_window.py) |
+| GET | `/api/kokpit/talk/{cid}` | – | the conversation and its messages · `404` |
+| DELETE | `/api/kokpit/talk/{cid}` | – | `{ok}`: off the list |
+| POST | `/api/kokpit/talk-transcribe` | the raw audio of one recording | `{text}`: heard by the Whisper of this server, never kept · `413` · `429 busy` |
 | GET | `/api/kokpit/news?since=` | – | `{now, items:[{key, at, title, body, url}]}` oldest first, at most 20: the unread notifications and the answers of the agents (not silent) newer than `since`, the `now` of the last look; `since` absent or 0 gives only `now`. `url` is always a page of the Hub (kokpit_news.py). The apps turn them into system notifications |
 | GET | `/api/kokpit/mixte` | – | `{presets:[{id, name, updated}], models:[id]}` (Mixte plans, kokpit_graph.py) |
 | GET | `/api/kokpit/mixte/{id}` | – | `{id, name, graph, updated}` |
 | DELETE | `/api/kokpit/mixte/{id}` | – | `{ok}` |
 | POST | `/api/kokpit/mixte` | `{graph, replace?}` | `{id, name, updated}` or `{conflict, id, name}`; 422 when the plan is refused |
 | POST | `/api/kokpit/mixte/check` | `{graph}` | `{graph, waves:[[step id]]}`; 422 with the reason |
+| POST | `/api/kokpit/mixte/draft` | `{task}` | `{planner, graph}`: the plan the biggest installed model drafts from the task in words · `422` |
 | POST | `/api/kokpit/mixte/run` | `{graph, topic}` | `{session, path}`: a session that runs the plan (kokpit-advisor rules) |
 | POST | `/api/kokpit/members` | `{name, password?, role? (admin, user)}` | the new member; a password has 12 characters or more for an admin (who needs one), 8 for a user |
 | PATCH | `/api/kokpit/members/{mid}` | `{name?, paused?, features?, models? (null = all local), daily_tokens? (0 = no limit), role?, password?, advisers? (null = all), voice_models? (null = all)}` | the member · `422`; a new role or password signs out every device |
@@ -1606,9 +1621,46 @@ described in [../kokpit/MEMBERS.md](../kokpit/MEMBERS.md).
 | POST | `/api/kokpit/connectors/plugins/enable` | `{id, on}` | `{ok}` |
 | POST | `/api/kokpit/connectors/plugins/marketplaces` | `{source}` (`owner/repo` or https) | `{ok}` |
 | DELETE | `/api/kokpit/connectors/plugins/marketplaces/{name}` | – | `{ok}` |
+| GET | `/api/kokpit/connectors/plugins/contents?id=` | – | what a plugin holds (skills, commands, agents, hooks, MCP servers), read before installing it |
+| GET | `/api/kokpit/connectors/registry?q=&id=` | – | `{servers}`: the official MCP registry, searched (`q`) or one entry with what it runs and asks (`id`) |
+| POST | `/api/kokpit/connectors/registry` | `{id, values, runs}` (`runs`: the command or address the person read; refused when the entry changed since) | the server added |
 | GET | `/api/kokpit/connectors/skills` | – | `{skills}` (as `/api/skills`) |
-| POST | `/api/kokpit/connectors/import/preview` | `{bundle?}` (the Windows app's files; none: this server's own Claude Code) | `{from, mcp, skills, marketplaces, plugins}`: each item with `exists`, `works_here` |
-| POST | `/api/kokpit/connectors/import/apply` | `{bundle?, pick: {mcp, skills, marketplaces, plugins}}` | what was imported per group, and `errors` |
+| POST | `/api/kokpit/connectors/import/preview` | `{bundle?}` (the Windows app's files; none: what this server's own user has in Claude Code and Codex) | `{mcp, skills, marketplaces, plugins, no_plugins}`: names with `exists`, `works_here`; `skills` only for the server (the app lists the PC's); `no_plugins`: why plugins cannot be installed here |
+| POST | `/api/kokpit/connectors/import/one` | `{kind, name, bundle?}` (for a skill of the PC, the bundle holds its files) | `{state}`: `added`, `updated`, `same`, `kept` (another one of that name, or changed here), `reserved` (its licence keeps it to Claude). Safe to call again |
 | POST | `/api/kokpit/try/comfy` | `{model, prompt, project?}` (an image or video model kokpit_media.py has a workflow for) | `{job}`; with `project` the result is written in its folder `Créations` · `400` no workflow · `429` one at a time |
 | GET | `/api/kokpit/try/comfy/{job}` | – | `{state: working\|done\|failed, kind?, media?: data URL, saved?, unsaved?, message?}` · `404` (the last 3 jobs are kept). Videos also stay in ComfyUI's `output/kokpit-try` |
 | POST | `/api/kokpit/try/keep` | `{project, prompt, data}` (data URL: png, jpeg, webp, wav, mp3, mp4) | `{saved}`: what a served model made, written in the project |
+| POST | `/api/kokpit/folders` | `{parent, name}` | `{path}`: a new folder of the server for a project · `409 taken`, `403 refused`, `422 invalid` |
+| POST | `/api/kokpit/kno/disconnect` | – | KNO is no longer given to the harnesses; its notes are not touched |
+
+Sessions carry two more fields (`POST /api/sessions`, `PATCH /api/sessions/{id}`): `permission`, one of the harness's own
+permission modes (CAPS `permissions` of its engine; `""` = its default one), and `on`: `""` = the harness runs on this server,
+`"pc"` = on the project's Windows computer (`409 not_ready` with what is missing there).
+
+### Kokpit: Infinite (api/kokpit_infinite.py, kokpit_infinite.py)
+
+Owner only. A room is one conversation, sealed between the page and a process of its own: the Hub carries bytes it cannot
+read, and the model's name.
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/kokpit/infinite` | – | `{models, box, vault, saved}`: `box` = commands can run here, `saved` = the conversations kept, sealed |
+| POST | `/api/kokpit/infinite/rooms` | `{pub}` (the page's public key) | `{sid, pub, held}` |
+| POST | `/api/kokpit/infinite/rooms/{sid}/ping` | – | `{ok}`: the page is still there; a room without news is closed |
+| POST | `/api/kokpit/infinite/rooms/{sid}/ask` | `{model, n, ct}` | sealed lines as the model writes |
+| POST | `/api/kokpit/infinite/rooms/{sid}/file` | `{n, ct}` | `{n, ct}`: a file of the room |
+| DELETE | `/api/kokpit/infinite/rooms/{sid}` | – | `{forgotten}`: the process is gone and the model's server dropped the conversation |
+| POST | `/api/kokpit/infinite/vault` | what the page made from the passphrase, never the passphrase | the vault |
+| DELETE | `/api/kokpit/infinite/vault` | – | `{ok}`: the vault and everything kept in it |
+| GET / PUT / DELETE | `/api/kokpit/infinite/saved/{cid}` | PUT: the sealed conversation | GET: the same · `{ok}` · `404` |
+
+## First start
+
+The screens after the administrator account (`/welcome`, kokpit_first.py, kokpit_lan.py). Owner only.
+
+| Method | Path | Body | Answer |
+|---|---|---|---|
+| GET | `/api/first` | – | the state the page polls: this machine, the engines and models found (each with its `context`, 0 when the engine does not say), the suggested model, the jobs running (engine installation, model download) |
+| POST | `/api/first/scan` | – | `{machines}`: what answers on the home network (private addresses only, only when asked) |
+| POST | `/api/first/pull` | `{model}` | same as GET: installs Ollama first when no engine is there, then downloads the model · `409 refused` |
+| POST | `/api/first/choose` | `{model}` | same as GET: the Hub's default model, with a context a harness can work in · `409 refused` |

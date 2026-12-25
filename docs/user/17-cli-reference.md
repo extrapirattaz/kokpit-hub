@@ -13,8 +13,8 @@ section: Reference
 | `maxxing setup-link [--reset]` | print the one-time setup link; `--reset` forgets the password and starts the setup again |
 | `maxxing password` | set a new UI password (interactive) |
 | `maxxing 2fa status\|off\|forget-browsers` | two-step sign-in (Telegram, authenticator app): state, turn it off - both methods, recovery codes dropped (the way back in when Telegram does not answer or the phone is lost) -, make every browser ask again |
-| `maxxing status [--json]` | version, URL, service, Claude auth, Telegram, backup, paths |
-| `maxxing doctor [--json] [--live] [--offline] [--deps]` | check the installation; `--live` makes a real Claude call, `--offline` skips the update checks (GitHub, Claude Code release), `--deps` also looks up known vulnerabilities of the installed packages (osv.dev) |
+| `maxxing status [--json]` | version, URL, service, Kokpit auth, Telegram, backup, paths |
+| `maxxing doctor [--json] [--live] [--offline] [--deps]` | check the installation; `--live` makes a real Kokpit call, `--offline` skips the update checks (GitHub, Claude Code release), `--deps` also looks up known vulnerabilities of the installed packages (osv.dev) |
 | `maxxing proxy on [HOST:PORT] [--domain D] [--new-secret]` / `proxy off` / `proxy status [--json]` | a second private listen address (default `172.17.0.1:8790`) for a reverse proxy in Docker, guarded by a secret header; writes the Traefik block to `<state>/reverse-proxy.conf` (`--new-secret`: a new header, copy the block again); `off` also forgets the secret and the block; restart the service after (see [Installation](installation#behind-a-proxy-in-docker)) |
 | `maxxing harden [--undo] [--no-restart]` | apply (or remove) the systemd sandbox of the service, then restart it; restores the previous settings if the service does not come back (see [Security](security)) |
 
@@ -50,7 +50,7 @@ As root on systemd it also writes the slices of the [CPU priorities](settings-an
 | `--public-url URL` | e.g. `https://ui.example.com`; `""` clears it; a malformed URL is refused |
 | `--timezone TZ` | IANA name (default: the system zone). Keep it equal to the system zone (`timedatectl`), which cron uses - unless the server clock is kept. An unknown zone is refused |
 | `--system-clock follow\|keep` | `follow`: changing the time zone in the UI also switches the system zone; `keep`: never touch it (shared server), jobs check their schedule in your zone |
-| `--claude-dir PATH` | Claude Code folder for Harness Maxxing (default `~/.claude`; `""` = back to it). Another folder keeps it apart from a Claude Code already used on the server (passed to sessions as `CLAUDE_CONFIG_DIR`) |
+| `--claude-dir PATH` | Claude Code folder for Kokpit Hub (default `~/.claude`; `""` = back to it). Another folder keeps it apart from a Claude Code already used on the server (passed to sessions as `CLAUDE_CONFIG_DIR`) |
 | `--language en\|fr\|es\|de\|it\|pt\|zh\|ja` | interface language (also the language of what the server writes) |
 | `--count yes\|no` | the anonymous daily count of installations, as answered at the installation (the installer passes it; later: Settings -> Profile) |
 | `--secret-from-stdin NAME` | store a secret read from stdin: `claude_oauth_token`, `anthropic_api_key`, `github_update_token` |
@@ -84,8 +84,8 @@ Every install fetches the new version from its git remote (a private fork or mir
 `github_update_token`). A server installed with a key before 2.0.0a87 first moves to the public git repository by
 itself (see [License](license)). After an update, the command
 lists the **workspace upgrade notes** of the versions installed (`<code>/docs/upgrade/<version>.md`):
-instructions for Claude to adapt your workspace. The easiest path is the topic `system/harness` (`system/update` on older servers):
-say "update" and Claude checks, explains, updates after your yes, then applies these notes.
+instructions for Kokpit to adapt your workspace. The easiest path is the topic `system/harness` (`system/update` on older servers):
+say "update" and Kokpit checks, explains, updates after your yes, then applies these notes.
 
 **Signed versions.** Every published version carries the signature of one of its publishers. By default
 (`"update_verify_signature": "stable"` in `/var/lib/claude-maxxing/config.json`), a server that follows the published
@@ -104,7 +104,7 @@ with a git older than 2.34 cannot check: it says so and updates. With `true`, su
 | `maxxing video new DIR [--fm]` | create a Remotion project in DIR (node_modules linked to the shared install); `--fm`: a Frame Maxxing project (`fm new`) |
 | `maxxing video render [DIR] [--out FILE] [--id Intro] [--device auto\|NAME\|server]` | render a video project with the background priority (through `maxxing heavy`). Frame Maxxing: `fm render`, a new numbered file in `out/`, posted to the feed. Remotion (`--id`: the composition, default `out/video.mp4`): on one of your computers whose Compute function is on (Devices), else on this server |
 | `maxxing video status` | Node.js, Frame Maxxing (its commit, `fm doctor`), Remotion and the headless browser on this server (exit 1 if Frame Maxxing is not ready) |
-| `fm …` | Frame Maxxing in a session (`fm help`): Harness sets its Chromium and posts each finished render to the feed (`FM_ON_RENDER`, set it empty for no post) |
+| `fm …` | Frame Maxxing in a session (`fm help`): Kokpit sets its Chromium and posts each finished render to the feed (`FM_ON_RENDER`, set it empty for no post) |
 | `maxxing pdf IN.html OUT.pdf` | print an HTML file or an `https://` URL to PDF (A4, backgrounds) |
 | `scrapling extract get\|fetch URL OUT.md` | fetch a page (HTTP / browser) to Markdown, text or HTML |
 | `scrapling-python SCRIPT.py` | run a scraping script with Scrapling and its browser |
@@ -212,7 +212,7 @@ Remotion, the Whisper models, Garage). As root.
 | `maxxing infra status` / `infra list [--kind K] [--all] [--json]` | the Infra inventory: sources, problems, every site / database / bucket / domain / server (last snapshot); `--all` includes hidden and system resources |
 | `maxxing infra refresh` | read everything now (this server, other servers over SSH, Cloudflare, Hostinger, URL checks) |
 | `maxxing infra mail [--refresh] [--json]` | e-mail, view only: mailboxes of the E-mail page, Cloudflare Email Routing forwards, Hostinger e-mail, DNS health (MX, SPF, DKIM, DMARC) of the mail domains with what to fix |
-| `maxxing infra site add NAME (--dir D \| --port N) [--host H] [--dns] [--project P] [--keep-prefix]` | put a site online: `https://<Harness address>/<NAME>/` (sandboxed) or its own host (`--dns`: create its DNS record on Cloudflare); `--keep-prefix`: an app under `/<NAME>/` that handles the prefix itself; `site remove NAME`, `site list`, `infra reserved` (the names a site cannot take) |
+| `maxxing infra site add NAME (--dir D \| --port N) [--host H] [--dns] [--project P] [--keep-prefix]` | put a site online: `https://<Kokpit address>/<NAME>/` (sandboxed) or its own host (`--dns`: create its DNS record on Cloudflare); `--keep-prefix`: an app under `/<NAME>/` that handles the prefix itself; `site remove NAME`, `site list`, `infra reserved` (the names a site cannot take) |
 | `maxxing infra db install` / `db create NAME` / `db sqlite PATH` / `db backup` | PostgreSQL on localhost, one database + user per app (URL in the vault as `DB_<NAME>_URL`), nightly backups |
 | `maxxing infra bucket install` / `bucket create NAME [--public]` | S3 buckets on this server (Garage), keys in the vault as `S3_<NAME>_*` |
 | `maxxing infra server connect TARGET [--user U] [--port N] [--label L]` | connect another server: an address, or a Hostinger VPS id (see `infra list --kind server`) |
@@ -220,7 +220,7 @@ Remotion, the Whisper models, Garage). As root.
 | `maxxing infra remote TOPIC [SERVER FOLDER] [--credentials] [--check] [--off]` | run a topic's sessions on another server of Infra over SSH (Claude Code there, in FOLDER); without SERVER: show it; `--off`: back on this server |
 | `maxxing infra domain add NAME` / `domain remove NAME` / `domain list` | domains added by hand (any registrar) |
 | `maxxing infra docker status` / `docker install [--restart]` | Docker on this server: installed from Docker's signed repository, with safe defaults (ports on 127.0.0.1 unless a file says otherwise, rotated logs); `--restart` applies the defaults to a Docker already running (restarts its containers) |
-| `maxxing infra app add NAME --compose FILE [--host H] [--dns] [--port N] [--project P] [--env K=V] [--secret K] [--allow-socket]` | run a Docker app the standard way: the compose file is checked (`app check FILE`), copied to `/srv/apps/NAME/`, started, and served at its own address; `--secret K` generates a value kept in Keys as `APP_<NAME>_<K>`. `app list`, `app status|logs|start|stop|restart NAME`, `app page NAME [--off]` (a page of Harness showing it), `app remove NAME [--purge]` (data kept unless `--purge`) |
+| `maxxing infra app add NAME --compose FILE [--host H] [--dns] [--port N] [--project P] [--env K=V] [--secret K] [--allow-socket]` | run a Docker app the standard way: the compose file is checked (`app check FILE`), copied to `/srv/apps/NAME/`, started, and served at its own address; `--secret K` generates a value kept in Keys as `APP_<NAME>_<K>`. `app list`, `app status|logs|start|stop|restart NAME`, `app page NAME [--off]` (a page of Kokpit showing it), `app remove NAME [--purge]` (data kept unless `--purge`) |
 | `maxxing infra annotate ID [--project P] [--note T] [--hide\|--show]` | attach a resource to a project, note it, hide it |
 
 Scripts read keys from the environment (`os.environ["NAME"]`, `$NAME`); a script that renews a token
@@ -234,7 +234,7 @@ Scripts read keys from the environment (`os.environ["NAME"]`, `$NAME`); a script
 | `maxxing mcp add NAME URL [--where projects/P/topics/T] [--header 'Name: value'] [--sse]` | add a server by address, for every session or one topic; secrets as `${KEY}` from the vault |
 | `maxxing mcp add NAME --command 'npx -y pkg' [--env KEY=VALUE] [--where …]` | add a local program |
 | `maxxing mcp remove NAME [--where …]` | remove it |
-| `maxxing mcp load NAME [--session ID]` | in a session (setting *Load MCP servers only when a session needs them*): load that server from the next turn on; Harness continues the turn by itself |
+| `maxxing mcp load NAME [--session ID]` | in a session (setting *Load MCP servers only when a session needs them*): load that server from the next turn on; Kokpit continues the turn by itself |
 
 OAuth sign-ins (state "To connect") are done in Settings -> MCP -> **Connect**. See [MCP servers](28-mcp.md).
 
@@ -253,7 +253,7 @@ OAuth sign-ins (state "To connect") are done in Settings -> MCP -> **Connect**. 
 | `maxxing agents check [AGENT] [--json]` | readiness of an agent (all without AGENT): keys, MCP servers, browser and devices, paths of its role, role size, its last 7 days; each problem with its fix. Exit code 0 when ready, 1 otherwise. In an agent's turn: itself only |
 | `maxxing agents show AGENT` | its settings, role, triggers, schedule jobs and webhook URLs (JSON, no secret) |
 | `maxxing agents set AGENT FIELD=VALUE... [--json FIELDS]` | change its settings (JSON values: `approvals=true`, `domains='["example.com"]'`, `limits.usd_per_day=3`, `model=sonnet`); `--json`: the fields as one JSON object. From the agent's own runs, what makes it less safe waits for your OK (see [Agents](30-agents.md)) |
-| `maxxing agents cron AGENT --schedule CRON [--prompt T] [--name N] [--json]` | add a schedule (a Claude job in the agent folder) |
+| `maxxing agents cron AGENT --schedule CRON [--prompt T] [--name N] [--json]` | add a schedule (a Kokpit job in the agent folder) |
 | `maxxing agents cron AGENT --job ID [--schedule CRON] [--prompt T] [--name N] [--on \| --off] [--remove]` | change one of its schedules (its id: `agents show`), switch it on or off, or remove it |
 | `maxxing agents webhook AGENT [--kind generic\|stripe\|shopify\|github] [--prompt T] [--levels L] [--match W] [--unsigned] [--json]` | add a webhook and print its URL (a generic one: also its signing secret, once; `--unsigned` for a service that cannot sign) |
 | `maxxing agents watch AGENT --source S [--levels L] [--match W] [--prompt T] [--json]` | start it on new feed events of a source |
@@ -290,7 +290,7 @@ What an extension, a skill or a theme written by someone else does, read before 
 ## Themes
 
 Settings -> Appearance -> [Theme](39-themes.md): a theme is a `theme.json` of values (no code; at most one field of advanced CSS), made or
-installed by Harness (skill `maxxing-theme`).
+installed by Kokpit (skill `maxxing-theme`).
 
 | Command | Purpose |
 |---|---|
@@ -305,7 +305,7 @@ installed by Harness (skill `maxxing-theme`).
 ## Webhooks and events
 
 Settings -> Automate -> [Webhooks](37-webhooks.md) and [Events](38-events.md): automations without AI (one trigger,
-one action). Harness creates them from a session; the definition is JSON (see the skill `maxxing-webhooks`).
+one action). Kokpit creates them from a session; the definition is JSON (see the skill `maxxing-webhooks`).
 
 | Command | Purpose |
 |---|---|
@@ -344,7 +344,7 @@ one action). Harness creates them from a session; the definition is JSON (see th
 | `maxxing mailserver install DOMAIN [--host mail.DOMAIN] [--replace]` | install it for a domain (Debian / Ubuntu, as root); `--replace` takes over mail programs already there |
 | `maxxing mailserver dns DOMAIN [--publish]` | the DNS records of a domain as a zone file; `--publish` adds them on Cloudflare |
 | `maxxing mailserver check [DOMAIN]` | check now: the DNS of a domain, or everything with sending and receiving |
-| `maxxing mailserver refresh` | point to the certificate Caddy renewed and write the configuration again after an upgrade of Dovecot or Harness (run every day by itself) |
+| `maxxing mailserver refresh` | point to the certificate Caddy renewed and write the configuration again after an upgrade of Dovecot or Kokpit (run every day by itself) |
 | `maxxing mailserver box list\|add\|remove\|password ADDRESS [--name NAME] [--no-page] [--show-password] [--purge]` | mailboxes (a password on stdin, else generated and kept in Keys - printed when the mailbox is not on the E-mail page); `add --name` = its display name, `add --no-page` = not added to the E-mail page, `remove --purge` = its mail too |
 | `maxxing mailserver alias list\|set SOURCE TARGET[,TARGET]\|remove SOURCE` | aliases and forwards (`@example.com` = every other address) |
 | `maxxing mailserver domain add\|remove NAME`, `logs [--tail N] [--raw]`, `uninstall --yes [--purge]` | more domains, the mail log (one line per message: received, sent, waiting, failed, refused; `--raw` = the system log), stop the server (the mail stays unless `--purge`) |
@@ -352,7 +352,7 @@ one action). Harness creates them from a session; the definition is JSON (see th
 
 `ACCOUNT` = id or address (default: the first mailbox). See [E-mail](32-mail.md).
 
-## Harness Browser
+## Kokpit Browser
 
 | Command | Purpose |
 |---|---|
@@ -372,7 +372,7 @@ one action). Harness creates them from a session; the definition is JSON (see th
 `profile`, `forget`, `setup` and `settings` are refused in an agent's runs. Exits are added in Settings -> Browser
 (their passwords go to Settings -> Keys).
 
-See [Harness Browser](33-browser.md).
+See [Kokpit Browser](33-browser.md).
 
 ## Devices
 
@@ -382,11 +382,11 @@ See [Harness Browser](33-browser.md).
 | `maxxing devices list [--json]` | the devices (online or not, mode, who may use them), the codes not used yet, the devices waiting for your OK |
 | `maxxing devices add [--os windows\|darwin\|linux\|android] [--url URL]` | a one-time code to connect a device (15 minutes), with the command to paste on it or the link for a phone; `--url`: the address the device reaches this server at, used by that code's script, app and link page (default: the public address) |
 | `maxxing devices confirm ID [--refuse]` | accept a device waiting for your OK, or refuse it (it is disconnected and forgets this server) |
-| `maxxing devices remove ID` | remove a device: Claude can no longer use it, Harness Link there forgets this server |
-| `maxxing devices functions ID` | what Claude may use on the device now: its mode (`maxxing devices mode ID view\|power\|control`) and what the device itself turned off (there: `harness-link allow F`) |
+| `maxxing devices remove ID` | remove a device: Kokpit can no longer use it, Harness Link there forgets this server |
+| `maxxing devices functions ID` | what Kokpit may use on the device now: its mode (`maxxing devices mode ID view\|power\|control`) and what the device itself turned off (there: `harness-link allow F`) |
 | `maxxing devices rename ID NAME` | rename a device |
-| `maxxing devices mode ID view\|power\|control` | View only (Claude looks), Power (+ the computer's models, renders and connection) or Control (+ clicks, typing, terminal) |
-| `maxxing devices screen ID N\|main` | Harness Link before 0.2 with several screens: the one Claude sees and uses (and Watch shows); `list` shows their numbers, `*` = the one used. Harness Link 0.2 shows the screen of the active window by itself |
+| `maxxing devices mode ID view\|power\|control` | View only (Kokpit looks), Power (+ the computer's models, renders and connection) or Control (+ clicks, typing, terminal) |
+| `maxxing devices screen ID N\|main` | Harness Link before 0.2 with several screens: the one Kokpit sees and uses (and Watch shows); `list` shows their numbers, `*` = the one used. Harness Link 0.2 shows the screen of the active window by itself |
 | `maxxing devices access ID [--all] [--project NAME]... [--agent PATH]...` | who may use it: every project and agent, some projects, some agents (`projects/<p>/topics/<t>/agents/<a>`); none of them = nobody |
 
 `ID` = the device's id (`dev_…`) or its name. An agent also needs the device in its own settings. See [Devices](34-devices.md).
@@ -397,6 +397,7 @@ See [Harness Browser](33-browser.md).
 |---|---|
 | `maxxing local-models enable` / `disable` | switch the feature on or off (as Settings -> Features) |
 | `maxxing local-models status [--json]` | every model found with what it does (text, image, embeddings, voice), the servers, the address and the keys |
+| `maxxing local-models pull NAME` | download a model of ollama.com/library; Ollama itself is installed first when this server has none |
 | `maxxing local-models url` | the address for OpenAI / Anthropic clients, and the one for this server |
 | `maxxing local-models key` | the default API key (also `$LOCAL_MODELS_API_KEY`) |
 | `maxxing local-models key new NAME` / `key revoke ID` | another key (shown once) / stop a key |
@@ -409,35 +410,33 @@ See [Local models](52-local-models.md).
 | Command | Purpose |
 |---|---|
 | `maxxing engines list [--json]` | the active engine, and what each engine can do and is missing (not installed, no key, not signed in) |
-| `maxxing engines use ENGINE` | switch the whole of Harness to an engine (as **Switch all of Harness to …** in Settings -> Engine); refused with the reason when something is missing |
+| `maxxing engines use ENGINE` | switch the whole of Kokpit to an engine (as **Switch all of Kokpit to …** in Settings -> Engine); refused with the reason when something is missing |
 | `maxxing engines install ENGINE` | install the pinned version of an engine |
 | `maxxing engines model ENGINE MODEL [--small]` | an engine's default model; `--small`: its small model (titles, summaries) |
 | `maxxing engines favorite ENGINE MODEL [--remove]` | a model offered in the chat's model menu |
-| `maxxing engines provider PROVIDER KEY` | the entry of Settings -> Keys used for a key provider (`maxxing engines provider openrouter OPENROUTER_API_KEY`) |
-| `maxxing engines accounts [ENGINE] [--json]` / `accounts use ENGINE ID` | the subscription accounts of an engine (never a credential) / make one the active account |
 | `maxxing engines test ENGINE [--only WORD] [--json]` | run the conformance scenarios against an engine of your own (its folder, or its id in `<workspace>/engines`) |
 
-`ENGINE` = `claude-code`, `codex`, `opencode`, `kimi`, `deepseek-harness`, `qwen`, `copilot`, `vibe`, `grok`,
-`antigravity` or `maxxing-code`. See [Engines](40-engines.md) and [Several accounts per engine](44-engine-accounts.md).
+`ENGINE` = `claude-code`, `codex`, `opencode`, `copilot`, `qwen`, `pi`, `deepseek-harness` or `vibe`. See
+[Harnesses](40-engines.md).
 
 ## Memory and sessions
 
 | Command | Purpose |
 |---|---|
-| `maxxing search "words" [--kind session,memory,file,task] [--in PATH] [--session ID] [--limit N] [--json]` | search past sessions, memory files (and their archive), files and tasks, with the passage around each result; `--in projects/<p>/topics/<t>` narrows to a folder, `--session ID` shows more of one session. What Claude runs to look a fact up |
+| `maxxing search "words" [--kind session,memory,file,task] [--in PATH] [--session ID] [--limit N] [--json]` | search past sessions, memory files (and their archive), files and tasks, with the passage around each result; `--in projects/<p>/topics/<t>` narrows to a folder, `--session ID` shows more of one session. What Kokpit runs to look a fact up |
 | `maxxing memory [--json]` | every memory.md with its line count and the line limit (Settings -> Memory) |
 | `maxxing memory-review undo ID` / `list [--json]` / `apply ID\|all` / `reject ID` / `daily` | what [agents and topics learned](memory): `undo` takes back a bullet or a skill that was written (same as Undo of its notification); `list`, `apply`, `reject` are for the proposals that wait in `"memory_review": "ask"` mode; `daily` runs the daily look at the busy topics now |
 | `maxxing memory-review run SESSION [--prompt a\|b\|agent] [--model M] [--json]` / `learn projects/P/topics/T [--model M] [--write]` | by hand: review one session and store its proposals / print the skills and rules the recent sessions of a topic repeat (nothing kept; `--write` writes the skills into the topic) |
-| `maxxing sessions send SESSION MESSAGE... [--file PATH] [--report-to SESSION\|me] [--json]` | write to a session as if typed in it (SESSION: its id, its first 8 characters or its title - case and accents ignored, a unique beginning is enough; `--file` repeatable). `--report-to`: the session its next answers are reported to (`me` = the session of this turn). Run by Claude from a session, the message says which session sent it; 3 sends in a row between sessions or agents at most. Refused in a sandboxed agent |
-| `maxxing sessions new TOPIC [MESSAGE...] [--title T] [--engine ENGINE] [--model M] [--effort E] [--file PATH] [--report-to SESSION\|me] [--fresh REASON] [--json]` | start a session in a topic (TOPIC: `<project>/<topic>` or `projects/<project>/topics/<topic>`) with a first message; no `--title`: made from the message. Run by Claude from a session or an agent, the message says which session started it, with the same limit of 3 sends in a row. From Jarvis's conversation it is refused (exit 3, with their list, closest to the subject first) while the topic has sessions that can take the work: `sessions send` to one of them, or `--fresh "<reason>"` for another subject (the reason shows on its work board card). An agent is started with `maxxing agents run` instead. Refused in a sandboxed agent |
+| `maxxing sessions send SESSION MESSAGE... [--file PATH] [--report-to SESSION\|me] [--json]` | write to a session as if typed in it (SESSION: its id, its first 8 characters or its title - case and accents ignored, a unique beginning is enough; `--file` repeatable). `--report-to`: the session its next answers are reported to (`me` = the session of this turn). Run by Kokpit from a session, the message says which session sent it; 3 sends in a row between sessions or agents at most. Refused in a sandboxed agent |
+| `maxxing sessions new TOPIC [MESSAGE...] [--title T] [--engine ENGINE] [--model M] [--effort E] [--file PATH] [--report-to SESSION\|me] [--fresh REASON] [--json]` | start a session in a topic (TOPIC: `<project>/<topic>` or `projects/<project>/topics/<topic>`) with a first message; no `--title`: made from the message. Run by Kokpit from a session or an agent, the message says which session started it, with the same limit of 3 sends in a row. From Jarvis's conversation it is refused (exit 3, with their list, closest to the subject first) while the topic has sessions that can take the work: `sessions send` to one of them, or `--fresh "<reason>"` for another subject (the reason shows on its work board card). An agent is started with `maxxing agents run` instead. Refused in a sandboxed agent |
 | `maxxing sessions list [--json]` | the sessions that are not archived: id, state, topic, title |
 | `maxxing sessions list --topic <project>/<topic> [--days N] [--json]` | a topic's sessions of the last 30 days (or N) with what Jarvis needs to continue one: start of the last answer, who started it, `reusable` or why not |
 | `maxxing topics list [--json]` | every project and topic with its description |
 | `maxxing topics new PROJECT/TOPIC [--description T] [--project-description T]` | create a topic, and its project when it is new (lowercase letters, digits, `-`); the description is the first paragraph of its `CLAUDE.md` |
-| `maxxing sessions compact-logs [--dry-run]` | clip the tool outputs of existing session logs and drop the bulky Claude start-up lists and progress lines (frees disk space; `--dry-run` only reports what would be saved) |
+| `maxxing sessions compact-logs [--dry-run]` | clip the tool outputs of existing session logs and drop the bulky Kokpit start-up lists and progress lines (frees disk space; `--dry-run` only reports what would be saved) |
 | `maxxing sessions trace SESSION [TURN\|last] [--json]` | what a turn did, step by step: each call to the model (context read, share from the cache), each tool with its duration and the ones that failed, the turn's tokens and cost. Without TURN: the list of the session's turns. Read from the session's log (the **Turn details** window of the interface) |
 | `maxxing usage export [--group days\|projects\|topics\|agents\|sessions] [--format csv\|json] [-o FILE]` | tokens, turns and cost as a file (Settings -> Usage -> CSV / JSON) |
-| `maxxing logs [--since 15m\|1h\|6h\|24h\|7d\|30d] [--level info\|warning\|error] [--grep TEXT] [--unit NAME] [--session ID] [-n N] [--json]` | search the journal of Harness Maxxing (or of another service of the System page) |
+| `maxxing logs [--since 15m\|1h\|6h\|24h\|7d\|30d] [--level info\|warning\|error] [--grep TEXT] [--unit NAME] [--session ID] [-n N] [--json]` | search the journal of Kokpit Hub (or of another service of the System page) |
 | `maxxing metrics [status\|on\|off\|token]` | the `/metrics` address for Prometheus: `on` prints the address and, the first time, its token; `token` makes a new one |
 | `maxxing sessions token-report [--days N] [--json]` | where the tokens of your sessions go, read from Claude Code's transcripts: context size per call, cache rewritten after an idle hour or a model switch, the tools whose outputs fill the context, and what automatic compaction at 400k / 300k / 250k / 200k would have saved on the same calls |
 
@@ -483,13 +482,13 @@ See [Jarvis](36-jarvis.md).
 ## Installer
 
 ```bash
-curl --proto '=https' --tlsv1.2 -fsSL https://get.harness-maxxing.com | bash   # install / repair (from the public git repository, no key)
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/extrapirattaz/kokpit-hub/kokpit/install.sh | bash   # install / repair (from the public git repository, no key)
 bash /opt/claude-maxxing/install.sh --update                # = maxxing update
 bash /opt/claude-maxxing/install.sh --uninstall [--purge] [--purge-workspace]
 bash /opt/claude-maxxing/install.sh --tools                 # (re)install Node.js, Chromium, Frame Maxxing, Remotion, Scrapling (= maxxing deps update)
 SOURCE_DIR=/path/to/copy bash /path/to/copy/install.sh      # install a local copy of the code (no download)
 bash /opt/claude-maxxing/install.sh --secure                # security updates, fail2ban, firewall (FIREWALL=0: no firewall)
-curl --proto '=https' --tlsv1.2 -fsSL https://get.harness-maxxing.com | bash -s -- --check   # look at the server first, change nothing
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/extrapirattaz/kokpit-hub/kokpit/install.sh | bash -s -- --check   # look at the server first, change nothing
 ```
 Variables: see [Installation](installation).
 

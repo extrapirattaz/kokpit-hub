@@ -10,7 +10,7 @@ from maxxing.engines import deepseek_harness as dsh, helper, pi
 def test_a_local_model_reaches_pi_with_its_address_its_window_and_no_key_in_the_file(mx, monkeypatch):
     monkeypatch.setattr(providers, "local_context_window", lambda pid, name: 589_824)
     p = pi.models_json("delta/sglang/qwen4-official-fp8-max")["providers"]["harness"]
-    assert p["baseUrl"] == "http://127.0.0.1:9940/v1" and p["apiKey"] == "$KOKPIT_DELTA_KEY"
+    assert p["baseUrl"] == providers.get("delta")["openai"] and p["apiKey"] == "$KOKPIT_DELTA_KEY"
     assert p["models"] == [{"id": "sglang/qwen4-official-fp8-max", "contextWindow": 589_824, "maxTokens": 32768}]
     assert pi.models_json("nobody/x") == {"providers": {}}
 
@@ -34,7 +34,7 @@ def test_deepseek_harness_runs_the_local_models_with_their_window(mx, monkeypatc
     monkeypatch.setattr(providers, "local_context_window", lambda pid, name: 100_000)
     assert set(providers.LOCAL_PROVIDER_IDS) <= set(dsh.PROVIDERS)
     text = dsh.patch("delta/sglang/qwen4-official-fp8-max")
-    assert json.dumps("http://127.0.0.1:9940/v1") in text and "apiKeyEnv: KOKPIT_DELTA_KEY" in text
+    assert json.dumps(providers.get("delta")["openai"]) in text and "apiKeyEnv: KOKPIT_DELTA_KEY" in text
     assert "contextWindow: 100000" in text
     assert "contextWindow" not in dsh.patch("openrouter/deepseek/deepseek-v4.1-flash")
 

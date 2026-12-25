@@ -7,6 +7,9 @@ import { useLang, useT, type TKey } from '@/i18n'
 import { Badge, Button, Card, Checkbox, EmptyState, Input, Select, Skeleton, confirm } from '@/components/ui'
 import { Page } from '@/components/shell/Page'
 import { fmtRelative } from '@/lib/format'
+import { cn } from '@/lib/utils'
+import { useDisconnectBrowser, useProfile, useSignedInBrowsers } from '@/lib/queries'
+import type { SignedInBrowser } from '@/lib/types'
 import { useAddMember, useNewCode, usePatchMember, usePauseAll, usePeople, useRemoveMember, useRevokeDevice, type Member, type MemberChanges, type PeopleOverview } from './api'
 
 type Role = 'admin' | 'user'
@@ -16,6 +19,7 @@ export default function PeoplePage() {
   const t = useT()
   const { data, isLoading } = usePeople()
   const pauseAll = usePauseAll()
+  const browsers = useSignedInBrowsers().data?.devices || []
   const add = useAddMember()
   const [name, setName] = React.useState('')
   const [password, setPassword] = React.useState('')
@@ -62,13 +66,13 @@ export default function PeoplePage() {
       </form>
       {isLoading || !data ? (
         <Skeleton className="h-64" />
-      ) : data.members.length === 0 ? (
-        <EmptyState icon={UsersRound} title={t('kok.people.none')} description={t('kok.people.noneDesc')} />
       ) : (
         <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
+          <Owner browsers={browsers.filter((b) => !b.who)} />
           {data.members.map((m) => (
-            <Person key={m.id} m={m} data={data} />
+            <Person key={m.id} m={m} data={data} browsers={browsers.filter((b) => b.who === m.id)} />
           ))}
+          {data.members.length === 0 && <EmptyState icon={UsersRound} title={t('kok.people.none')} description={t('kok.people.noneDesc')} />}
         </div>
       )}
     </Page>
@@ -84,7 +88,61 @@ function Row({ label, children }: { label: string; children: React.ReactNode }) 
   )
 }
 
-function Person({ m, data }: { m: Member; data: PeopleOverview }) {
+/** The account this page is signed in with stands out. */
+const card = (browsers: SignedInBrowser[]) => cn('grid grid-cols-1 content-start gap-4 p-4', browsers.some((b) => b.current) && 'border-primary bg-primary/8')
+
+function Name({ name, admin, browsers, children }: { name: string; admin: boolean; browsers: SignedInBrowser[]; children?: React.ReactNode }) {
+  const t = useT()
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-2">
+      <h2 className="truncate text-[15px] font-semibold">{name}</h2>
+      {browsers.some((b) => b.current) && <Badge className="bg-primary text-primary-foreground">{t('kok.people.current')}</Badge>}
+      {admin && <Badge variant="outline"><ShieldCheck className="size-3" />{t('kok.people.roleAdmin')}</Badge>}
+      {children}
+    </div>
+  )
+}
+
+/** The browsers and apps signed in with an admin account. */
+function Browsers({ list }: { list: SignedInBrowser[] }) {
+  const t = useT()
+  const lang = useLang()
+  const end = useDisconnectBrowser()
+  return list.map((b) => (
+    <Device key={b.id} name={b.label} detail={b.current ? t('kok.people.here') : `${b.ip} · ${fmtRelative(b.seen, lang)}`} onRevoke={b.current ? undefined : () => end.mutate(b.id)} />
+  ))
+}
+
+function Device({ name, detail, onRevoke }: { name: string; detail: string; onRevoke?: () => void }) {
+  const t = useT()
+  return (
+    <li className="flex min-h-8 items-center justify-between gap-2 text-sm">
+      <span className="flex min-w-0 items-center gap-2">
+        <Smartphone className="size-4 shrink-0 text-muted-foreground" />
+        <span className="truncate">{name}</span>
+        <span className="shrink-0 text-xs text-muted-foreground">{detail}</span>
+      </span>
+      {onRevoke && <Button size="sm" variant="ghost" onClick={onRevoke}>{t('kok.people.revoke')}</Button>}
+    </li>
+  )
+}
+
+/** The account made at the first start: it owns the server, nothing limits it. */
+function Owner({ browsers }: { browsers: SignedInBrowser[] }) {
+  const t = useT()
+  const { data: profile } = useProfile()
+  return (
+    <Card className={card(browsers)} data-testid="kok-owner">
+      <Name name={profile?.name || t('kok.people.owner')} admin browsers={browsers} />
+      <p className="text-sm text-muted-foreground">{t('kok.people.ownerDesc')}</p>
+      <Row label={t('kok.people.devices')}>
+        <ul className="grid w-full gap-1"><Browsers list={browsers} /></ul>
+      </Row>
+    </Card>
+  )
+}
+
+function Person({ m, data, browsers }: { m: Member; data: PeopleOverview; browsers: SignedInBrowser[] }) {
   const t = useT()
   const lang = useLang()
   const patch = usePatchMember()
@@ -104,15 +162,13 @@ function Person({ m, data }: { m: Member; data: PeopleOverview }) {
   const names = [...new Set([...data.models, ...(m.models || [])])]
   const [doing, place] = (m.activity || '').split(' ')
   return (
-    <Card className="grid grid-cols-1 gap-4 p-4">
+    <Card className={card(browsers)}>
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2">
-          <h2 className="truncate text-[15px] font-semibold">{m.name}</h2>
-          {m.role === 'admin' && <Badge variant="outline"><ShieldCheck className="size-3" />{t('kok.people.roleAdmin')}</Badge>}
+        <Name name={m.name} admin={m.role === 'admin'} browsers={browsers}>
           {m.paused && <Badge variant="warning">{t('kok.people.paused')}</Badge>}
           {doing === 'writing' && <Badge variant="success">{t('kok.people.writing')}</Badge>}
           {doing === 'waiting' && <Badge variant="muted">{t('kok.people.waiting', { place })}</Badge>}
-        </div>
+        </Name>
         <div className="flex gap-2">
           <Button size="sm" variant="outline" onClick={() => set({ paused: !m.paused })} aria-pressed={m.paused}>
             {m.paused ? <Play /> : <Pause />}
@@ -237,18 +293,10 @@ function Person({ m, data }: { m: Member; data: PeopleOverview }) {
 
       <Row label={t('kok.people.devices')}>
         <ul className="grid w-full gap-1">
-          {m.devices.length === 0 && <li className="text-sm text-muted-foreground">{t('kok.people.noDevice')}</li>}
+          {m.devices.length + browsers.length === 0 && <li className="text-sm text-muted-foreground">{t('kok.people.noDevice')}</li>}
+          <Browsers list={browsers} />
           {m.devices.map((d) => (
-            <li key={d.id} className="flex items-center justify-between gap-2 text-sm">
-              <span className="flex min-w-0 items-center gap-2">
-                <Smartphone className="size-4 shrink-0 text-muted-foreground" />
-                <span className="truncate">{d.name}</span>
-                <span className="text-xs text-muted-foreground">{fmtRelative(d.seen, lang)}</span>
-              </span>
-              <Button size="sm" variant="ghost" onClick={() => revoke.mutate(d.id)}>
-                {t('kok.people.revoke')}
-              </Button>
-            </li>
+            <Device key={d.id} name={d.name} detail={fmtRelative(d.seen, lang)} onRevoke={() => revoke.mutate(d.id)} />
           ))}
         </ul>
         <Button size="sm" variant="outline" loading={code.isPending} onClick={() => code.mutate(m.id, { onSuccess: (r) => setShown(r.code) })}>

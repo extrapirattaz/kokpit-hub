@@ -39,8 +39,8 @@ MAX_RESOLVING = 64                    # never the server's shared pool; past thi
 _resolver = ThreadPoolExecutor(RESOLVERS, thread_name_prefix="browser-dns")
 _resolving = 0
 _rlock = threading.Lock()
-EXIT_PAGE = "The exit of this browser profile is offline ({why}). Harness Maxxing waits for it: it never uses the server's address instead."
-BLOCK_PAGE = "Blocked by Harness Maxxing: {host} cannot be reached from this browser (not a public internet site)."
+EXIT_PAGE = "The exit of this browser profile is offline ({why}). Kokpit Hub waits for it: it never uses the server's address instead."
+BLOCK_PAGE = "Blocked by Kokpit Hub: {host} cannot be reached from this browser (not a public internet site)."
 
 
 class Proxy:

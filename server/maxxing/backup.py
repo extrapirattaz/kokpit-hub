@@ -235,7 +235,7 @@ def create_repo(repo: str, tok: str) -> dict:
     if status != 200 or not isinstance(me, dict):
         raise _gh_error(status, me, "Token owner")
     body = {"name": name, "private": True, "auto_init": False,
-            "description": "Harness Maxxing memory backup (private)"}
+            "description": "Kokpit Hub memory backup (private)"}
     path = "/user/repos" if owner.lower() == str(me.get("login", "")).lower() else f"/orgs/{owner}/repos"
     status, data = _gh("POST", path, tok, body)
     if status not in (200, 201) or not isinstance(data, dict):

@@ -3,7 +3,7 @@ section: Connectivity
 ---
 # Telegram
 
-Talk to your sessions from your phone. Harness Maxxing includes its own Telegram gateway: no extra
+Talk to your sessions from your phone. Kokpit Hub includes its own Telegram gateway: no extra
 program to install. One bot, linked to **your** private chat only. Other apps (Discord, Slack, Signal, Matrix,
 Teams, WhatsApp, LINE, WeChat): [Messaging apps](messaging).
 
@@ -13,23 +13,23 @@ Teams, WhatsApp, LINE, WeChat): [Messaging apps](messaging).
 |---|---|
 | **Simple** (default) | **one chat to follow.** Write a message: the bot asks in which topic (or offers **↩ Continue** the last session you wrote to), the session runs, its live status and its answer come **as replies to your message**. **Reply** to any message of a session (its answer, your own message, its bell) to continue it. The alerts land in the same chat. Every session is also in the web UI, as usual |
 | **One thread per session** | the Telegram chat mirrors the Sessions page: one thread per open session, plus *Crons*, *Alerts* and *Notifications* threads (see [Threads: one per open session](#threads-one-per-open-session)) |
-| **Threads + web conversations** | the same, and what you write in the web UI and Claude's answers are copied into the session's thread, silently |
+| **Threads + web conversations** | the same, and what you write in the web UI and Kokpit's answers are copied into the session's thread, silently |
 
 In every mode, an [agent](agents) with the Telegram option keeps **its own thread** (its results, a reply there
 goes on with that result, its approval requests). The alerts are, in the main chat (Simple) or in *Alerts*:
 
 - the [notifications you can act on](feed): an agent's request (**Allow** / **Deny**, always sent and loud), a failed
   run, an agent at its budget or its runs per hour, and the server's problems (disk almost full, a service down,
-  Claude signed out, a backup that failed or is old; Settings -> Feed -> *Server problems in the
+  Kokpit signed out, a backup that failed or is old; Settings -> Feed -> *Server problems in the
   notifications*), with their buttons; once handled, the message says how it ended. A request too long for one
-  message ends with *…(cut, open it to see all)* and keeps only **Refuse** / **Open**: send or allow it from Harness. In
+  message ends with *…(cut, open it to see all)* and keeps only **Refuse** / **Open**: send or allow it from Kokpit. In
   the agent's thread when it has the Telegram option;
 - **server alerts** (Settings -> Telegram -> *Server alerts*, on by default): an update that failed or was rolled
   back, an update available, a known vulnerability, Claude Code that could not update;
 - **sign-in alerts** and the [two-step sign-in](#two-step-sign-in) requests;
 - **job reports** (*Cron reports*): per job, failures only (default) or every run; failures ring;
 - the [notifications feed](feed) when its Telegram option is on (sales, orders, your scripts…, with an *Ask
-  Harness* button).
+  Kokpit* button).
 
 Changing from a threads mode to **Simple** asks first, then deletes the session threads and the *Crons*,
 *Alerts*, *Notifications* threads from Telegram (with their messages; the sessions stay in the web UI; agents keep
@@ -54,14 +54,14 @@ mode.
 5. Setup is done as soon as the chat is linked. In a threads mode the threads are created right after linking
    (and kept in sync automatically: see below).
 6. Choose the mode and the options: cron reports, server alerts, sign-in alerts, [two-step sign-in](#two-step-sign-in), reply mode (*live progress*, the default = one
-   status message updated while Claude works with its task list and each step, folded into a summary
+   status message updated while Kokpit works with its task list and each step, folded into a summary
    at the end; *final answer* = only the answer). Press **Send a test message**: it sends a message
    and checks that the server receives messages too (poller running, last answer from Telegram, no webhook).
 
 At every stage, **Change bot** takes the token of another bot (or a new token of the same bot) - nothing
 changes until it is verified - and, once linked, **Link another chat** replaces the linked chat.
 
-Cron reports arrive in *Crons* (the main chat in Simple): a Claude job's answer is shown from its beginning, formatted like a normal reply
+Cron reports arrive in *Crons* (the main chat in Simple): a Kokpit job's answer is shown from its beginning, formatted like a normal reply
 (bold, lists, code; tables become one bullet per row), split over several messages and cut after about 12,000
 characters (the whole answer stays in Settings -> Crons). A command job shows the end of its output, where errors
 are. Successful reports arrive silently; failures ring.
@@ -80,7 +80,7 @@ are. Successful reports arrive silently; failures ring.
 | Create a thread yourself | same question; that thread becomes the session's thread |
 | **Close** a thread in Telegram (not delete) | nothing changes: the next message for it reopens the same thread (no duplicate) |
 | Delete a thread by hand in Telegram | the session stays open (Telegram does not tell bots) and gets a new thread the next time it is used - e.g. you write in it from the web UI. To really close it: `/close` |
-| Write in a session from the **web UI** | mode *Threads + web conversations*: your message ("🖥 …") and Claude's answer are copied into its thread, silently; the session's **bell** makes its answers ring on the phone |
+| Write in a session from the **web UI** | mode *Threads + web conversations*: your message ("🖥 …") and Kokpit's answer are copied into its thread, silently; the session's **bell** makes its answers ring on the phone |
 | Reply in the **main chat** to a message of a session (its bell, for instance) | it goes to that session |
 
 A thread is named `<project>/<topic> · <session title>`, with the project's emoji in front when it has one (project
@@ -100,18 +100,18 @@ messages) it deletes.
 ## Using it
 
 - Simple: write in the chat, choose the topic, and reply to the answers to go on. Threads: write in a session's
-  thread, Claude answers in that thread. While it works you see "typing…" and,
+  thread, Kokpit answers in that thread. While it works you see "typing…" and,
   for longer tasks, the live status message. A message sent while the session is busy waits its turn and
   gets its own answer (a turn started from the web UI or an automatic summary is never sent as the answer);
-  "typing…" stops as soon as the queue is stopped or cleared. A server restart (an update) while Claude works
+  "typing…" stops as soon as the queue is stopped or cleared. A server restart (an update) while Kokpit works
   does not lose the answer: it still comes in the thread when the turn ends.
 - Send photos and files: they are saved in `<topic>/attachments/telegram/YYYY-MM/` and passed to
-  Claude with your caption. An album is one message to Claude, and what you send right after it comes after
+  Kokpit with your caption. An album is one message to Kokpit, and what you send right after it comes after
   it. Audio files (music, recordings sent as files) are files too; only voice notes and round video notes are
   transcribed. A caption is never a command: a photo captioned `/new` is a photo. A file the bot cannot save
-  (over 20 MB) is named in a reply, and the other files of the album still go to Claude.
+  (over 20 MB) is named in a reply, and the other files of the album still go to Kokpit.
 - Replies, quotes and forwards keep their context: replying to a message (or quoting part of it) sends
-  Claude the quoted part in front of your text (not when you simply reply to Claude's own answer to go on), a
+  Kokpit the quoted part in front of your text (not when you simply reply to Kokpit's own answer to go on), a
   forwarded message says where it comes from, and links hidden behind a word are passed as "word (link)".
 - A very long text that Telegram splits into several messages (over 4,096 characters) is put back together
   and sent as one message.
@@ -126,7 +126,7 @@ messages) it deletes.
 | `/sessions` | Simple: the recent sessions as buttons - tap one, then reply to the message that comes to continue it. Threads: list the open sessions |
 | `/stop` | stop the running turn |
 | `/close` | archive the session (kept in the web UI; its thread, if any, deleted) |
-| `/model [id]` | show or change the model of the session (an id, a name such as `Sonnet 5.5`, or `opus` / `sonnet` / `haiku` for the newest of that family; an unknown name lists the choices) |
+| `/model [id]` | show or change the model of the session (its name; an unknown name lists the choices) |
 | `/status` | state, model, cost, queue, link to the web UI |
 | `/help` | list the commands |
 
@@ -186,7 +186,7 @@ Settings -> Telegram shows the same: **Gateway** (running / stopped), **Last ans
 |---|---|
 | "Telegram rejected the bot token" | the token was revoked or replaced in BotFather (`/revoke`, `/token`): Settings -> Telegram shows the token field right away - paste the new token. Same bot: the chat and the threads are kept |
 | "This bot sends its messages to a webhook" | another program (n8n, Make, an old script…) receives the bot's messages through a webhook: press **Remove the webhook** (that program stops receiving them) or create a dedicated bot |
-| "Another program (n8n, Hermes, OpenClaw…) is already using this bot" | Telegram gives a bot's messages to one program only (error 409 Conflict): stop the other program, or create a bot dedicated to Harness Maxxing |
+| "Another program (n8n, Hermes, OpenClaw…) is already using this bot" | Telegram gives a bot's messages to one program only (error 409 Conflict): stop the other program, or create a bot dedicated to Kokpit Hub |
 | "This link expired or is not valid" in Telegram | the code is older than 15 minutes, or Start was pressed before the link was created: Settings -> Telegram -> **New link**, then open that link (or scan its QR code). A Start pressed before the link exists is ignored |
 | Nothing answers | the message comes from another chat than the linked one: **Link another chat** |
 | Too many threads | Settings -> Telegram -> Mode -> **Simple**: one chat, the threads are deleted |

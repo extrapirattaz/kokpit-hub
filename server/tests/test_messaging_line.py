@@ -111,13 +111,13 @@ def test_check_reads_bot_and_quota(ln):
 
     def h(req):
         return {"/v2/bot/info": httpx.Response(200, json={"userId": "Ubot", "basicId": "@123abcde",
-                                                          "displayName": "Harness", "chatMode": "bot"}),
+                                                          "displayName": "Kokpit", "chatMode": "bot"}),
                 "/v2/bot/message/quota": httpx.Response(200, json={"type": "limited", "value": 200}),
                 "/v2/bot/message/quota/consumption": httpx.Response(200, json={"totalUsage": 12}),
                 }[req.url.path]
     mock(ch, h)
     got = run(ch.check({"token": TOKEN, "channel_secret": SECRET}))
-    assert got["name"] == "Harness" and got["basic_id"] == "@123abcde"
+    assert got["name"] == "Kokpit" and got["basic_id"] == "@123abcde"
     assert got["quota"]["limit"] == 200 and got["quota"]["used"] == 12
     info = ch.setup_info()
     assert info["add_friend_url"] == "https://line.me/R/ti/p/@123abcde" and info["quota"] == {"used": 12, "limit": 200}
@@ -191,7 +191,7 @@ def test_group_mention(ln):
     core, ch = ln
     mock(ch, lambda req: httpx.Response(500))
     src = {"type": "group", "groupId": "Cgrp", "userId": "U111"}
-    msg = text("@Harness /new hi", mid="g1",
+    msg = text("@Kokpit /new hi", mid="g1",
                mention={"mentionees": [{"index": 0, "length": 8, "type": "user", "userId": "Ubot", "isSelf": True}]})
     other = text("@Bob hello", mid="g2",
                  mention={"mentionees": [{"index": 0, "length": 4, "type": "user", "userId": "Ubob", "isSelf": False}]})

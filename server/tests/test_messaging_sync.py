@@ -868,7 +868,7 @@ def test_live_status_is_telegrams_in_markdown():
              {"state": "run", "text": "Edit sync.py"}]
     todos = [{"status": "completed", "content": "a"}, {"status": "in_progress", "content": "b", "activeForm": "Doing b"}]
     md = render_status(steps, todos, 83, None, "fr")
-    assert md.splitlines()[0] == "⏳ **Harness travaille…** · 1:23"
+    assert md.splitlines()[0] == "⏳ **Kokpit travaille…** · 1:23"
     assert md.splitlines()[1:] == ["> ◐ 1/2 Doing b", "> ✓ Read core.py", "> ✗ Run 'pytest'", "> ⋯ Edit sync.py"]
     fin = render_status([{"state": "ok", "text": f"s{k}"} for k in range(15)], todos, 3700, "ok", "en")
     assert fin.startswith("✅ **Done** · 1:01:40 · 15 steps") and "> … +3" in fin and "◐" not in fin

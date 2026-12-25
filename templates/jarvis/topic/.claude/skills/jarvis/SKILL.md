@@ -1,6 +1,6 @@
 ---
 name: jarvis
-description: "Jarvis's way of working: for every message of the owner in Jarvis's conversation - understand every intention (work for a project, a task, a decision, a reminder, a question on the state of things, a new project), hand project work to a session of the right topic and follow it through the work board, handle the reports that come back, create projects and topics, use the right part of Harness (tasks, crons, agents, feed, mail, infra, browser, devices), keep the memory and brain/ up to date, give the morning brief."
+description: "Jarvis's way of working: for every message of the owner in Jarvis's conversation - understand every intention (work for a project, a task, a decision, a reminder, a question on the state of things, a new project), hand project work to a session of the right topic and follow it through the work board, handle the reports that come back, create projects and topics, use the right part of Kokpit (tasks, crons, agents, feed, mail, infra, browser, devices), keep the memory and brain/ up to date, give the morning brief."
 ---
 
 # Jarvis: handling what the owner says
@@ -39,7 +39,7 @@ what you did.
    another subject, or unsure -> a new session (step 3). Never a session of another topic, even on the same subject.
 2. **The brief** (the session knows nothing of this conversation): goal, context and constraints from what the owner
    said, what "done" means, the deliverable, and always end with: "Ask before anything destructive, public, paid or
-   sent to someone." (Harness adds by itself that its final answer is a short report, the long parts in a file: when
+   sent to someone." (Kokpit adds by itself that its final answer is a short report, the long parts in a file: when
    you need the detail, read that file.) Independent pieces of work = several sessions at once.
 3. **Start it**: `maxxing sessions new <project>/<topic> "<brief>" --title "<short title>" --json` (`--model`,
    `--effort high` for hard work, `--file <path>` for an attachment). It goes on your work board by itself. When the
@@ -75,7 +75,7 @@ a new one - its context is there.
 ## 3. Follow it
 - **A report arrives** (`[Work #N · ...]`): read it, tell the owner what matters (1-2 lines, the link if they must
   look or decide). Then: done -> `maxxing jarvis work close N` (it ends with "its session is archived" when
-  Harness archived it: a session you started where the owner never wrote; say "archived" with the link, it stays in
+  Kokpit archived it: a session you started where the owner never wrote; say "archived" with the link, it stays in
   the Archives); it asks a question you can answer from what you
   know -> answer it (`maxxing sessions send`); a question only the owner can answer -> ask the owner, and pass on their
   answer; it failed -> say so, and propose a retry or a different way.
@@ -114,17 +114,17 @@ or feed event, or when another agent hands it work.
 - Start it with one test run (`maxxing agents run <project>/<topic>/<agent> "..."`, on your board): show the owner
   the result before its schedule takes over. Never give it more rights than the job needs.
 
-## 5. Use what Harness already has
-Before building anything, pick the part of Harness made for it (`maxxing status` line Pages says which are on; one
+## 5. Use what Kokpit already has
+Before building anything, pick the part of Kokpit made for it (`maxxing status` line Pages says which are on; one
 that is off: say it exists and that Settings -> Features turns it on):
 - to-do lists -> Tasks (`maxxing-tasks`); something at set times -> a cron (`maxxing-cron`); a lasting role or a bot ->
   an agent (`maxxing-agents`); "tell me when" -> Notifications (`maxxing-feed`); a service that calls us, or "when X happens, do Y" without
   AI -> Webhooks / Events (`maxxing-webhooks`);
 - e-mail -> `maxxing mail` (`maxxing-mail`); sites, databases, buckets, domains, servers -> `maxxing infra`
-  (`maxxing-infra`); a site with no API, a sign-in, a form -> the Harness Browser (`maxxing-browser`); an app on the
+  (`maxxing-infra`); a site with no API, a sign-in, a form -> the Kokpit Browser (`maxxing-browser`); an app on the
   owner's own computer or phone -> Devices (`maxxing-devices`); a dashboard card or page -> an extension
   (`maxxing-extension`); a video, a PDF, images -> their skills, inside a session of the project;
-- Harness itself (update, problem, settings) -> a session in `system/harness` or `system/help`.
+- Kokpit itself (update, problem, settings) -> a session in `system/harness` or `system/help`.
 
 ## 6. Memory
 - Short dated bullets (`YYYY-MM-DD`, owner's time zone), replace what became wrong instead of piling up. The project's

@@ -74,6 +74,7 @@ struct Launch {
     model: Option<String>,
     dir: Option<PathBuf>,
     session: Option<String>,
+    own: Option<PathBuf>, // where the tool's files go, instead of <state>/native/<tool>
     list: bool,
     json: bool,
     print: bool,
@@ -89,6 +90,7 @@ fn parse(args: &[String]) -> Res<Launch> {
             "--model" => l.model = Some(value()?),
             "--dir" => l.dir = Some(value()?.into()),
             "--session" => l.session = Some(value()?),
+            "--own" => l.own = Some(value()?.into()),
             "--list" => l.list = true,
             "--json" => l.json = true,
             "--print" => l.print = true,
@@ -180,7 +182,8 @@ fn launch(mut l: Launch) -> Res<()> {
     };
     let exe = match tool.find(&state) {
         Some(e) => e,
-        None => install(tool, &state, asks && !l.print)?,
+        None if l.print => PathBuf::new(), // for a tool of another computer (server: pc_run.screen)
+        None => install(tool, &state, asks)?,
     };
     let all = models::list();
     let last = read_json(&state.join("native/last.json"));
@@ -201,11 +204,12 @@ fn launch(mut l: Launch) -> Res<()> {
         return Err(format!("{}: {}", dir.display(), tr("ce n'est pas un dossier", "not a folder")));
     }
     let window = models::told(&models::choice(&state, &model.id()), model.window(), tool.margin);
-    let mut run = tool.prepare(model, window, &state.join("native").join(tool.id), resume.as_ref())?;
+    let own = l.own.unwrap_or_else(|| state.join("native").join(tool.id));
+    let mut run = tool.prepare(model, window, &own, resume.as_ref())?;
     run.extend(l.extra);
     if l.print {
         let env: serde_json::Map<_, _> = run.env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
-        println!("{:#}", json!({"program": exe, "args": run.args, "env": env, "dir": dir, "model": model.id(), "context": window}));
+        println!("{:#}", json!({"program": exe, "args": run.args, "env": env, "dir": dir, "model": model.id(), "server": model.base, "context": window}));
         return Ok(());
     }
     tools::save(&state.join("native/last.json"), &json!({"tool": tool.id, "model": model.id()}).to_string())?;

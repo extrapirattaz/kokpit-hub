@@ -26,7 +26,7 @@ def _configure(p) -> None:
     sub = p.add_subparsers(dest="engines_cmd", required=True)
     s = sub.add_parser("list", help="the active engine and the capability matrix")
     s.add_argument("--json", action="store_true")
-    s = sub.add_parser("use", help="switch the whole of Harness to an engine")
+    s = sub.add_parser("use", help="switch the whole of Kokpit to an engine")
     s.add_argument("engine")
     s.add_argument("--before-sign-in", action="store_true",
                    help="switch even if it is not signed in yet (the installer): its sessions say what is missing")
@@ -189,7 +189,7 @@ def _handler(a) -> int:
             print(f"nothing to install for {a.engine}", file=sys.stderr)
             return 2
         label = engines.caps(a.engine)["label"]
-        print(f"Installing {label} {mod.PIN}...", flush=True)
+        print(f"Installing {label} {mod.PIN or ''}...", flush=True)
         ok, msg = engines.install(a.engine)
         print(f"{label} {msg}" if ok else msg, file=sys.stdout if ok else sys.stderr)
         return 0 if ok else 1
@@ -200,7 +200,7 @@ def _handler(a) -> int:
         except ValueError as e:
             print(e.args[-1], file=sys.stderr)
             return 2
-        print(f"Harness now runs on {engines.caps(a.engine)['label']} (every session at its next message)")
+        print(f"Kokpit now runs on {engines.caps(a.engine)['label']} (every session at its next message)")
         return 0
     if c in ("model", "favorite"):
         cfg = config.load_config()
@@ -234,4 +234,4 @@ def _handler(a) -> int:
     return 0
 
 
-cli.register("engines", "the coding agent that runs Harness (Claude Code, OpenCode...)", _configure, _handler)
+cli.register("engines", "the coding agent that runs Kokpit (Claude Code, OpenCode...)", _configure, _handler)

@@ -280,7 +280,7 @@ def _message(body: MessageIn) -> dict:
     if not d.strip():
         raise GitError(400, "nothing", "nothing to commit")
     prompt = "Recent subjects:\n" + "\n".join(_recent(r)) + "\n\nDiff:\n" + d
-    text = _ask_claude(MESSAGE_PROMPT, prompt, "Claude could not write a message - type one")
+    text = _ask_claude(MESSAGE_PROMPT, prompt, "Kokpit could not write a message - type one")
     return {"message": "\n".join(_no_coauthor(text)).strip()}
 
 
@@ -339,7 +339,7 @@ def _pr_draft(body: PrTextIn) -> dict:
               + "\n".join(f"- {s}" for s in reversed(subjects)) + "\n\nRecent subjects of the repository:\n"
               + "\n".join(_recent(r)) + ("\n\nPull request template:\n" + template if template else "")
               + "\n\nDiff:\n" + d[:MESSAGE_DIFF_CHARS])
-    lines = _no_coauthor(_ask_claude(PR_PROMPT, prompt, "Claude could not write the description - type one"))
+    lines = _no_coauthor(_ask_claude(PR_PROMPT, prompt, "Kokpit could not write the description - type one"))
     title = re.sub(r"^(?i:title:)\s*|^#+\s*", "", (lines[0] if lines else "").strip()).strip()[:120]
     return {"title": title, "body": "\n".join(lines[1:]).strip()}
 

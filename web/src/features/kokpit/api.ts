@@ -51,6 +51,10 @@ export type Machine = {
   stats?: { cpu?: number; ram_used_gb?: number; ram_total_gb?: number; disk_used_gb?: number; disk_total_gb?: number; up_s?: number }
   disks?: { name: string; used_gb: number; total_gb: number }[]
   cpu_name?: string
+  /** The role Kokpit advises and why (a key of the texts `onb.machines.why.*`). */
+  advice?: { role: string; why: string }
+  /** The owner has not said what it is yet. */
+  asked?: boolean
 }
 export type MachineLabel = { label?: string; role?: string; note?: string }
 export type MachinesOverview = { machines: Machine[]; sync: { unit: string; state: string }[]; local_models: boolean; labels?: Record<string, MachineLabel> }
@@ -63,7 +67,7 @@ export type ChatMessage = { role: 'user' | 'assistant'; content: string; model: 
 export type Chat = { id: string; mode: string; adviser: string; title: string; project?: string; messages: ChatMessage[] }
 export type TalkOverview = { chats: ChatSummary[]; advisers: Adviser[]; /** the advisers that exist in a project only */ helpers?: AdviserFace[]; models: { id: string; /** The model without its engine: the server picks the engine. */ name?: string; loaded: boolean; machine?: string }[]; features: string[]; /** The server can run a sandbox: Chat with tools and Internet. */ tools?: boolean }
 
-const keys = { people: ['kokpit', 'people'] as const, machines: ['kokpit', 'machines'] as const, mixte: ['kokpit', 'mixte'] as const, talk: ['kokpit', 'talk'] as const }
+const keys = { first: ['kokpit', 'first'] as const, people: ['kokpit', 'people'] as const, machines: ['kokpit', 'machines'] as const, mixte: ['kokpit', 'mixte'] as const, talk: ['kokpit', 'talk'] as const }
 
 export function usePeople() {
   return useQuery({ queryKey: keys.people, queryFn: () => api.get<PeopleOverview>('/api/kokpit'), refetchInterval: 20_000 })
@@ -113,6 +117,38 @@ export function usePauseAll() {
 
 export function useMachines() {
   return useQuery({ queryKey: keys.machines, queryFn: () => api.get<MachinesOverview>('/api/kokpit/machines'), refetchInterval: 30_000 })
+}
+
+/** The first start (kokpit_first.py): the AI of this machine, and the downloads in progress. */
+export type FirstJob = { id: string; state: 'running' | 'done' | 'failed'; step: '' | 'engine' | 'install' | 'start' | 'model'; done: number; total: number; error: string }
+export type FirstState = {
+  memory_gb: number
+  /** The memory above is a graphics card's. */
+  card: boolean
+  engines: { source: string; count: number }[]
+  /** Why the Hub cannot install an engine by itself here ('' = it can, or one runs). */
+  cannot_install: '' | 'mac' | 'zstd' | 'systemd'
+  models: { id: string; name: string; engine: string; gb: number; loaded: boolean; context: number }[]
+  default_model: string
+  suggestions: { name: string; gb: number; need: number; fits: boolean; advised: boolean; installed: boolean }[]
+  jobs: FirstJob[]
+}
+
+export function useFirst() {
+  return useQuery({ queryKey: keys.first, queryFn: () => api.get<FirstState>('/api/first'), refetchInterval: (q) => (q.state.data?.jobs.some((j) => j.state === 'running') ? 1000 : 10_000) })
+}
+
+export function useFirstPull() {
+  return useMut((model: string) => api.post<FirstJob>('/api/first/pull', { model }), { invalidate: [keys.first] })
+}
+
+export function useFirstChoose() {
+  return useMut((model: string) => api.post<{ default_model: string }>('/api/first/choose', { model }), { invalidate: [keys.first] })
+}
+
+/** The machines that answer on the home network. */
+export function useScan() {
+  return useMut(() => api.post<{ machines: { host: string; name: string; role: string }[] }>('/api/first/scan', {}))
 }
 
 export function useNameMachine() {
@@ -228,37 +264,32 @@ function readLine(l: string, onLine: (line: TalkLine) => void) {
 
 // ---- projects: a folder of the server, a project of the KNO vault ------------------------------------------------
 export type KnoProject = { id: string; name: string; status: string; folder: string }
-export type KnoStatus = { available: boolean; vault: string; connected: boolean; projects: KnoProject[] }
+export type KnoStatus = { installed: boolean; available: boolean; vault: string; connected: boolean; projects: KnoProject[] }
 const knoKey = ['kokpit', 'kno'] as const
 
 export function useKno() {
   return useQuery({ queryKey: knoKey, queryFn: () => api.get<KnoStatus>('/api/kokpit/kno'), staleTime: 30_000 })
 }
 
-/** The folder every computer keeps the same as this server's (kokpit_sync.shared_root). */
-export type Shared = { path: string; exists: boolean }
-const sharedKey = ['kokpit', 'shared'] as const
-export function useShared() {
-  return useQuery({ queryKey: sharedKey, queryFn: () => api.get<Shared>('/api/kokpit/sync/shared') })
-}
-export function useSetShared() {
-  return useMut((path: string) => api.put<Shared>('/api/kokpit/sync/shared', { path }), { invalidate: [sharedKey] })
-}
-
 export function useKnoConnect() {
   return useMut(() => api.post<KnoStatus>('/api/kokpit/kno/connect'), { invalidate: [knoKey] })
 }
 
+export function useKnoDisconnect() {
+  return useMut(() => api.post<KnoStatus>('/api/kokpit/kno/disconnect'), { invalidate: [knoKey] })
+}
+
 export function useProjectLink() {
   return useMut(
-    ({ name, ...changes }: { name: string; folder?: string; kno?: string }) => api.patch(`/api/kokpit/projects/${seg(name)}`, changes),
-    { invalidate: [['workspace', 'tree']] },
+    ({ name, ...changes }: { name: string; folder?: string; kno?: string; pc?: { device: string; dir: string } }) => api.patch(`/api/kokpit/projects/${seg(name)}`, changes),
+    { invalidate: [['workspace', 'tree'], ['kokpit', 'project']] },
   )
 }
 
-export type ProjectOverview = { name: string; folder: string; computers: { device: string; dir: string; at: number }[]; ideas: { title: string; path: string; at: number }[] }
+/** `pc`: its folder on a computer, where a Windows harness works; `computers`: the synced folders (kokpit_sync.py). */
+export type ProjectOverview = { name: string; folder: string; pc: { device: string; dir: string } | null; computers: { id: string; device: string; dir: string; at: number }[]; ideas: { title: string; path: string; at: number }[] }
 export function useProjectPage(name: string) {
-  return useQuery({ queryKey: ['kokpit', 'project', name], queryFn: () => api.get<ProjectOverview>(`/api/kokpit/projects/${seg(name)}`), refetchInterval: 15_000 })
+  return useQuery({ queryKey: ['kokpit', 'project', name], queryFn: () => api.get<ProjectOverview>(`/api/kokpit/projects/${seg(name)}`), refetchInterval: 15_000, enabled: !!name })
 }
 
 export function useFolders(path: string) {

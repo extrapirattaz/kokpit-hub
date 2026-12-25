@@ -1,11 +1,11 @@
 ---
 name: maxxing-setup
-description: Guide the setup of a Harness Maxxing installation from the terminal. Use when the user says "set up Harness Maxxing", just ran the installer, wants to finish/verify an install, change the access mode (domain, Tailscale, local), sign Claude in, or configure Telegram/backup for the first time.
+description: Guide the setup of a Kokpit Hub installation from the terminal. Use when the user says "set up Kokpit Hub", just ran the installer, wants to finish/verify an install, change the access mode (domain, Tailscale, local), sign Claude in, or configure Telegram/backup for the first time.
 ---
 
-# Set up Harness Maxxing
+# Set up Kokpit Hub
 
-You are on the server where Harness Maxxing is installed (code `{{CODE_DIR}}`, state
+You are on the server where Kokpit Hub is installed (code `{{CODE_DIR}}`, state
 `{{STATE_DIR}}`, workspace `{{WORKSPACE}}`, service `claude-maxxing`, CLI
 `maxxing`). Work step by step, explain briefly what you do, ask before anything destructive.
 

@@ -628,7 +628,7 @@ def test_the_owners_conversation_gets_the_browser_like_its_runs(client, topic, m
     assert "mcp__maxxing-browser" in allowed
     deny = _settings(argv)["permissions"]["deny"]
     assert not [d for d in deny if "mcp__" in d]
-    assert "Harness Browser" in argv[argv.index("--append-system-prompt") + 1]
+    assert "Kokpit Browser" in argv[argv.index("--append-system-prompt") + 1]
 
 
 def test_the_manager_asks_for_its_browser_and_turns_it_off_at_once(client, topic, mx):

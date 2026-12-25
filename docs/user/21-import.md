@@ -28,7 +28,7 @@ came with it, and never to write a key or a password - only their names in `SECR
 ## 2. Drop the zip
 
 You first see a preview: new projects and topics, the ones that already exist (merged), skills,
-files kept aside for Claude, and files refused. Press **Import**.
+files kept aside for Kokpit, and files refused. Press **Import**.
 
 - **Nothing is overwritten.** A memory.md or CLAUDE.md that already has content receives an
   `## Imported (date)` section at the end; any other existing file is kept and the imported copy is
@@ -43,7 +43,7 @@ files kept aside for Claude, and files refused. Press **Import**.
 - Unsafe archives are refused: paths leaving the folder, links, more than 20,000 files or 500 MB
   once unzipped (a 600 MB upload at most).
 - Settings are never imported: Claude Code settings (`.claude/settings.json`, `.mcp.json`, sub-agents in
-  `.claude/agents/` and commands in `.claude/commands/`) and Harness folder settings (`.maxxing.json`, which
+  `.claude/agents/` and commands in `.claude/commands/`) and Kokpit folder settings (`.maxxing.json`, which
   holds a topic's permission mode, and `.order.json`). Set them in the app.
 - A file that cannot be placed (a folder of the same name is already there, a file stands where its folder
   should be, or a link in your workspace would carry it outside) is skipped and listed in the report; the rest
@@ -51,9 +51,9 @@ files kept aside for Claude, and files refused. Press **Import**.
 - `tasks.md`, `crons.md`, `SECRETS.md` and anything outside `projects/` and `skills/` are kept in
   `imports/<date>/` with an `IMPORT_REPORT.md`.
 
-## 3. Let Harness finish
+## 3. Let Kokpit finish
 
-**Let Harness finish the import** opens a session (in `general/inbox`) where Claude reads the report,
+**Let Kokpit finish the import** opens a session (in `general/inbox`) where Kokpit reads the report,
 tidies the imported memory, creates your tasks, proposes your recurring jobs (and asks before
 creating them) and lists the keys to add. During the onboarding it starts by itself.
 
@@ -67,7 +67,7 @@ maxxing import export.zip                 # import (same rules as the UI)
 
 The old agent runs on this server? No download needed: give its zip by path
 (`maxxing import /root/harness-maxxing-export.zip`). After the import the command prints the last step: a
-message to send in a session of `general/inbox`, the same one **Let Harness finish the import** sends.
+message to send in a session of `general/inbox`, the same one **Let Kokpit finish the import** sends.
 
 ## Other imports
 

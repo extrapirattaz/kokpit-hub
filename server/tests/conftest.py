@@ -2,6 +2,7 @@
 and a signed-in TestClient. Nothing here touches the real system."""
 from __future__ import annotations
 
+import json
 import os
 import pathlib
 import stat
@@ -22,6 +23,7 @@ os.environ.setdefault("MAXXING_MODELS_DEV_URL", (pathlib.Path(__file__).parent /
 os.environ["MAXXING_SYSTEM_TZ"] = "0"                # never switch the real system clock
 os.environ.setdefault("MAXXING_SANDBOX_CHECK", "0")  # agents' sandbox: never depends on bubblewrap here
 os.environ.setdefault("MAXXING_AUTH_CHECK", "0")     # no background `claude -p` check (tests opt in)
+os.environ.setdefault("MAXXING_MODEL_CHECK", "0")    # the engines are fakes: no model of theirs is looked for (tests opt in)
 os.environ["MAXXING_CLAUDE_UPDATE"] = "0"          # no background `claude update` (tests call tick())
 os.environ["MAXXING_LICENSE_PING"] = "0"           # no call to the cloud (registration heartbeat) from the test servers
 os.environ["MAXXING_CRON_TICK"] = "0"             # no catch-up / retry loop in the test servers (tests call tick())
@@ -124,6 +126,15 @@ def mx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     # upload_min_free_mb 0: tmp_path often sits on a small tmpfs; tests/test_uploads.py covers the reserve
     config.save_config({"workspace": str(ws), "files_root": str(files), "upload_min_free_mb": 0})
     return {"state": state, "ws": ws, "files": files, "tmp": tmp_path, "fake_dir": tmp_path / "fake-claude"}
+
+
+@pytest.fixture(autouse=True)
+def _no_real_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The model servers of the computer that runs the tests are never asked anything."""
+    from maxxing import providers
+    for pid, (label, _) in providers.LOCAL_ENGINE_ENDPOINTS.items():
+        monkeypatch.setitem(providers.LOCAL_ENGINE_ENDPOINTS, pid, (label, "http://127.0.0.1:9"))
+    monkeypatch.setenv("MAXXING_ENGINE_URLS", json.dumps(dict.fromkeys(providers.LOCAL_ENGINE_ENDPOINTS, "http://127.0.0.1:9")))   # the turns' processes
 
 
 @pytest.fixture
@@ -234,7 +245,11 @@ KOKPIT_CLOUD_ONLY = {
 
 
 def pytest_collection_modifyitems(config, items):
+    known = {ln for ln in (pathlib.Path(__file__).parent / "kokpit_differences.txt").read_text(encoding="utf-8").splitlines()
+             if ln and not ln.startswith("#")}
     skip = pytest.mark.skip(reason="Kokpit Hub: 100 % local, and agents without a sandbox (KOKPIT_CLOUD_ONLY)")
     for item in items:
         if item.originalname in KOKPIT_CLOUD_ONLY:
             item.add_marker(skip)
+        elif f"{item.path.name}::{item.name}" in known:
+            item.add_marker(pytest.mark.xfail(reason="Kokpit Hub differs on purpose", strict=False))

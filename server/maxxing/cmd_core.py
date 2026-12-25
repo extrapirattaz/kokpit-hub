@@ -77,7 +77,7 @@ ENABLE_AFTER_ONBOARDING = ("memory-compaction",)   # default jobs created off un
 # (writes, shared /tmp), NO RestrictNamespaces (Claude Code's sandbox), NO MemoryDenyWriteExecute (Node JIT),
 # NO UMask=0077 (files created for Caddy or other web servers must stay readable).
 HARDENING_NAME = "10-hardening.conf"
-HARDENING = """# Harness Maxxing - sandboxing of the server process (`maxxing harden --undo` removes it)
+HARDENING = """# Kokpit Hub - sandboxing of the server process (`maxxing harden --undo` removes it)
 [Service]
 NoNewPrivileges=yes
 ProtectKernelTunables=yes
@@ -556,7 +556,7 @@ def service_cpu_path() -> Path:
 
 def service_cpu_text() -> str:
     from . import cpu
-    return ("# Harness Maxxing - CPU priorities: the web server (the UI) goes first when the processor is full\n"
+    return ("# Kokpit Hub - CPU priorities: the web server (the UI) goes first when the processor is full\n"
             "# (weight of the slice: config `cpu_priorities`, Settings -> System; taken at the next restart)\n"
             f"[Service]\nSlice={cpu.SLICES[cpu.LIVE]}\n")
 
@@ -682,18 +682,10 @@ def do_init(a: argparse.Namespace) -> dict:
                  ("health_feed", not older), ("tasks_page", older), ("agents_page", not older),
                  ("usage_widget", not older)):
         raw.setdefault(k, v)
-    if not older and "permission_mode" not in raw:
-        if _sandbox_ready():
-            # a new install: sessions work inside their topic folder (mode sandbox), the `system` project keeps full
-            # access (it repairs and changes Harness itself); an older install keeps the mode it had
-            raw["permission_mode"] = "sandbox"
-            raw["sandbox_default"] = True
-        else:
-            # the sandbox cannot start here: full access stays, said at the install and by doctor until a mode is chosen
-            raw["sandbox_fallback"] = _sandbox_missing()
-            report["permission_warning"] = (
-                f"permissions full access: the sandbox cannot start on this server ({', '.join(raw['sandbox_fallback'])})"
-                " - `maxxing agents sandbox-setup` (as root), then Settings -> Claude -> Permissions -> Sandbox")
+    if not older:                                 # the walls of a temporary environment and of a protected agent
+        from . import agent_guard
+        with contextlib.suppress(Exception):      # never a reason to fail an install: `maxxing agents sandbox-setup`
+            agent_guard.ensure_profile()
     if getattr(a, "count", None):                 # answered in the installer: never turned on by itself after that
         reg = raw.get("register") if isinstance(raw.get("register"), dict) else {}
         raw["register"] = {**reg, "count": a.count == "yes", "asked": True}
@@ -718,10 +710,6 @@ def do_init(a: argparse.Namespace) -> dict:
 
     ws = Path(raw["workspace"])
     report["workspace_created"] = copy_templates(ws)
-    if raw.pop("sandbox_default", None):
-        report["permission_mode"] = "sandbox (project system: full access)"
-        _system_full_access(ws)
-        config.write_json(config.config_path(), raw)
     report["skills"] = install_skills()
     report["claude_settings"] = "defaults set (transcripts kept, no AI credit in commits)" if claude_settings_defaults() else "unchanged"
     report["crons"] = "skipped (--no-crons)" if a.no_crons else ensure_default_crons()
@@ -737,25 +725,6 @@ def do_init(a: argparse.Namespace) -> dict:
     if not security.password_is_set():
         report["setup_link"] = f"{cli._base(config.load_config())}/setup?token={security.ensure_setup_token()}"
     return report
-
-
-def _sandbox_ready() -> bool:
-    """What the mode `sandbox` needs is on this server (the AppArmor profile over bubblewrap is loaded when missing)."""
-    from . import agent_guard
-    try:
-        agent_guard.ensure_profile()
-        return bool(agent_guard.available(fresh=True)["ok"])
-    except Exception:  # noqa: BLE001 - never a reason to fail an install
-        return False
-
-
-def _system_full_access(ws: Path) -> None:
-    """The topics of the `system` project in mode bypass, where the server's default is the sandbox."""
-    from . import workspace
-    topics = ws / "projects/system/topics"
-    for d in sorted(topics.iterdir()) if topics.is_dir() else []:
-        if d.is_dir() and not workspace._folder_meta(d).get("permission_mode"):
-            workspace._set_folder_meta(d, "permission_mode", "bypass")
 
 
 def _is_hostname(s: str) -> bool:
@@ -787,8 +756,6 @@ def cmd_init(a) -> int:
         line(WARN, f"an existing skill was replaced; previous copy kept in {b}")
     line(OK, f"claude     {r['claude_settings']}")
     line(INFO if "skipped" in r["crons"] or "not" in r["crons"] else OK, f"jobs       {r['crons']}")
-    if r.get("permission_warning"):
-        line(WARN, r["permission_warning"])
     if r.get("secret"):
         line(OK, f"secret     {r['secret']}")
     if r.get("setup_link"):
@@ -808,7 +775,7 @@ def _cfg_init(p: argparse.ArgumentParser) -> None:
                    help="the anonymous daily count of installations, as answered at the installation")
     p.add_argument("--system-clock", choices=["follow", "keep"],
                    help="follow: the system zone follows the configured one; keep: never touch it (shared server)")
-    p.add_argument("--claude-dir", help="Claude Code folder for Harness Maxxing (default ~/.claude): another one keeps "
+    p.add_argument("--claude-dir", help="Claude Code folder for Kokpit Hub (default ~/.claude): another one keeps "
                                         "it apart from a Claude Code already used here ('' = ~/.claude)")
     p.add_argument("--secret-from-stdin", metavar="NAME",
                    help=f"store a secret read from stdin ({', '.join(STDIN_SECRETS)})")
@@ -822,6 +789,8 @@ Check = dict
 
 
 def _c(cid: str, level: str, title: str, detail: str = "", fix: str = "") -> Check:
+    title, detail, fix = (re.sub(r"(?<![\w./-])maxxing (?=[a-z])", "kokpit ", x)     # the command people have
+                          .replace("Settings -> Telegram", "Connectors").replace("Settings -> Messaging", "Connectors") for x in (title, detail, fix))
     return {"id": cid, "level": level, "title": title, "detail": detail, "fix": fix}
 
 
@@ -989,10 +958,10 @@ def check_wsl(osrelease: str = "/proc/sys/kernel/osrelease", systemd_dir: str = 
         return _c("wsl", WARN, "WSL: systemd is off in this distribution", "the service cannot run without it",
                   "printf '[boot]\\nsystemd=true\\n' >> /etc/wsl.conf ; then in Windows: wsl --shutdown")
     return _c("wsl", INFO, "WSL: systemd runs",
-              "Windows stops this distribution when nothing uses it, and Harness Maxxing with it; the task "
-              "'Harness Maxxing (WSL)' (Windows Task Scheduler, made by install.ps1) keeps it running",
-              "if Harness Maxxing stops when you close your terminals: run install.ps1 again, or in PowerShell: "
-              "Start-ScheduledTask -TaskName 'Harness Maxxing (WSL)'")
+              "Windows stops this distribution when nothing uses it, and Kokpit Hub with it; the task "
+              "'Kokpit Hub (WSL)' (Windows Task Scheduler, made by install.ps1) keeps it running",
+              "if Kokpit Hub stops when you close your terminals: run install.ps1 again, or in PowerShell: "
+              "Start-ScheduledTask -TaskName 'Kokpit Hub (WSL)'")
 
 
 def hardening_path() -> Path:
@@ -1000,7 +969,7 @@ def hardening_path() -> Path:
 
 
 SERVICE_MEMORY_NAME = "20-memory.conf"
-SERVICE_MEMORY = ("# Harness Maxxing - memory cap of the web server (audit F01; sessions and jobs run in their own units)\n"
+SERVICE_MEMORY = ("# Kokpit Hub - memory cap of the web server (audit F01; sessions and jobs run in their own units)\n"
                   "[Service]\nMemoryMax=60%\n")
 
 
@@ -1089,8 +1058,8 @@ def check_infra_paths() -> Check | None:
         return None
     taken = [x["name"] for x in sites if x["name"] in caddy.reserved()]
     if not taken:
-        return _c("infra_paths", OK, f"{len(sites)} site(s) under the Harness address", str(caddy.paths_dir()))
-    return _c("infra_paths", WARN, "a site hides a page of Harness",
+        return _c("infra_paths", OK, f"{len(sites)} site(s) under the Kokpit address", str(caddy.paths_dir()))
+    return _c("infra_paths", WARN, "a site hides a page of Kokpit",
               ", ".join(f"/{n}/" for n in taken) + " is now used by the app",
               "; ".join(f"move it: maxxing infra site remove {n} && maxxing infra site add <new name> ..." for n in taken))
 
@@ -1220,7 +1189,7 @@ def check_caddy(cfg: dict) -> Check | None:
         return _c("caddy", OK, "served by your own web server (no Caddy)", str(config.STATE / "reverse-proxy.conf"))
     if not CADDY_SITE.exists():
         if (cfg.get("public_url") or "").startswith("https://"):
-            return _c("caddy", WARN, "public URL is https but no Caddy site for Harness Maxxing",
+            return _c("caddy", WARN, "public URL is https but no Caddy site for Kokpit Hub",
                       str(CADDY_SITE), "re-run install.sh with ACCESS=domain (or configure your own proxy)")
         return None
     code, out = run(["caddy", "validate", "--config", str(CADDYFILE), "--adapter", "caddyfile"], timeout=30)
@@ -1400,38 +1369,15 @@ def check_voice() -> Check:
     return _c("voice", lvl, title, detail, fix)
 
 
-def _sandbox_missing() -> list[str]:
-    """What keeps the sandbox from starting (the result of the check `_sandbox_ready` just ran)."""
-    from . import agent_guard
-    try:
-        return [str(m) for m in agent_guard.available()["missing"]] or ["unknown"]
-    except Exception:  # noqa: BLE001
-        return ["unknown"]
-
-
-def check_permissions() -> Check | None:
-    """The server's default permission mode: full access is said (not a problem: the owner's choice), a sandbox
-    default that cannot start is one."""
-    from . import agent_guard
-    mode = config.load_config().get("permission_mode") or "bypass"
-    if mode == "bypass":
-        raw = _cfg_raw()
-        fallback = raw.get("sandbox_fallback") if "permission_mode" not in raw else None
-        if isinstance(fallback, list) and fallback:
-            return _c("permissions", WARN, "sessions run with full access to the server: the sandbox could not start "
-                      f"at the installation ({', '.join(map(str, fallback))})",
-                      "full access was not chosen: pick a mode in Settings -> Claude -> Permissions to keep it or change it",
-                      "maxxing agents sandbox-setup   (as root), then Settings -> Claude -> Permissions -> Sandbox")
-        return _c("permissions", INFO, "sessions run with full access to the server (permission mode: bypass)",
-                  "a topic in mode Sandbox works inside its folder, without the server's keys, and asks before leaving it",
-                  "Settings -> Claude -> Permissions -> Sandbox (or a topic's menu -> Permissions)")
-    if mode != "sandbox":
-        return None
-    st = agent_guard.available(fresh=True)
-    if st["ok"]:
-        return _c("permissions", OK, "sessions work in a sandbox by default (full access: per topic)", "")
-    return _c("permissions", FAIL, f"the sandbox cannot start: {', '.join(st['missing'])} - sessions stop",
-              "", "kokpit agents sandbox-setup   (as root)")
+def check_permissions() -> Check:
+    """What the sessions may do by default."""
+    from .sessions.runner import effective_mode
+    mode = effective_mode({}, config.load_config())
+    if mode != "bypass":
+        return _c("permissions", OK, "sessions use their harness's own automatic mode" if mode == "auto"
+                  else f"sessions run in the permission mode {mode}", "")
+    return _c("permissions", INFO, "sessions run with full access to the server (permission mode: bypass)", "",
+              "Settings -> Security -> Automatic (or a topic's menu -> Permissions)")
 
 
 def check_agent_sandbox() -> Check | None:
@@ -1487,12 +1433,12 @@ def check_browser() -> Check | None:
     from .browser import unit
     st = unit.available(fresh=True)
     if st["ok"] and unit._direct():
-        return _c("browser", WARN, "Harness Browser runs without its sandbox and Chromium policy (installed without root)",
+        return _c("browser", WARN, "Kokpit Browser runs without its sandbox and Chromium policy (installed without root)",
                   "file:, chrome: and devtools: pages are refused by the relay only; Chromium can read this user's files",
-                  "install Harness Maxxing as root for the sandboxed browser")
+                  "install Kokpit Hub as root for the sandboxed browser")
     if st["ok"]:
-        return _c("browser", OK, "Harness Browser ready", "")
-    return _c("browser", FAIL, f"Harness Browser not set up: {', '.join(st['missing'])} - its tools fail", "",
+        return _c("browser", OK, "Kokpit Browser ready", "")
+    return _c("browser", FAIL, f"Kokpit Browser not set up: {', '.join(st['missing'])} - its tools fail", "",
               "maxxing browser setup   (as root)")
 
 
@@ -1984,7 +1930,7 @@ def check_update(branch: str | None = None) -> dict:
     if update_source() is None:
         return {"ok": True, "available": False, "git": False, "current": __version__, "latest": None,
                 "behind": None, "changelog": [], "message": "no git remote",
-                "hint": "git -C <code dir> remote add origin https://github.com/makushingu/harness-maxxing.git"}
+                "hint": "git -C <code dir> remote add origin https://github.com/extrapirattaz/kokpit-hub.git"}
     branch = branch or _current_branch()
     ok, err = _fetch(branch)
     if not ok:
@@ -2200,7 +2146,7 @@ def _rollback(old: str, reason: str, restart: bool, **info) -> bool:
         customs.set_pending(reason=reason, **{"from": old}, rollback_failed=True, **info)
         line(FAIL, f"could not roll back to {old[:8]} - the code directory still holds the new version",
              f"free the branch, then: maxxing update --rollback  (inspect: git -C {config.CODE} worktree list)")
-        _notify(f"Harness Maxxing: the update failed ({reason}) and could not be rolled back - the code directory "
+        _notify(f"Kokpit Hub: the update failed ({reason}) and could not be rolled back - the code directory "
                 f"still holds the new version. Open the topic {update_topic()} and say: update")
         return False
     old = back
@@ -2228,7 +2174,7 @@ def cmd_update(a) -> int:
         return cmd_update_check(a)
     from . import managed
     if managed.active():
-        print("This Harness is an account of an organization: its Hub updates it (maxxing hub update, on the host).",
+        print("This Kokpit is an account of an organization: its Hub updates it (maxxing hub update, on the host).",
               file=sys.stderr)
         return 1
     if a.preflight:
@@ -2515,7 +2461,7 @@ def signature_mode(branch: str) -> str:
     return "auto" if v == "stable" and branch == "stable" else "off"
 
 
-_CANNOT_FIX = ("install openssh-client and git 2.34 or later, reinstall Harness Maxxing if release-signers is "
+_CANNOT_FIX = ("install openssh-client and git 2.34 or later, reinstall Kokpit Hub if release-signers is "
                "missing, or set update_verify_signature to false in config.json")
 
 
@@ -2669,7 +2615,7 @@ def cmd_update_with_harness(a) -> int:
     simple -> the usual update; otherwise the "Update with Harness" session is opened, unattended (it adapts the
     changes, then updates, or says in the notifications what blocks)."""
     from . import auto_update, smartupdate
-    print(f"Kokpit Hub {__version__} - update with Harness")
+    print(f"Kokpit Hub {__version__} - update with Kokpit")
     rep = smartupdate.preflight(a.branch)
     if not rep.get("ok"):
         line(FAIL, "cannot check", rep.get("error", ""))
@@ -2683,7 +2629,7 @@ def cmd_update_with_harness(a) -> int:
         return cmd_update(a)
     s = smartupdate.start_assist(rep, unattended=True)
     n = sum(1 for c in rep.get("customs") or [] if c.get("status") == "conflict")
-    line(OK, f"{rep['current']} -> {rep['latest']}: a Harness session adapts this server's changes"
+    line(OK, f"{rep['current']} -> {rep['latest']}: a Kokpit session adapts this server's changes"
          + (f" ({n} customization(s) in conflict)" if n else "") + ", then updates",
          f"session {s.get('id')} in {smartupdate.update_topic_path()} (/sessions/{s.get('id')})")
     return 0
@@ -2729,12 +2675,12 @@ def cmd_update_preflight(a) -> int:
     for e in rep.get("extensions", []):
         line(FAIL, f"extension {e['id']}: {e['reason']}")
     for n in rep.get("notes", []):
-        line(INFO, f"upgrade note {n['version']}: Harness applies it after the update")
+        line(INFO, f"upgrade note {n['version']}: Kokpit applies it after the update")
     if rep["verdict"] == "simple":
         line(OK, "verdict: simple - `maxxing update` (or the Update button) does it all")
     elif rep["verdict"] == "adapt":
         line(WARN, "verdict: some changes need adapting first",
-             f"Settings -> Updates -> Update with Harness, or the topic {update_topic()}: say \"update\"")
+             f"Settings -> Updates -> Update with Kokpit, or the topic {update_topic()}: say \"update\"")
     return 0
 
 
@@ -2832,7 +2778,7 @@ def _cfg_update(p: argparse.ArgumentParser) -> None:
     p.add_argument("--verify", action="store_true",
                    help="check that every extension loads and every customization check passes")
     p.add_argument("--with-harness", action="store_true",
-                   help="update even when customizations conflict: a Harness session adapts them, then updates "
+                   help="update even when customizations conflict: a Kokpit session adapts them, then updates "
                         "(nothing to adapt: the usual update)")
     p.add_argument("--smart", action="store_true",
                    help="update started from the UI: afterwards the server applies the upgrade notes in a session")
@@ -3110,14 +3056,14 @@ def cmd_uninstall(a) -> int:
                 with contextlib.suppress(OSError):
                     config.STATE.parent.rmdir()
         elif config.STATE.is_dir():
-            line(WARN, f"{config.STATE} does not look like a Harness Maxxing state directory (no config.json) - kept")
+            line(WARN, f"{config.STATE} does not look like a Kokpit Hub state directory (no config.json) - kept")
     if a.purge_workspace:
         ws = Path(cfg["workspace"])
         if _is_workspace_dir(ws):
             shutil.rmtree(ws.resolve(), ignore_errors=True)
             line(OK, f"workspace removed ({ws})")
         elif ws.exists() or ws.is_symlink():
-            line(WARN, f"{ws} does not look like a Harness Maxxing workspace (a link, a system directory, or no "
+            line(WARN, f"{ws} does not look like a Kokpit Hub workspace (a link, a system directory, or no "
                        "CLAUDE.md nor projects/) - kept")
     else:
         line(INFO, f"workspace kept: {cfg['workspace']}")

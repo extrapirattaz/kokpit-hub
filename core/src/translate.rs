@@ -183,7 +183,7 @@ fn tool_summary(name: &str, q: &Value) -> Result<String, Odd> {
 fn cut(s: &str, most: usize) -> String {
     let n = s.chars().count().to_string();
     let commas: Vec<&str> = n.as_bytes().rchunks(3).rev().map(|c| std::str::from_utf8(c).unwrap_or("")).collect();
-    format!("{}\n[… clipped by Harness Maxxing: {} characters in total]", head(s, most), commas.join(","))
+    format!("{}\n[… clipped by Kokpit Hub: {} characters in total]", head(s, most), commas.join(","))
 }
 
 /// Cuts the large texts of a tool's input: was one, and the real line count of each field cut at the top level.
@@ -525,8 +525,8 @@ fn system(ev: &Value) -> Events {
             let t = text(&ev["text"])?;
             if strip(t).is_empty() { vec![] } else { note("info", plain(t), json!({"plugin": head(text(&ev["plugin"])?, 80)})) }
         }
-        "compact_boundary" => note("info", "Harness compacted its context automatically.".into(), Value::Null),
-        "status" if ev["status"] == "compacting" => note("info", "Harness is compacting its context…".into(), json!({"compacting": true})),
+        "compact_boundary" => note("info", "Kokpit compacted its context automatically.".into(), Value::Null),
+        "status" if ev["status"] == "compacting" => note("info", "Kokpit is compacting its context…".into(), json!({"compacting": true})),
         "status" if ev["compact_result"] == "failed" || truthy(&ev["compact_error"]) => {
             let why = head(strip(text(&ev["compact_error"])?), 300);
             note("warn", if why.is_empty() { "Compaction failed.".into() } else { format!("Compaction failed: {why}") }, Value::Null)

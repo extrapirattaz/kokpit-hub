@@ -49,7 +49,7 @@ def _configure(p) -> None:
     g = s.add_mutually_exclusive_group()
     g.add_argument("--ask", action="store_true", help="Claude may ask you to take over (captcha, sign-in)")
     g.add_argument("--no-ask", action="store_true", help="never ask you")
-    s.add_argument("--wait", type=int, help="minutes Claude waits for you when it asks (default 30)")
+    s.add_argument("--wait", type=int, help="minutes Kokpit waits for you when it asks (default 30)")
     g = s.add_mutually_exclusive_group()
     g.add_argument("--downloads", action="store_true", help="allow downloads (into <workspace>/downloads/browser)")
     g.add_argument("--no-downloads", action="store_true")
@@ -149,7 +149,7 @@ def _handler(a) -> int:
             st = unit.available(fresh=True)
             print("ready" if st["ok"] else "still missing: " + ", ".join(st["missing"]))
             if st["ok"] and not browser.feature_on():
-                print("Turn it on: maxxing browser enable (or Settings -> Features -> Harness Browser).")
+                print("Turn it on: maxxing browser enable (or Settings -> Features -> Kokpit Browser).")
             return 0 if st["ok"] else 1
         if cmd in ("enable", "disable"):
             from . import config
@@ -259,7 +259,7 @@ def _handler(a) -> int:
                 change["profile"] = prof
             _save(owner, change, tuple(inherit))
             r = browser.resolve(path)
-            print(f"{path}: {'may use the Harness Browser' if r['enabled'] else 'no browser'}; profile "
+            print(f"{path}: {'may use the Kokpit Browser' if r['enabled'] else 'no browser'}; profile "
                   f"{r['profile'] or 'of ' + r['project'] + ' (made at first use)'}"
                   + (f" (inherited from {browser.owner_path(r['from']['profile'])})"
                      if r["from"]["profile"] and r["from"]["profile"] != owner else "")
@@ -275,7 +275,7 @@ def _handler(a) -> int:
             def where(k: str) -> str:
                 o = r["from"][k]
                 return "" if o == owner else f" (inherited from {browser.owner_path(o)})" if o else " (default)"
-            print(f"{path}: {'may use the Harness Browser' if r['enabled'] else 'off'}{where('enabled')}; "
+            print(f"{path}: {'may use the Kokpit Browser' if r['enabled'] else 'off'}{where('enabled')}; "
                   f"profile {r['profile'] or 'of ' + r['project'] + ' (made at first use)'}{where('profile')}")
             return 0
     except browser.BrowserError as e:
@@ -290,5 +290,5 @@ def _handler(a) -> int:
     return 2
 
 
-cli.register("browser", "the Harness Browser: setup, status, profiles, exits, on / off for a project, topic or agent",
+cli.register("browser", "the Kokpit Browser: setup, status, profiles, exits, on / off for a project, topic or agent",
              _configure, _handler)

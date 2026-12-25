@@ -1,6 +1,6 @@
 # Harness Link - protocol (v3)
 
-Harness Link lets Claude sessions on a Harness Maxxing server see and use a device of the user: a computer
+Harness Link lets Claude sessions on a Kokpit Hub server see and use a device of the user: a computer
 (Linux, macOS, Windows: this folder) or an Android phone (same protocol). The device opens **one outbound TLS
 websocket** to the server; nothing listens on the network.
 
@@ -10,7 +10,7 @@ server says. Five functions (v3):
 | function | what the server may ask | default on the device |
 |---|---|---|
 | `screen` | screenshots, pointer, keys, text, the app list, opening a listed app (`shot`, `input`, `apps`, `open`, `tree`, `tap_node`, `set_text`) | on |
-| `browser` | TCP connections of the Harness Browser to addresses of the public internet (`tcp`), never a private address (the house's network, the device itself) nor port 25 | on |
+| `browser` | TCP connections of the Kokpit Browser to addresses of the public internet (`tcp`), never a private address (the house's network, the device itself) nor port 25 | on |
 | `models` | `stream` kind `local`: the model servers of the computer only (127.0.0.1, a port the app found, see `models`) | off |
 | `compute` | renders in a folder of their own (`job`, `job_clean`, `file_*` with a `job`): no shell, arguments that name nothing outside that folder | off |
 | `terminal` | commands (`exec`), an interactive terminal (`stream` kind `pty`), files anywhere the person's account reaches (`file_*`) | off |
@@ -65,7 +65,7 @@ Any other failure -> reconnect with backoff 1 s, 2 s, 4 s ... 60 s (+ up to 20 %
   - `screen`: full size of a capture in **pixels** and the system scale (pixels per point: 2 on Retina,
     1.5 at 150 %). Absent when there is no usable screen.
   - `note` (optional): why something is missing, for the user ("Wayland session: ...", "Accessibility is off
-    ..."). Show it in Harness.
+    ..."). Show it in Kokpit.
   - **`hello` is sent again whenever it changes** (checked every 30 s: screen resized, a permission granted):
     the server treats a later hello as an update of the same device.
 - Android only, unsolicited: `{"t":"paused","on":bool}`; while paused every request fails with `paused`.
@@ -119,7 +119,7 @@ never run on the next one (the server retries them); one that waited more than 2
   are never reused from one tree to the next: an id of an older tree -> `bad_request` (ask for a new tree).
   Desktop: `unsupported` in this version.
 - `{"t":"tcp","id","c":n,"ip":"203.0.113.7","port":443}` -> `ok` once connected (`relay`): a connection of the
-  Harness Browser going out through this device (a browser exit). `c` (1 to 2^32-1, chosen by the server) numbers it in
+  Kokpit Browser going out through this device (a browser exit). `c` (1 to 2^32-1, chosen by the server) numbers it in
   the binary frames; `ip` is always an address (the server resolved and checked the name), never a name. Refused
   (`refused`) unless the address is on the public internet (not private, loopback, link-local, CGNAT 100.64/10,
   multicast, reserved, documentation, ULA, 6to4 / Teredo / NAT64 prefixes; IPv6 only in `2000::/3`), is not an
@@ -142,13 +142,13 @@ never run on the next one (the server retries them); one that waited more than 2
 - `{"t":"display","i":n}` (no reply): use screen `n` of `hello.screens` (`-1`: the main one) for pictures and input;
   the app sends its hello again. Sent on connect when a screen was chosen, and when it changes. Not sent to an app with the cap
   `follow`.
-- `{"t":"watch","on":bool}` (no reply): the live view opened / closed in Harness Maxxing. Its pictures are `shot`
+- `{"t":"watch","on":bool}` (no reply): the live view opened / closed in Kokpit Hub. Its pictures are `shot`
   requests with `"live":true`: the desktop live log shows "Live view" once instead of one line per picture (`live` is
 honoured on `shot` only: any other request is always shown).
 - `{"t":"access","ok":bool,"mode":"view"|"power"|"control"}` (no reply): sent on connect and whenever it changes.
   `power` (only to an app with the cap `update`; an older one hears `view`) refuses clicks and typing like `view`;
   the server then uses the device's models, renders and connection, never its terminal. `ok:false`:
-  waiting for the person's OK in Harness Maxxing; then `ok:true` once accepted, and again when the mode changes.
+  waiting for the person's OK in Kokpit Hub; then `ok:true` once accepted, and again when the mode changes.
   The desktop live log says it ("Waiting for your OK", "Accepted (Control)", "Now View only"). Desktop also
   (after 0.1.1) refuses `input`, `open`, `tap_node`, `set_text` with `view_only` after an `access` that is not `ok:true` +
   `control` (the server refuses them first; before any `access` frame, everything is allowed as before).
@@ -194,9 +194,30 @@ answered on the connection it came on, only once the device is accepted (`refuse
 - `{"t":"stream","id","c","kind",...}`: a stream like `tcp` (same binary frames, window and acks). `kind` `tcp` (=
   the `tcp` request), `local` + `port` (`models`: 127.0.0.1, a port of `models` only, else `refused`), `pty` + `cols`,
   `rows` (`terminal`: the login shell / PowerShell (ConPTY) in the home folder, `TERM=xterm-256color`; no byte either
-  way for 30 min ends it). `{"t":"pty_size","c","cols","rows"}` (no reply) resizes a `pty`. A function turned off ends
+  way for 30 min ends it), `run` (0.4+, `terminal`: a harness on this computer, below). `{"t":"pty_size","c","cols","rows"}` (no reply) resizes a `pty`. A function turned off ends
   its streams (`end` sent).
 - Any other `t` with an `id` -> `unsupported`; without an `id` -> ignored.
+
+### `run`: a harness on this computer (0.4+)
+
+The server says how to start the harness installed here, in a folder of this computer, and reads what it prints as if it ran
+there. The model stays on the server. The stream carries frames both ways: 1 byte type, uint32 big-endian length, the bytes
+(at most 128 MB).
+
+| Way | Type | What |
+|---|---|---|
+| server -> device | 0 | start: `{home, files, skills:{name: digest}, argv, env, unset, cwd, ports, pty?:[cols, rows]}` |
+| | 1, 2, 3 | its input; the end of its input; interrupt (Ctrl+C) |
+| | 5, 6 | a skill asked for `{name, digest, files}`; all of them were sent |
+| | 7 | files for its folder `{rel: base64}` |
+| | 8 | the new size of its terminal `[cols, rows]` |
+| device -> server | 1, 2 | its output; its errors |
+| | 3 | exit `{code, error}` |
+| | 4 | the skills missing here `[name]` |
+| both | 10, 11, 12 | a connection to one of `ports`: open (uint32 n, uint16 which; device only), its bytes (uint32 n, bytes), closed |
+
+`{{kokpit:...}}` marks what only this computer knows (its folders, its ports): filled in here, in the start and in the input. The
+end of the stream ends the harness and everything it started.
 
 ### Error codes
 | code | meaning |

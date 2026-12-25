@@ -1148,7 +1148,7 @@ function Composer({ agent: a, replyTo, onCancelReply, onSend, ref }: { agent: Ag
             </>
           )}
           {/* "Allow everything" for this agent: its conversation and its runs, until turned off */}
-          <FullAccessToggle asSwitch on={!!a.full_access} onChange={(on) => patchAgent.mutate({ path: a.path, full_access: on })} />
+          <FullAccessToggle on={!!a.full_access} onChange={(on) => patchAgent.mutate({ path: a.path, full_access: on })} />
         </>
       }
       actions={

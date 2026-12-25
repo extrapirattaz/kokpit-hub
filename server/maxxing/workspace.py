@@ -31,7 +31,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
-from . import bus, config
+from . import bus, config, kokpit_memory
 
 log = logging.getLogger("maxxing.workspace")
 SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,47}\Z")
@@ -140,12 +140,16 @@ def _heading(kind: str, name: str) -> str:
     return "# Workspace" if kind == "workspace" else f"# {kind.capitalize()} {name}"
 
 
+# ends a description: the import of memory.md, or what stands for it when memory is elsewhere (kokpit_memory)
+MEMORY_LINES = (kokpit_memory.IMPORT.decode(), kokpit_memory.DETACHED.decode())
+
+
 def _section_safe(description: str) -> str:
     """A description stays one section: a `## ` line would end it when read back (the rest hidden in CLAUDE.md, out
     of reach of the Role window, and kept by every later save), so it becomes `### `; a `@memory.md` line (an end of
     the section too) is dropped. Project and topic descriptions are refused before (check_description)."""
     return "\n".join("#" + ln if ln.startswith("## ") else ln
-                     for ln in description.splitlines() if ln.strip() != "@memory.md")
+                     for ln in description.splitlines() if ln.strip() not in MEMORY_LINES)
 
 
 def _render_claude_md(kind: str, name: str, description: str) -> str:
@@ -187,7 +191,7 @@ def _parse_description(f: Path) -> str:
         if not started:
             started = ln.startswith("# ")
             continue
-        if ln.strip() == "@memory.md" or ln.startswith("## "):
+        if ln.strip() in MEMORY_LINES or ln.startswith("## "):
             break
         out.append(ln)
     return "\n".join(out).strip()
@@ -213,7 +217,7 @@ def _write_claude_md(folder: Path, kind: str, name: str, description: str | None
         return
     start = next(i for i, ln in enumerate(lines) if ln.startswith("# "))
     end = next((i for i in range(start + 1, len(lines))
-                if lines[i].strip() == "@memory.md" or lines[i].startswith("## ")), len(lines))
+                if lines[i].strip() in MEMORY_LINES or lines[i].startswith("## ")), len(lines))
     if description is None:                              # the description stays as written, byte for byte
         head = [_heading(kind, name)] + lines[start + 1:end]
     else:
@@ -385,7 +389,7 @@ def _rename_in_order(names: list, old: str, new: str) -> list:
 
 # ---- folder settings: project emoji, topic permission mode (<folder>/.maxxing.json: moves with the folder) ----
 META_FILE = ".maxxing.json"
-PERMISSION_MODES = ("bypass", "sandbox", "acceptEdits", "default", "ask")
+PERMISSION_MODES = ("auto", "bypass", "sandbox", "acceptEdits", "default", "ask")   # (sandbox: read as auto, runner.effective_mode)
 
 
 def _parse_meta(f: Path) -> dict:
@@ -556,7 +560,7 @@ def set_folder_browser(path: str, block: dict | None) -> None:
 def check_permission_mode(value: str) -> str:
     v = (value or "").strip()
     if v and v not in PERMISSION_MODES:
-        raise WorkspaceError(400, "bad_permission_mode", "permission_mode: bypass, sandbox, acceptEdits, default, ask or empty")
+        raise WorkspaceError(400, "bad_permission_mode", "permission_mode: auto, bypass, acceptEdits, default, ask or empty")
     return v
 
 
@@ -645,7 +649,8 @@ def _project_obj(name: str, stats: dict, threads: dict) -> dict:
     meta = _meta(name)
     return {"name": name, "path": topic_path(name), "description": read_description(project_dir(name)),
             "emoji": project_emoji(name), "color": project_color(name), "topics": topics, "session_count": count,
-            "folder": str(meta.get("folder") or ""), "kno": meta.get("kno") or None}
+            "folder": str(meta.get("folder") or ""), "kno": meta.get("kno") or None,
+            "pc": meta.get("pc") or None}
 
 
 def _threads() -> dict:

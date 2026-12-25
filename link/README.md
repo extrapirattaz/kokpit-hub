@@ -1,7 +1,8 @@
 # Harness Link (desktop)
 
-Harness Link (`harness-link`, `harness-link.exe` on Windows) lets Claude sessions on a Harness
-Maxxing server see and use this computer: screenshots, mouse, keyboard, opening an installed app. It keeps one
+Harness Link (`harness-link`, `harness-link.exe` on Windows) lets the conversations of a Kokpit Hub server see and use this
+computer: screenshots, mouse, keyboard, opening an installed app, and running an official harness here (0.4.0, inside the
+Windows app of Kokpit Hub: `run.go`). It keeps one
 outbound TLS websocket to the server; nothing listens on the network. It runs commands or reads files only when the
 person turned the Terminal function on here, and never opens URLs: see the boundary in [PROTOCOL.md](PROTOCOL.md), the wire contract (shared with the
 Android app).
@@ -11,7 +12,7 @@ runs **in the foreground of the terminal that started it** and nowhere else: not
 in the background. While it runs it prints a live log (connection, who has the device, one line per action: screenshot,
 click x,y, typed text cut to 80 characters (hidden on macOS while a password field has the focus: secure keyboard entry), keys, opened app, refusals with their cause) and reconnects
 (backoff 1 s to 60 s); Ctrl+C or closing the window stops it. Older versions registered a login entry: every start
-removes it. Removing the device in Harness (401/403 or `unpair`) deletes the pairing and stops the app.
+removes it. Removing the device in Kokpit (401/403 or `unpair`) deletes the pairing and stops the app.
 
 **Several servers.** `servers.json` keeps every pairing (one per server), `config.json` stays the one in use (older
 versions and `update` read it). A download for a server not saved yet asks before adding it (no terminal: refused);
@@ -21,7 +22,7 @@ last one is used. A removed device forgets only that server.
 ```
 harness-link                 pair (trailer) or run with the saved pairing, in the foreground (Ctrl+C stops)
 harness-link pair SERVER CODE   pair by hand, then run
-harness-link use SERVER | forget SERVER   pick / remove one of the saved Harness Maxxing (address, host or number)
+harness-link use SERVER | forget SERVER   pick / remove one of the saved Kokpit Hub (address, host or number)
 harness-link status | update | uninstall | version
 harness-link functions          what this computer allows (screen, browser, models, compute, terminal)
 harness-link allow F... / deny F...   turn functions on / off (remembered; also typed in the running window)
@@ -29,7 +30,7 @@ harness-link allow F... / deny F...   turn functions on / off (remembered; also 
 
 **Functions.** Screen and Browser exit are on by default; Models (the AI model servers of the computer), Compute (video
 renders in a folder of their own) and Terminal (commands, files, an interactive terminal, with the person's rights) are
-off until the person turns them on here. Harness Maxxing has its own switches: a function works when both say yes.
+off until the person turns them on here. Kokpit Hub has its own switches: a function works when both say yes.
 The live log shows every command, file and render.
 
 ## What works where
@@ -89,7 +90,7 @@ Servers download the apps from a GitHub release `link-v<version>` of this reposi
    raise them with the first change after a release. `./build.sh` here (it reads `VERSION`), and `android/build.sh`
    with the release signing key in the environment.
 2. Create the release `link-v<version>` with the 6 files of `dist/`, `harness-link.apk` and `SHA256SUMS`.
-3. Put the version and the sha256 of each file in `server/maxxing/link.json`, then release Harness Maxxing as usual.
-   A Harness Maxxing version is never published while `link.json` is behind `link/VERSION` (`publish.py` refuses it): its
+3. Put the version and the sha256 of each file in `server/maxxing/link.json`, then release Kokpit Hub as usual.
+   A Kokpit Hub version is never published while `link.json` is behind `link/VERSION` (`publish.py` refuses it): its
    servers would hand out the old app, which does not know what the server expects (09/12: a computer paired with a
-   second Harness Maxxing by the 0.2.0 app lost the first pairing).
+   second Kokpit Hub by the 0.2.0 app lost the first pairing).

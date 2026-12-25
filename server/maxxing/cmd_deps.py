@@ -78,7 +78,7 @@ def cmd_deps(a) -> int:
             body = "\n".join(f"{r['name']}: {r['text']}" for r in failed)[:2000]
             feed.system("Dependency update failed", body, "warning", "system", "/settings/updates")
             from .telegram import gateway
-            gateway.system_alert("Dependency update failed (Harness Maxxing):\n" + body)
+            gateway.system_alert("Dependency update failed (Kokpit Hub):\n" + body)
         if a.quiet and failed:
             for r in failed:
                 print(f"{r['name']}: {r['text']}", file=sys.stderr)

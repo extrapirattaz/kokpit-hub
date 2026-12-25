@@ -1,6 +1,6 @@
 ---
 name: maxxing-avatar
-description: Draw a special character for the agents of Harness Maxxing - a pixel-art head (robot, animal, alien, mascot, pumpkin...) that replaces the whole head of an agent's character, saved as data in <workspace>/avatars/<id>.json and kept on this server (`maxxing agents special`). Use when the user asks for a new special character / special skin / custom avatar for their agents, sends the request made by the + of the character editor (Name and look -> Special), or wants one changed or removed.
+description: Draw a special character for the agents of Kokpit Hub - a pixel-art head (robot, animal, alien, mascot, pumpkin...) that replaces the whole head of an agent's character, saved as data in <workspace>/avatars/<id>.json and kept on this server (`maxxing agents special`). Use when the user asks for a new special character / special skin / custom avatar for their agents, sends the request made by the + of the character editor (Name and look -> Special), or wants one changed or removed.
 ---
 
 # Special characters

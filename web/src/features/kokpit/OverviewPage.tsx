@@ -8,7 +8,7 @@ import { useT, type TKey } from '@/i18n'
 import { api, errorMessage } from '@/lib/api'
 import { Button, Card, confirm, Dialog, DialogContent, DialogTitle, Skeleton, Spinner, StatusDot, toast } from '@/components/ui'
 import { Page, Section } from '@/components/shell/Page'
-import { useMachines, useShared } from './api'
+import { useMachines } from './api'
 import { ConnectionCard } from './ConnectionCard'
 import { canLink, useLink, useLinkAction } from './link'
 import { MachineGrid } from './MachinesPage'
@@ -24,10 +24,8 @@ export default function OverviewPage() {
   const t = useT()
   const { data: machines } = useMachines()
   const { data } = useQuery({ queryKey: KEY, queryFn: () => api.get<Overview>('/api/kokpit/services'), refetchInterval: 15_000 })
-  const { data: shared } = useShared()
   const { data: link } = useLink()
   const act = useLinkAction(t)
-  const folders: SharedFolder[] = [...(shared?.exists ? [{ key: 'shared', path: shared.path, mounted: null, readable: true }] : []), ...(data?.folders || [])]
   return (
     <Page title={t('nav.overview')} description={t('kok.over.desc')} width="wide">
       <div className="grid grid-cols-1 gap-8">
@@ -42,7 +40,7 @@ export default function OverviewPage() {
           <div className="grid grid-cols-1 gap-8">
             <Section title={t('kok.over.folders')} description={t('kok.over.foldersDesc')}>
               <Card className="divide-y">
-                {folders.map((f) => {
+                {data?.folders.map((f) => {
                   const there = f.mounted !== false && f.readable
                   const row = (
                     <>

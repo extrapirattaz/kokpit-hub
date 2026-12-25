@@ -126,10 +126,14 @@ def test_a_new_project_finds_or_makes_its_kno_project(client, mx, monkeypatch):
 
 
 def test_no_skill_is_left_out_of_what_a_harness_is_told(tmp_path):
-    for i in range(harness_skills.MAX_SKILLS + 5):
+    def skill(i: int, about: str) -> None:
         d = tmp_path / f"skill-{i:03d}"
         d.mkdir()
-        (d / "SKILL.md").write_text(f"---\nname: skill-{i:03d}\ndescription: does {i}\n---\n")
+        (d / "SKILL.md").write_text(f"---\nname: skill-{i:03d}\ndescription: {about}\n---\n")
+    skill(0, "does 0")
+    assert harness_skills.catalogue(str(tmp_path), [tmp_path]).endswith(f"In {tmp_path}:\n- skill-000: does 0")
+    for i in range(1, 150):
+        skill(i, f"does {i} " + "word " * 80)
     text = harness_skills.catalogue(str(tmp_path), [tmp_path])
-    assert "- skill-000: does 0" in text
-    assert "More skills, by name only:" in text and f"skill-{harness_skills.MAX_SKILLS + 4:03d}" in text
+    assert "- skill-000: does 0\n" in text and "- skill-149: does 149 word" in text
+    assert len(text) < harness_skills.LIST_CHARS + len(harness_skills.INTRO) + 10

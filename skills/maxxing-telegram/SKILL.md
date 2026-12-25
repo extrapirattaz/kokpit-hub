@@ -1,11 +1,11 @@
 ---
 name: maxxing-telegram
-description: Explain, configure or troubleshoot the Harness Maxxing Telegram bridge - creating the bot with BotFather, linking the chat, the three modes (Simple = one chat where a reply continues a session; one thread per session; threads + web mirror), starting sessions from the phone, sending messages and files, alerts (server problems, sign-ins, jobs, agents). Use when the user mentions Telegram, the bot, threads, too many threads, or phone notifications.
+description: Explain, configure or troubleshoot the Kokpit Hub Telegram bridge - creating the bot with BotFather, linking the chat, the three modes (Simple = one chat where a reply continues a session; one thread per session; threads + web mirror), starting sessions from the phone, sending messages and files, alerts (server problems, sign-ins, jobs, agents). Use when the user mentions Telegram, the bot, threads, too many threads, or phone notifications.
 ---
 
 # Telegram bridge
 
-Harness Maxxing has a built-in Telegram gateway (no separate bot program): one bot, one linked private chat.
+Kokpit Hub has a built-in Telegram gateway (no separate bot program): one bot, one linked private chat.
 Three modes (Settings -> Telegram -> Mode, or `maxxing telegram mode [simple|threads|mirror]`):
 
 - **simple** (default of new installs): ONE chat. A message that replies to nothing -> the bot asks the topic

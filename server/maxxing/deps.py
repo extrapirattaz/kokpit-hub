@@ -1275,6 +1275,12 @@ def _up_messaging(c: dict, explicit: bool = False) -> tuple[str, str]:
     return "skipped", "installed by its messaging app when it starts (Settings -> Messaging -> restart)"
 
 
+def _up_ollama(c: dict, explicit: bool = False) -> tuple[str, str]:
+    """Installed by the first start (kokpit_first.py) on a machine without a model server; kept at the release it got:
+    a newer one is the person's choice."""
+    return "skipped", "installed from the Hub's first start when no model server runs"
+
+
 def _up_noop(c: dict, explicit: bool = False) -> tuple[str, str]:
     return "skipped", "system package (security updates: unattended-upgrades)"
 
@@ -1282,7 +1288,7 @@ def _up_noop(c: dict, explicit: bool = False) -> tuple[str, str]:
 _UPDATERS = {"uv": _up_uv, "python": _up_python, "node": _up_node, "claude": _up_claude, "caddy": _up_noop,
              "scrapling": _up_scrapling, "chromium": _up_chromium, "remotion": _up_remotion, "whisper": _up_whisper,
              "frame-maxxing": _up_frame_maxxing,
-             "garage": _up_garage, "signal-cli": _up_messaging, "whatsapp-web": _up_messaging}
+             "garage": _up_garage, "ollama": _up_ollama, "signal-cli": _up_messaging, "whatsapp-web": _up_messaging}
 
 
 # ---- remove ----------------------------------------------------------------------------------------------------
@@ -1293,7 +1299,7 @@ def remove(name: str, force: bool = False) -> list[str]:
     """Delete what the manifest lists for a component -> the paths removed."""
     c = get(name)
     if name in ESSENTIAL and not force:
-        raise DepError(f"{name} is needed by Harness Maxxing itself (only `maxxing uninstall --purge` removes it)")
+        raise DepError(f"{name} is needed by Kokpit Hub itself (only `maxxing uninstall --purge` removes it)")
     if name == "caddy" and not force:
         raise DepError("Caddy serves the domain: remove it with the package manager of the system after `maxxing uninstall`")
     gone = []
@@ -1493,7 +1499,7 @@ def notify_vulnerable(result: dict) -> bool:
     lines = [f"{v['where']}: {v['name']} {v['version']} ({', '.join(x for x in v['ids'] if x)})" for v in vul]
     key = hashlib.sha256("\n".join(sorted(lines)).encode()).hexdigest()[:16]
     body = ("\n".join(lines[:20]) + ("\n..." if len(lines) > 20 else "")
-            + "\n\nA newer Harness Maxxing release may already fix it: maxxing update --check")
+            + "\n\nA newer Kokpit Hub release may already fix it: maxxing update --check")
     try:
         ev = feed.post(f"{len(lines)} dependency(ies) with a known vulnerability", body, "warning", "system",
                        "/settings/updates", dedupe=f"deps-check:{key}")
@@ -1503,7 +1509,7 @@ def notify_vulnerable(result: dict) -> bool:
         return False                                   # already reported (same advisories)
     with contextlib.suppress(Exception):               # Telegram is optional
         from .telegram import gateway
-        gateway.system_alert(f"Known vulnerability in {len(lines)} dependency(ies) of Harness Maxxing:\n" + "\n".join(lines[:10]))
+        gateway.system_alert(f"Known vulnerability in {len(lines)} dependency(ies) of Kokpit Hub:\n" + "\n".join(lines[:10]))
     return True
 
 

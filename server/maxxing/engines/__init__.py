@@ -81,7 +81,7 @@ CAP_ENFORCED = {
     "plan_mode": "unsupported", "approvals": "unsupported", "modes": "unsupported", "sandbox": "unsupported",
     "agents": "unsupported", "cost": "unsupported (a budget needs a cost)", "oneshot": "quick",
     "models": "model_fits", "via": "model_fits", "effort": "api/engines (the levels offered)",
-    "images": "limits (a note: pictures are given as files)", "mcp": "limits (the Harness Browser, devices)",
+    "images": "limits (a note: pictures are given as files)", "mcp": "limits (the Kokpit Browser, devices)",
     "subagents": "limits (the topic's agents are not offered)", "voice": "voicecall (refused with the reason)",
 }
 CAP_SHOWN = ("label", "vendor", "auth", "resume", "memory", "skills", "quotas", "thinking", "ask_user")
@@ -127,7 +127,7 @@ def _check(mod, name: str) -> str:
     if not (isinstance(drv, type) and issubclass(drv, contract.Engine)):
         return "`Driver` is not a contract.Engine"
     if getattr(mod, "PROTOCOL", contract.VERSION) != contract.VERSION:
-        return f"written for protocol {getattr(mod, 'PROTOCOL', None)}, this Harness speaks {contract.VERSION}"
+        return f"written for protocol {getattr(mod, 'PROTOCOL', None)}, this Kokpit speaks {contract.VERSION}"
     return ""
 
 
@@ -224,10 +224,27 @@ def active(cfg: dict) -> str:
 
 
 def of_session(meta: dict, cfg: dict) -> str:
-    """The engine the next turns of a session run on: its own choice (meta `engine_choice`, the chat's picker) while
-    this version can run it, else the engine of the whole of Harness (Settings -> Engine)."""
+    """The engine the next turns of a session run on: the one it was started on (meta `harness`: on a computer, it needs
+    none on this server), else its own choice (meta `engine_choice`, the chat's picker) while this version can run it,
+    else the engine of the whole of Harness (Settings -> Engine)."""
+    h = str((meta or {}).get("harness") or "")
+    if h in registry():
+        return h
     e = str((meta or {}).get("engine_choice") or "")
     return e if e and usable(e) else active(cfg)
+
+
+def permissions(engine: str) -> list[dict]:
+    """The engine's own permission modes the user picks from (CAPS `permissions`): {id, name (its official one), kind
+    (auto | full | edits | ask | refuse | folder | read), asks (it waits for Allow / Deny), default, judge (Harness has the
+    conversation's local model answer first: approval_mcp.judge), cli (what gives it to the harness's own terminal screen)}."""
+    return caps(engine).get("permissions") or []
+
+
+def permission(engine: str, chosen: str = "") -> dict | None:
+    """The mode `chosen` of an engine, else its default one. None: the engine declares none."""
+    rows = permissions(engine)
+    return next((p for p in rows if p["id"] == chosen), None) or next((p for p in rows if p.get("default")), None)
 
 
 def state(engine: str, *parts: str) -> Path:
@@ -265,8 +282,8 @@ def model_fits(engine: str, model: str) -> bool:
     if not model:
         return True
     p = provider_of(model)
-    if p == "delta":
-        from maxxing import providers
+    from maxxing import providers
+    if p in providers.LOCAL_ENGINE_ENDPOINTS:
         protocol = {"claude-code": "messages", "codex": "responses"}.get(engine, "chat")
         if not providers.model_protocol(model, protocol):
             return False
@@ -360,9 +377,33 @@ def local_only(engine: str, model: str, cfg: dict) -> str:
     return LOCAL_FALLBACK
 
 
+def mismatch(engine: str, model: str) -> str:
+    """Why `engine` cannot run the local model somebody chose ("" = it can, or it is a cloud model, which Kokpit Hub
+    never runs): said, never another model instead."""
+    from maxxing import providers
+    p = provider_of(model)
+    if not p or model_fits(engine, model):
+        return ""
+    if not is_local(model):
+        known = p in {x["id"] for x in providers.KEY_PROVIDERS}
+        return "" if known else f"No engine of this server is called {p!r} (model {model}). Choose another model for this conversation."
+    mod = module(engine)
+    reached = p in (getattr(mod, "PROVIDERS", None) or (p,)) if caps(engine)["models"] == "provider" else p in caps(engine).get("via", ())
+    return (f"{caps(engine)['label']} cannot use {model}: " +
+            ("the server of this model does not speak the protocol this harness needs" if reached else
+             "this harness does not work with the server of this model") +
+            ". Choose another model or another harness for this conversation.")
+
+
+def unusable(engine: str, ref: str, cfg: dict, *, small: bool = False) -> str:
+    """Why the model chosen for a turn - `ref`, else the one of the harness's settings - cannot be used ("" = it can)."""
+    st = settings_of(cfg, engine)
+    return mismatch(engine, ref or "") or ("" if is_local(ref) or (small and st["small_model"]) else mismatch(engine, st["model"]))
+
+
 def resolve_model(engine: str, ref: str, cfg: dict, *, small: bool = False) -> str:
-    if ref and ref.startswith("delta/") and not model_fits(engine, ref):
-        raise ValueError(f"{ref} has not passed the required protocol test for {engine}")
+    if why := unusable(engine, ref, cfg, small=small):
+        raise ValueError(why)
     return local_only(engine, _resolve_model(engine, ref, cfg, small=small), cfg)
 
 
@@ -422,7 +463,7 @@ def unsupported(engine: str, *, plan: bool = False, mode: str = "", agent: bool 
     bad = [str(r) for r in [*tools[0], *tools[1]] if not R.parse(str(r))[0]]
     if bad:                                    # a typo in a rule is never "no rule": said, on every engine
         return "the rule " + ", ".join(f"`{b[:80]}`" for b in bad[:3]) + \
-            " (not a rule Harness can read: `kind`, `kind(pattern)` or a tool's name - docs: Engines, Tool rules)"
+            " (not a rule Kokpit can read: `kind`, `kind(pattern)` or a tool's name - docs: Engines, Tool rules)"
     if budget and c["cost"] == "none":         # `budget`: the turn has a spending limit to respect
         return "a budget (this engine reports no cost: the spending of the turn cannot be known)"
     if budget and not driver(engine).can_price(model):
@@ -440,7 +481,7 @@ def unsupported(engine: str, *, plan: bool = False, mode: str = "", agent: bool 
     if unwalled:
         if agent and (tools[0] or own_deny or guard):
             return ("an agent's own restrictions (forbidden tools, files it may not touch, rules checked before each "
-                    "tool call) outside the Sandbox: this engine applies rules only inside Harness's Sandbox - turn on "
+                    "tool call) outside the Sandbox: this engine applies rules only inside Kokpit's Sandbox - turn on "
                     "the Sandbox for this agent, or use an engine that applies rules")
     else:
         if tools[0] or tools[1]:              # each driver says what its rules or the walls cannot apply
@@ -468,10 +509,10 @@ def limits(engine: str, *, images: bool = False, subagents: bool = False, mcp: b
     if subagents and not c["subagents"]:
         out.append(f"{label} cannot call this topic's agents from a session: they are not offered to it.")
     if mcp and not c["mcp"]:
-        out.append(f"{label} takes no MCP server: the Harness Browser, the devices and the servers of Settings -> "
+        out.append(f"{label} takes no MCP server: the Kokpit Browser, the devices and the servers of Settings -> "
                    "MCP are not available in this turn.")
     if rules and c["rules"] == "sandbox":
-        out.append(f"{label} does not apply the deny rules or Protect the secrets outside Sandbox mode.")
+        out.append(f"{label} does not apply the deny rules or Protect the secrets outside a sandbox.")
     return out
 
 
@@ -569,14 +610,15 @@ def quick(prompt: str, *, system: str = "", model: str = "", small: bool = True,
     from maxxing import config, providers
     cfg = config.load_config()
     eng = active(cfg)
-    m = resolve_model(eng, model, cfg, small=small and not model)
+    why = unusable(eng, model, cfg, small=small and not model)
+    m = model if why else resolve_model(eng, model, cfg, small=small and not model)
     if eng == DEFAULT and not provider_of(m) and _claude_id(m or "default"):
         m = _through_provider(cfg, m, small) or m
     out = {"ok": False, "text": "", "cost": 0.0, "duration_ms": 0, "error": "", "engine": eng, "model": m}
     if not caps(eng)["oneshot"]:
         out["error"] = f"{caps(eng)['label']} cannot answer short internal calls (Settings -> Engine)"
         return out
-    if why := providers.missing_for(cfg, eng, m):
+    if why := why or providers.missing_for(cfg, eng, m) or providers.unserved(m):
         out["error"] = why
         return out
     policy = None

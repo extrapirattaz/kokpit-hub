@@ -55,6 +55,15 @@ def test_sync_units_refuse_odd_names(mx):
         km.set_sync_units(["--user"])
 
 
+def test_a_new_hub_watches_no_service_of_somebody_else(mx, monkeypatch):
+    monkeypatch.setattr(km.shutil, "which", lambda name: "/bin/" + name)
+    monkeypatch.setattr(km.platform, "system", lambda: "Linux")
+    monkeypatch.setattr(km, "_run", lambda args: "" if "cat" in args else "inactive")
+    assert km.sync_state() == []
+    km.set_sync_units(["syncthing"])
+    assert km.sync_state() == [{"unit": "syncthing", "state": "inactive"}]
+
+
 def test_unconfirmed_device_servers_are_not_this_servers():
     servers = [{"source": "X", "base": "http://device-dev_00000009-1.invalid", "ok": True, "count": 4,
                 "added": False, "device": "dev_00000009"}]

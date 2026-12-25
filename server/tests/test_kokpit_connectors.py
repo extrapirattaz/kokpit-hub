@@ -124,31 +124,89 @@ def test_a_pc_bundle_keeps_only_known_files_and_reads_its_servers():
             "ctx": {"type": "http", "url": "https://mcp.context7.com/mcp"},
             "pw": {"command": "cmd", "args": ["/c", "npx", "@playwright/mcp"]},
             "win": {"command": "C:\\Python\\python.exe", "args": ["x.py"]},
-            "half": {"command": "cmd", "args": ["/c"]}}},
+            "half": {"command": "cmd", "args": ["/c"]},
+            "slash": {"command": "python", "args": ["D:/tools/x.py"]},
+            "loop": {"type": "http", "url": "http://127.0.0.1:8000/mcp"}}},
+        "codex.toml": b"""model = "x"
+[mcp_servers.docs]
+url = "https://docs.example.com/mcp"
+bearer_token_env_var = "DOCS_TOKEN"
+[mcp_servers.pw]
+command = "other"
+[mcp_servers.off]
+command = "npx"
+enabled = false
+""",
         "skills/hello/SKILL.md": b"---\nname: hello\ndescription: Says hello\n---\nHi",
         "../../etc/passwd": b"x", "skills/../secret": b"x", "settings.json": b"{}"}))
-    assert set(b["files"]) == {"claude.json", "skills/hello/SKILL.md"}
+    assert set(b["files"]) == {"claude.json", "codex.toml", "skills/hello/SKILL.md"}
     items = kp._mcp_items(b)
     assert items["pw"]["config"]["command"] == "npx" and items["pw"]["works_here"]
-    assert items["win"]["works_here"] is False
-    assert kp._skill_items(b)["hello"]["description"] == "Says hello"
+    assert not any(items[n]["works_here"] for n in ("win", "slash", "loop"))
+    assert items["docs"]["origin"] == "Codex" and items["docs"]["config"]["headers"] == {"Authorization": "Bearer ${DOCS_TOKEN}"}
+    assert "off" not in items
+    assert kp._mcp_items({**b, "from": "server"})["loop"]["works_here"]            # read on this machine: it works here
 
 
-def test_import_writes_skills_without_overwriting_and_secrets_go_to_the_vault(mx, monkeypatch):
-    added = []
-    from maxxing import mcp
-    monkeypatch.setattr(mcp, "add", lambda name, spec, where: added.append((name, spec)), raising=False)
+def test_an_import_done_again_changes_nothing_and_never_takes_what_is_yours(mx, monkeypatch):
     skills = config.claude_dir() / "skills"
-    (skills / "hello").mkdir(parents=True)
-    (skills / "hello" / "SKILL.md").write_text("mine")
-    b = kp.check_bundle(_bundle({
-        "claude.json": {"mcpServers": {"api": {"command": "npx", "args": ["x"], "env": {"API_KEY": "k" * 32}}}},
-        "skills/hello/SKILL.md": b"---\nname: hello\n---\nimported", "skills/hello/ref/a.txt": b"A"}))
-    out = kp.apply(b, {"mcp": ["api"], "skills": ["hello"]})
-    assert out["skills"] == ["hello-imported"] and (skills / "hello" / "SKILL.md").read_text() == "mine"
-    assert (skills / "hello-imported" / "ref" / "a.txt").read_text() == "A"
-    name, spec = added[0]
-    assert name == "api" and spec["env"]["API_KEY"] == "${MCP_API_API_KEY}" and vault.get("MCP_API_API_KEY") == "k" * 32
+    (skills / "mine").mkdir(parents=True)
+    (skills / "mine" / "SKILL.md").write_text("mine")
+
+    def bring(name: str, **files: bytes) -> str:
+        return kp.add_one(kp.check_bundle(_bundle({f"skills/{name}/{k.replace('_', '.')}": v for k, v in files.items()})), "skills", name)
+    assert bring("mine", SKILL_md=b"theirs") == "kept" and (skills / "mine" / "SKILL.md").read_text() == "mine"
+    assert bring("hello", SKILL_md=b"1", old_txt=b"x") == "added"
+    (skills / "hello" / "__pycache__").mkdir()                                     # what running it leaves
+    (skills / "hello" / "__pycache__" / "a.pyc").write_bytes(b"x")
+    assert bring("hello", SKILL_md=b"1", old_txt=b"x") == "same"
+    assert bring("hello", SKILL_md=b"2") == "updated" and not (skills / "hello" / "old.txt").exists()
+    (skills / "hello" / "SKILL.md").write_text("changed here")
+    assert bring("hello", SKILL_md=b"3") == "kept" and (skills / "hello" / "SKILL.md").read_text() == "changed here"
+    assert bring("pdf", SKILL_md=b"x", LICENSE_txt=b"not to be kept outside the Services") == "reserved"
+    with pytest.raises(kp.PluginError):
+        bring("empty", readme_md=b"x")
+    monkeypatch.setattr(kp, "SKILL_BYTES_MAX", 10)
+    with pytest.raises(kp.PluginError):
+        bring("big", SKILL_md=b"x" * 11)
+    assert not (skills / "big").exists()
+
+
+def test_the_largest_skill_fits_in_a_request():
+    from maxxing import bodylimit
+    assert bodylimit.cap_for("POST", "/api/kokpit/connectors/import/one", True) > kp.SKILL_BYTES_MAX * 4 / 3 + 1024 * 1024
+
+
+def test_a_server_is_imported_without_claude_code_and_its_secret_goes_to_the_vault(mx, monkeypatch):
+    from maxxing import mcp
+    from maxxing.engines import claude_mcp
+    monkeypatch.setattr(claude_mcp, "_bin", lambda: "/nowhere/claude")
+    monkeypatch.setattr(claude_mcp, "check", lambda *a, **k: {})
+    b = kp.check_bundle(_bundle({"claude.json": {"mcpServers": {
+        "api": {"command": "npx", "args": ["x"], "env": {"API_KEY": "k" * 32}}, "win": {"command": "C:\\x.exe"}}}}))
+    assert kp.add_one(b, "mcp", "api") == "added" and kp.add_one(b, "mcp", "api") == "same"
+    server, = [s for s in mcp.servers() if s["name"] == "api"]
+    saved = json.loads(claude_mcp._cfg_path().read_text())["mcpServers"]["api"]
+    assert saved["env"]["API_KEY"] == "${MCP_API_API_KEY}" and vault.get("MCP_API_API_KEY") == "k" * 32
+    with pytest.raises(kp.PluginError):
+        kp.add_one(b, "mcp", "win")                                                # only works on that PC
+    mcp.remove(server["id"])
+    assert not any(s["name"] == "api" for s in mcp.servers())
+
+
+def test_this_servers_own_claude_code_and_codex_are_read(mx, monkeypatch, tmp_path):
+    monkeypatch.setattr(kp.Path, "home", lambda: tmp_path)
+    for folder, name in ((".claude/skills", "a"), (".claude/skills/synced/me", "b"), (".codex/skills", "c"),
+                         (".codex/skills", "a"), (".agents/skills", "d"), (".agents/skills", ".system")):
+        (tmp_path / folder / name).mkdir(parents=True)
+        (tmp_path / folder / name / "SKILL.md").write_text(folder)
+    (tmp_path / ".claude.json").write_text(json.dumps({"mcpServers": {"x": {"command": "one"}}, "projects": {
+        "/p": {"mcpServers": {"x": {"command": "two"}, "y": {"command": "three"}}}}}))
+    p = kp.preview(None)
+    assert [s["name"] for s in p["skills"]] == ["a", "b", "c", "d"]
+    assert {m["name"]: m["target"].strip() for m in p["mcp"]} == {"x": "one", "y": "three"}
+    assert kp.add_one(None, "skills", "a") == "added"
+    assert (config.claude_dir() / "skills" / "a" / "SKILL.md").read_text() == ".claude/skills"
 
 
 def test_plugin_ids_and_sources_are_checked(mx, monkeypatch):
@@ -176,3 +234,12 @@ def test_the_skills_of_enabled_plugins_reach_the_other_harnesses(mx):
     assert kp.plugin_skill_dirs() == [on / "skills"]
     from maxxing.engines import skills
     assert on / "skills" in skills.folders(str(config.workspace()))
+
+
+def test_a_plugin_already_here_is_not_imported_again(mx, monkeypatch):
+    """`claude plugin list --json` gives a plain list, {"installed": ...} only with --available."""
+    monkeypatch.setattr(kp, "_market_items", lambda b: {"m": {"source": "o/m"}})
+    monkeypatch.setattr(kp, "_plugin_items", lambda b: {"a@m": {"id": "a@m"}, "b@m": {"id": "b@m"}})
+    monkeypatch.setattr(kp, "marketplaces", lambda: [{"name": "m"}])
+    monkeypatch.setattr(kp, "_json", lambda *a: [{"id": "a@m", "enabled": True}])
+    assert {p["id"]: p["exists"] for p in kp.preview({"files": {}})["plugins"]} == {"a@m": True, "b@m": False}

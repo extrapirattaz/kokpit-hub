@@ -1,17 +1,19 @@
-// New project: a name, a folder of the server (picked in a folder browser) and, if wanted, a project of the KNO vault.
+// New project: a name, a folder of the server (picked in a folder browser), in the Windows app one of this computer (its
+// harnesses work there; both can be kept the same) and, if wanted, a project of the KNO vault.
 // A KNO project brings its own folder. "Connect KNO" registers the vault for every conversation, in one click.
 import * as React from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowUp, Folder, FolderOpen, Link2 } from 'lucide-react'
+import { Folder, FolderOpen, Link2 } from 'lucide-react'
 import { useT } from '@/i18n'
 import { api, errorMessage } from '@/lib/api'
 import { qk } from '@/lib/queries/keys'
-import { useWorkspace } from '@/lib/queries'
-import { Button, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, Input, Select } from '@/components/ui'
+import { Button, Checkbox, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, FormField, Input, Select } from '@/components/ui'
 import type { Project } from '@/lib/types'
-import { usePickFolder } from './appBridge'
+import { pickFolder } from './appBridge'
+import { FolderBrowser } from './FolderBrowser'
 import { canSync, keepFolder } from './FolderSync'
-import { useFolders, useKno, useKnoConnect, useProjectLink } from './api'
+import { inApp, linkHere } from './pc'
+import { useKno, useKnoConnect, useProjectLink } from './api'
 
 export function NewProjectDialog({ onClose, onCreated, name: startName = '', folder: startFolder = '' }: { onClose: () => void; onCreated: (topicPath: string) => void; name?: string; folder?: string }) {
   const t = useT()
@@ -22,16 +24,19 @@ export function NewProjectDialog({ onClose, onCreated, name: startName = '', fol
   const [knoId, setKnoId] = React.useState('auto') // 'auto': the server finds or makes it ("" would show the placeholder)
   const [folder, setFolder] = React.useState(startFolder)
   const [browse, setBrowse] = React.useState(false)
-  const { data: ws } = useWorkspace()
-  // a folder of this computer: kept the same as the server's once the project is made (nothing before)
-  const [dir, setDir] = React.useState('')
-  const pick = usePickFolder((d) => {
+  const link = useProjectLink()
+  const [dir, setDir] = React.useState('') // of this computer
+  const [same, setSame] = React.useState(true)
+  const pick = async () => {
+    const d = await pickFolder()
+    if (!d) return
     setDir(d)
     setErr('')
     if (!name.trim()) setName(d.split(/[\\/]/).filter(Boolean).pop() || '')
-  })
+  }
   const [busy, setBusy] = React.useState(false)
   const [err, setErr] = React.useState('')
+  const made = React.useRef('') // the project created, when what follows failed: the next try goes on from it
   const linked = kno?.projects.find((p) => p.id === knoId)
 
   const submit = async (e: React.FormEvent) => {
@@ -39,16 +44,13 @@ export function NewProjectDialog({ onClose, onCreated, name: startName = '', fol
     if (!name.trim()) return setErr(t('kok.proj.nameNeeded'))
     setBusy(true)
     try {
-      const at = dir ? (await keepFolder(dir)).folder : folder
-      const already = at && ws?.projects.find((p) => p.folder === at)
-      if (already) {
-        onClose()
-        return onCreated(already.topics[0]?.path ?? `projects/${already.name}/topics/main`)
-      }
-      const made = await api.post<{ name: string }>('/api/kokpit/projects', { name: name.trim(), folder: at, kno: knoId === 'auto' ? '' : knoId })
+      const device = dir && inApp() ? await linkHere() : '' // asked first: a "no" makes no project
+      made.current ||= (await api.post<{ name: string }>('/api/kokpit/projects', { name: name.trim(), folder, kno: knoId === 'auto' ? '' : knoId })).name
+      if (device) await link.mutateAsync({ name: made.current, pc: { device, dir } })
+      if (dir && same) await keepFolder(dir, made.current)
       await qc.invalidateQueries({ queryKey: qk.workspace })
       onClose()
-      onCreated(`projects/${made.name}/topics/main`)
+      onCreated(`projects/${made.current}/topics/main`)
     } catch (x) {
       setErr(errorMessage(x))
     } finally {
@@ -93,17 +95,7 @@ export function NewProjectDialog({ onClose, onCreated, name: startName = '', fol
               )}
             </div>
           </FormField>
-          {canSync() && (
-            <FormField label={t('kok.proj.here')} hint={t('kok.proj.hereHint')}>
-              <div className="flex items-center gap-2">
-                <Button type="button" variant="outline" onClick={pick} data-testid="project-pick-here">
-                  <FolderOpen /> {t('kok.proj.herePick')}
-                </Button>
-                <span className="min-w-0 truncate font-mono text-[13px]" title={dir}>{dir}</span>
-              </div>
-            </FormField>
-          )}
-          {!dir && <FormField label={t('kok.proj.folder')} hint={linked ? t('kok.proj.folderKno') : t('kok.proj.folderHint')}>
+          <FormField label={canSync() ? t('kok.pc.serverFolder') : t('kok.proj.folder')} hint={linked ? t('kok.proj.folderKno') : t('kok.proj.folderHint')}>
             <div className="flex gap-2">
               <Input value={folder} onChange={(e) => setFolder(e.target.value)} placeholder="/home/…" className="font-mono text-[13px]" autoComplete="off" />
               <Button type="button" variant="outline" onClick={() => setBrowse((b) => !b)} aria-expanded={browse}>
@@ -111,8 +103,25 @@ export function NewProjectDialog({ onClose, onCreated, name: startName = '', fol
                 {t('kok.proj.browse')}
               </Button>
             </div>
-          </FormField>}
-          {!dir && browse && <FolderBrowser start={folder} onPick={(p) => setFolder(p)} />}
+          </FormField>
+          {browse && <FolderBrowser start={folder} onPick={(p) => setFolder(p)} />}
+          {canSync() && (
+            <FormField label={t('kok.proj.here')} hint={t('kok.proj.hereHint')}>
+              <div>
+                <div className="flex items-center gap-2">
+                  <Button type="button" variant="outline" onClick={() => void pick()} data-testid="project-pick-here">
+                    <FolderOpen /> {t('kok.proj.herePick')}
+                  </Button>
+                  <span className="min-w-0 truncate font-mono text-[13px]" title={dir}>{dir}</span>
+                </div>
+                {dir && (
+                  <label className="mt-2 flex items-center gap-2 text-sm">
+                    <Checkbox checked={same} onCheckedChange={(v) => setSame(v === true)} /> {t('kok.pc.same')}
+                  </label>
+                )}
+              </div>
+            </FormField>
+          )}
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={onClose}>
               {t('common.cancel')}
@@ -124,32 +133,6 @@ export function NewProjectDialog({ onClose, onCreated, name: startName = '', fol
         </form>
       </DialogContent>
     </Dialog>
-  )
-}
-
-/** The sub-folders of a server folder: click to go in, ↑ to go up; the folder shown is the one picked. */
-function FolderBrowser({ start, onPick }: { start: string; onPick: (path: string) => void }) {
-  const t = useT()
-  const [at, setAt] = React.useState(start)
-  const { data, error } = useFolders(at)
-  React.useEffect(() => {
-    if (data?.path) onPick(data.path)
-  }, [data?.path]) // eslint-disable-line react-hooks/exhaustive-deps
-  if (error) return <p className="rounded-md border p-2 text-sm text-destructive">{errorMessage(error)}</p>
-  return (
-    <div className="grid max-h-64 gap-0.5 overflow-y-auto rounded-md border p-1.5 text-sm">
-      {data?.parent && (
-        <button type="button" onClick={() => setAt(data.parent)} className="flex items-center gap-2 rounded px-2 py-1 text-left text-muted-foreground hover:bg-muted">
-          <ArrowUp className="size-3.5" /> {t('kok.proj.up')}
-        </button>
-      )}
-      {(data?.folders || []).map((f) => (
-        <button key={f} type="button" onClick={() => setAt(`${data!.path.replace(/\/$/, '')}/${f}`)} className="flex items-center gap-2 rounded px-2 py-1 text-left hover:bg-muted">
-          <Folder className="size-3.5 text-primary" /> {f}
-        </button>
-      ))}
-      {data && data.folders.length === 0 && <p className="px-2 py-1 text-muted-foreground">{t('kok.proj.noSub')}</p>}
-    </div>
   )
 }
 

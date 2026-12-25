@@ -81,7 +81,7 @@ EPHEMERAL = 1 << 6
 THREAD_TYPES = (10, 11, 12)                   # announcement / public / private thread
 TEXT, CATEGORY, FORUM = 0, 4, 15              # channel types
 PLACES = ("channels", "forum", "threads")     # option "places"; the first is the default
-CATEGORY_NAME = "Harness Maxxing"
+CATEGORY_NAME = "Kokpit Hub"
 FORUM_NAME = "harness-maxxing"
 SPACE_CHECK_EVERY = 120.0                     # the category / forum is asked again at most this often
 RENAME_WAIT = 5.0                             # a rename refused for longer (2 per 10 min per channel) is not waited
@@ -256,7 +256,7 @@ class DiscordChannel(Channel):
                       help="Developer Portal -> your application -> Bot -> Reset Token. Turn on Message Content "
                            "Intent on the same page."),
                 Field("places", "Session places", required=False, kind="select", options=list(PLACES),
-                      help="Modes threads / mirror: channels = one private channel per session in a \"Harness "
+                      help="Modes threads / mirror: channels = one private channel per session in a \"Kokpit "
                            "Maxxing\" category of your server; forum = one post per session in a private forum; "
                            "threads = one thread per session in a server channel."),
                 Field("server", "Server id", required=False, placeholder="123456789012345678",
@@ -291,7 +291,7 @@ class DiscordChannel(Channel):
                 "https://discord.com/developers/applications -> New Application",
                 "Bot -> Reset Token -> paste it here",
                 "Bot -> Privileged Gateway Intents -> Message Content Intent: on",
-                ("Open the invite link to add the bot to your server: it creates a private \"Harness Maxxing\" "
+                ("Open the invite link to add the bot to your server: it creates a private \"Kokpit Hub\" "
                  "category there for the session channels (permission Manage Channels)"),
             ],
         }
@@ -929,13 +929,13 @@ class DiscordChannel(Channel):
             saved = {}
         cat, listing = await self._find(str(saved.get("category") or ""), guild, CATEGORY, CATEGORY_NAME, "", None,
                                         {"name": CATEGORY_NAME, "type": CATEGORY, "permission_overwrites": ow},
-                                        "create the \"Harness Maxxing\" category")
+                                        "create the \"Kokpit Hub\" category")
         key, forum = cat, str(saved.get("forum") or "")
         if places == "forum":
             try:
                 forum, _ = await self._find(forum, guild, FORUM, FORUM_NAME, cat, listing,
                                             {"name": FORUM_NAME, "type": FORUM, "parent_id": cat,
-                                             "permission_overwrites": ow, "topic": "Harness Maxxing sessions"},
+                                             "permission_overwrites": ow, "topic": "Kokpit Hub sessions"},
                                             "create the session forum")
             except ChannelError as e:
                 if e.code in ("forbidden", "rate_limited", "network"):
@@ -975,9 +975,9 @@ class DiscordChannel(Channel):
             return cid or None
         if places == "forum":
             # a forum post is created with its first message: the title and the topic (the intro follows inside)
-            head = f"**{(title or 'Harness')[:200]}**" + (f"\n{about}" if about else "")
+            head = f"**{(title or 'Kokpit')[:200]}**" + (f"\n{about}" if about else "")
             th = await self._call("create a forum post", "POST", f"/channels/{chat}/threads",
-                                  json={"name": (title or "Harness")[:100], "auto_archive_duration": 10080,
+                                  json={"name": (title or "Kokpit")[:100], "auto_archive_duration": 10080,
                                         "message": {"content": head[:2000], "allowed_mentions": QUIET}})
             tid = str(th.get("id") or "")
             if tid:
@@ -991,7 +991,7 @@ class DiscordChannel(Channel):
         except ChannelError:
             return None
         th = await self._call("create a thread", "POST", f"/channels/{chat}/messages/{first.msg_id}/threads",
-                              json={"name": (title or "Harness")[:100], "auto_archive_duration": 10080})
+                              json={"name": (title or "Kokpit")[:100], "auto_archive_duration": 10080})
         tid = str(th.get("id") or "")
         if tid:
             self._threads[tid], self._kinds[tid] = chat, 11
@@ -1082,7 +1082,7 @@ class DiscordChannel(Channel):
             cat = self._ctx.get("category") or str((store.load(CID).get("places") or {}).get("category") or "")
             kind = TEXT if cat and chat == cat else 11
         grouped = self._parents.get(thread, "") in self._group_ids()
-        name = channel_name(title, grouped) if kind == TEXT else (title or "Harness")[:100]
+        name = channel_name(title, grouped) if kind == TEXT else (title or "Kokpit")[:100]
         try:
             await self._call("rename a session place", "PATCH", f"/channels/{thread}", json={"name": name},
                              max_wait=RENAME_WAIT)

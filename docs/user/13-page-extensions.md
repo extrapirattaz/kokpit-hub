@@ -1,4 +1,5 @@
 ---
+hidden: yes
 section: Extending
 ---
 # Page extensions
@@ -20,7 +21,7 @@ section. A page extension switched off in Settings -> Pages shows nowhere, the A
   api.py         optional: its HTTP API
 ```
 
-Ask Claude "create a page that ..." and the `maxxing-extension` skill writes it for you, or follow
+Ask Kokpit "create a page that ..." and the `maxxing-extension` skill writes it for you, or follow
 these steps.
 
 A new install comes with one page, **Your pages** (`extensions/pages/`): what a page extension is, and
@@ -216,36 +217,34 @@ Agents views), opens a session that builds one with you. Settings -> **Agents vi
 
 ## 5. Community extensions
 
-The [community library](https://harness-maxxing.com/community) lists widgets, pages, Agents views, skills and themes
-([39-themes.md](39-themes.md)) written by other people, kept in their own GitHub repositories and maintained by their authors. Each listing gives a request to copy
-into a session ("Install the community extension from …"): Claude reads the code at the commit we reviewed, tells you
-what it does, then installs it.
+An extension, a skill or a theme written by someone else is code that will run on your server. `maxxing community` reads it
+before anything is copied.
 
 You can also install from **Settings -> Community**: the catalogue in three tabs (Extensions, Themes, Skills), read from
 the website when you open the page. **Check and install** downloads the listing at the commit we reviewed and shows
 the report of `maxxing community check` below; nothing is installed until you confirm, and a package with points in
 red asks you to tick that you read them. We review and scan each listing as well as we can, but a check can miss
-things: you are responsible for what you install, and Harness Maxxing is not liable for what a listing does.
+things: you are responsible for what you install, and Kokpit Hub is not liable for what a listing does.
 
-> **Not made by the Harness Maxxing maintainers: install them at your own risk.** We check that a listing looks right
-> before it appears, not the code. An extension's `api.py` runs inside the Harness server, with the server's rights
+> **Not made by the Kokpit Hub maintainers: install them at your own risk.** We check that a listing looks right
+> before it appears, not the code. An extension's `api.py` runs inside the Kokpit server, with the server's rights
 > (root on a standard install): it can read your files, your keys and your sessions. Listings with an `api.py` say
 > **Runs code on the server**. Read the code first, and install only what comes from someone you trust.
 
 ### What a package does, before it is installed
 
-Before anything is copied, Harness reads the package (a folder or a zip: an extension, a skill or a theme) **without
+Before anything is copied, Kokpit reads the package (a folder or a zip: an extension, a skill or a theme) **without
 running it** and lists what it found, each with its file and line:
 
 ```
 maxxing community check /root/work/downloads/dokploy
 ```
 
-- **code that runs on the server**: the `api.py` (inside the Harness server), scripts (`.py`, `.sh`, JavaScript for
+- **code that runs on the server**: the `api.py` (inside the Kokpit server), scripts (`.py`, `.sh`, JavaScript for
   node), hooks in a skill's `SKILL.md`;
 - **network**: the hosts named in the code and the calls (`requests`, `urllib`, `fetch`, `curl`, sockets);
 - **keys and secrets**: the keys it asks the vault for (`ctx["secret"]("NAME")`), the environment variables it reads,
-  any mention of `secrets.json`, `.env`, `~/.ssh` or the Claude credentials;
+  any mention of `secrets.json`, `.env`, `~/.ssh` or the Kokpit credentials;
 - **processes and downloads that run**: `subprocess`, `os.system`, `eval` / `exec`, `pip install`, `npm install`,
   `curl … | sh`, text that is decoded then executed;
 - **paths outside its own folder** (absolute paths, `..`, the home folder);
@@ -254,12 +253,12 @@ maxxing community check /root/work/downloads/dokploy
 Each line is `info`, `warn` or `danger`, and the report ends with the **sha256** of the content.
 
 > **A reading aid, not a verdict.** It finds what is written plainly and misses what is hidden on purpose. An empty
-> list does not mean a package is harmless: it tells you (and Claude) where to read first.
+> list does not mean a package is harmless: it tells you (and Kokpit) where to read first.
 
 `maxxing community install <folder or zip>` shows the same report and asks before copying. What you approved is what
 gets installed: the install takes its own copy, computes its sha256 again and **refuses when the content is no longer
 the one the report was shown for**. Findings marked `danger` need a second, explicit confirmation (typing `read`).
-When Claude installs for you, it shows you the report first and can only install with the hash of that report
+When Kokpit installs for you, it shows you the report first and can only install with the hash of that report
 (`--sha256 … --yes`, and `--read` once you said you read the `danger` lines). An agent cannot install a package.
 
 `maxxing community list` (and the line under the extension, skill or theme in Settings) shows what was installed this
@@ -268,26 +267,14 @@ new version: the report says *changed since the version you installed* when the 
 `install --force` replaces it after the same confirmation.
 
 To install one by hand, copy its folder to `/root/maxxing/extensions/<id>/` (for example with `git clone`), then
-**Settings -> Pages -> Rescan**. If it ships a skill, link it once so Claude always reads the current one
+**Settings -> Pages -> Rescan**. If it ships a skill, link it once so Kokpit always reads the current one
 (a `git pull` of the extension updates it too):
 `ln -s /root/maxxing/extensions/<id>/skill/<name> /root/maxxing/.claude/skills/<name>`. To remove it, delete the
 folder and that link.
 
-Listed here before the library opened:
-
-| Extension | What it does | Author |
-|---|---|---|
-| [Dokploy](https://github.com/Anthony14FR/harness-maxxing-dokploy) | A Dokploy page (projects, apps, domains, deployment logs, deploy after a confirmation) and a skill so sessions deploy, read logs and add domains, asking first | [Anthony14FR](https://github.com/Anthony14FR) |
-
 ### Publish yours
 
-Push it to a public GitHub repository, then list it on
-[harness-maxxing.com/community](https://harness-maxxing.com/community/account) (sign in with GitHub). Every listing is
-reviewed before it appears. To let Claude do it for you (repository, README, screenshots, listing), create an API key
-on that page, save it in **Settings -> Keys** as `HM_COMMUNITY_KEY`, and ask in a session: *"Publish my extension
-`<id>` to the Harness Maxxing community: follow https://harness-maxxing.com/community/publish.md"*. The full guide:
-[harness-maxxing.com/community/publish](https://harness-maxxing.com/community/publish). A listing that no longer follows
-these rules is removed:
+Push it to a public GitHub repository. What makes it safe and easy to install for others:
 
 - a public repository of its own, with its licence, that you maintain;
 - `id`: lowercase letters, digits and dashes, not taken by a stock extension;

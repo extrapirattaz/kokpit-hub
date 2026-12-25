@@ -30,8 +30,28 @@ def test_user_unit_is_the_users_own():
 def test_a_domain_needs_root():
     r = sh('USERMODE=1 ACCESS=domain DOMAIN=ui.example.com; cfg_get() { :; }; choose_access')
     assert r.returncode != 0 and "ACCESS=domain needs root" in r.stdout + r.stderr
-    r = sh('USERMODE=1 ACCESS=; cfg_get() { :; }; choose_access >/dev/null; echo "$ACCESS $BIND"')
+    r = sh('USERMODE=1 ACCESS=; has_tty() { false; }; cfg_get() { :; }; choose_access >/dev/null; echo "$ACCESS $BIND"')
     assert r.stdout.split() == ["local", "127.0.0.1"]
+
+
+def test_the_home_network_is_an_access_of_its_own():
+    route = 'has_tty() { false; }; ip() { echo "192.0.2.1 via 192.168.1.1 dev eth0 src %s uid 1000"; }; cfg_get() { :; }; '
+    go = 'choose_access >/dev/null; echo "$ACCESS $BIND $PUBLIC_URL"'
+    r = sh(route % "192.168.1.20" + "PORT=8787 USERMODE=1 ACCESS=lan; " + go)
+    assert r.stdout.split() == ["lan", "192.168.1.20", "http://192.168.1.20:8787"]
+    r = sh(route % "203.0.113.9" + "PORT=8787 ACCESS=lan; " + go)                 # a rented server: never offered to the world
+    assert r.returncode != 0 and "no address of a private network" in r.stdout + r.stderr
+    again = 'has_tty() { false; }; cfg_get() { [ "$1" != bind ] || echo 10.0.0.5; }; ip() { echo "x src 10.0.0.7 uid 0"; }; PORT=8787 USERMODE=1 ACCESS=; '
+    assert sh(again + go).stdout.split()[:2] == ["lan", "10.0.0.7"]                # an update keeps the choice
+
+
+def test_without_root_a_domain_is_not_offered():
+    """A rented server: no private address, so nothing but this machine by default (a domain would never answer)."""
+    menu = 'USERMODE=1 ACCESS= PORT=8787; is_wsl() { false; }; ip() { :; }; cfg_get() { :; }; has_tty() { [ -z "$ACCESS" ]; }; ask() { eval "$1=%s"; }; choose_access; echo "=$ACCESS"'
+    r = sh(menu % '\\$3')
+    assert r.stdout.split()[-1] == "=local" and "domain" not in r.stdout, r.stdout + r.stderr
+    r = sh(menu % "1")
+    assert r.returncode != 0 and "needs root" in r.stdout + r.stderr
 
 
 def test_missing_packages_are_named_not_installed():

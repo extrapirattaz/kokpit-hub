@@ -199,7 +199,7 @@ WHY = {"paused": "The person paused Harness Link on {name}: wait, or ask them in
        "locked": "{name} is locked: ask the person to unlock it (ask_human).",
        "unsupported": "{name} cannot do that: {message}",
        "denied": "{name} refused: {message}",
-       "view_only": "{name} is View only in Harness Maxxing: you can look, not act (the person changes it in "
+       "view_only": "{name} is View only in Kokpit Hub: you can look, not act (the person changes it in "
                     "Settings -> Devices).",
        "off": "{name}: {message}.",
        "device_off": "{name}: {message}. Ask the person to turn it on on {name} (or do without).",

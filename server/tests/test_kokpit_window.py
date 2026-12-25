@@ -4,6 +4,8 @@ import pytest
 from maxxing import config, kokpit_context, kokpit_window as kw, providers
 from maxxing.engines import claude_code
 
+pytestmark = pytest.mark.usefixtures("mx")        # its own settings: the tests write them
+
 
 @pytest.fixture
 def window(monkeypatch):

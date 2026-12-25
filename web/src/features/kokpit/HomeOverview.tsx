@@ -5,6 +5,7 @@ import { FolderKanban, MessageCircle, Server, UsersRound, type LucideIcon } from
 import { useT, type TFn } from '@/i18n'
 import { useEngines, useWorkspace } from '@/lib/queries'
 import { Card, StatusDot } from '@/components/ui'
+import { BUILT_IN } from './ProjectList'
 import { useKno, useMachines, usePeople, type Machine } from './api'
 import { MachineCard } from './MachinesPage'
 import { HomeAgents } from './AgentMaker'
@@ -29,7 +30,7 @@ function Tile({ to, icon: Icon, title, value, detail, tone }: { to: string; icon
 
 declare global {
   /** Set by the Windows app (apps/windows): this computer's name, system and the harnesses on its PATH. */
-  interface Window { __KOKPIT_DEVICE__?: { name: string; os: string; harnesses: string[]; runners?: { id: string; name: string }[]; sync?: boolean; /** The app opens a second window (op "window"). */ windows?: boolean; /** The app keeps the SSH link with the server. */ link?: boolean; /** The app runs as administrator. */ admin?: boolean } }
+  interface Window { __KOKPIT_DEVICE__?: { name: string; os: string; harnesses: string[]; sync?: boolean; /** The app opens a second window (op "window"). */ windows?: boolean; /** The app keeps the SSH link with the server. */ link?: boolean; /** The Hub may run harnesses on this computer (apps/windows/src/harness.rs). */ harness?: boolean; /** The app runs as administrator. */ admin?: boolean } }
 }
 
 /** The computer (or phone, or tablet) this page is open on. */
@@ -38,7 +39,7 @@ function thisDevice(t: TFn): Machine & { harnesses: string[] } {
   const ua = navigator.userAgent
   const os = app?.os || (/iPad|iPhone|Macintosh.*Mobile/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android' : /Windows/.test(ua) ? 'Windows' : /Mac/.test(ua) ? 'macOS' : /Linux/.test(ua) ? 'Linux' : '')
   const label = app?.name ? `${t('kok.home.thisComputer')} · ${app.name}` : t('kok.home.thisComputer')
-  return { key: 'this-device', label, role: 'center', os, online: true, servers: [], harnesses: app?.harnesses || [] }
+  return { key: 'this-device', label, role: /Android|iOS/.test(os) ? 'phone' : 'main', os, online: true, servers: [], harnesses: app?.harnesses || [] }
 }
 
 /** Every machine: the AI server with its harnesses, the paired and named ones (NAS, VPS...), and this computer. */
@@ -52,11 +53,11 @@ function HomeMachines() {
     <section className="mb-6 grid gap-3" aria-label={t('kok.home.machines')}>
       <div className="flex items-center justify-between gap-3">
         <h2 className="text-sm font-medium text-muted-foreground">{t('kok.home.machines')}</h2>
-        {window.__KOKPIT_DEVICE__?.runners?.length ? (
-          <Link to="/machines#here" className="text-sm font-medium text-primary hover:underline">
-            {t('kok.here.open')}
+        {window.__KOKPIT_DEVICE__?.harness && (
+          <Link to="/settings/engine" className="text-sm font-medium text-primary hover:underline">
+            {t('kok.pc.allow')}
           </Link>
-        ) : null}
+        )}
       </div>
       <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
         {(data?.machines || []).map((m) => (
@@ -78,7 +79,7 @@ export function HomeOverview() {
   const busy = members.filter((m) => m.activity).length
   const online = (machines?.machines || []).filter((m) => m.online).length
   const models = people?.models.length ?? 0
-  const projects = ws?.projects.length ?? 0
+  const projects = (ws?.projects || []).filter((p) => !BUILT_IN.includes(p.name)).length
   return (
     <>
       {canLink() && <ConnectionCard className="mb-6" more="/overview" />}

@@ -108,7 +108,7 @@ def _usage(o: _Out) -> None:
     o.add("harness_sessions_running", "Sessions with a turn running now.", running)
     today = store.day_of(time.time())
     day = next((x for x in reversed(d["days"]) if x.get("date") == today), None) or {}
-    o.add("harness_usage_today_tokens", "Tokens of today (Harness time zone).", day.get("tokens", 0))
+    o.add("harness_usage_today_tokens", "Tokens of today (Kokpit time zone).", day.get("tokens", 0))
     for p in d["projects"][:SERIES_MAX]:
         lab = {"project": p.get("name") or ""}
         o.add("harness_project_tokens", "Tokens of a project's sessions.", p.get("total"), lab)
@@ -123,7 +123,7 @@ def _usage(o: _Out) -> None:
     o.add("harness_turn_start_seconds", "Median seconds until Claude Code's first event, recent turns.", lat.get("start_s"))
     o.add("harness_turn_first_answer_seconds", "Median seconds until the first answer, recent turns.", lat.get("first_answer_s"))
     b = budget.status()
-    o.add("harness_usage_today_cost_usd", "Cost of today (Harness time zone), every session, job and agent.", b["spent_today"])
+    o.add("harness_usage_today_cost_usd", "Cost of today (Kokpit time zone), every session, job and agent.", b["spent_today"])
     o.add("harness_budget_usd_per_day", "The server's daily budget in dollars (0 = none).", b["usd_per_day"])
     o.add("harness_budget_reached", "1 while the daily budget is reached (scheduled work waits for tomorrow).", b["reached"])
 
@@ -179,7 +179,7 @@ def render() -> str:
     """The whole page. A part that fails is left out (and counted): a broken jobs file never hides the usage."""
     import logging
     o = _Out()
-    o.add("harness_build_info", "The Harness Maxxing version (always 1).", 1, {"version": __version__})
+    o.add("harness_build_info", "The Kokpit Hub version (always 1).", 1, {"version": __version__})
     failed = 0
     for part in (_usage, _plan, _health, _crons):
         try:

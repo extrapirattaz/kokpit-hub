@@ -18,8 +18,9 @@ from urllib.parse import urlsplit
 
 from . import config
 from . import local_models as lm
+from . import register
 
-ROLES = ("server", "storage", "center", "datacenter", "vps", "phone", "other")
+ROLES = ("main", "server", "storage", "center", "datacenter", "vps", "phone", "other")
 UNIT_RE = re.compile(r"^[A-Za-z0-9@_][A-Za-z0-9@._-]{0,79}\Z")    # never starts with "-": not an option
 DEFAULT_SYNC = ("kno-sync",)
 HERE = "here"
@@ -137,7 +138,32 @@ def stats(path: str = "/") -> dict:
 def sync_state() -> list[dict]:
     if platform.system() != "Linux" or not shutil.which("systemctl"):
         return []
-    return [{"unit": u, "state": _run(["systemctl", "--user", "is-active", u]) or "unknown"} for u in sync_units()]
+    return [{"unit": u, "state": _run(["systemctl", "--user", "is-active", u]) or "unknown"} for u in sync_units()
+            if u not in DEFAULT_SYNC or _run(["systemctl", "--user", "cat", u])]        # ours only where it is installed
+
+
+NAS_FILES = ("/etc/synoinfo.conf", "/etc/unraid-version", "/etc/openmediavault", "/etc/version.freenas", "/etc/truenas")
+
+
+def advise(m: dict) -> dict:
+    """The role advised for a machine, and why (a key of the page's texts): {role, why}."""
+    os_name = str(m.get("os") or "").lower()
+    vram = sum(g.get("total_mb") or 0 for g in m.get("gpus") or [])
+    if any(x in os_name for x in ("android", "ios")):
+        return {"role": "phone", "why": "phone"}
+    if m.get("nas"):
+        return {"role": "storage", "why": "nas"}
+    if any(x in os_name for x in ("windows", "darwin", "macos")):
+        return {"role": "main", "why": "desktop"}
+    if vram >= 8000:
+        return {"role": "server", "why": "gpu"}
+    if m.get("servers"):
+        return {"role": "server", "why": "models"}
+    if m.get("virtual") and not m.get("home"):
+        return {"role": "vps", "why": "virtual"}
+    if (m.get("ram_gb") or 0) >= 24:
+        return {"role": "server", "why": "ram"}
+    return {"role": "center", "why": "small"}
 
 
 def _group(servers: list[dict], devices: list[dict]) -> dict[str, dict]:
@@ -197,7 +223,10 @@ async def overview() -> dict:
     devices = await asyncio.to_thread(_devices)
     machines = _group(found["servers"], devices)
     here = machines[HERE]
-    here.update(name=socket.gethostname(), **lm.machine(), gpus=await asyncio.to_thread(gpus),
+    from . import kokpit_lan as lan
+    home = await asyncio.to_thread(lan.interfaces)
+    here.update(name=socket.gethostname(), home=[str(i.ip) for i in home], virtual=await asyncio.to_thread(lan.virtual),
+                nas=any(os.path.exists(p) for p in NAS_FILES), **{**lm.machine(), "os": register.os_name()}, gpus=await asyncio.to_thread(gpus),
                 stats=await asyncio.to_thread(stats, str(config.files_root())))
     named = labels()
     await _declared(machines, named)
@@ -206,5 +235,7 @@ async def overview() -> dict:
         m["label"] = entry.get("label") or m.get("name") or m["key"]
         m["role"] = entry.get("role") or ("server" if m["key"] == HERE else "other")
         m["note"] = entry.get("note") or ""
+        m["advice"] = advise({**m, "servers": [s for s in m["servers"] if s["count"]]})
+        m["asked"] = not entry.get("role")            # the owner has not said what it is: the first start proposes
     return {"local_models": lm.enabled(), "machines": list(machines.values()), "labels": named,
             "sync": await asyncio.to_thread(sync_state)}

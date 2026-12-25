@@ -39,9 +39,9 @@
           light: { blue: '#0076ed', clay: '#ea7e00', violet: '#a126d7', green: '#25931c', amber: '#e0bb00', rose: '#e62e1e' },
           dark: { blue: '#3c91fd', clay: '#f8962d', violet: '#c25af3', green: '#55cc4b', amber: '#f1d025', rose: '#fc523a' }
         };
-        var a = 'blue';
-        try { a = (JSON.parse(localStorage.getItem('mx-ui') || '{}').state || {}).accent || 'blue'; } catch (e) {}
-        if (!hex.dark[a]) a = 'blue';
+        var a = 'clay';
+        try { a = (JSON.parse(localStorage.getItem('mx-ui') || '{}').state || {}).accent || 'clay'; } catch (e) {}
+        if (!hex.dark[a]) a = 'clay';
         document.documentElement.style.setProperty('--primary', hex[dark ? 'dark' : 'light'][a]);
         window.__mxAccent = a;
       })();
@@ -66,9 +66,9 @@
           document.getElementById('d').textContent = "Impossible de joindre le serveur. Vérifiez votre connexion (ou votre VPN) puis réessayez.";
           document.getElementById('r').textContent = 'Réessayer';
         }
-        // The logo in the accent color when the service worker has it cached (the embedded one is blue).
+        // The logo in the accent color when the service worker has it cached (the embedded one is orange).
         var logo = document.getElementById('logo'), fallback = logo.src;
-        if (window.__mxAccent && window.__mxAccent !== 'blue') {
+        if (window.__mxAccent && window.__mxAccent !== 'clay') {
           logo.onerror = function () { logo.onerror = null; logo.src = fallback; };
           logo.src = '/icons/logo-' + window.__mxAccent + '.svg';
         }

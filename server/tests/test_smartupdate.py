@@ -145,7 +145,7 @@ def test_extension_api_version(code):
     (d / "manifest.json").write_text(json.dumps({"id": "future", "type": "page", "api": extensions.EXT_API + 1}))
     (d / "page.js").write_text("export function mount(el) {}\n")
     e = next(x for x in extensions.scan() if x.id == "future")
-    assert e.error and "update Harness Maxxing" in e.error
+    assert e.error and "update Kokpit Hub" in e.error
     # the preflight lists extensions the new version would not load
     src = f"EXT_API = {extensions.EXT_API + 2}\nEXT_API_MIN = {extensions.EXT_API + 1}\n"
     (d / "manifest.json").write_text(json.dumps({"id": "future", "type": "page"}))
@@ -189,7 +189,7 @@ def test_after_an_automatic_update_the_notes_are_announced(code, monkeypatch):
     smartupdate.mark_updated("1.0.0", "1.1.0", smart=False, auto=True)
     assert smartupdate.after_update()["done"] and made == []
     ev = feed.list_events()["events"]
-    assert [e["title"] for e in ev] == ["Harness updated itself to 1.1.0: upgrade notes to apply"]
+    assert [e["title"] for e in ev] == ["Kokpit updated itself to 1.1.0: upgrade notes to apply"]
     assert "(1.1.0)" in ev[0]["body"] and "system/harness" in ev[0]["body"]
     assert ev[0]["url"] == "/sessions?path=projects/system/topics/harness"
     smartupdate.mark_updated("1.0.5", "1.1.0", smart=False, auto=True)      # the same version again: said once

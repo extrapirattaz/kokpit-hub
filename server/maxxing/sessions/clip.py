@@ -42,7 +42,7 @@ def _slim_init(ev: dict) -> bool:
 
 
 def _cut(s: str, limit: int) -> str:
-    return s[:limit] + f"\n[… clipped by Harness Maxxing: {len(s):,} characters in total]"
+    return s[:limit] + f"\n[… clipped by Kokpit Hub: {len(s):,} characters in total]"
 
 
 def _clip_result_content(c: Any) -> tuple[Any, int]:

@@ -1,21 +1,21 @@
 ---
-section: Using Harness Maxxing
+section: Using Kokpit Hub
 ---
 # Git & GitHub
 
-Harness Maxxing shows git as pictures: the branches, the commits, what is not pushed yet. Two places:
+Kokpit Hub shows git as pictures: the branches, the commits, what is not pushed yet. Two places:
 
-- **In a conversation**, for everyone: when Claude talks about a repository, it adds a small `git` block and the
+- **In a conversation**, for everyone: when Kokpit talks about a repository, it adds a small `git` block and the
   app draws the real graph of that repository, read live from the server (or from GitHub).
 - **The Git page** (sidebar -> **Git**): every repository of the server and of your GitHub account, with your
   rights on each; click one to see all its branches and commits. Turn it on in Settings -> Features.
 
 The graphs are read-only: nothing is ever committed or pushed from them. A pull request opened from the page is
-the exception: you can comment, approve, merge or close it (see [Pull requests in Harness](code#pull-requests-in-harness)).
+the exception: you can comment, approve, merge or close it (see [Pull requests in Kokpit](code#pull-requests-in-harness)).
 
 ## Graphs in the chat
 
-Ask "where are we on the acme repository?", "what is not pushed?", "show me the branches": Claude answers with a
+Ask "where are we on the acme repository?", "what is not pushed?", "show me the branches": Kokpit answers with a
 block like this one, drawn as a graph (Telegram shows the text):
 
 ````
@@ -32,7 +32,7 @@ highlight: 3f2a9c1
 | `repo:` | the folder of the clone on the server (absolute path), or `github:owner/name` for a GitHub repository |
 | `branches:` | optional: only these branches (otherwise all of them) |
 | `limit:` | optional: how many commits (30 by default, 300 at most) |
-| `highlight:` | optional: commits to point out (the ones Claude is talking about) |
+| `highlight:` | optional: commits to point out (the ones Kokpit is talking about) |
 
 Click a commit to see its full message, author, date and the files it changed (+/- lines). **Code** shows the block's
 text; **Open in Git** opens the full page (when the Git page is on).
@@ -45,7 +45,7 @@ copies the branch name or the commit SHA. A branch or commit of a clone opens on
 The same menu starts with **New session…**, and so does the menu of a repository in the list of the Git page (right
 click, long press on a phone): choose the project and topic, and a session opens there with what you clicked already
 typed in its message box - the repository, where it is cloned on the server (or that it is not), the branch or the
-commit. Nothing is sent yet: write what Claude should do, then send. The topic proposed is the one the clone is in,
+commit. Nothing is sent yet: write what Kokpit should do, then send. The topic proposed is the one the clone is in,
 else the one you chose last time.
 
 The repository must be inside the files root (`/root` by default): the same folders the Files page shows.
@@ -69,7 +69,7 @@ The repository must be inside the files root (`/root` by default): the same fold
   write, triage, read) is at the top of the repository once it is open.
 - Click a repository: the graph of its branches and commits (the 200 most recent, **Show more** for up to 1,000),
   the details of a commit (in a sheet from the bottom on a phone or a tablet), and for GitHub the pull
-  requests (**Open / To review / Closed**; click one to open it in Harness). The short id at the end of a line is a link to the commit on GitHub, when it is there. A clone linked to GitHub has a button to switch between the server's copy and GitHub (which shows every
+  requests (**Open / To review / Closed**; click one to open it in Kokpit). The short id at the end of a line is a link to the commit on GitHub, when it is there. A clone linked to GitHub has a button to switch between the server's copy and GitHub (which shows every
   branch, even those not fetched on the server). With many branches, the lines of the graph squeeze on a narrow
   screen and long branch names end with "…" (full name on hover).
 
@@ -82,7 +82,7 @@ The server's clones need nothing. For your GitHub account, add a token:
    read-only: **Metadata**, **Contents**, **Pull requests**, **Checks**, **Commit statuses** and **Actions**. To
    comment, approve and merge as well: **Contents** and **Pull requests** in read and write (**Actions** in write
    to rerun a check).
-2. In Harness Maxxing: **Settings -> Keys** -> add it, for example as `GITHUB_TOKEN`.
+2. In Kokpit Hub: **Settings -> Keys** -> add it, for example as `GITHUB_TOKEN`.
 
 **Every GitHub token of the vault is used, whatever its name** (`GITHUB_TOKEN`, `GITHUB_PAT_BLOG`...), plus the one of
 the memory backup: add one per account to see several accounts, or tokens limited to a few repositories. The page
@@ -95,7 +95,7 @@ the page only ever sees their names.
 
 The page only reads the repositories of the server: it never fetches, pulls or pushes (what you do on a pull
 request goes to GitHub, with your token). A repository found on the server may come
-from anywhere (an extracted archive, a clone made by Claude), so the settings of a repository that would make git
+from anywhere (an extracted archive, a clone made by Kokpit), so the settings of a repository that would make git
 run a program while reading it (file monitor, signature check, clean filters, external diff, hooks) are switched
 off, and a repository owned by another system user is not opened (git's own ownership check). When GitHub's rate
 limit is reached, the page says so instead of showing repositories as missing.

@@ -7,6 +7,7 @@ project holds one conversation folder, `main`: the topics of the product are not
 """
 from __future__ import annotations
 
+import contextlib
 import os
 import re
 import shutil
@@ -72,23 +73,42 @@ def kno_status() -> dict:
         registered = any(s["name"] == "kno" and not s["where"]["path"] for s in mcp.servers())
     except Exception:                                   # no engine that keeps MCP servers: not connected, not an error
         registered = False
-    return {"available": bool(kno_bin() and vault), "vault": vault,
+    return {"installed": bool(kno_bin()), "available": bool(kno_bin() and vault), "vault": vault,
             "connected": registered and kokpit_memory.provider(cfg) == "kno",
             "projects": kno_projects(vault) if vault else []}
 
 
 def kno_connect() -> dict:
-    """One click: the vault's MCP server for every conversation, and KNO as their memory."""
+    """One click: the vault's MCP server for every conversation, and KNO as their memory. No vault yet: ~/KNO is made,
+    unless a folder of that name already holds something."""
     from . import kokpit_memory
     vault, exe = kno_vault(), kno_bin()
     if not exe:
         raise ProjectError(404, "no_kno", "The kno program is not installed on this server")
     if not vault:
-        raise ProjectError(404, "no_vault", "No KNO vault found (~/KNO with kno.toml)")
+        home = Path.home() / "KNO"
+        if home.is_dir() and any(home.iterdir()):
+            raise ProjectError(409, "no_vault", "~/KNO holds other files and is not a KNO vault: run `kno init --adopt ~/KNO` to use it")
+        try:
+            made = subprocess.run([exe, "init", str(home)], capture_output=True, text=True, timeout=KNO_TIMEOUT_S, check=False)
+        except (OSError, subprocess.SubprocessError) as e:
+            raise ProjectError(502, "no_vault", f"The KNO vault could not be made: {e}") from None
+        vault = kno_vault()
+        if not vault:
+            raise ProjectError(502, "no_vault", f"The KNO vault could not be made: {(made.stderr or made.stdout).strip()[:300]}")
     try:
         kokpit_memory.connect_kno(vault, exe)
     except Exception as e:                              # the engine's MCP store refused it (none installed...)
         raise ProjectError(502, "mcp_unavailable", f"KNO could not be connected: {e}") from None
+    return kno_status()
+
+
+def kno_disconnect() -> dict:
+    from . import kokpit_memory
+    try:
+        kokpit_memory.disconnect_kno()
+    except Exception as e:
+        raise ProjectError(502, "mcp_unavailable", f"KNO could not be disconnected: {e}") from None
     return kno_status()
 
 
@@ -139,7 +159,7 @@ def _folder(path: str) -> str:
 
 def info(project: str) -> dict:
     meta = workspace._meta(project)
-    return {"folder": str(meta.get("folder") or ""), "kno": meta.get("kno") or None}
+    return {"folder": str(meta.get("folder") or ""), "kno": meta.get("kno") or None, "pc": meta.get("pc") or None}
 
 
 NO_KNO = "none"
@@ -173,8 +193,23 @@ def create(name: str, folder: str = "", kno_id: str = "") -> dict:
     return update(slug, folder=folder, kno={"id": link["id"], "name": link["name"]} if link else None)
 
 
-def update(project: str, folder: str | None = None, kno: dict | None | bool = False) -> dict:
-    """`folder`: "" unlinks it; `kno`: {id, name} links, None unlinks, False leaves it."""
+_THERE = re.compile(r"""[A-Za-z]:[\\/][^\x00-\x1f<>:"|?*]{0,390}""")      # a folder of a Windows computer
+
+
+def _pc(pc: dict) -> dict:
+    """The project's folder on a computer (pc_run.py runs its harnesses there): {device, dir}."""
+    from .devices import store
+    device, folder = str(pc.get("device") or ""), str(pc.get("dir") or "").strip()
+    if not store.get(device):
+        raise ProjectError(404, "not_found", "No such computer")
+    if not _THERE.fullmatch(folder):
+        raise ProjectError(422, "invalid", "The folder on the computer is a full path, such as D:\\Projects\\Site")
+    return {"device": device, "dir": folder.replace("\\", "/").rstrip("/") + ("/" if len(folder) == 3 else "")}
+
+
+def update(project: str, folder: str | None = None, kno: dict | None | bool = False,
+           pc: dict | None | bool = False) -> dict:
+    """`folder`: "" unlinks it; `kno`: {id, name} links, None unlinks, False leaves it; `pc`: {device, dir}, the same."""
     d = workspace.project_dir(workspace.check_slug(project))
     if not d.is_dir():
         raise ProjectError(404, "not_found", "No such project")
@@ -182,6 +217,8 @@ def update(project: str, folder: str | None = None, kno: dict | None | bool = Fa
         workspace._set_folder_meta(d, "folder", _folder(folder) if folder else "")
     if kno is not False:
         workspace._set_folder_meta(d, "kno", {"id": str(kno["id"]), "name": str(kno["name"])[:120]} if kno else {})
+    if pc is not False:
+        workspace._set_folder_meta(d, "pc", _pc(pc) if pc else {})
     if not (d / "topics" / MAIN).is_dir():
         workspace.create_topic(project, MAIN, "")
     return {"name": project, **info(project)}
@@ -207,11 +244,21 @@ def place(project: str) -> Path:
     return Path(folder_of(f"projects/{project}/topics/{MAIN}") or d).resolve()
 
 
+def folders() -> set[str]:
+    """The folder of every project."""
+    out = set()
+    for name in workspace.project_names():
+        with contextlib.suppress(ProjectError, OSError, ValueError):
+            out.add(str(place(name)))
+    return out
+
+
 def overview(project: str) -> dict:
     """What the project's page shows: its folder, the computers that keep it too, the ideas written in it."""
     from . import kokpit_project_tools, kokpit_sync
     folder = place(project)
-    return {"name": project, "kno": info(project)["kno"], "folder": str(folder),
+    own = info(project)
+    return {"name": project, "kno": own["kno"], "pc": own["pc"], "folder": str(folder),
             "computers": kokpit_sync.computers(folder), "ideas": kokpit_project_tools.ideas(project)}
 
 

@@ -41,7 +41,7 @@ export function Combobox({
   const t = useT()
   const [open, setOpen] = React.useState(false)
   const list = typeof options === 'function' ? (open ? options() : null) : options
-  const current = list ? list.find((o) => o.value === value) : value ? { value, label: labelOf ? labelOf(value) : value } : undefined
+  const current = list ? list.find((o) => o.value === value) : value || labelOf ? { value, label: labelOf ? labelOf(value) : value } : undefined
   return (
     <Popover open={open} onOpenChange={setOpen}>
       <PopoverTrigger asChild>

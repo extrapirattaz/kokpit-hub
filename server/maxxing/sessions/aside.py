@@ -51,6 +51,9 @@ def ask(sid: str, question: str) -> dict:
     if not engines.caps(eng)["aside"]:
         raise SessionError(409, "engine_unsupported",
                            f"Side questions are not available with {engines.caps(eng)['label']}.")
+    if m.get("on") == "pc":                             # its thread is in the harness's own folder there
+        raise SessionError(409, "engine_unsupported", "Side questions are not available while the harness runs on a "
+                                                      "computer: ask in the conversation.")
     if engines.thread_engine(m) != eng:                 # its thread is another engine's (`csid_engine` is a thread
         # key: `claude-code@openrouter` is still Claude Code's, asked with the session's own model)
         raise SessionError(409, "no_thread", f"Nothing to ask about yet: {engines.caps(eng)['label']} has not "
@@ -82,7 +85,10 @@ def ask(sid: str, question: str) -> dict:
 
 
 def _run(m: dict, csid: str, cwd: str, cfg: dict, question: str, first: bool = False) -> dict:
-    model = engines.local_only(engines.thread_engine(m), (m.get("model") or cfg.get("default_model") or "").strip(), cfg)
+    eng, model = engines.thread_engine(m), (m.get("model") or cfg.get("default_model") or "").strip()
+    if why := engines.mismatch(eng, model):
+        raise SessionError(409, "engine_unsupported", why)
+    model = engines.local_only(eng, model, cfg)
     # an agent's session: its thread is read inside the agent's own walls (secrets, private paths, rules, keys)
     from maxxing import agents
     menv = m.get("env") or {}

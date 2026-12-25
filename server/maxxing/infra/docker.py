@@ -611,7 +611,7 @@ def _ext_dir(name: str) -> Path:
     return extensions.root() / f"{PAGE_PREFIX}{name}"
 
 
-PAGE_JS = """// Written by `maxxing infra app page` - the app %(name)s inside Harness. Remove: maxxing infra app page %(name)s --off
+PAGE_JS = """// Written by `maxxing infra app page` - the app %(name)s inside Kokpit. Remove: maxxing infra app page %(name)s --off
 const URL_ = %(url)s
 export function mount(el, ctx) {
   el.style.cssText = 'display:flex;flex-direction:column;height:100%%;min-height:70vh'
@@ -662,7 +662,7 @@ def page_create(name: str) -> dict:
     if hh:
         caddy.set_frame_parent(name, f"https://{hh}")
         if _site(meta["url"]) != _site(f"https://{hh}"):
-            notes.append("the app and Harness are not on the same domain: a sign-in inside the page may be refused "
+            notes.append("the app and Kokpit are not on the same domain: a sign-in inside the page may be refused "
                          "by the browser (use the Open in a tab button)")
     d.mkdir(parents=True, exist_ok=True)
     (d / "manifest.json").write_text(json.dumps({"id": d.name, "name": name, "type": "page", "icon": "app-window",

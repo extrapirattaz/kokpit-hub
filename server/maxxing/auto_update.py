@@ -153,9 +153,9 @@ def _adapt(assist, now: float, d: dict, rep: dict, tried: dict) -> tuple[str, st
     told, once per target (the version number stays the same for many commits on beta)."""
     target, version = rep.get("target"), rep.get("latest")
     if not adapt_enabled():
-        feed.system(f"Harness {version} is available but needs you",
+        feed.system(f"Kokpit {version} is available but needs you",
                     "The automatic update waits: a customization or an unsaved change of the code needs a look. "
-                    "Update with Harness from Settings -> Updates.", "info", "system", "/settings/updates",
+                    "Update with Kokpit from Settings -> Updates.", "info", "system", "/settings/updates",
                     dedupe=f"auto-update-review:{target or version}")
         return "needs_review", None
     if tried.get("kind") == "adapt" and (tried.get("target") == target or now - tried["at"] < ADAPT_RETRY_S):
@@ -176,8 +176,8 @@ def _adapt(assist, now: float, d: dict, rep: dict, tried: dict) -> tuple[str, st
         config.write_json(state_file(), d, mode=0o600)
         return "failed", None
     sid = (s or {}).get("id") or ""
-    feed.system(f"Harness is adapting your changes to {version}",
-                "Automatic update: the new version needs this server's customizations adapted. A Harness session "
+    feed.system(f"Kokpit is adapting your changes to {version}",
+                "Automatic update: the new version needs this server's customizations adapted. A Kokpit session "
                 "does it, then updates; it says in the notifications if something waits for you.", "info", "system",
                 f"/sessions/{sid}" if sid else "/settings/updates")
     return "adapting", None
@@ -214,7 +214,7 @@ def _decide(spawn, now: float, d: dict, assist=None) -> tuple[str, str | None]:
     except Exception as e:  # noqa: BLE001 - not started: said under the switch, tried again tomorrow (never a loop)
         log.warning("automatic update to %s could not start: %s", version, getattr(e, "detail", None) or e)
         return "failed", None
-    feed.system(f"Harness is updating to {version}", "Automatic update: nobody was on the interface and nothing "
+    feed.system(f"Kokpit is updating to {version}", "Automatic update: nobody was on the interface and nothing "
                 "was running. The service restarts for a few seconds.", "info", "system", "/settings/updates")
     return "started", None
 

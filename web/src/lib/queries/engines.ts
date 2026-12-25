@@ -41,12 +41,22 @@ export type EngineSettingsPatch = { model?: string; small_model?: string; favori
 
 /** `engine`: switch the whole of Harness (409 not_ready); `settings`: an engine's models and favourites. */
 export function useSaveEngines() {
-  return useMut((b: { engine?: string; settings?: Record<string, EngineSettingsPatch>; fallback?: string[] }) => api.put<EnginesState>('/api/engines', b), { invalidate: [engineKeys.all] })
+  return useMut((b: { engine?: string; auto_update?: boolean; settings?: Record<string, EngineSettingsPatch>; fallback?: string[] }) => api.put<EnginesState>('/api/engines', b), { invalidate: [engineKeys.all] })
 }
 
 /** Install (or move to) the pinned version: a download of a few minutes. */
 export function useInstallEngine() {
   return useMut((id: string) => api.post<EnginesState>(`/api/engines/${encodeURIComponent(id)}/install`, {}), { invalidate: [engineKeys.all] })
+}
+
+/** Its publisher's newest version: it takes the place of the one in use only if it does a whole turn (502 not_compatible). */
+export function useUpdateEngine() {
+  return useMut((id: string) => api.post<EnginesState>(`/api/engines/${encodeURIComponent(id)}/update`, {}), { invalidate: [engineKeys.all] })
+}
+
+/** One whole turn of the version installed (seconds): `update.tested`. */
+export function useCheckEngine() {
+  return useMut((id: string) => api.post<EnginesState>(`/api/engines/${encodeURIComponent(id)}/check`, {}), { invalidate: [engineKeys.all] })
 }
 
 /** The chat's model list (composer, new session, Telegram): the active engine's, or `engine`'s. */

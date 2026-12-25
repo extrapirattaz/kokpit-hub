@@ -142,7 +142,7 @@ def context(cwd: str, root: str) -> str:
         except OSError:
             continue
         if text:
-            parts.append(f"Contents of {f} (this topic, kept on the Harness server):\n\n{text}")
+            parts.append(f"Contents of {f} (this topic, kept on the Kokpit server):\n\n{text}")
     own = "\n\n".join(parts)
     if len(own) > CONTEXT_MAX:
         own = own[:CONTEXT_MAX] + "\n[... cut]"
@@ -188,7 +188,7 @@ def wrap(plan, tgt: dict, engine: str):
     argv = list(plan.argv)
     state = str(config.state_dir())
     if any(a.startswith(state) for a in argv[1:]):
-        raise RemoteError("This turn needs a file of the Harness server (settings too large for one argument).")
+        raise RemoteError("This turn needs a file of the Kokpit server (settings too large for one argument).")
     argv[0] = str(sp["program"])
     mark = "MX_ENV_END_" + _secrets.token_hex(8)
     cmd = ssh_command(tgt["server"], "sh -c " + shlex.quote(script(tgt["dir"], argv, mark, sp)))

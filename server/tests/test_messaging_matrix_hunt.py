@@ -31,7 +31,7 @@ class Server:
             ("GET", "/.well-known/matrix/client"): (404, {}),
             ("GET", "/_matrix/client/versions"): {"versions": ["v1.11"]},
             ("GET", "/_matrix/client/v3/account/whoami"): {"user_id": ME, "device_id": "DEV0"},
-            ("GET", "/_matrix/client/v3/profile/"): {"displayname": "Harness"},
+            ("GET", "/_matrix/client/v3/profile/"): {"displayname": "Kokpit"},
             ("PUT", "/_matrix/client/v3/rooms/"): self._put,
             ("POST", "/_matrix/client/v3/rooms/"): {},
             ("GET", "/_matrix/client/v3/rooms/"): {"joined": {ME: {}, OWNER: {"display_name": "Ann"}}},
@@ -99,7 +99,7 @@ def hs(mx, monkeypatch):
 
 def chan(core=None):
     ch = matrix.MatrixChannel(core or StubCore())
-    ch.me, ch.my_name = ME, "Harness"
+    ch.me, ch.my_name = ME, "Kokpit"
     return ch
 
 

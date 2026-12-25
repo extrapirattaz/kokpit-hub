@@ -1,6 +1,6 @@
 #!/bin/bash
-# Harness Maxxing on macOS. Started by install.sh when it runs on a Mac (the same command as on Linux):
-#   curl --proto '=https' --tlsv1.2 -fsSL https://get.harness-maxxing.com | bash
+# Kokpit Hub on macOS. Started by install.sh when it runs on a Mac (the same command as on Linux):
+#   curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/extrapirattaz/kokpit-hub/kokpit/install.sh | bash
 # or directly, from a copy of the code:  bash install-macos.sh
 #
 # Always installed by you, without sudo, in your home folder - like "Install without root" on Linux:
@@ -14,7 +14,7 @@
 #
 # Settings (environment, all optional): PORT (8787), BRANCH (stable), REPO, SOURCE_DIR (a local copy of the code),
 #   TOOLS (1 = Node.js, Chromium, Remotion, Scrapling installed now - the default -, 0 = later: maxxing deps update),
-#   CLAUDE_TOKEN / ANTHROPIC_API_KEY (stored in the keys of Harness Maxxing).
+#   CLAUDE_TOKEN / ANTHROPIC_API_KEY (stored in the keys of Kokpit Hub).
 # Remove: maxxing uninstall
 set -euo pipefail
 
@@ -85,7 +85,7 @@ dep_fetch() {
 check_mac() {
   section "This Mac"
   [ "$(uname -s)" = Darwin ] || die "this installer is for macOS (on Linux: install.sh)"
-  [ "$(id -u)" != 0 ] || die "run it as yourself, without sudo: on a Mac Harness Maxxing lives in your home folder"
+  [ "$(id -u)" != 0 ] || die "run it as yourself, without sudo: on a Mac Kokpit Hub lives in your home folder"
   local v major
   v=$(sw_vers -productVersion 2>/dev/null || echo 0)
   major=${v%%.*}
@@ -120,13 +120,13 @@ check_mac() {
 
 # ---- 2. the code ------------------------------------------------------------------------------
 fetch_code() {
-  section "Harness Maxxing code"
+  section "Kokpit Hub code"
   mkdir -p "$USER_ROOT"; chmod 700 "$USER_ROOT"
   local here=""
   [ -z "${BASH_SOURCE[0]:-}" ] || here=$(cd "$(dirname "${BASH_SOURCE[0]}")" 2>/dev/null && pwd -P)
   [ -n "$SOURCE_DIR" ] || { [ -n "$here" ] && [ -f "$here/server/pyproject.toml" ] && [ "$here" != "$INSTALL_DIR" ] && SOURCE_DIR=$here; } || true
   if [ -n "$SOURCE_DIR" ]; then
-    [ -f "$SOURCE_DIR/server/pyproject.toml" ] || die "$SOURCE_DIR is not a copy of Harness Maxxing (no server/pyproject.toml)"
+    [ -f "$SOURCE_DIR/server/pyproject.toml" ] || die "$SOURCE_DIR is not a copy of Kokpit Hub (no server/pyproject.toml)"
     mkdir -p "$INSTALL_DIR"
     if [ -d "$INSTALL_DIR/.git" ] && [ -n "$(git -C "$INSTALL_DIR" status --porcelain 2>/dev/null)" ]; then
       warn "the code in $INSTALL_DIR has local changes: kept as it is (maxxing custom save, then run this again)"
@@ -194,7 +194,7 @@ setup_python() {
   [ -x "$exe" ] || die "$exe missing after uv sync"
   mkdir -p "$BIN_DIR"
   rm -f "$BIN"
-  printf '#!/bin/bash\n# Harness Maxxing command (its state folder is in your home)\nexport MAXXING_STATE=%q\nexec %q "$@"\n' "$STATE_DIR" "$exe" > "$BIN"
+  printf '#!/bin/bash\n# Kokpit Hub command (its state folder is in your home)\nexport MAXXING_STATE=%q\nexec %q "$@"\n' "$STATE_DIR" "$exe" > "$BIN"
   chmod 755 "$BIN"
   ok "$(mx --version 2>/dev/null || echo maxxing) -> $BIN"
 }
@@ -286,7 +286,7 @@ banner() {
   took=$(( $(date +%s) - T0 ))
   link=$(mx setup-link 2>/dev/null | grep -Eo 'https?://[^ ]+' | head -n 1 || true)
   rm -f "$STATE_DIR/logs/install-init.log"
-  printf '\n  %s✔  Harness Maxxing is installed%s  %s(%s s)%s\n\n' "$C_G$C_B" "$C_0" "$C_D" "$took" "$C_0"
+  printf '\n  %s✔  Kokpit Hub is installed%s  %s(%s s)%s\n\n' "$C_G$C_B" "$C_0" "$C_D" "$took" "$C_0"
   if [ -n "$link" ]; then
     printf '  Open this link in the browser of this Mac to create your password:\n\n    %s%s%s\n\n' "$C_B" "$link" "$C_0"
     printf '  %s! One-time link, valid 1 hour. Expired or lost? run: maxxing setup-link%s\n\n' "$C_Y" "$C_0"
@@ -305,7 +305,7 @@ mac_args() {
     case "$1" in
       -y|--yes) ;;
       -h|--help) sed -n '2,17p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
-      --uninstall|--purge|--purge-workspace) die "on a Mac, remove Harness Maxxing with: maxxing uninstall" ;;
+      --uninstall|--purge|--purge-workspace) die "on a Mac, remove Kokpit Hub with: maxxing uninstall" ;;
       --update) die "on a Mac, update with: maxxing update" ;;
       *) die "$1 is not available on macOS: run the installer without options" ;;
     esac
@@ -315,7 +315,7 @@ mac_args() {
 
 [ "${MAXXING_INSTALL_LIB:-0}" != 1 ] || return 0      # tests: the functions only
 mac_args "$@"
-printf '\n  %sHarness Maxxing%s - installation on macOS\n' "$C_B" "$C_0"
+printf '\n  %sKokpit Hub%s - installation on macOS\n' "$C_B" "$C_0"
 check_mac
 fetch_code
 install_uv

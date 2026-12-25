@@ -1,5 +1,5 @@
 ---
-section: Using Harness Maxxing
+section: Using Kokpit Hub
 ---
 # Files
 
@@ -43,7 +43,7 @@ Almost every file opens in a preview. Thumbnails (images, videos, first page of 
 | Code, text | highlighted, with line numbers |
 | Anything else (old `.doc` / `.xls` / `.ppt`, 7z, rar...) | a card with **Download** |
 
-Office documents are read by Harness Maxxing itself, with nothing to install: you get the words and the numbers
+Office documents are read by Kokpit Hub itself, with nothing to install: you get the words and the numbers
 of the file (values as the file stores them, formulas already computed), not its layout, fonts or charts -
 **Download** gives the original. A very large document is cut, and says so.
 
@@ -67,7 +67,7 @@ starts no encoding. With **Auto**, a change of source while the video plays wait
 original cannot keep up. Your choice is remembered on this device. Copies are kept up to 4 GB in total (the least
 recently played go first, never one played in the last 30 minutes) and need `ffmpeg`.
 
-**HTML pages run isolated**: they get their own sandbox, separate from Harness Maxxing. Their scripts run,
+**HTML pages run isolated**: they get their own sandbox, separate from Kokpit Hub. Their scripts run,
 but they cannot use your session, read the API or your cookies. Links that open a new tab or window keep
 that sandbox (a site opened this way may ask you to open it directly to sign in). Relative images, styles, scripts,
 fonts, audio and video next to the page (and in its sub-folders) load normally; data and documents do not (`.json`,
@@ -93,7 +93,7 @@ pictures. The **fullscreen** button opens the file viewer (see below) on the fil
   - **Kept in this browser**: the volume, mute and speed, and where you stopped in each audio or video file longer
     than 15 s. Opening it again resumes there ("Resumes at 12:34 · From start" until you press play), except in its
     first 3 or last 5 seconds.
-  - **The file changes while it plays** (Claude rewrote it): the player keeps playing what it had and shows
+  - **The file changes while it plays** (Kokpit rewrote it): the player keeps playing what it had and shows
     **File changed · Reload**.
   - **Connection lost** (the server restarting after an update, a network drop): the player stays, shows
     "Connection lost, resuming…" and continues at the same moment as soon as the server answers again (three quick
@@ -103,7 +103,7 @@ pictures. The **fullscreen** button opens the file viewer (see below) on the fil
 
 ## The file viewer
 
-Files clicked in a session (attachments, pictures, files Claude read or wrote, paths in its answers) open
+Files clicked in a session (attachments, pictures, files Kokpit read or wrote, paths in its answers) open
 in the **file viewer**, a side panel - or fullscreen with its button (remembered; always fullscreen on a
 phone).
 
@@ -136,7 +136,7 @@ phone).
 ## Edit
 
 Text files up to 2 MB open in an editor with syntax highlighting. Markdown, CSV and HTML have **Preview / Edit / Split** (the HTML preview shows the saved file). **Save** checks that the file
-did not change on disk meanwhile (for example because Claude edited it): if it did, you get a
+did not change on disk meanwhile (for example because Kokpit edited it): if it did, you get a
 conflict warning instead of overwriting the other change. Reload, then re-apply your edit.
 
 ## Select several files
@@ -181,4 +181,4 @@ In a folder (the Files page list or grid, and the folder grid of the file viewer
 ## Tips
 
 - Attachments sent in sessions and from Telegram live in `<topic>/attachments/`.
-- A file path printed by Claude in a session is clickable and opens in the file viewer.
+- A file path printed by Kokpit in a session is clickable and opens in the file viewer.

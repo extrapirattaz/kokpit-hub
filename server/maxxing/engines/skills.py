@@ -8,10 +8,10 @@ import os
 import stat
 from pathlib import Path
 
-MAX_SKILLS = 120
+LIST_CHARS = 12_000        # the whole list, about 3 000 tokens: with 150 skills, whole descriptions would take 15 000
 MAX_DESC = 300
 INTRO = ("## Skills\nSkills are written procedures for specific tasks. When a task matches one, first read its "
-         "SKILL.md (the path below) and follow it; it may point to other files of its folder.")
+         "SKILL.md (<folder>/<name>/SKILL.md) and follow it; it may point to other files of its folder.")
 
 
 def _front(text: str) -> dict:
@@ -73,20 +73,23 @@ def scan(dirs: list[Path]) -> dict[str, dict]:
 
 def catalogue(cwd: str, dirs: list[Path] | None = None) -> str:
     """The text added to the engine's instructions ("" = no skill). `dirs`: only these folders, for an engine that
-    reads the other ones itself. Every skill is there: the first MAX_SKILLS with what they are for (the ones installed
-    by themselves before the plugins'), the others by name - none is left out without a word."""
-    from maxxing.kokpit_plugins import plugin_skill_dirs
+    reads the other ones itself. Every skill is named; what they are for is cut to the same length for all when the list
+    would pass LIST_CHARS (Claude Code does the same: a list of skills must not eat a local model's window)."""
     sk = scan(folders(cwd) if dirs is None else dirs)
     if not sk:
         return ""
-    plugins = set(plugin_skill_dirs())
-    ordered = sorted(sk.items(), key=lambda x: (Path(x[1]["path"]).parent.parent in plugins, x[0]))
-    lines = [f"- {n}: {v['description']} ({v['path']})" for n, v in ordered[:MAX_SKILLS]]
-    more: dict[Path, list[str]] = {}
-    for _, v in ordered[MAX_SKILLS:]:
-        folder = Path(v["path"]).parent
-        more.setdefault(folder.parent, []).append(folder.name)
-    if more:
-        lines.append("More skills, by name only:")
-        lines += [f"- {d}/<name>/SKILL.md: {', '.join(sorted(names))}" for d, names in sorted(more.items())]
+    by_folder: dict[Path, dict[str, str]] = {}
+    for v in sk.values():
+        f = Path(v["path"]).parent
+        by_folder.setdefault(f.parent, {})[f.name] = v["description"]
+    said = sorted((len(d) for names in by_folder.values() for d in names.values()), reverse=True)
+    room = LIST_CHARS - sum(len(str(d)) + 5 + sum(len(n) + 5 for n in names) for d, names in by_folder.items())
+    longest = MAX_DESC
+    while longest > 0 and sum(min(n, longest) for n in said) > room:
+        longest -= 10
+    lines = []
+    for d, names in sorted(by_folder.items()):
+        lines.append(f"In {d}:")
+        lines += [f"- {n}: {t if len(t) <= longest else t[:longest - 1].rstrip() + '…'}" if t and longest > 0 else f"- {n}"
+                  for n, t in sorted(names.items())]
     return INTRO + "\n" + "\n".join(lines)

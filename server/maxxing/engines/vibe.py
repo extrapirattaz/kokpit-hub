@@ -41,6 +41,11 @@ CAPS: dict = {
     "modes": ["bypass", "sandbox"], "sandbox": "harness", "memory": "injected", "skills": True, "mcp": True,
     "cost": "estimated", "quotas": False, "effort": [], "models": "provider", "images": False, "thinking": True,
     "agents": True, "oneshot": True, "via": list(providers.LOCAL_PROVIDER_IDS), "subagents": False, "ask_user": False, "voice": True,
+    "permissions": [
+        {"id": "auto-approve", "name": "Auto approve", "kind": "full", "default": True, "cli": ["--approval-policy", "auto-approve"]},
+        {"id": "accept-edits", "name": "Accept edits", "kind": "edits", "asks": True, "cli": ["--approval-policy", "accept-edits"]},
+        {"id": "ask", "name": "Ask", "kind": "ask", "asks": True, "cli": ["--approval-policy", "ask"]},
+    ],
 }
 BIN_ENV, BIN_PATH = "MAXXING_VIBE_BIN", "venv/bin/vibe-acp"
 FORWARDED_ENV = (BIN_ENV, "FAKE_VIBE_DIR")   # what the runner unit receives (the binary, the test double)
@@ -100,28 +105,47 @@ def _python() -> str | None:
     return None
 
 
+def _drop(folder: Path) -> None:
+    """An environment, or the link an update left in its place (harness_update._use)."""
+    if folder.is_symlink():
+        folder.unlink()
+    shutil.rmtree(folder, ignore_errors=True)
+
+
 def install(version: str = PIN) -> tuple[bool, str]:
-    """Install the pinned Mistral Vibe in a virtualenv of its own (wheels only, no build scripts): with `uv` when it
-    is there, else with the system Python when it is 3.12 or newer. The installed one is put back when it fails
+    """Install the pinned Mistral Vibe in a virtualenv of its own (wheels only, no build scripts): with `uv`,
+    else with the system Python when it is 3.12 or newer. The installed one is put back when it fails
     (moved aside, not built elsewhere: a virtualenv's scripts name its own path)."""
     venv = home() / "venv"
     old = venv.with_name("venv.old")
     home().mkdir(parents=True, exist_ok=True)
-    shutil.rmtree(old, ignore_errors=True)
+    _drop(old)
     if venv.exists():
         os.replace(venv, old)
+    venv.unlink(missing_ok=True)                          # a link to nothing
     ok, msg = _build(venv, version)
     if ok:
-        shutil.rmtree(old, ignore_errors=True)
+        _drop(old)
     elif old.exists():
         shutil.rmtree(venv, ignore_errors=True)
         os.replace(old, venv)
     return ok, msg
 
 
+def _uv() -> str | None:
+    """`uv`, the Hub's own fetched first when there is none: a system Python often comes without `venv` (Debian, Ubuntu)."""
+    from maxxing import deps
+    if not deps.uv_bin():
+        try:
+            deps.update(["uv"], log=lambda line: None)
+        except (deps.DepError, OSError):
+            pass                                          # the system's Python is tried
+    return deps.uv_bin()
+
+
 def _build(venv: Path, version: str) -> tuple[bool, str]:
     spec, need = f"{PACKAGE}=={version}", ".".join(map(str, PYTHON_MIN))
-    uv = shutil.which("uv")
+    uv = _uv()
     if uv:
         steps = [[uv, "venv", "--python", need, str(venv)],
                  [uv, "pip", "install", "--python", str(venv / "bin" / "python"), "--only-binary", ":all:", spec]]

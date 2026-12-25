@@ -430,7 +430,7 @@ def _env() -> dict[str, str]:
     return claude_code.claude_env()
 
 
-NO_CLAUDE = ("Claude Code is not installed: adding, removing and checking MCP servers use it "
+NO_CLAUDE = ("Claude Code is not installed: checking MCP servers and signing in to them use it "
              "(`maxxing deps update claude` installs it)")
 
 
@@ -638,7 +638,12 @@ def _add_json(scope: str, folder: str | None, name: str, cfg: dict) -> None:
     """`claude mcp add-json` with the secrets left out of its arguments, then the real config written in place
     (.claude.json is private, the process list is not)."""
     shown = _redacted(cfg)
-    _cli(["add-json", "-s", scope, "--", name, json.dumps(shown)], folder)
+    try:
+        _cli(["add-json", "-s", scope, "--", name, json.dumps(shown)], folder)
+    except McpError as e:
+        if e.code != "no_claude":
+            raise
+        return _direct(folder, name, cfg)
     if shown == cfg:
         return
 
@@ -661,6 +666,26 @@ def _add_json(scope: str, folder: str | None, name: str, cfg: dict) -> None:
         except McpError:
             pass
         raise McpError(500, "not_saved", f"{name}: the CLI added it, but its configuration could not be completed")
+
+
+def _direct(folder: str | None, name: str, cfg: dict | None) -> None:
+    """Without Claude Code here, its file is still where every harness finds the servers. `cfg` None = removed."""
+    done = []
+
+    def put(d: dict) -> bool:
+        for key in () if folder is None else ("projects", folder):
+            d = d.setdefault(key, {})
+        box = d.setdefault("mcpServers", {})
+        if cfg is None:
+            box.pop(name, None)
+        else:
+            box[name] = cfg
+        done.append(True)
+        return True
+    _cfg_path().parent.mkdir(parents=True, exist_ok=True)
+    _write_cfg(put, create=True)
+    if not done:
+        raise McpError(500, "not_saved", f"{name}: {_cfg_path()} could not be read")
 
 
 def add(name: str, spec: dict, where: str | None) -> dict:
@@ -718,7 +743,7 @@ def _cfg_lock(target: Path) -> Path | None:
         time.sleep(0.05)
 
 
-def _write_cfg(fn) -> None:
+def _write_cfg(fn, create: bool = False) -> None:
     """Read-modify-write of .claude.json (only for what the CLI cannot do: renamed or deleted folders), under
     Claude Code's lock so a key it writes meanwhile is not lost. A symlinked file (dotfiles) is written through
     the link, which stays a link."""
@@ -727,7 +752,7 @@ def _write_cfg(fn) -> None:
         lock = _cfg_lock(target)
         try:
             d = _read_cfg(fresh=True)
-            if not d or not fn(d):
+            if not d and not (create and not target.exists()) or not fn(d):       # a damaged file is left alone
                 return
             # the file holds the Claude account (maybe an API key): the copy is private from its creation
             text = json.dumps(d, indent=2, ensure_ascii=False)
@@ -793,7 +818,12 @@ def remove(sid: str) -> None:
             return _dict(p.get("mcpServers")).pop(name, None) is not None
         _write_cfg(drop)
     else:
-        _cli(["remove", "-s", scope, "--", name], folder)
+        try:
+            _cli(["remove", "-s", scope, "--", name], folder)
+        except McpError as e:
+            if e.code != "no_claude":
+                raise
+            _direct(folder, name, None)
     _status.pop(sid, None)
 
 

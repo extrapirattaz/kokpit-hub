@@ -1,9 +1,10 @@
-// Settings -> Import: bring in what was elsewhere - the memory of another agent (Hermes, OpenClaw, Claude Code, a zip),
+// Settings -> Import: bring in what was elsewhere - the skills and connections of Claude Code and Codex, the memory of another agent (Hermes, OpenClaw, Claude Code, a zip),
 // and the ways to the other imports (a memory backup on a new server, an agent file .md).
 import { Link } from 'react-router'
 import { ArrowRight } from 'lucide-react'
 import { useT } from '@/i18n'
 import { useSettings } from '@/lib/queries'
+import { ImportEverything } from '@/features/kokpit/ImportEverything'
 import { ImportWizard } from '@/features/import/ImportWizard'
 import { SettingRow } from '@/features/common'
 import { Button } from '@/components/ui'
@@ -14,6 +15,9 @@ export function ImportSection() {
   const { data: s } = useSettings()
   return (
     <SectionStack>
+      <SettingsCard title={t('kok.imp.title')} description={t('kok.imp.desc')}>
+        <ImportEverything />
+      </SettingsCard>
       <SettingsCard title={t('import.title')} description={t('import.desc')}>
         <ImportWizard />
       </SettingsCard>

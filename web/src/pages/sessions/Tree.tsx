@@ -40,10 +40,10 @@ import {
   X,
   GitBranch,
   CheckCheck,
-  Box,
   Check,
   Server,
   Link2,
+  Sparkles,
 } from 'lucide-react'
 import { cn } from '@/lib/utils'
 import { useLongPress } from '@/lib/long-press'
@@ -1926,8 +1926,8 @@ const EMOJI_PICKS = ['🛒', '📦', '💼', '🏢', '🚀', '💡', '🧠', '�
 function permissionModes(t: ReturnType<typeof useT>): { id: '' | PermissionMode; icon: typeof ShieldAlert; title: string; desc: string }[] {
   return [
     { id: '', icon: SlidersHorizontal, title: t('sessions.permission.inherit'), desc: t('sessions.permission.inheritDesc') },
+    { id: 'auto', icon: Sparkles, title: t('claude.mode.auto'), desc: t('claude.mode.autoDesc') },
     { id: 'bypass', icon: ShieldAlert, title: t('claude.mode.bypass'), desc: t('claude.mode.bypassDesc') },
-    { id: 'sandbox', icon: Box, title: t('pbox.mode'), desc: t('pbox.modeDesc') },
     { id: 'acceptEdits', icon: ShieldHalf, title: t('claude.mode.acceptEdits'), desc: t('claude.mode.acceptEditsDesc') },
     { id: 'ask', icon: ShieldQuestion, title: t('claude.mode.ask'), desc: t('claude.mode.askDesc') },
     { id: 'default', icon: ShieldCheck, title: t('claude.mode.default'), desc: t('claude.mode.defaultDesc') },

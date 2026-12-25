@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # =============================================================================================
-#  Harness Maxxing - one-line installer (Linux with systemd: Ubuntu, Debian, Fedora, Arch; a Mac and Windows are handled by install-macos.sh and install.ps1, x86_64 or arm64)
+#  Kokpit Hub - one-line installer (Linux with systemd: Ubuntu, Debian, Fedora, Arch; a Mac and Windows are handled by install-macos.sh and install.ps1, x86_64 or arm64)
 #
 #  As root: the whole server is set up (packages, service, HTTPS, firewall). As a normal user, without sudo:
 #  everything in ~/.harness-maxxing and ~/maxxing, a service of your own systemd, this machine only, and nothing
 #  of the system is touched (USERMODE below).
 #
 #  Install from the public git repository (no key needed; updates come from git):
-#    curl --proto '=https' --tlsv1.2 -fsSL https://get.harness-maxxing.com | bash
+#    curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/extrapirattaz/kokpit-hub/kokpit/install.sh | bash
 #  From a private fork or mirror (read token): GH_TOKEN=$T REPO=owner/name bash install.sh
 #  Install from a local copy of the code (an unpacked archive or a clone, web/dist built), no network
 #  for the code itself (updates then come from a new copy: SOURCE_DIR=... bash install.sh again):
@@ -21,12 +21,11 @@
 #    -h, --help
 #
 #  Unattended: answer with variables and ASSUME_YES=1, e.g.
-#    curl --proto '=https' --tlsv1.2 -fsSL https://get.harness-maxxing.com | ACCESS=domain DOMAIN=ui.example.com ASSUME_YES=1 bash
+#    curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/extrapirattaz/kokpit-hub/kokpit/install.sh | ACCESS=domain DOMAIN=ui.example.com ASSUME_YES=1 bash
 #  Variables (default):
-#    LICENSE (optional: an Enterprise key, recorded - or later in Settings -> License)  LICENSE_API (https://api.harness-maxxing.com)
 #    REPO (extrapirattaz/kokpit-hub)  BRANCH (kokpit)  GH_TOKEN (private fork or mirror only)  INSTALL_DIR (/opt/claude-maxxing)
 #    WORKSPACE (/root/maxxing)  STATE_DIR (/var/lib/claude-maxxing)  PORT (8787)
-#    ACCESS (domain|tailscale|local)  DOMAIN  ASSUME_YES (0)
+#    ACCESS (domain|tailscale|lan|local)  DOMAIN  ASSUME_YES (0)
 #    TIMEZONE (system zone - also chosen later in the web onboarding, which switches the system clock)
 #    RESTORE_FROM (owner/name of a memory backup repo)  RESTORE_TOKEN (asked when not set)
 #    RESTORE_TRUST (0 - 1: turn on the restored jobs, extensions, hooks, MCP servers and customizations without asking)
@@ -40,13 +39,11 @@
 #          1 - the same on a server already in use | 0 never)
 #    SOURCE_DIR (a local copy of the code to install instead of a git download)
 #    CACHE_DIR (/var/cache/harness-maxxing - downloads kept until the install succeeds: a re-run does not download again)
-#    ANON_COUNT (ask - a new installation asks whether to send the anonymous daily count; without a terminal: not sent
-#      | 1 send it | 0 never)
 #    FIREWALL (auto - enabled only on a server with nothing else exposed | 1 always | 0 never)
 #    SSH_HARDEN (auto - SSH password logins are turned off only when this very session is proven to use a key
 #      | 1 also when a key is installed but the session cannot be checked | 0 never touch SSH)
 #    SYSTEM_CLOCK (auto | follow: the system zone follows yours | keep: never touch it - default on used servers)
-#    CLAUDE_DIR (~/.claude - another folder, e.g. /root/.claude-harness, keeps Harness Maxxing apart from a Claude
+#    CLAUDE_DIR (~/.claude - another folder, e.g. /root/.claude-harness, keeps Kokpit Hub apart from a Claude
 #      Code already used here: its own skills, global CLAUDE.md, transcripts and sign-in. When Claude Code is
 #      already used and CLAUDE_DIR is not set, the installer asks: own folder ~/.claude-harness (default) or share)
 #
@@ -115,7 +112,7 @@ RESTORE_FROM="${RESTORE_FROM:-}"
 RESTORE_TOKEN="${RESTORE_TOKEN:-}"
 CLAUDE_TOKEN="${CLAUDE_TOKEN:-}"
 ANTHROPIC_API_KEY="${ANTHROPIC_API_KEY:-}"
-ENGINE="${ENGINE:-}"       # claude-code (default) | codex | opencode | kimi | deepseek-harness | qwen | copilot | vibe | grok | antigravity: the engine every session runs on
+ENGINE="${ENGINE:-}"       # claude-code (default) | codex | opencode | copilot | qwen | pi | deepseek-harness | vibe: the harness used when nothing is chosen
 VOICE_GIVEN="${VOICE:+1}"   # set by the caller (not the default): a small server asks before taking it
 VOICE="${VOICE:-local}"
 SOURCE_DIR="${SOURCE_DIR:-}"
@@ -169,7 +166,7 @@ AFTER=""
 TOKEN_USED=0
 # filled by detect_server (pre-flight check of a server that may already be in use)
 EXISTING=0          # 1 = the server already runs other things: be careful
-PRIOR=0             # 1 = Harness Maxxing was already installed here (a re-run)
+PRIOR=0             # 1 = Kokpit Hub was already installed here (a re-run)
 PUBLIC_OTHER=""     # other services listening on public interfaces ("port/process ...")
 WEB_BUSY=""         # process holding port 80/443 that is not Caddy (nginx, apache2, docker-proxy...)
 FW_ACTIVE=""        # ufw | nftables | "" (no firewall rules)
@@ -518,7 +515,7 @@ check_inputs() {
   case "$ANON_COUNT" in ask|0|1) ;; *) die "ANON_COUNT must be ask, 1 or 0" ;; esac
   case "$TOOLS" in background|foreground|0) ;; *) die "TOOLS must be background, foreground or 0" ;; esac
   case "$SWAP" in auto|0|1) ;; *) die "SWAP must be auto, 1 or 0" ;; esac
-  case "$ENGINE" in ''|claude-code|codex|opencode|kimi|deepseek-harness|qwen|copilot|vibe|grok|antigravity) ;; *) die "ENGINE must be claude-code, codex, opencode, kimi, deepseek-harness, qwen, copilot, vibe, grok or antigravity (got '$ENGINE')" ;; esac
+  case "$ENGINE" in ''|claude-code|codex|opencode|copilot|qwen|pi|deepseek-harness|vibe) ;; *) die "ENGINE must be claude-code, codex, opencode, copilot, qwen, pi, deepseek-harness or vibe (got '$ENGINE')" ;; esac
   [ -z "$SOURCE_DIR" ] || safe_path SOURCE_DIR "$SOURCE_DIR"
   safe_path CACHE_DIR "$CACHE_DIR"; not_system_dir CACHE_DIR "$CACHE_DIR"
   [ -z "$TIMEZONE" ] || valid_tz_name "$TIMEZONE" || die "TIMEZONE is not a time zone name (got '$TIMEZONE')"
@@ -542,18 +539,18 @@ mx() { MAXXING_STATE="$STATE_DIR" "$BIN" "$@"; }
 
 usage() {
   cat <<'USAGE'
-Harness Maxxing installer
-  curl --proto '=https' --tlsv1.2 -fsSL https://get.harness-maxxing.com | bash   install or repair from the public git repository (re-runnable)
+Kokpit Hub installer
+  curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/extrapirattaz/kokpit-hub/kokpit/install.sh | bash   install or repair from the public git repository (re-runnable)
   GH_TOKEN=<token> REPO=owner/name bash install.sh         from a private fork or mirror
   bash /opt/claude-maxxing/install.sh --update              update (= maxxing update)
   bash /opt/claude-maxxing/install.sh --uninstall [--purge] [--purge-workspace]
   bash /opt/claude-maxxing/install.sh --tools               (re)install Node.js, Chromium, Remotion, Scrapling (= maxxing deps update)
   bash ./install.sh                                          from an unpacked copy of the code (or SOURCE_DIR=DIR)
   bash /opt/claude-maxxing/install.sh --secure              security updates, SSH by key, fail2ban, firewall (FIREWALL=0, SSH_HARDEN=0)
-  curl --proto '=https' --tlsv1.2 -fsSL https://get.harness-maxxing.com | bash -s -- --check   look at this server first, change nothing
-Variables: REPO BRANCH GH_TOKEN INSTALL_DIR WORKSPACE STATE_DIR PORT ACCESS(domain|tailscale|local)
+  curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/extrapirattaz/kokpit-hub/kokpit/install.sh | bash -s -- --check   look at this server first, change nothing
+Variables: REPO BRANCH GH_TOKEN INSTALL_DIR WORKSPACE STATE_DIR PORT ACCESS(domain|tailscale|lan|local)
            FIREWALL(auto|1|0) SSH_HARDEN(auto|1|0) SYSTEM_CLOCK(auto|follow|keep) DOMAIN TIMEZONE ASSUME_YES=1 RESTORE_FROM RESTORE_TOKEN
-           ENGINE(claude-code|codex|opencode|kimi|deepseek-harness|qwen|copilot|vibe|grok|antigravity) CLAUDE_TOKEN ANTHROPIC_API_KEY CLAUDE_DIR (own Claude Code folder, default ~/.claude) VOICE TOOLS SWAP SOURCE_DIR CACHE_DIR
+           ENGINE(claude-code|codex|opencode|copilot|qwen|pi|deepseek-harness|vibe) CLAUDE_TOKEN ANTHROPIC_API_KEY CLAUDE_DIR (own Claude Code folder, default ~/.claude) VOICE TOOLS SWAP SOURCE_DIR CACHE_DIR
 USAGE
 }
 
@@ -707,7 +704,7 @@ detect_server() {
   [ -d "$HOME/.claude/projects" ] && conv=$(ls -A "$HOME/.claude/projects/" 2>/dev/null | wc -l)
   [ "$conv" -gt 0 ] && parts+=("conversations in $conv folder(s)")
   [ ${#parts[@]} -gt 0 ] && CLAUDE_SETUP=$(IFS=,; echo "${parts[*]}" | sed 's/,/, /g')
-  [ -f "$STATE_DIR/config.json" ] && CLAUDE_SETUP=""   # a re-run: that setup is Harness Maxxing's own (its skills)
+  [ -f "$STATE_DIR/config.json" ] && CLAUDE_SETUP=""   # a re-run: that setup is Kokpit Hub's own (its skills)
   [ -f "$STATE_DIR/config.json" ] && PRIOR=1
 
   if [ "$USERMODE" = 1 ]; then                 # nothing of the system is set up: its services and firewall do not matter
@@ -762,8 +759,8 @@ preflight() {
     warn "other services reachable from outside: $PUBLIC_OTHER"
   fi
   case "$FIREWALL:$FW_ACTIVE" in
-    add:ufw) ok "firewall: your ufw rules are kept - only the ports Harness Maxxing needs are added" ;;
-    add:firewalld) ok "firewall: your firewalld is kept - only what Harness Maxxing needs is added (80 + 443 for a domain, tailscale0)" ;;
+    add:ufw) ok "firewall: your ufw rules are kept - only the ports Kokpit Hub needs are added" ;;
+    add:firewalld) ok "firewall: your firewalld is kept - only what Kokpit Hub needs is added (80 + 443 for a domain, tailscale0)" ;;
     add:*)   ok "firewall: your $FW_ACTIVE rules are left as they are (open 80/443 yourself for a domain)" ;;
     0:*)     [ "$USERMODE" = 1 ] || warn "firewall: not enabled, it could cut these services off (to force it: FIREWALL=1 install.sh --secure)" ;;
   esac
@@ -775,33 +772,33 @@ preflight() {
     warn "$WEB_BUSY already serves ports 80/443: Caddy is not installed; with a domain you get a ready-made"
     warn "reverse-proxy block to paste into $WEB_BUSY (or pick tailscale / local)"
   fi
-  [ -n "${PORT_MOVED_FROM:-}" ] && warn "port $PORT_MOVED_FROM is taken by another program: Harness Maxxing uses $PORT"
+  [ -n "${PORT_MOVED_FROM:-}" ] && warn "port $PORT_MOVED_FROM is taken by another program: Kokpit Hub uses $PORT"
   if [ "$SYSTEM_CLOCK" = keep ] && [ "$USERMODE" = 0 ]; then
     ok "server clock: left as it is ($(system_tz)) - your jobs still run at the times you choose"
   fi
-  [ -n "$NODE_OLD" ] && ok "Node.js: your $NODE_OLD is kept, the pinned one goes to $STATE_DIR/tools/nodejs for Harness Maxxing only"
+  [ -n "$NODE_OLD" ] && ok "Node.js: your $NODE_OLD is kept, the pinned one goes to $STATE_DIR/tools/nodejs for Kokpit Hub only"
   if [ -n "$CLAUDE_DIR" ]; then
-    ok "Claude Code folder for Harness Maxxing: $CLAUDE_DIR (your ~/.claude is not used nor touched)"
+    ok "Claude Code folder for Kokpit Hub: $CLAUDE_DIR (your ~/.claude is not used nor touched)"
   elif [ -n "$CLAUDE_SETUP" ]; then
     ok "Claude Code already used on this server ($CLAUDE_SETUP): kept as it is"
     if [ -f "$STATE_DIR/config.json" ]; then
-      info "Harness Maxxing already shares it - its setting is kept"
+      info "Kokpit Hub already shares it - its setting is kept"
     else
-      info "next question: give Harness Maxxing its own Claude Code folder, or share this one"
+      info "next question: give Kokpit Hub its own Claude Code folder, or share this one"
     fi
   fi
   if [ -n "$BRIDGES" ]; then
     warn "other Telegram bridge / agent running: $BRIDGES"
-    warn "give Harness Maxxing a NEW bot (BotFather): one bot token can only be read by one program"
+    warn "give Kokpit Hub a NEW bot (BotFather): one bot token can only be read by one program"
   fi
-  [ "$OTHER_CRON" = 1 ] && ok "your crontab lines are kept (Harness Maxxing only edits its own block)"
+  [ "$OTHER_CRON" = 1 ] && ok "your crontab lines are kept (Kokpit Hub only edits its own block)"
   info "nothing else is touched: your files, services and settings stay as they are"
 }
 
 # ---- choices (asked up front, then everything runs unattended) ------------------------------
 # Claude Code folder. Asked only when Claude Code is already used on this server (sign-in, skills, CLAUDE.md or
-# conversations in ~/.claude) and Harness Maxxing is not installed yet: its own folder (default) keeps that setup
-# untouched; sharing makes the existing skills and global instructions apply to Harness Maxxing sessions.
+# conversations in ~/.claude) and Kokpit Hub is not installed yet: its own folder (default) keeps that setup
+# untouched; sharing makes the existing skills and global instructions apply to Kokpit Hub sessions.
 # An existing installation keeps its setting (switching would lose its sign-in and its conversations).
 CLAUDE_DIR_DEFAULT_NAME=".claude-harness"
 choose_claude_dir() {
@@ -815,14 +812,14 @@ choose_claude_dir() {
   if has_tty; then
     echo "      Claude Code is already used on this server ($CLAUDE_SETUP)."
     printf '        %s1%s  %sown folder%s  %s - your ~/.claude is not touched %s(recommended)%s\n' "$C_A$C_B" "$C_0" "$C_B" "$C_0" "$own" "$C_G" "$C_0"
-    printf '        %s2%s  %sshare%s       ~/.claude - your skills, CLAUDE.md and sign-in also apply to Harness Maxxing\n' "$C_A$C_B" "$C_0" "$C_B" "$C_0"
+    printf '        %s2%s  %sshare%s       ~/.claude - your skills, CLAUDE.md and sign-in also apply to Kokpit Hub\n' "$C_A$C_B" "$C_0" "$C_B" "$C_0"
     ask CDIR "Choice (1/2)" "$n"
     case "${CDIR:-$n}" in 2|share|shared) CLAUDE_DIR="" ;; *) CLAUDE_DIR=$own ;; esac
   else
     CLAUDE_DIR=$own
   fi
   if [ -n "$CLAUDE_DIR" ]; then
-    ok "Claude Code folder for Harness Maxxing: $CLAUDE_DIR (sign in again in the web setup; bring skills over later)"
+    ok "Claude Code folder for Kokpit Hub: $CLAUDE_DIR (bring your skills over later: Settings -> Import)"
   else
     ok "Claude Code folder shared with your existing setup (~/.claude)"
   fi
@@ -831,23 +828,14 @@ choose_claude_dir() {
 # choose_source - where the code comes from: an existing install keeps its source; a new one uses a local copy
 # (SOURCE_DIR / the folder of this script), otherwise the public git repository (no token: updates come from git).
 # An install still on signed archives (before 2.0.0a87) keeps them until it moves to git by itself.
-# The engine every session, agent and job runs on (one for the whole of Harness, Settings -> Engine changes it later).
-# A re-run keeps the one set. Claude Code is the reference engine: with another engine, a failed install of it is a warning.
+# The harness to begin with: not asked, the first start of the web interface offers them all. A re-run keeps the one set.
 choose_engine() {
   local cur
   cur=$(cfg_get engine)
   if [ -z "$ENGINE" ] && [ -n "$cur" ]; then ENGINE=$cur
-  elif [ -z "$ENGINE" ] && [ ! -x "$BIN" ] && has_tty; then
-    echo "      Which engine will run your sessions?"
-    printf '        %s1%s  %sClaude Code%s  Claude plan or Anthropic key %s(recommended)%s\n' "$C_A$C_B" "$C_0" "$C_B" "$C_0" "$C_G" "$C_0"
-    printf '        %s2%s  %sCodex%s        ChatGPT plan or OpenAI key (beta)\n' "$C_A$C_B" "$C_0" "$C_B" "$C_0"
-    printf '        %s3%s  %sOpenCode%s     OpenRouter, Anthropic or OpenAI key (beta)\n' "$C_A$C_B" "$C_0" "$C_B" "$C_0"
-    printf '        %sOther engines (Kimi Code, Qwen Code, GitHub Copilot CLI...): in the web UI afterwards, at the step "Connect Claude"%s\n' "$C_D" "$C_0"
-    ask ENG "Choice (1/2/3)" 1
-    case "${ENG:-1}" in 2|codex) ENGINE=codex ;; 3|opencode) ENGINE=opencode ;; *) ENGINE=claude-code ;; esac
   fi
   ENGINE=${ENGINE:-claude-code}
-  ok "engine: $ENGINE (Settings -> Engine changes it)"
+  ok "harness: $ENGINE to begin with (the first start offers the others)"
 }
 
 # Another engine than Claude Code: its pinned version, then it becomes the active engine - before its sign-in or key,
@@ -871,39 +859,52 @@ choose_source() {
   fi
 }
 
+# lan_ip - this machine's address on the home network (the one of its default route, private only)
+lan_ip() {
+  local ip
+  ip=$(ip -4 route get 192.0.2.1 2>/dev/null | sed -nE 's/.* src ([0-9.]+).*/\1/p' | head -n1)
+  case "$ip" in 10.*|192.168.*|172.1[6-9].*|172.2[0-9].*|172.3[01].*) printf '%s' "$ip" ;; *) return 1 ;; esac
+}
+
+no_domain() { die "ACCESS=domain needs root (HTTPS on ports 80 and 443): run the installer as root, or point your own reverse proxy to 127.0.0.1:$PORT"; }
+
 choose_access() {
   section "Setup"
   local cur_url cur_bind def=local
   cur_url=$(cfg_get public_url)
   cur_bind=$(cfg_get bind)
   if is_wsl && [ -z "$ACCESS" ] && [ -z "$cur_url" ]; then      # Windows (WSL): the browser of this PC, http://localhost
-    case "$cur_bind" in 100.*) ;; *) ACCESS=local ;; esac
+    case "$cur_bind" in 100.*|10.*|192.168.*|172.*) ;; *) ACCESS=local ;; esac
   fi
   if [ "$USERMODE" = 1 ]; then                 # no root: this machine only (or the Tailscale address when asked)
-    [ "$ACCESS" != domain ] || die "ACCESS=domain needs root (HTTPS on ports 80 and 443): run the installer as root, or point your own reverse proxy to 127.0.0.1:$PORT"
-    [ -n "$ACCESS" ] || case "$cur_bind" in 100.*) ACCESS=tailscale ;; *) ACCESS=local ;; esac
+    [ "$ACCESS" != domain ] || no_domain
+    [ -n "$ACCESS" ] || case "$cur_bind" in 100.*) ACCESS=tailscale ;; ""|127.*|localhost) has_tty && [ -z "$cur_bind" ] || ACCESS=local ;; *) ACCESS=lan ;; esac
   fi
   if [ -z "$ACCESS" ]; then
     case "$cur_url" in
       https://*) def=domain; [ -n "$DOMAIN" ] || DOMAIN=$(printf '%s' "$cur_url" | sed -E 's#^https://([^/:]+).*#\1#') ;;
       *) case "$cur_bind" in
            100.*) def=tailscale ;;
-           *) if [ -z "$cur_url$cur_bind" ] && has_tty; then def=domain; fi ;;
+           10.*|192.168.*|172.*) def=lan ;;
+           *) if [ -z "$cur_url$cur_bind" ] && has_tty; then if lan_ip >/dev/null; then def=lan; elif [ "$USERMODE" != 1 ]; then def=domain; fi; fi ;;
          esac ;;
     esac
     if has_tty; then
       echo "      How will you reach the web UI?"
-      if [ -n "$WEB_BUSY" ]; then
+      if [ "$USERMODE" = 1 ]; then :               # no root, no HTTPS: not offered
+      elif [ -n "$WEB_BUSY" ]; then
         printf '        %s1%s  %sdomain%s     https://ui.example.com - through your %s (block to paste)\n' "$C_A$C_B" "$C_0" "$C_B" "$C_0" "$(web_busy_name)"
       else
-        printf '        %s1%s  %sdomain%s     https://ui.example.com - automatic HTTPS %s(recommended)%s\n' "$C_A$C_B" "$C_0" "$C_B" "$C_0" "$C_G" "$C_0"
+        printf '        %s1%s  %sdomain%s     https://ui.example.com - automatic HTTPS\n' "$C_A$C_B" "$C_0" "$C_B" "$C_0"
       fi
       printf '        %s2%s  %stailscale%s  http://<tailscale-ip>:%s - your Tailscale devices only\n' "$C_A$C_B" "$C_0" "$C_B" "$C_0" "$PORT"
-      printf '        %s3%s  %slocal%s      127.0.0.1 only - through an SSH tunnel\n' "$C_A$C_B" "$C_0" "$C_B" "$C_0"
+      printf '        %s3%s  %slan%s        http://%s:%s - the computers and phones of this network %s\n' "$C_A$C_B" "$C_0" "$C_B" "$C_0" "$(lan_ip || echo '<address>')" "$PORT" "$([ "$def" = lan ] && printf '%s(recommended)%s' "$C_G" "$C_0")"
+      printf '        %s4%s  %slocal%s      127.0.0.1 only - this machine, or through an SSH tunnel\n' "$C_A$C_B" "$C_0" "$C_B" "$C_0"
       local n
-      case "$def" in domain) n=1 ;; tailscale) n=2 ;; *) n=3 ;; esac
-      ask ACC "Choice (1/2/3)" "$n"
-      case "${ACC:-$n}" in 1|domain) ACCESS=domain ;; 2|tailscale) ACCESS=tailscale ;; *) ACCESS=local ;; esac
+      case "$def" in domain) n=1 ;; tailscale) n=2 ;; lan) n=3 ;; *) n=4 ;; esac
+      ask ACC "Choice (1/2/3/4)" "$n"
+      case "${ACC:-$n}" in 1|domain) ACCESS=domain ;; 2|tailscale) ACCESS=tailscale ;; 3|lan) ACCESS=lan ;; *) ACCESS=local ;; esac
+      [ "$USERMODE$ACCESS" != 1domain ] || no_domain
     else
       ACCESS=$def
     fi
@@ -920,14 +921,17 @@ choose_access() {
       BIND=$(tailscale ip -4 2>/dev/null | head -n1 || true)
       [ -n "$BIND" ] || die "Tailscale is not connected (run: tailscale up)."
       PUBLIC_URL="http://$BIND:$PORT"; AFTER=" tailscaled.service" ;;
+    lan)
+      BIND=$(lan_ip) || die "This machine has no address of a private network (ip route): use ACCESS=domain, tailscale or local"
+      PUBLIC_URL="http://$BIND:$PORT"; AFTER=" network-online.target" ;;
     local)
       PUBLIC_URL=""; BIND=127.0.0.1 ;;
-    *) die "ACCESS must be domain, tailscale or local" ;;
+    *) die "ACCESS must be domain, tailscale, lan or local" ;;
   esac
   ok "access: $ACCESS${PUBLIC_URL:+ ($PUBLIC_URL)}, server bound to $BIND:$PORT"
 
   if [ -z "$RESTORE_FROM" ] && [ ! -f "$WORKSPACE/memory.md" ] && has_tty; then
-    if ask_yn "Restore your memory from an existing Harness Maxxing GitHub backup?" n; then
+    if ask_yn "Restore your memory from an existing Kokpit Hub GitHub backup?" n; then
       ask RESTORE_FROM "Backup repository (owner/name)" ""
     fi
   fi
@@ -941,13 +945,7 @@ choose_access() {
   if [ -f "$STATE_DIR/config.json" ]; then
     ANON_COUNT=keep                                   # an installation that exists keeps the choice it has
   elif [ "$ANON_COUNT" = ask ]; then
-    if has_tty; then
-      echo "      Anonymous count: once a day, a random id, the version, the system and a few health codes."
-      echo "      No IP address, no name, no content. It tells the authors how many servers run which version."
-      if ask_yn "Send this anonymous daily count? (Settings -> Profile changes it later)" y; then ANON_COUNT=1; else ANON_COUNT=0; fi
-    else
-      ANON_COUNT=0
-    fi
+    ANON_COUNT=0                                      # Kokpit Hub reports to nobody
   fi
   if [ "$SSH_HARDEN" = auto ] && has_tty && [ "$(ssh_plan)" = apply ]; then
     ask_yn "You are connected with an SSH key: turn SSH password logins off (open sessions stay connected)?" y || SSH_HARDEN=0
@@ -1049,7 +1047,7 @@ pkg_names() {
   case "$PKG_MGR" in
     dnf)
       BASE_PKGS="git curl ca-certificates cronie openssl python3 gnupg2 openssh-clients xz tzdata tar gzip iproute procps-ng hostname gawk findutils bubblewrap socat"
-      TOOL_PKGS="ffmpeg-free:ffmpeg zip unzip jq ripgrep ImageMagick poppler-utils"
+      TOOL_PKGS="ffmpeg-free:ffmpeg zip unzip zstd jq ripgrep ImageMagick poppler-utils"
       SEC_PKGS="dnf5-plugin-automatic:dnf-automatic fail2ban python3-systemd"
       F2B_PKGS="fail2ban python3-systemd"
       BROWSER_PKGS="nss nspr dbus-libs atk at-spi2-atk mesa-libgbm alsa-lib libXrandr libxkbcommon libXfixes libXcomposite
@@ -1057,7 +1055,7 @@ pkg_names() {
       CRON_SVC=crond; FW_PKG=firewalld; PKG_CMD="dnf install -y" ;;
     pacman)
       BASE_PKGS="git curl ca-certificates cronie openssl python gnupg openssh xz tzdata tar gzip iproute2 procps-ng inetutils gawk findutils bubblewrap socat"
-      TOOL_PKGS="ffmpeg zip unzip jq ripgrep imagemagick poppler"
+      TOOL_PKGS="ffmpeg zip unzip zstd jq ripgrep imagemagick poppler"
       SEC_PKGS="fail2ban python-systemd"
       F2B_PKGS="fail2ban python-systemd"
       BROWSER_PKGS="nss nspr dbus at-spi2-core mesa alsa-lib libxrandr libxkbcommon libxfixes libxcomposite libxdamage
@@ -1065,7 +1063,7 @@ pkg_names() {
       CRON_SVC=cronie; FW_PKG=ufw; PKG_CMD="pacman -S --needed" ;;
     *)
       BASE_PKGS="git curl ca-certificates cron openssl python3 gnupg openssh-client xz-utils tzdata bubblewrap socat"
-      TOOL_PKGS="ffmpeg zip unzip jq ripgrep imagemagick poppler-utils"
+      TOOL_PKGS="ffmpeg zip unzip zstd jq ripgrep imagemagick poppler-utils"
       SEC_PKGS="unattended-upgrades fail2ban python3-systemd"
       F2B_PKGS="fail2ban python3-systemd"
       BROWSER_PKGS="libnss3 libnspr4 libdbus-1-3 libatk1.0-0t64:libatk1.0-0 libatk-bridge2.0-0t64:libatk-bridge2.0-0 libgbm1
@@ -1306,7 +1304,7 @@ http_code() {
   curl -sS -o /dev/null -w '%{http_code}' --max-time 15 "$@" "$url" 2>/dev/null || true
 }
 
-claude_install_failed() { # explain the most common causes, then stop - or, with another engine, warn and go on
+claude_install_failed() { # explain the most common causes, then go on: any other harness will do
   local log=$1 url code
   # the address the download used (its first byte only), not another one that may answer differently
   url=$(dep_url claude 2>/dev/null) || url=https://downloads.claude.ai/claude-code-releases/stable
@@ -1328,13 +1326,8 @@ claude_install_failed() { # explain the most common causes, then stop - or, with
   elif grep -qi "No space left" "$log"; then
     warn "the disk is full - free some space (df -h) and re-run the installer."
   fi
-  if [ "${ENGINE:-claude-code}" != claude-code ]; then
-    warn "Claude Code is skipped: the $ENGINE engine does not need it (the Claude engine stays unavailable;"
-    warn "\`maxxing deps update claude\` adds it later)."
-    STEP_STATUS=warn
-    return 0
-  fi
-  die "Claude Code installation failed - re-run the installer once fixed"
+  warn "Claude Code is skipped: the first start of the web interface offers it again, with the other harnesses."
+  STEP_STATUS=warn
 }
 
 # Node.js, Chromium (Playwright's, shared by Scrapling, Remotion and PDFs), Remotion, Scrapling and the voice model:
@@ -1437,7 +1430,7 @@ ssh_key_only() { # called by secure_server: adds to its "done" list
   prl=$(sshd -T 2>/dev/null | awk '$1=="permitrootlogin"{print $2}') || true
   mkdir -p "$(dirname "$SSH_DROPIN")"
   {
-    echo "# Harness Maxxing (install.sh --secure): SSH logins by key only. To undo: rm $SSH_DROPIN && systemctl reload ssh"
+    echo "# Kokpit Hub (install.sh --secure): SSH logins by key only. To undo: rm $SSH_DROPIN && systemctl reload ssh"
     echo "PasswordAuthentication no"
     echo "KbdInteractiveAuthentication no"
     [ "$prl" = yes ] && echo "PermitRootLogin prohibit-password"     # only tightened, never loosened
@@ -1486,10 +1479,19 @@ ufw_open_rules() {
   }'
 }
 
+# ufw_lan - from the home network only: the web UI, the app's search for it (udp) and SSH
+ufw_lan() {
+  local p net
+  net=$(ip -4 route show scope link src "$BIND" 2>/dev/null | awk '{print $1; exit}')
+  [ -n "$net" ] || return 0
+  ufw allow from "$net" to any port "$PORT" comment 'Kokpit Hub (home network)' >/dev/null
+  for p in $(ssh_ports); do ufw allow from "$net" to any port "$p" proto tcp comment 'SSH (home network)' >/dev/null; done
+}
+
 # ufw_tailscale - on the Tailscale interface: the web UI and SSH only (not every port of the server)
 ufw_tailscale() {
   local p
-  ufw allow in on tailscale0 to any port "$PORT" proto tcp comment 'Harness Maxxing (Tailscale)' >/dev/null
+  ufw allow in on tailscale0 to any port "$PORT" proto tcp comment 'Kokpit Hub (Tailscale)' >/dev/null
   for p in $(ssh_ports); do ufw allow in on tailscale0 to any port "$p" proto tcp comment 'SSH (Tailscale)' >/dev/null; done
 }
 
@@ -1501,7 +1503,7 @@ ufw_ipv6_warn() {
 
 # f2b_jail - our fail2ban jail for SSH, on the ports sshd really listens on (fail2ban's default is "ssh" = 22 only)
 f2b_jail() {
-  printf '# Harness Maxxing (written by install.sh, re-written by each run: put your own settings in another jail.d file)\n'
+  printf '# Kokpit Hub (written by install.sh, re-written by each run: put your own settings in another jail.d file)\n'
   printf '# ban an IP for 1 h after 5 failed SSH logins in 10 min, on the SSH ports of this server\n'
   printf '[sshd]\nenabled = true\nport = %s\nbackend = systemd\nmaxretry = 5\nfindtime = 10m\nbantime = 1h\n' \
     "$(ssh_ports | tr '\n' ',' | sed 's/,$//')"
@@ -1573,7 +1575,7 @@ dnf_auto_updates() {
   fi
   if [ ! -f "$conf" ] || [ "$EXISTING" = 0 ]; then          # a server in use keeps its own settings
     (umask 022; mkdir -p "$(dirname "$conf")"
-     printf '# Harness Maxxing (install.sh): security updates applied automatically\n[commands]\nupgrade_type = security\napply_updates = yes\n' > "$conf")
+     printf '# Kokpit Hub (install.sh): security updates applied automatically\n[commands]\nupgrade_type = security\napply_updates = yes\n' > "$conf")
   fi
   for t in "$timer" dnf-automatic.timer; do
     systemctl enable --now "$t" >/dev/null 2>&1 && systemctl is-enabled -q "$t" 2>/dev/null && { echo "$t"; return 0; }
@@ -1644,6 +1646,7 @@ secure_server() {
         done
       fi
       [ "$ACCESS" = tailscale ] && { ufw_tailscale; added="$added + tailscale0 ($PORT, SSH)"; }
+      [ "$ACCESS" = lan ] && { ufw_lan; added="$added + this network ($PORT, SSH)"; }
       ufw_ipv6_warn
       done+=("your firewall kept${added:+ (${added# + } added)}"); FW_ON=1
     elif [ "$FW_ACTIVE" = firewalld ]; then      # Fedora's own: kept, with the web ports of a domain added to it
@@ -1673,12 +1676,14 @@ secure_server() {
       ufw allow 443/tcp comment 'HTTPS (Caddy)' >/dev/null
     fi
     [ "$ACCESS" = tailscale ] && ufw_tailscale
+    [ "$ACCESS" = lan ] && ufw_lan
     ufw default deny incoming >/dev/null
     ufw default allow outgoing >/dev/null
     local open
     open="SSH $(echo "$ports" | tr ' \n' '//' | sed 's#/$##')"
     [ "$ACCESS" = domain ] && open="$open 80 443"
     [ "$ACCESS" = tailscale ] && open="$open, tailscale0: $PORT + SSH"
+    [ "$ACCESS" = lan ] && open="$open, this network: $PORT + SSH"
     ufw_ipv6_warn
     ufw --force enable >/dev/null 2>&1 || true
     if ufw status 2>/dev/null | grep -q '^Status: active'; then done+=("firewall ($open)"); manifest "ufw enabled"; FW_ON=1
@@ -1704,13 +1709,13 @@ secure_server() {
 # ---- code -----------------------------------------------------------------------------------
 # fetch_local - SOURCE_DIR copied into $INSTALL_DIR as a git repository without remote
 fetch_local() {
-  local src=$SOURCE_DIR ver id=(-c user.name="Harness Maxxing" -c user.email="local@localhost")
+  local src=$SOURCE_DIR ver id=(-c user.name="Kokpit Hub" -c user.email="local@localhost")
   if [ -z "$src" ]; then ok "local install in $INSTALL_DIR (no remote) - kept"; return; fi
   src=$(cd "$src" 2>/dev/null && pwd -P) || die "SOURCE_DIR=$SOURCE_DIR not found"
   # the install itself as its own source: its files would be deleted below before being copied
   [ "$src" != "$(cd "$INSTALL_DIR" 2>/dev/null && pwd -P)" ] \
     || die "SOURCE_DIR is the install folder $INSTALL_DIR itself - point it at another copy of the code"
-  [ -f "$src/server/maxxing/__init__.py" ] && [ -f "$src/install.sh" ] || die "$src is not a Harness Maxxing source tree"
+  [ -f "$src/server/maxxing/__init__.py" ] && [ -f "$src/install.sh" ] || die "$src is not a Kokpit Hub source tree"
   [ -f "$src/web/dist/index.html" ] || die "$src/web/dist is missing (the built web UI): use a release archive, or build it (cd web && npm ci && npm run build)"
   ver=$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$src/server/maxxing/__init__.py" | head -n1)
   if [ -d "$INSTALL_DIR/.git" ]; then
@@ -1719,7 +1724,7 @@ fetch_local() {
     fi
     git -C "$INSTALL_DIR" ls-files -z | (cd "$INSTALL_DIR" && xargs -0 -r rm -f)
   elif [ -e "$INSTALL_DIR" ] && [ -n "$(ls -A "$INSTALL_DIR" 2>/dev/null)" ]; then
-    die "$INSTALL_DIR exists and is not a Harness Maxxing install - move it away or set INSTALL_DIR"
+    die "$INSTALL_DIR exists and is not a Kokpit Hub install - move it away or set INSTALL_DIR"
   fi
   (umask 022; mkdir -p "$INSTALL_DIR")
   if git -C "$src" rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -1732,7 +1737,7 @@ fetch_local() {
   [ -d "$INSTALL_DIR/.git" ] || git -C "$INSTALL_DIR" init -q -b "$BRANCH" --
   git -C "$INSTALL_DIR" add -A
   if git -C "$INSTALL_DIR" diff --cached --quiet 2>/dev/null; then ok "local copy $ver - unchanged"; return; fi
-  git "${id[@]}" -C "$INSTALL_DIR" commit -q -m "Harness Maxxing $ver (local copy of $src)" || die "git commit of the local copy failed"
+  git "${id[@]}" -C "$INSTALL_DIR" commit -q -m "Kokpit Hub $ver (local copy of $src)" || die "git commit of the local copy failed"
   ok "version $ver copied from $src into $INSTALL_DIR (no remote: updates come from a newer copy)"
 }
 
@@ -1928,7 +1933,7 @@ setup_caddy() {
   local before_cf=""
   [ -f "$CADDYFILE" ] && before_cf=$(cat "$CADDYFILE")
   (umask 022; cat > "$CADDY_SITE") <<EOF
-# Harness Maxxing (written by install.sh - re-run the installer to change it)
+# Kokpit Hub (written by install.sh - re-run the installer to change it)
 $DOMAIN {
 	encode zstd gzip
 	header {
@@ -2013,7 +2018,7 @@ caddy_ours() {
 caddy_admin_dropin() {
   local d=/etc/systemd/system/caddy.service.d
   [ -f "$d/harness-maxxing-admin.conf" ] && return 0
-  (umask 022; mkdir -p "$d" && printf '# Harness Maxxing: directory of the admin socket (admin unix//run/caddy/admin.sock)\n[Service]\nRuntimeDirectory=caddy\nRuntimeDirectoryPreserve=yes\n' \
+  (umask 022; mkdir -p "$d" && printf '# Kokpit Hub: directory of the admin socket (admin unix//run/caddy/admin.sock)\n[Service]\nRuntimeDirectory=caddy\nRuntimeDirectoryPreserve=yes\n' \
     > "$d/harness-maxxing-admin.conf")
   systemctl daemon-reload
   manifest "caddy admin socket"
@@ -2044,7 +2049,7 @@ proxy_snippet() {
   mkdir -p "$STATE_DIR"
   case "$WEB_BUSY" in
     nginx*) cat > "$f" <<NGINX
-# Harness Maxxing behind nginx - e.g. /etc/nginx/sites-available/harness-maxxing, then:
+# Kokpit Hub behind nginx - e.g. /etc/nginx/sites-available/harness-maxxing, then:
 #   ln -s /etc/nginx/sites-available/harness-maxxing /etc/nginx/sites-enabled/ && nginx -t && systemctl reload nginx
 #   certbot --nginx -d $DOMAIN        (HTTPS certificate)
 server {
@@ -2065,7 +2070,7 @@ server {
 NGINX
     ;;
     apache*|httpd*) cat > "$f" <<APACHE
-# Harness Maxxing behind Apache - e.g. /etc/apache2/sites-available/harness-maxxing.conf, then:
+# Kokpit Hub behind Apache - e.g. /etc/apache2/sites-available/harness-maxxing.conf, then:
 #   a2enmod proxy proxy_http && a2ensite harness-maxxing && systemctl reload apache2
 #   certbot --apache -d $DOMAIN       (HTTPS certificate)
 <VirtualHost *:80>
@@ -2088,7 +2093,7 @@ APACHE
         # address guarded by a secret header (maxxing proxy on, proxylisten.py) and a ready-made Traefik block
         if mx proxy on "$bridge:8790" --domain "$DOMAIN" >>"$WORK/proxy.log" 2>&1; then
           ok "Docker keeps ports 80/443 - copy the Traefik block saved in $f into Traefik's dynamic configuration"
-          info "(Dokploy: /etc/dokploy/traefik/dynamic/, Coolify: /data/coolify/proxy/dynamic/), then https://$DOMAIN opens Harness Maxxing"
+          info "(Dokploy: /etc/dokploy/traefik/dynamic/, Coolify: /data/coolify/proxy/dynamic/), then https://$DOMAIN opens Kokpit Hub"
           return 0
         fi
         warn "maxxing proxy on failed ($WORK/proxy.log) - generic block saved instead"
@@ -2097,7 +2102,7 @@ APACHE
       fi
       ;& # then the generic block below
     *) cat > "$f" <<OTHER
-# Harness Maxxing behind your own reverse proxy ($WEB_BUSY on ports 80/443):
+# Kokpit Hub behind your own reverse proxy ($WEB_BUSY on ports 80/443):
 #   https://$DOMAIN  ->  http://127.0.0.1:$PORT
 # keep responses unbuffered (live updates use server-sent events), allow uploads up to 500 MB
 # and long requests (1 h).
@@ -2105,13 +2110,14 @@ OTHER
     ;;
   esac
   ok "$(web_busy_name) keeps ports 80/443 - add the block saved in $f to it"
-  info "then https://$DOMAIN opens Harness Maxxing (Caddy was not installed)"
+  info "then https://$DOMAIN opens Kokpit Hub (Caddy was not installed)"
 }
 
 setup_access() {
   case "$ACCESS" in
     domain) if [ -n "$WEB_BUSY" ]; then proxy_snippet; else setup_caddy; fi ;;
     tailscale) ok "reachable at $PUBLIC_URL from your Tailscale devices" ;;
+    lan) ok "reachable at $PUBLIC_URL from this network (the Windows app finds it by itself)" ;;
     local) ok "listening on 127.0.0.1:$PORT only$([ "$USERMODE" = 1 ] || echo " (SSH tunnel)")" ;;
   esac
   [ "$USERMODE" = 0 ] || return 0              # the system's Caddy and proxy are not ours
@@ -2139,7 +2145,7 @@ service_memory_max() {
 unit_text() {
   cat <<EOF
 [Unit]
-Description=Harness Maxxing - web control room for Claude Code
+Description=Kokpit Hub - your AI work, on your own machines
 After=network-online.target$AFTER
 Wants=network-online.target
 StartLimitIntervalSec=0
@@ -2167,7 +2173,7 @@ EOF
 user_unit_text() {
   cat <<EOF
 [Unit]
-Description=Harness Maxxing - web control room for Claude Code
+Description=Kokpit Hub - your AI work, on your own machines
 StartLimitIntervalSec=0
 
 [Service]
@@ -2226,7 +2232,7 @@ setup_service() {
   # sandboxing drop-in: same text as HARDENING in server/maxxing/cmd_core.py (`maxxing harden --undo` removes it)
   (umask 022; mkdir -p "$UNIT.d")
   (umask 022; cat > "$UNIT.d/10-hardening.conf") <<'EOF'
-# Harness Maxxing - sandboxing of the server process (`maxxing harden --undo` removes it)
+# Kokpit Hub - sandboxing of the server process (`maxxing harden --undo` removes it)
 [Service]
 NoNewPrivileges=yes
 ProtectKernelTunables=yes
@@ -2335,7 +2341,7 @@ banner() {
 
 # ---- entry points ---------------------------------------------------------------------------
 do_update() {
-  [ -x "$BIN" ] || die "Harness Maxxing is not installed ($BIN missing) - run the installer without --update"
+  [ -x "$BIN" ] || die "Kokpit Hub is not installed ($BIN missing) - run the installer without --update"
   mx update
 }
 
@@ -2382,12 +2388,12 @@ main() {
             check_inputs
             if [ -z "$ACCESS" ]; then
               if [ -f "$CADDY_SITE" ]; then ACCESS=domain
-              else case "$(cfg_get bind)" in 100.*) ACCESS=tailscale ;; *) ACCESS=local ;; esac; fi
+              else case "$(cfg_get bind)" in 100.*) ACCESS=tailscale ;; 10.*|192.168.*|172.*) ACCESS=lan ;; *) ACCESS=local ;; esac; fi
             fi
             detect_server
             TOTAL=1; run_step "Server security ($ACCESS)" secure_server; exit $? ;;
     tools) check_inputs
-           [ -x "$BIN" ] || die "Harness Maxxing is not installed ($BIN missing)"
+           [ -x "$BIN" ] || die "Kokpit Hub is not installed ($BIN missing)"
            TOTAL=1; run_step "Tools (Node.js, Chromium, Remotion, Scrapling)" install_tools_now; exit $? ;;
   esac
   logo
@@ -2412,7 +2418,7 @@ main() {
   else printf '      %s3 to 6 minutes on a small server - nothing else to answer%s\n\n' "$C_D" "$C_0"; fi
   run_step "System packages" install_packages
   align_tz
-  run_step "Harness Maxxing code" fetch_code
+  run_step "Kokpit Hub code" fetch_code
   prefetch                                    # Claude Code and uv downloads, in the background
   run_step "Python toolchain (uv)" install_uv
   python_start                                # Python environment in the background while Claude Code installs

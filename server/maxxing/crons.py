@@ -450,7 +450,7 @@ def _load_for_write() -> list[dict]:
 def _save_raw(jobs: list[dict], reason: str = "removed") -> None:
     old = _read_raw()
     if old is not None:
-        _remember(old, "vanished (jobs.json edited outside Harness Maxxing)")
+        _remember(old, "vanished (jobs.json edited outside Kokpit Hub)")
     config.write_json(jobs_path(), {"version": 1, "jobs": jobs})
     _remember(jobs, reason)
 
@@ -673,7 +673,7 @@ DEFAULTS: dict[str, Any] = {
 CHECK_TIMEOUT = 60          # seconds a check may take
 CHECK_MAX = 2000            # characters of the check command
 CHECK_OUTPUT = 8000         # characters of what the check printed, added to the prompt
-PERMISSION_MODES = ("", "bypass", "sandbox", "acceptEdits", "default", "ask")
+PERMISSION_MODES = ("", "auto", "bypass", "sandbox", "acceptEdits", "default", "ask")
 
 
 def _clean(job: dict) -> dict:
@@ -726,7 +726,7 @@ def _clean(job: dict) -> dict:
         if "\x00" in j[s]:                             # argv of bash / claude: Popen refuses it on every run
             raise CronError(f"{s} cannot contain a NUL character", f"invalid_{s.split('_')[0]}")
     if j["permission_mode"] not in PERMISSION_MODES:
-        raise CronError("permission_mode must be bypass, sandbox, acceptEdits, default, ask or empty", "invalid_permission_mode")
+        raise CronError("permission_mode must be auto, bypass, acceptEdits, default, ask or empty", "invalid_permission_mode")
     from . import fallback
     try:
         j["fallback"] = fallback.clean(j["fallback"], strict=True)
@@ -1266,7 +1266,7 @@ def sync_crontab(jobs: list[dict] | None = None) -> str:
             if jobs is None:
                 log.warning("jobs.json cannot be read: crontab left as it is")
                 return read_crontab()
-            _remember(jobs, "vanished (jobs.json edited outside Harness Maxxing)")
+            _remember(jobs, "vanished (jobs.json edited outside Kokpit Hub)")
         current = _read_crontab_strict()
         outside, inside = split_crontab(current)
         while outside and not outside[-1].strip():
@@ -1576,7 +1576,7 @@ def _claude_turn(job: dict, auto: bool = False) -> dict:
     error = str(res.get("error") or "")
     timed_out = res.get("state") == "running" or "Turn stopped (timeout)" in error
     if not ok and not text:
-        text = error or "the Harness turn failed or timed out"
+        text = error or "the Kokpit turn failed or timed out"
     engine = ""
     with contextlib.suppress(Exception):                         # the engine of its last turn (a fallback's)
         from . import engines
@@ -1885,7 +1885,7 @@ def tick(now: float | None = None) -> list[tuple[str, str]]:
     with _lock:                                        # read under the lock: a job saved meanwhile is not "vanished"
         jobs = _read_raw()
         if jobs is not None:                           # a hand edit of jobs.json: archived and reported now
-            _remember(jobs, "vanished (jobs.json edited outside Harness Maxxing)")
+            _remember(jobs, "vanished (jobs.json edited outside Kokpit Hub)")
     if not jobs:
         return []
     zone, started = fire_zone(), []
@@ -2250,7 +2250,7 @@ def spawn_run(cid: str, trigger: str = "manual", attempt: int = 1) -> None:
                 if k.startswith("MAXXING_") and k != DETACH_ENV]          # the unit runs it inline, not again detached
     try:
         r = subprocess.run(["systemd-run", "--collect", "--quiet", "--unit", unit_name(cid),
-                            "--description", f"Harness Maxxing job {cid}", *unit_properties(_raw_job(cid)),
+                            "--description", f"Kokpit Hub job {cid}", *unit_properties(_raw_job(cid)),
                             *env_args, "--", *cmd],
                            capture_output=True, text=True, timeout=15)
     except subprocess.TimeoutExpired as e:        # the unit may still start later: the caller must not run the job again

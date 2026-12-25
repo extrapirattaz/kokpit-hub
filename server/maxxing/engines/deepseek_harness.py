@@ -39,6 +39,11 @@ CAPS: dict = {
     "sandbox": "harness", "memory": "injected", "skills": True, "mcp": False, "cost": "estimated", "quotas": False,
     "effort": [], "models": "provider", "images": False, "thinking": True, "agents": True, "oneshot": True,
     "via": list(providers.LOCAL_PROVIDER_IDS), "subagents": False, "ask_user": False, "voice": True,
+    "permissions": [
+        {"id": "danger-full-access", "name": "Full access", "kind": "full", "default": True},
+        {"id": "workspace-write", "name": "Workspace write", "kind": "folder"},
+        {"id": "read-only", "name": "Read only", "kind": "read"},
+    ],
 }
 FORWARDED_ENV = ("MAXXING_DEEPSEEK_HARNESS_BIN", "FAKE_DSH_DIR", "MAXXING_PRICES_URL")
 PIN = "0.3.0-rc.4"                           # the dsh version Harness was tested with
@@ -54,7 +59,7 @@ WINDOW = 1_048_576
 API_DOMAINS = ["openrouter.ai", "api.deepseek.com"]
 ROUTE = "harness"                            # the provider route written in its config patch
 NOTE = ["DeepSeek publishes it as a developer preview: a new version may change how it behaves.",
-        "It is a large program (about 1.3 GB installed) and needs a recent Node.js, which Harness downloads for it "
+        "It is a large program (about 1.3 GB installed) and needs a recent Node.js, which Kokpit downloads for it "
         "when the server's is older.",
         "MCP servers are not given to it yet."]
 
@@ -248,7 +253,7 @@ class Turn(helper.Turn):
         self.open: set[str] = set()          # tool calls without their result yet
 
     def argv(self, binary: str) -> list[str]:
-        mode = "read-only" if self.spec.only_kinds is not None else "danger-full-access"
+        mode = "read-only" if self.spec.only_kinds is not None else self.spec.native or "danger-full-access"
         a = [*command(binary), "headless", "--json", "--permission-mode", mode, "--approval-policy", "never"]
         for d in self.spec.add_dirs:
             if isinstance(d, str) and d.startswith("/"):

@@ -109,7 +109,7 @@ def launcher() -> Path:
     return config.CODE / "cli" / "bin" / f"kokpit-{platform.machine()}"
 
 
-def _native(harness: str, model: str, session: str) -> list[str]:
+def _native(harness: str, model: str, session: str, cwd: str) -> list[str]:
     """The command that opens a tool's own interface; [] = no tool asked for: a shell."""
     if not harness:
         return []
@@ -118,7 +118,17 @@ def _native(harness: str, model: str, session: str) -> list[str]:
         raise TermError(400, "bad_native_harness", "Choose an installed native harness and a local model")
     if not launcher().is_file():
         raise TermError(409, "native_launcher_missing", "Native harness launcher is not installed")
-    return [str(launcher()), "launch", harness, "--model", model, *(["--session", session] if session else [])]
+    from .sessions import store
+    meta = store.read(session) or {} if session else {}         # opened with the conversation's permission mode
+    mode = engines.permission(harness, str(meta.get("permission") or "")) or {}
+    if meta.get("on") == "pc":                       # its harness runs on the owner's computer: opened there too
+        from . import pc_run
+        try:
+            return pc_run.screen(meta, harness, model, cwd, launcher(), list(mode.get("cli") or []))
+        except (pc_run.PcError, OSError, ValueError, subprocess.SubprocessError) as e:
+            raise TermError(409, "pc_refused", str(e)) from None
+    return [str(launcher()), "launch", harness, "--model", model, *(["--session", session] if session else []),
+            *(["--", *mode["cli"]] if mode.get("cli") else [])]
 
 
 def open_term(cwd: str, cols: int = 100, rows: int = 30, native_harness: str = "", native_model: str = "",
@@ -133,7 +143,7 @@ def open_term(cwd: str, cols: int = 100, rows: int = 30, native_harness: str = "
         raise TermError(400, "bad_cwd", "no such folder") from None
     if not p.is_dir() or not _inside_root(p):
         raise TermError(400, "bad_cwd", "the folder must be inside the files root")
-    native = _native(native_harness, native_model, native_session)
+    native = _native(native_harness, native_model, native_session, str(p))
     global _opening
     with _lock:                                   # the place is taken before the shell starts: opens at once
         live = [t for t in _terms.values() if t.exit is None]

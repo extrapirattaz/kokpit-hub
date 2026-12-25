@@ -26,7 +26,7 @@ func TestLiveViewAndScreenFrames(t *testing.T) {
 	a.serve(request{T: "shot", Live: true})
 	a.handle(request{T: "display", I: &one})
 	a.handle(request{T: "watch", On: false})
-	want := []string{"Live view: your screen is shown in Harness Maxxing", "Screen: Display 2 (2560x1440)", "Live view closed"}
+	want := []string{"Live view: your screen is shown in Kokpit Hub", "Screen: Display 2 (2560x1440)", "Live view closed"}
 	if len(said) != len(want) {
 		t.Fatalf("live log: %q", said)
 	}

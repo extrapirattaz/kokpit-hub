@@ -122,7 +122,7 @@ def install(domain: str, host: str | None = None, replace: bool = False) -> dict
                               "installing Postfix would remove it. Uninstall it first if it is not used.", 409)
     if foreign and not replace:
         raise MailServerError("other_mail_server", f"this machine already has a mail program ({', '.join(foreign)}): "
-                              "Harness does not replace it by itself. `maxxing mailserver install DOMAIN --replace` "
+                              "Kokpit does not replace it by itself. `maxxing mailserver install DOMAIN --replace` "
                               "takes it over (its configuration is kept aside).", 409)
     if not foreign and not system.dry() and not system._ours().exists():
         busy = [p for p in system.PORTS if system.port_busy(p)]

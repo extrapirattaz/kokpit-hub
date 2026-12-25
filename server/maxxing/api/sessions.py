@@ -8,7 +8,7 @@ import os
 import re
 import time
 from pathlib import Path
-from typing import Any, AsyncIterator, Callable
+from typing import Any, AsyncIterator, Callable, Literal
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse
@@ -75,6 +75,8 @@ class CreateIn(_Text):
     worktree: WorktreeIn | None = None                    # work on a separate copy (Code mode, worktrees.py)
     temp_box: bool = False                                # Work in a temporary environment, removed afterwards
     full_access: bool = False                             # "Allow everything" from the first message
+    permission: str = Field("", max_length=40)            # the harness's own permission mode ("" = its automatic one)
+    on: Literal["", "pc"] = ""                            # where the harness runs: this server, the project's computer
 
 
 class PatchIn(_Text):
@@ -89,6 +91,8 @@ class PatchIn(_Text):
     path: str | None = None           # move to another topic (idle sessions only)
     plan_mode: bool | None = None
     full_access: bool | None = None   # "Allow everything": root commands too (sudo...), until turned off
+    permission: str | None = Field(None, max_length=40)   # the harness's own permission mode ("" = its automatic one)
+    on: Literal["", "pc"] | None = None                   # where the harness runs: this server, the project's computer
 
 
 class AskIn(_Text):
@@ -131,10 +135,18 @@ async def _call(fn: Callable[..., Any], *args: Any, **kw: Any) -> Any:
         raise HTTPException(e.status, detail={"error": e.code, "message": e.message}) from None
 
 
-async def _engine_ready(engine: str | None) -> None:
+async def _engine_ready(engine: str | None, on: str | None = "", path: str = "") -> None:
     """A session's own engine is only taken when it can answer now (installed, signed in or its key chosen): 409
-    with what is missing, as "Switch all of Harness to ..." (api/engines.check_switch). None / "": nothing to check."""
+    with what is missing, as "Switch all of Harness to ..." (api/engines.check_switch). None / "": nothing to check. On the
+    project's computer (`on`), what is installed there is what counts."""
     if not engine:
+        return
+    if on == "pc":
+        from .. import pc_run
+        try:
+            await asyncio.to_thread(pc_run.target, {"on": on, "path": path}, engine)
+        except pc_run.PcError as e:
+            raise HTTPException(409, detail={"error": "not_ready", "message": str(e)}) from None
         return
     from . import engines as engines_api
     try:
@@ -182,12 +194,12 @@ async def create_session(body: CreateIn):
               "copy_env": body.worktree.copy_env}
         if body.worktree.remember:
             await asyncio.to_thread(_remember_copy, body.worktree)
-    await _engine_ready(body.engine)
+    await _engine_ready(body.engine, body.on, body.path)
     return await _call(service.create_session, body.path, message=body.message, title=body.title,
                        model=body.model, engine=body.engine, effort=body.effort, attachments=body.attachments, source="web",
                        plan_mode=body.plan_mode, voice_path=body.voice, client_id=body.client_id, worktree=wt,
                        push=body.push, harness=body.harness, temp_box=body.temp_box,
-                       full_access=body.full_access)
+                       full_access=body.full_access, permission=body.permission, on=body.on)
 
 
 def _remember_copy(w: WorktreeIn) -> None:
@@ -234,10 +246,13 @@ async def get_session(sid: str):
 
 @router.patch("/sessions/{sid}")
 async def patch_session(sid: str, body: PatchIn):
-    await _engine_ready(body.engine)
+    if body.engine:
+        s = _found(await _call(service.get_session, sid))
+        await _engine_ready(body.engine, s.get("on") if body.on is None else body.on, body.path or s.get("path") or "")
     return await _call(service.update_session, sid, title=body.title, model=body.model, effort=body.effort,
                        engine=body.engine, archived=body.archived, notify=body.notify, plan_mode=body.plan_mode,
-                       favorite=body.favorite, path=body.path, push=body.push, full_access=body.full_access)
+                       favorite=body.favorite, path=body.path, push=body.push, full_access=body.full_access,
+                       permission=body.permission, on=body.on)
 
 
 @router.post("/sessions/{sid}/ask")

@@ -42,6 +42,11 @@ CAPS: dict = {
     "modes": ["bypass", "sandbox"], "sandbox": "harness", "memory": "native", "skills": True, "mcp": True,
     "cost": "estimated", "quotas": False, "effort": [], "models": "provider", "images": False, "thinking": True,
     "agents": True, "oneshot": True, "via": list(providers.LOCAL_PROVIDER_IDS), "subagents": False, "ask_user": False, "voice": True,
+    "permissions": [
+        {"id": "auto", "name": "Assisted", "kind": "auto", "asks": True, "default": True},
+        {"id": "on", "name": "Allow all", "kind": "full", "cli": ["--allow-all"]},
+        {"id": "off", "name": "Manual", "kind": "ask", "asks": True},
+    ],
 }
 BIN_ENV, BIN_PATH = "MAXXING_COPILOT_BIN", "npm/node_modules/.bin/copilot"
 FORWARDED_ENV = (BIN_ENV, "FAKE_COPILOT_DIR")    # what the runner unit receives (the binary, the test double)
@@ -196,7 +201,8 @@ class Turn(acp.Turn):
 
     def before_prompt(self) -> list[tuple[str, dict]]:
         # "allow all" is an option of the session, kept with it; its "autopilot" mode loops on extra turns
-        return [("session/set_config_option", {"configId": "allow_all", "value": "on"})] if self.allows() else []
+        value = self.spec.native or "on"
+        return [("session/set_config_option", {"configId": "allow_all", "value": value})] if self.allows() else []
 
     def name_of(self, up: dict) -> str:
         """It sends no tool name: its tools are told by the kind of the call and the fields of its input."""

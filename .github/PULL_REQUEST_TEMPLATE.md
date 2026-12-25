@@ -17,4 +17,3 @@
 - [ ] `CHANGELOG.md` (public, plain language) and `docs/dev/CHANGES.md` (maintainers) updated
 - [ ] User docs (`docs/user/`) updated for every visible change; UI texts in English and French
 - [ ] No personal data, secrets, real domains or server paths
-- [ ] I have signed the [CLA](../CLA.md) (comment `I have read the CLA Document and I hereby sign the CLA`)

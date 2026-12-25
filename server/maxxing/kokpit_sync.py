@@ -1,10 +1,10 @@
-"""A folder of a computer kept the same as a folder of this server, both ways, while the Kokpit app is open there.
+"""A project kept the same on a computer and on this server, both ways, while the Kokpit app is open there.
 The Windows app reads and writes the computer's side (apps/windows/src/files.rs), the page carries the files
 (web/src/features/kokpit/FolderSync.tsx), the server decides what goes where: the Rust front (core/src/sync.rs), which
 answers the requests of an exchange without this module, or this module where that program does not run. Both follow the
 same rules on the same files (tests/test_kokpit_sync.py runs both): a change here goes there too. Pairs are made here.
 
-Each pair has its folder here, <home>/Kokpit-PC/<computer>/<folder name>, where a project of the server can work. What
+Each pair is one folder of a computer and the folder of one project here, both chosen by the owner ("Sync"). What
 both sides looked like after the last exchange (size and time of each file) is kept in <state>/kokpit-sync/<id>.json,
 what was settled since in <id>.<gen>.log (a line per file, the pair is not written again for each):
 that tells a change on one side from a change on the other. Nothing is deleted: a file removed on one side goes to
@@ -43,34 +43,6 @@ class SyncError(Exception):
     def __init__(self, status: int, code: str, message: str):
         super().__init__(message)
         self.status, self.code, self.message = status, code, message
-
-
-def root() -> Path:
-    return Path.home() / "Kokpit-PC"
-
-
-def shared_root() -> Path:
-    """The folder every computer keeps the same as this one (chosen at the first start; config `kokpit_shared`).
-    By default the folder where the agents make their projects, so what they create comes back to each computer."""
-    return Path(str(config.load_config().get("kokpit_shared") or config.workspace() / "projects"))
-
-
-def set_shared(path: str) -> Path:
-    """Choose the shared folder: an absolute path of this server, made when missing."""
-    p = Path((path or "").strip()).expanduser()
-    if not p.is_absolute() or len(str(p)) > 400 or any(part == ".." for part in p.parts):
-        raise SyncError(422, "invalid", "An absolute folder of this server is needed")
-    try:
-        p.mkdir(parents=True, exist_ok=True)
-    except OSError as e:
-        raise SyncError(409, "io", f"Cannot make {p}: {e.strerror}") from None
-    config.update_config(kokpit_shared=str(p))
-    return p
-
-
-def _label(s: str) -> str:
-    """A folder name made of a computer's or a folder's name."""
-    return re.sub(r'[\x00-\x1f\\/:*?"<>|]+', "-", s).strip(" .-")[:80] or "dossier"
 
 
 def _ok(rel: object) -> bool:
@@ -162,7 +134,7 @@ def _forget(pid: str) -> None:
 
 def _public(pair: dict) -> dict:
     return {"id": pair["id"], "dir": pair["dir"], "folder": pair["folder"], "skip": list(SKIP),
-            "files": len(pair["files"]), "at": pair["at"], "shared": bool(pair.get("shared"))}
+            "files": len(pair["files"]), "at": pair["at"]}
 
 
 def _all() -> list[dict]:
@@ -175,8 +147,16 @@ def _all() -> list[dict]:
     return out
 
 
+def _live() -> list[dict]:
+    """The pairs of a project's folder: the only ones carried. One whose project is gone or moved, or made without a
+    project by a version before 1.0, rests: both its folders stay as they are."""
+    from . import kokpit_projects
+    mine = kokpit_projects.folders()
+    return [p for p in _all() if p["folder"] in mine]
+
+
 def pairs(device: str) -> list[dict]:
-    return [_public(p) for p in _all() if p.get("device") == device]
+    return [_public(p) for p in _live() if p.get("device") == device]
 
 
 def _under(folder: str, path: str) -> str | None:
@@ -187,68 +167,37 @@ def _under(folder: str, path: str) -> str | None:
 
 
 def computers(folder: Path) -> list[dict]:
-    """The computers that keep `folder` too, by a pair of its own or one that holds it: [{device, dir, at}]."""
+    """The computers that keep `folder` too, by a pair of its own or one that holds it:
+    [{id, device, dir, at}]."""
     out: dict[str, dict] = {}
-    for p in _all():
+    for p in _live():
         rel = _under(p["folder"], str(folder))
         if rel is not None:
             sep = "\\" if "\\" in p["dir"] else "/"
             there = sep.join([p["dir"].rstrip("\\/"), *(x for x in rel.split("/") if x)])
             if p["device"] not in out or p["at"] > out[p["device"]]["at"]:
-                out[p["device"]] = {"device": p["device"], "dir": there, "at": p["at"]}
+                out[p["device"]] = {"id": p["id"], "device": p["device"], "dir": there, "at": p["at"]}
     return list(out.values())
 
 
-def _overlap(device: str, folder_there: str) -> dict | None:
-    """A folder already kept, or inside one that is: its place on the server, no second pair. Around one: refused, the
-    same files would be carried twice."""
-    for old in pairs(device):
-        rel = _under(old["dir"], folder_there)
-        if rel is not None and not (rel and _skipped(f"{rel}/x")):
-            here = Path(old["folder"]) / (_rel(rel) if rel else "")
-            here.mkdir(parents=True, exist_ok=True)
-            return {**old, "dir": folder_there, "folder": str(here)}
-        if _under(folder_there, old["dir"]):
-            raise SyncError(409, "nested", f"This folder holds {old['dir']}, which is already synced: pick a folder inside it")
-    return None
-
-
-def add(device: str, folder_there: str, shared: bool = False, folder: str = "") -> dict:
-    """Start keeping `folder_there` (a folder of the computer `device`) the same as a new folder of this server, as
-    `folder` (the one of a project, api/kokpit_sync.py) or as the shared folder (`shared`: the same one for every
-    computer)."""
+def add(device: str, folder_there: str, folder: str) -> dict:
+    """Start keeping `folder_there` (a folder of the computer `device`) the same as `folder`, the one of a project."""
     device, folder_there = (device or "").strip(), (folder_there or "").strip()
     if not device or len(device) > 64 or not folder_there or len(folder_there) > 400:
         raise SyncError(422, "invalid", "A computer and a folder are needed")
-    pid = hashlib.sha256(f"{device}\n{folder_there}{chr(10) + 'shared' if shared else ''}".encode()).hexdigest()[:16]
+    pid = hashlib.sha256(f"{device}\n{folder_there}".encode()).hexdigest()[:16]
     with _locked():
-        if _state(pid).exists():
-            known = _public(_load(pid))
-            if folder and known["folder"] != folder:
-                raise SyncError(409, "taken", f"This folder is already synced with {known['folder']}")
-            return known
-        if folder and any(c["device"] == device for c in computers(Path(folder))):
+        mine = [p for p in _live() if p["device"] == device]
+        for p in mine:
+            if p["id"] == pid and p["folder"] == folder:
+                return _public(p)
+            if _under(p["dir"], folder_there) is not None or _under(folder_there, p["dir"]) is not None:
+                raise SyncError(409, "nested", f"{p['dir']} is already synced with {p['folder']}: the same files would be "
+                                "carried twice")
+        if any(c["device"] == device for c in computers(Path(folder))):
             raise SyncError(409, "taken", "This computer already keeps this project")
-        kept = None if shared else _overlap(device, folder_there)
-        if kept and folder:
-            raise SyncError(409, "nested", f"This folder is already synced with {kept['folder']}")
-        if kept:
-            return kept
-        if shared:       # one shared folder per computer: choosing another one replaces it (both folders stay as they are)
-            for old in pairs(device):
-                if old["shared"]:
-                    _forget(old["id"])
-        base = root() / _label(device) / _label(re.split(r"[\\/]", folder_there.rstrip("\\/"))[-1])
-        taken = {p["folder"] for p in pairs(device)}
-        here, n = (shared_root(), 0) if shared else (Path(folder), 0) if folder else (base, 2)
-        while n and str(here) in taken:
-            here, n = base.with_name(f"{base.name}-{n}"), n + 1
-        try:
-            here.mkdir(parents=True, exist_ok=True)
-        except OSError as e:
-            raise SyncError(409, "io", f"Cannot make {here}: {e.strerror}") from None
-        pair = {"id": pid, "device": device, "dir": folder_there, "folder": str(here), "files": {}, "at": 0,
-                "shared": shared}
+        _forget(pid)                                 # one that rested: compared afresh, nothing taken for removed
+        pair = {"id": pid, "device": device, "dir": folder_there, "folder": folder, "files": {}, "at": 0}
         _save(pair)
     return _public(pair)
 

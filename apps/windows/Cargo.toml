@@ -1,6 +1,6 @@
 [package]
 name = "kokpit"
-version = "0.19.0"
+version = "1.0.0"
 edition = "2021"
 publish = false
 description = "A window on a Kokpit Hub server"

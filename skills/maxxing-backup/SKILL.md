@@ -1,6 +1,6 @@
 ---
 name: maxxing-backup
-description: Configure, run, check or restore the Harness Maxxing memory backup (private GitHub repository), explain what is saved and the secret scanner, and move an installation to a new server. Use when the user mentions backup, restore, losing the server, migration, or the backup check fails.
+description: Configure, run, check or restore the Kokpit Hub memory backup (private GitHub repository), explain what is saved and the secret scanner, and move an installation to a new server. Use when the user mentions backup, restore, losing the server, migration, or the backup check fails.
 ---
 
 # Memory backup
@@ -44,7 +44,7 @@ Schedule and whitelist: Settings -> Backup. History: Settings -> Backup -> histo
 ## Move to a new server
 On the new server run the installer with the restore variables:
 ```bash
-curl --proto '=https' --tlsv1.2 -fsSL https://get.harness-maxxing.com | RESTORE_FROM=owner/name RESTORE_TOKEN=<token> bash   # no key needed
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/extrapirattaz/kokpit-hub/kokpit/install.sh | RESTORE_FROM=owner/name RESTORE_TOKEN=<token> bash   # no key needed
 ```
 (or answer "yes" to the restore question). It installs, initialises an empty workspace, then
 restores the backup over it. Then: sign in with the new setup link, re-enter secrets that were not

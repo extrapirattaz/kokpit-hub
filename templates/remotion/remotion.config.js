@@ -1,4 +1,4 @@
-// Harness Maxxing: render with the server's one Chromium (Playwright's build in <state>/tools/browsers, shared with
+// Kokpit Hub: render with the server's one Chromium (Playwright's build in <state>/tools/browsers, shared with
 // Scrapling and PDFs) instead of downloading a second browser. node_modules links to <state>/tools/remotion.
 import { Config } from '@remotion/cli/config'
 import { existsSync, readdirSync, realpathSync } from 'node:fs'

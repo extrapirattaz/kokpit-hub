@@ -55,7 +55,7 @@ under the search. Kokpit Hub is 100 % local: no Claude nor ChatGPT account can b
 ## Words to explain
 
 - **Model**: the brain. Bigger is usually more capable and slower. "27b" = 27 billion parameters.
-- **Harness**: the hands around the brain (Claude Code, Codex, Copilot, OpenCode, Vibe). It gives the model tools: read and
+- **Kokpit**: the hands around the brain (Claude Code, Codex, Copilot, OpenCode, Vibe). It gives the model tools: read and
   write files, run commands. The same model does better or worse from one harness to another.
 - **Engine**: the program that runs the model on the graphics cards (SGLang, vLLM, llama.cpp, Ollama). It changes the
   speed, not the intelligence.

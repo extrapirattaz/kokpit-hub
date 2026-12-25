@@ -138,17 +138,19 @@ async def login(body: LoginIn, request: Request, response: Response):
     if refusal == "global":
         raise HTTPException(429, detail={"error": "throttled",
                                          "message": "Too many sign-in attempts on this server - try again in a few seconds"})
+    who = ""
     if body.name.strip():                         # an admin account: the same sign-in as the owner's
         from .. import kokpit_access
         async with _SCRYPT_SLOTS:
-            ok = await asyncio.to_thread(kokpit_access.admin_login, body.name, body.password) is not None
+            admin = await asyncio.to_thread(kokpit_access.admin_login, body.name, body.password)
+        ok, who = admin is not None, (admin or {}).get("id", "")
     else:
         ok = await _verify(body.password)
     delay = security.end_attempt(key, ok)
     if ok:
         if twofactor.required() and not trusted:
-            return {"ok": False, "two_factor": await _challenge("login", request)}
-        await asyncio.to_thread(security.set_cookie, response, request)
+            return {"ok": False, "two_factor": await _challenge("login", request, who)}
+        await asyncio.to_thread(security.set_cookie, response, request, who)
         _alert(request, "Signed in", loud=False)
         return {"ok": True}
     if n == 3:
@@ -157,13 +159,14 @@ async def login(body: LoginIn, request: Request, response: Response):
     raise HTTPException(401, detail={"error": "bad_password", "message": "Wrong password"})
 
 
-async def _challenge(purpose: str, request: Request) -> dict:
+async def _challenge(purpose: str, request: Request, who: str = "") -> dict:
     try:
         c = await asyncio.to_thread(twofactor.start, purpose, security.client_key(request),
                                     request.headers.get("user-agent", "?"))
     except twofactor.Refused as e:
         raise HTTPException(429 if e.error == "throttled" else 503,
                             detail={"error": e.error, "message": e.message}) from None
+    c.who = who
     methods = ([] if c.silent else ["telegram"]) + (["totp"] if purpose == "login" and twofactor.totp_on() else [])
     return {"challenge": c.id, "expires_in": twofactor.TTL, "methods": methods}
 
@@ -199,7 +202,7 @@ async def two_factor(body: TwoFactorIn, request: Request, response: Response):
         await asyncio.to_thread(twofactor.notify, "on")
         bus.invalidate("telegram")
         return {"ok": True, "status": "approved"}
-    await asyncio.to_thread(security.set_cookie, response, request)
+    await asyncio.to_thread(security.set_cookie, response, request, c.who)
     if body.trust:
         twofactor.set_device_cookie(response, request)
     if c.via == "recovery":

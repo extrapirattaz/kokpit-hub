@@ -402,7 +402,7 @@ def test_claude_code_refused_with_another_engine_warns_and_goes_on(tmp_path):
     assert "rc=0 status=warn" in r.stdout, r.stdout + r.stderr
     assert "refuses this server's address (403)" in r.stdout
     assert "not reachable" not in r.stdout                  # a 403 is an answer: no DNS / firewall advice
-    assert "maxxing deps update claude" in r.stdout and "IPv4" not in r.stdout
+    assert "offers it again" in r.stdout and "IPv4" not in r.stdout
 
 
 def test_claude_code_refused_says_when_ipv4_answers(tmp_path):
@@ -410,9 +410,10 @@ def test_claude_code_refused_says_when_ipv4_answers(tmp_path):
     assert "rc=0 status=warn" in r.stdout and "over IPv4 it answers" in r.stdout
 
 
-def test_claude_code_refused_stops_the_install_when_it_is_the_engine(tmp_path):
+def test_claude_code_refused_never_stops_the_install(tmp_path):
+    """The first start offers it again, and seven other harnesses."""
     r = _claude_refused(tmp_path, "claude-code")
-    assert "rc=" not in r.stdout and "Claude Code installation failed" in r.stderr
+    assert "rc=0 status=warn" in r.stdout and "the first start of the web interface offers it again" in r.stdout
     assert "refuses this server's address (403)" in r.stdout
 
 

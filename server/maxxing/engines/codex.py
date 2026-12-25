@@ -37,11 +37,12 @@ import sys
 import threading
 import time
 from pathlib import Path
+from maxxing import providers
 from maxxing.engines import contract, helper, mcp_bridge, skills
 
 ID, LABEL = "codex", "Codex"
 SUBSCRIPTION = {"id": "chatgpt", "label": "ChatGPT subscription", "quota": "chatgpt", "url": "https://chatgpt.com"}
-PROVIDERS = ("openrouter", "openai", "ollama", "delta")                  # key providers it accepts (providers.KEY_PROVIDERS)
+PROVIDERS = ("openrouter", "openai", *providers.LOCAL_PROVIDER_IDS)                  # key providers it accepts (providers.KEY_PROVIDERS)
 CREDENTIAL_ENV = ("CODEX_API_KEY",)                   # its own sign-in variable: no other engine gets it
 # What Harness supports with this engine today (the keys: engines/__init__.py; docs/dev/ENGINES.md section 3)
 CAPS: dict = {
@@ -49,8 +50,14 @@ CAPS: dict = {
     "inject": False, "aside": False, "plan_mode": False, "approvals": False, "modes": ["bypass", "sandbox"],
     "sandbox": "harness", "memory": "injected", "skills": True, "mcp": True, "cost": "estimated", "quotas":
     False, "effort": ["low", "medium", "high", "xhigh"], "models": "default", "images": False, "thinking": True,
-    "agents": True, "oneshot": True, "via": ["openrouter", "ollama", "delta"],
+    "agents": True, "oneshot": True, "via": ["openrouter", *providers.LOCAL_PROVIDER_IDS],
     "subagents": False, "ask_user": False, "voice": True,
+    "permissions": [
+        {"id": "approve-for-me", "name": "Approve for me", "kind": "auto", "default": True, "cli": ["--approve-for-me"]},
+        {"id": "danger-full-access", "name": "Full access", "kind": "full", "cli": ["--dangerously-bypass-approvals-and-sandbox"]},
+        {"id": "workspace-write", "name": "Workspace write", "kind": "folder", "cli": ["-s", "workspace-write"]},
+        {"id": "read-only", "name": "Read only", "kind": "read", "cli": ["-s", "read-only"]},
+    ],
 }
 FORWARDED_ENV = ("MAXXING_CODEX_BIN", "FAKE_CODEX_DIR")   # what the runner unit receives (the binary, the test double)
 PIN = "0.180.0"                      # the Codex version Harness was tested with (bump: docs/dev/ENGINES.md)
@@ -230,7 +237,6 @@ _VAR = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 def _own_id(model: str) -> str:
     """The id Codex is given: without the provider it goes through."""
-    from maxxing import providers
     pid, sep, name = model.partition("/")
     return name if sep and (pid == "openrouter" or providers.is_local_provider(pid)) else model
 
@@ -249,8 +255,7 @@ def profile(run: "helper.Run", model: str) -> tuple[str, dict[str, str]]:
                   'model_providers.openrouter.base_url = "https://openrouter.ai/api/v1"',
                   'model_providers.openrouter.env_key = "OPENROUTER_API_KEY"',
                   'model_providers.openrouter.wire_api = "responses"']
-    elif model.partition("/")[0] in ("ollama", "delta"):
-        from maxxing import providers
+    elif providers.is_local_provider(model.partition("/")[0]):
         pid = model.partition("/")[0]
         provider = providers.get(pid)
         base, key = provider["openai"], f"kokpit-{pid}"
@@ -295,6 +300,12 @@ def profile(run: "helper.Run", model: str) -> tuple[str, dict[str, str]]:
         lines += [f"{_key('mcp_servers', k, 'command')} = {_toml(cmd[0])}",
                   f"{_key('mcp_servers', k, 'args')} = {_toml(cmd[1:])}"]
     return "\n".join(lines) + "\n", secrets
+
+
+def there(run: "helper.Run") -> tuple[Path, list[Path]]:
+    """What a Codex on a computer of the owner needs of its home here (helper.pack)."""
+    h = codex_home()
+    return h, [h / "config.toml", h / f"{profile_name(run.tid)}.config.toml"]
 
 
 def profile_name(tid: str) -> str:
@@ -584,6 +595,16 @@ AUTH_ERROR = re.compile(r"refresh[_ ]token|invalid_grant|already used|revoked|to
                         r"not logged in|401 Unauthorized", re.I)
 
 
+def permission_args(native: str) -> list[str]:
+    """One of Codex's own permission modes on its command line ("" = no sandbox, nothing asked). `codex exec` has nobody
+    to ask: its sandboxes run with the approvals off, "Approve for me" has the session's model review what leaves it."""
+    if native == "approve-for-me":
+        return ["--approve-for-me"]
+    if native in ("workspace-write", "read-only"):
+        return ["-s", native, "-c", 'approval_policy="never"']
+    return ["--dangerously-bypass-approvals-and-sandbox"]
+
+
 class Turn(helper.Turn):
     """One user message run by `codex exec --json`; its events translated as they come."""
 
@@ -594,7 +615,7 @@ class Turn(helper.Turn):
         super().__init__(*a, **kw)
         self.real_model = _own_id(self.model)
         self.real_model = self.real_model or default_model()
-        self.window = context_window(self.real_model)
+        self.window = self.told() or context_window(self.real_model)
         self.held: list[dict] = []                         # the last answer, said with the usage that comes after it
         self.opened: set[str] = set()                      # tools shown as running (item.started)
         self.todos = ""
@@ -609,8 +630,8 @@ class Turn(helper.Turn):
         self.acct = threading.Lock()
 
     def argv(self, binary: str) -> list[str]:
-        b = [binary, "exec", "-C", self.cwd, "--json", "--skip-git-repo-check",
-             "--dangerously-bypass-approvals-and-sandbox", *BASE_ARGS, "-p", profile_name(self.run.tid)]
+        b = [binary, "exec", "-C", self.there, "--json", "--skip-git-repo-check",
+             *permission_args(self.spec.native), *BASE_ARGS, "-p", profile_name(self.run.tid)]
         name = _own_id(self.model)
         b += ["-m", name] if name else []
         if self.spec.ephemeral and not self.spec.stream:    # a short call (title, summary): no rollout kept

@@ -46,7 +46,8 @@ def _parse(path: Path) -> dict | None:
         text = text[fm.end():]
     title = meta.get("title") or next((ln[2:].strip() for ln in text.splitlines() if ln.startswith("# ")), "")
     return {"slug": slug, "title": title or slug.replace("-", " ").capitalize(),
-            "section": meta.get("section") or DEFAULT_SECTION, "order": order, "markdown": text}
+            "section": meta.get("section") or DEFAULT_SECTION, "order": order, "markdown": text,
+            "hidden": meta.get("hidden") == "yes"}
 
 
 _cache: tuple[tuple, list[dict]] | None = None
@@ -80,9 +81,10 @@ def all_docs() -> list[dict]:
 
 @router.get("")
 def list_docs(full: bool = False):
-    """`?full=1`: every page with its markdown, in one response (the docs full-text search)."""
+    """`?full=1`: every page with its markdown, in one response (the docs full-text search). A page marked `hidden: yes`
+    (a part of Harness Maxxing without a page in Kokpit Hub, still used by the skills) is served, not listed."""
     keys = ("slug", "title", "section", "order", "markdown") if full else ("slug", "title", "section", "order")
-    return [{k: x[k] for k in keys} for x in all_docs()]
+    return [{k: x[k] for k in keys} for x in all_docs() if not x["hidden"]]
 
 
 @router.get("/{slug}")

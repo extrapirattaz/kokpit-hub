@@ -166,7 +166,7 @@ async def skill_list():
 
 # ---- import from Claude Code -----------------------------------------------------------------
 async def _bundle(request: Request) -> tuple[dict | None, dict]:
-    """The page's body: {bundle?: {files}, pick?: {...}}; no bundle = this server's own Claude Code."""
+    """The page's body: {bundle?: {files}, ...}; no bundle = this server's own Claude Code and Codex."""
     if int(request.headers.get("content-length") or 0) > BUNDLE_MAX:
         raise HTTPException(413, detail={"error": "too_big", "message": "too many files to import at once"})
     raw = b""
@@ -180,8 +180,7 @@ async def _bundle(request: Request) -> tuple[dict | None, dict]:
         raise HTTPException(400, detail={"error": "bad_json", "message": "unreadable request"}) from None
     body = body if isinstance(body, dict) else {}
     bundle = await _run(plugins.check_bundle, body["bundle"]) if body.get("bundle") is not None else None
-    pick = body.get("pick") if isinstance(body.get("pick"), dict) else {}
-    return bundle, pick
+    return bundle, body
 
 
 @router.post("/import/preview")
@@ -190,9 +189,9 @@ async def import_preview(request: Request):
     return await _run(plugins.preview, bundle)
 
 
-@router.post("/import/apply")
-async def import_apply(request: Request):
-    bundle, pick = await _bundle(request)
-    out = await _run(plugins.apply, bundle, pick)
+@router.post("/import/one")
+async def import_one(request: Request):
+    bundle, body = await _bundle(request)
+    state = await _run(plugins.add_one, bundle, str(body.get("kind")), str(body.get("name")))
     bus.invalidate("mcp")
-    return out
+    return {"state": state}

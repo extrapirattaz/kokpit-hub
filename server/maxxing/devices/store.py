@@ -219,9 +219,9 @@ def invite(code: str) -> dict:
     for i in load()["invites"]:
         if hmac.compare_digest(h, str(i.get("code_hash") or "")):
             if time.time() > _num(i.get("expires")):
-                raise DevicesError(410, "expired", "This code expired: add the device again in Harness Maxxing")
+                raise DevicesError(410, "expired", "This code expired: add the device again in Kokpit Hub")
             if i.get("used"):
-                raise DevicesError(410, "expired", "This code was already used: add the device again in Harness Maxxing")
+                raise DevicesError(410, "expired", "This code was already used: add the device again in Kokpit Hub")
             return i
     raise DevicesError(400, "bad_code", "Unknown pairing code")
 

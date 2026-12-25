@@ -13,8 +13,11 @@ Stdlib only: imported by the turn runner (through spawn).
 """
 from __future__ import annotations
 
+import http.client
 import json
+import os
 import time
+import urllib.error
 import urllib.request
 
 # The KEY providers: an API key of the vault, usable by every engine whose module names it (`PROVIDERS = (...)`).
@@ -97,12 +100,17 @@ KEY_PROVIDERS: list[dict] = [
 # Loopback servers started by Kokpit. Each provider ID denotes a specific inference
 # engine, so selecting a model cannot silently send it to another backend.
 LOCAL_ENGINE_ENDPOINTS = {
-    "delta": ("Delta (moteurs locaux)", "http://127.0.0.1:9940"),
+    "delta": ("Model router", "http://127.0.0.1:9940"),
     "llamacpp": ("llama.cpp", "http://127.0.0.1:9931"),
     "sglang": ("SGLang", "http://127.0.0.1:30000"),
     "vllm": ("vLLM", "http://127.0.0.1:8000"),
     "dwarfstar": ("DwarfStar", "http://127.0.0.1:9932"),
+    "lmstudio": ("LM Studio", "http://127.0.0.1:1234"),
+    "localai": ("LocalAI / llama.cpp", "http://127.0.0.1:8080"),
 }
+# {id: address}: an engine that listens elsewhere on this machine (the tests' own ones, in the process of a turn too)
+for _pid, _url in json.loads(os.environ.get("MAXXING_ENGINE_URLS") or "{}").items():
+    LOCAL_ENGINE_ENDPOINTS[_pid] = (LOCAL_ENGINE_ENDPOINTS[_pid][0], _url)
 LOCAL_PROVIDER_IDS = ("ollama", *LOCAL_ENGINE_ENDPOINTS)
 KEY_PROVIDERS.extend(
     {"id": pid, "label": label, "kind": "key", "local": True,
@@ -127,19 +135,81 @@ def is_local_provider(pid: str) -> bool:
     return pid in LOCAL_PROVIDER_IDS
 
 
-def model_protocol(model: str, protocol: str) -> bool:
-    """The selected model must have passed the actual protocol's tool-call test."""
-    if not model.startswith("delta/"):
-        return True
-    from pathlib import Path
+PROTOCOLS = {"messages": "/v1/messages", "responses": "/v1/responses"}      # what Claude Code and Codex speak
+SPOKEN_S = 300.0
+_spoken: dict[tuple[str, str], tuple[float, bool]] = {}
+elsewhere = False       # the process of a turn whose topic runs on another server: the engines of this one say nothing
+
+
+def _said(base: str, route: str) -> tuple[int, str]:
+    """What a server answers to a request no model can take (nothing is loaded or generated for it) on `route`, without
+    the name of the route itself."""
+    req = urllib.request.Request(base + route, b'{"model": 0, "messages": 0, "input": 0}', {"Content-Type": "application/json"})
     try:
-        path = Path.home() / ".local/share/kokpit/inference/model-protocols.json"
-        name = model.removeprefix("delta/")
-        if name.startswith("llamacpp/mistral5-nano-") and name.endswith("-1m"):
-            name = name.removesuffix("-1m")
-        return bool(json.loads(path.read_text()).get(name, {}).get(protocol))
-    except (OSError, ValueError):
-        return False
+        with urllib.request.urlopen(req, timeout=1) as r:
+            code, body = r.status, r.read(2000)
+    except urllib.error.HTTPError as e:
+        code, body = e.code, e.read(2000)
+    return code, body.decode("utf-8", "replace").replace(route, "")
+
+
+def speaks(pid: str, protocol: str) -> bool:
+    """Whether the server of a local engine has the route of a protocol: it answers something else there than on an
+    address that does not exist (a status alone says nothing: LM Studio answers 200 everywhere, llama-swap 404 to a
+    request that names no model). Kept SPOKEN_S. A server that does not answer: yes, the turn says what is wrong."""
+    hit = _spoken.get((pid, protocol))
+    if hit and time.monotonic() - hit[0] < SPOKEN_S:
+        return hit[1]
+    base, at = LOCAL_ENGINE_ENDPOINTS[pid][1], time.monotonic()
+    try:
+        real, none = _said(base, PROTOCOLS[protocol]), _said(base, "/v1/kokpit-no-such-route")
+        if real == none and none[0] >= 500:         # it is starting (llama.cpp loading its model): no answer yet
+            raise OSError
+        yes = real != none
+    except (OSError, http.client.HTTPException):
+        yes, at = True, at - SPOKEN_S + 60          # asked again in a minute
+    _spoken[(pid, protocol)] = (at, yes)
+    return yes
+
+
+def model_protocol(model: str, protocol: str) -> bool:
+    """Whether a model's server speaks the protocol a harness needs (`chat`: every one does). A router whose models
+    were tested one by one (model-protocols.json beside it) is believed first."""
+    pid, _, name = model.partition("/")
+    if pid not in LOCAL_ENGINE_ENDPOINTS or elsewhere:
+        return True
+    if pid == "delta":
+        from pathlib import Path
+        try:
+            tested = json.loads((Path.home() / ".local/share/kokpit/inference/model-protocols.json").read_text())
+            if name.startswith("llamacpp/mistral5-nano-") and name.endswith("-1m"):
+                name = name.removesuffix("-1m")
+            if name in tested:                          # (a model added since: asked to the router below)
+                return bool(tested[name].get(protocol))
+        except (OSError, ValueError, AttributeError, TypeError):
+            pass
+    return protocol == "chat" or speaks(pid, protocol)
+
+
+def unserved(model: str) -> str:
+    """Why this server's engines cannot answer with a local model right now, for people ("" = they can, or the server
+    does not say)."""
+    pid, _, name = model.partition("/")
+    if not is_local_provider(pid) or elsewhere or os.environ.get("MAXXING_MODEL_CHECK", "1") == "0":
+        return ""
+    p = get(pid)
+    try:
+        with urllib.request.urlopen(p["openai"] + "/models", timeout=4) as r:
+            rows = (json.loads(r.read()) or {}).get("data")
+        ids = {str(x) for m in rows if isinstance(m, dict) for x in (m.get("id"), *(m.get("aliases") or []))}
+    except urllib.error.URLError as e:
+        refused = isinstance(getattr(e, "reason", None), ConnectionRefusedError)
+        return f"{p['label']} is not running on this server" if refused else ""
+    except (OSError, ValueError, TypeError, AttributeError, http.client.HTTPException):
+        return ""
+    if name in ids or f"{name}:latest" in ids or not ids or pid == "delta":     # (a router may not list its aliases)
+        return ""
+    return f"{p['label']} has no model of that name"
 
 
 def _local(p: dict) -> dict:
@@ -149,7 +219,7 @@ def _local(p: dict) -> dict:
     from maxxing import local_models
     if p["id"] in LOCAL_ENGINE_ENDPOINTS:
         _, base = LOCAL_ENGINE_ENDPOINTS[p["id"]]
-        return {**p, "openai": base + "/v1", **({"anthropic": base} if p["id"] in ("delta", "llamacpp", "dwarfstar") else {})}
+        return {**p, "anthropic": base, "openai": base + "/v1"}        # (`speaks` says which of the two it answers)
     base = local_models.ollama_url()
     return {**p, "anthropic": base, "openai": base + "/v1"}
 
@@ -364,7 +434,7 @@ def catalog(pid: str, max_age_s: float = 3600) -> list[dict]:
     if url == "local":
         return _local_catalog(pid, p)
     if url == "local-openai":
-        return _local_openai_catalog(pid, p)
+        return _local_openai_catalog(pid)
     if url == "models.dev":                  # a vendor's own API: its models that write text and call tools
         from maxxing.engines import pricelist
         return [{"id": f"{pid}/{mid}", "name": m.get("name") or mid, "free": False}
@@ -425,6 +495,22 @@ def local_context_window(pid: str, name: str, margin: int = 0) -> int | None:
     return kokpit_window.told(f"{pid}/{name}", served_window(pid, name), margin, smart=True)
 
 
+_listed: dict[str, list] = {}
+
+
+def _engine_models(pid: str) -> list:
+    """The models a local engine lists now; what it listed last when it is too busy to answer; [] when it is off."""
+    url = get(pid)["openai"] + "/models"
+    try:
+        with urllib.request.urlopen(url, timeout=4) as r:
+            data = (json.loads(r.read()) or {}).get("data")
+        _listed[url] = data if isinstance(data, list) else []
+    except Exception as e:  # noqa: BLE001 - whatever holds that port, the page and the turn go on
+        if isinstance(getattr(e, "reason", None), ConnectionRefusedError):
+            _listed.pop(url, None)
+    return _listed.get(url, [])
+
+
 def served_window(pid: str, name: str) -> int | None:
     """Return the server's declared per-model context when available.
 
@@ -435,13 +521,7 @@ def served_window(pid: str, name: str) -> int | None:
         return _ollama_window(name)
     if pid not in LOCAL_ENGINE_ENDPOINTS:
         return None
-    provider = get(pid)
-    try:
-        with urllib.request.urlopen(provider["openai"] + "/models", timeout=2) as r:
-            models = (json.loads(r.read()) or {}).get("data") or []
-    except Exception:
-        return None
-    for m in models:
+    for m in _engine_models(pid):
         if not isinstance(m, dict) or (m.get("id") != name and name not in (m.get("aliases") or [])):
             continue
         args = (m.get("status") or {}).get("args") or []
@@ -468,15 +548,10 @@ def served_window(pid: str, name: str) -> int | None:
     return None
 
 
-def _local_openai_catalog(pid: str, p: dict) -> list[dict]:
-    try:
-        with urllib.request.urlopen(p["openai"] + "/models", timeout=1.5) as r:
-            data = (json.loads(r.read()) or {}).get("data") or []
-    except Exception:
-        return []
+def _local_openai_catalog(pid: str) -> list[dict]:
     return [{"id": f"{pid}/{m['id']}", "name": m.get("name") or m["id"], "free": True,
              "inference": m["id"].split("/", 1)[0] if pid == "delta" else pid}
-            for m in data if isinstance(m, dict) and isinstance(m.get("id"), str)
+            for m in _engine_models(pid) if isinstance(m, dict) and isinstance(m.get("id"), str)
             and "embed" not in m["id"].lower()]
 
 

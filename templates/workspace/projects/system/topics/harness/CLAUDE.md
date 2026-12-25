@@ -1,6 +1,6 @@
 # Topic harness
 
-Harness Maxxing itself: say "update" (or "is there a new version?"), "make a widget showing my
+Kokpit Hub itself: say "update" (or "is there a new version?"), "make a widget showing my
 site's visitors" or "add the freelance pack". Claude updates the product after your confirmation
 and adapts your workspace to the new version, builds your own dashboard widgets, pages and
 extensions, and installs starter packs.
@@ -46,7 +46,7 @@ extensions, and installs starter packs.
 
 The Update button (Settings -> Updates) runs the same preflight first. When it is simple it updates by
 itself, then the server verifies and opens a session here to apply the upgrade notes (steps 5-7). When
-something must be adapted, "Update with Harness" opens a session here with the preflight and the steps: adapt
+something must be adapted, "Update with Kokpit" opens a session here with the preflight and the steps: adapt
 each customization to its INTENT on the new code, never just pick a side.
 
 If the user says "update" and no new version exists, still check that every upgrade note up to

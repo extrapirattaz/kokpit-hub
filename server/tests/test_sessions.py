@@ -399,7 +399,7 @@ def test_topic_permission_deny_rules_and_turn_env(client, topic, mx):
     assert c["env"]["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
     # back to the global mode; protection, compaction and quiet start can be turned off
     client.patch(f"/api/workspace/projects/{project}/topics/{name}", json={"permission_mode": ""})
-    config.update_config(protect_secrets=False, auto_compact_tokens=0, claude_quiet_start=False)
+    config.update_config(permission_mode="bypass", protect_secrets=False, auto_compact_tokens=0, claude_quiet_start=False)
     client.post(f"/api/sessions/{s['id']}/messages", json={"text": "again NOTOOL"})
     wait_idle(client, s["id"])
     c = calls(mx)[-1]
@@ -1206,17 +1206,19 @@ def test_a_damaged_or_removed_open_sessions_file_never_takes_the_rev_back(client
     assert client.post("/api/sessions/open", json={"open": ["h"]}).json()["rev"] > held
 
 
-def test_a_session_moved_into_a_sandboxed_topic_follows_its_mode(client, topic):
+def test_a_session_moved_into_a_topic_follows_its_mode(client, topic):
     from maxxing import config, workspace
     from maxxing.sessions import runner
     client.post("/api/workspace/projects/acme/topics", json={"name": "safe"})
-    workspace.update_topic("acme", "safe", permission_mode="sandbox")
+    workspace.update_topic("acme", "safe", permission_mode="acceptEdits")
     s = client.post("/api/sessions", json={"path": topic, "message": "hello"}).json()
     wait_idle(client, s["id"])
     with store.edit(s["id"]) as m:                    # a cron's or an agent's session: a mode of its own
         m["permission_mode"] = "bypass"
     assert client.patch(f"/api/sessions/{s['id']}", json={"path": "projects/acme/topics/safe"}).status_code == 200
-    assert runner.effective_mode(store.read(s["id"]), config.load_config()) == "sandbox"
+    assert runner.effective_mode(store.read(s["id"]), config.load_config()) == "acceptEdits"
+    workspace.update_topic("acme", "safe", permission_mode="sandbox")                  # walls: a temporary environment only
+    assert runner.effective_mode(store.read(s["id"]), config.load_config()) == "auto"
 
 
 def test_old_archived_sessions_go_to_the_trash(client, topic):
@@ -1316,7 +1318,7 @@ def test_a_model_id_never_reads_as_an_option(client, topic):
     assert config.MODEL_RE.fullmatch("openrouter/z-ai/glm-4.6") and engines._MODEL_REF.fullmatch("claude-opus-4-1")
 
 
-def test_a_side_question_in_a_sandboxed_topic_reads_inside_its_walls(client, topic, mx, monkeypatch):
+def test_a_side_question_in_a_temporary_environment_reads_inside_its_walls(client, topic, mx, monkeypatch):
     from maxxing import agent_guard
     from maxxing.sessions import store
     sid = client.post("/api/sessions", json={"path": topic, "message": "build the thing NOTOOL"}).json()["id"]
@@ -1325,7 +1327,7 @@ def test_a_side_question_in_a_sandboxed_topic_reads_inside_its_walls(client, top
     real = agent_guard.topic_policy
     monkeypatch.setattr(agent_guard, "topic_policy", lambda p, c="": seen.append(p) or real(p, c))
     monkeypatch.setattr(agent_guard, "available", lambda fresh=False: {"ok": True, "missing": []})
-    store.update(sid, permission_mode="sandbox")
+    store.update(sid, permission_mode="sandbox", temp_box=str(mx["ws"] / topic))
     assert client.post(f"/api/sessions/{sid}/ask", json={"question": "where?"}).status_code == 200
     assert seen == [topic]
     argv = calls(mx)[-1]["argv"]

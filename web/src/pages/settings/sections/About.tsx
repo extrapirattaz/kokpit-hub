@@ -20,6 +20,12 @@ export function AboutSection() {
             {v ? <span className="text-sm font-medium tabular-nums">{t('about.version', { version: v.version })}</span> : <Skeleton className="h-5 w-32" />}
             <Link to="/settings/updates" className="text-sm text-primary hover:underline pointer-coarse:inline-flex pointer-coarse:min-h-10 pointer-coarse:items-center">{t('about.checkUpdates')}</Link>
           </div>
+          {/* the attribution the licence asks to keep (NOTICE.md, 1 and 2) */}
+          <p className="text-sm text-muted-foreground" data-testid="about-origin">
+            {t('about.origin', { v: v?.base_version || '' })}{' '}
+            <a href="https://github.com/makushingu/harness-maxxing" target="_blank" rel="noreferrer" className="text-primary hover:underline">github.com/makushingu/harness-maxxing</a>
+            {' · © 2026 Harness Maxxing - FEU and RomainPlus'}
+          </p>
           <div className="flex flex-wrap gap-2">
             <Button variant="outline" size="sm" asChild>
               <Link to="/docs"><BookOpen /> {t('nav.docs')}</Link>

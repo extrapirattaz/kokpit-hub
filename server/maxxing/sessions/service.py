@@ -223,12 +223,18 @@ def public(meta: dict, exits_waiting: dict[str, dict] | None = None) -> dict:
             "browser_asks": _browser_waiting(m["id"]),
             "browser_exit": _exit_waiting(m["id"]) if exits_waiting is None else exits_waiting.get(m["id"]),
             "device_asks": _devices_waiting(m["id"]), "compact_tokens": _own_compact(m),
-            "engine": _thread_engine(m), "engine_choice": _text(m.get("engine_choice")),
+            "engine": _thread_engine(m), "engine_choice": _choice(m),
             # the engines its turns ran on (its total mixes their ways of counting when there are several)
             "engines_used": sorted(k for k in (m.get("engine_usage") or {}) if isinstance(k, str))
             if isinstance(m.get("engine_usage"), dict) else [],
             "temp_box": m.get("temp_box") or None,
-            "full_access": bool(m.get("full_access")), "chat_tools": bool(m.get("chat_tools"))}
+            "full_access": bool(m.get("full_access")), "permission": _text(m.get("permission")), "on": _text(m.get("on")),
+            "chat_tools": bool(m.get("chat_tools"))}
+
+
+def _choice(m: dict) -> str:
+    """The harness of the conversation's own ("" = the one of the whole of Harness)."""
+    return _text(m.get("harness")) or _text(m.get("engine_choice"))
 
 
 def _own_compact(m: dict) -> int | None:
@@ -438,7 +444,8 @@ def create_session(path: str, message: str | None = None, title: str | None = No
                    sender: dict | None = None, shown: str | None = None, push: bool = True,
                    budget_usd: float | None = None, mcp_loaded: list[str] | None = None, harness: str = "",
                    temp_box: bool = False, full_access: bool = False, chat_tools: bool = False,
-                   chat_member: str = "", engine: str | None = None) -> dict:
+                   chat_member: str = "", engine: str | None = None, permission: str = "",
+                   on: str = "") -> dict:
     """Its turns run on the active engine of the moment (Settings -> Engine), unless `harness` (or `engine`) names
     another one.
     `mcp_loaded`: MCP servers loaded in every turn of it (an agent's pinned servers, agents.py; `maxxing mcp load`).
@@ -452,6 +459,8 @@ def create_session(path: str, message: str | None = None, title: str | None = No
     `temp_box`: a temporary environment: the turns work in a folder of their own, with every right there and none
     outside (agent_guard.temp_policy); the folder goes when the session is archived or deleted.
     `full_access`: "Allow everything" (update_session) from the first turn.
+    `permission`: the harness's own permission mode (engines.permissions; "" = its automatic one).
+    `on`: "pc" = the harness runs on the computer of the project (pc_run.py), "" = on this server.
     `chat_tools`: a Chat with tools and Internet (Talk page): left out of the Work list, gone for good once closed;
     `chat_member`: the member whose Work it is ("" = the owner's)."""
     try:
@@ -460,7 +469,6 @@ def create_session(path: str, message: str | None = None, title: str | None = No
     except ValueError as e:
         raise SessionError(400, "bad_path", str(e)) from None
     if harness:
-        from .. import engines
         if harness not in engines.registry():
             raise SessionError(400, "bad_harness", f"Unknown harness: {harness}")
     if message and (message or "").strip():
@@ -478,6 +486,10 @@ def create_session(path: str, message: str | None = None, title: str | None = No
         meta["harness"] = harness
     if full_access:
         meta["full_access"] = True
+    if permission:
+        meta["permission"] = _check_permission(engines.of_session(meta, config.load_config()), permission)
+    if on:
+        meta["on"] = on
     if chat_tools:
         meta["chat_tools"] = True
         if chat_member:
@@ -935,11 +947,18 @@ def _signal(pid: int, sig: int) -> None:
         pass
 
 
+def _check_permission(engine: str, permission: str) -> str:
+    if permission not in [p["id"] for p in engines.permissions(engine)]:
+        raise SessionError(400, "bad_permission", f"{engines.caps(engine)['label']} has no permission mode {permission!r}")
+    return permission
+
+
 def update_session(sid: str, title: str | None = None, model: str | None = None,
                    archived: bool | None = None, notify: bool | None = None,
                    plan_mode: bool | None = None, favorite: bool | None = None,
                    path: str | None = None, effort: str | None = None, push: bool | None = None,
-                   full_access: bool | None = None, engine: str | None = None) -> dict:
+                   full_access: bool | None = None, engine: str | None = None,
+                   permission: str | None = None, on: str | None = None) -> dict:
     """`engine`: the session's own engine for its next turns ("" = back to the engine of the whole of Harness). A model
     the new engine does not run is dropped with it (its default answers), unless `model` names another one."""
     cur = _require(sid)
@@ -958,16 +977,20 @@ def update_session(sid: str, title: str | None = None, model: str | None = None,
             m["title"] = title.strip()[:120]
         if model is not None:
             m["model"] = model
-        if engine is not None and engine != _text(m.get("engine_choice")):
+        if engine is not None and engine != _choice(m):
             cfg = config.load_config()
             was = engines.of_session(m, cfg)
+            m.pop("harness", None)
             if engine:
                 m["engine_choice"] = engine
             else:
                 m.pop("engine_choice", None)
             now, mdl = engines.of_session(m, cfg), _text(m.get("model"))
-            # a bare id is a model of the old engine's own provider (Codex's gpt-5 is no Claude model): dropped too
-            if model is None and (not engines.model_fits(now, mdl) or (now != was and mdl and not engines.provider_of(mdl))):
+            if now != was:                           # each harness has its own permission modes
+                m.pop("permission", None)
+            # a bare id is a model of the old engine's own provider (Codex's gpt-5 is no Claude model): dropped too. A
+            # local model the new harness cannot use stays: the turn says why, and switching back finds it again
+            if model is None and not engines.mismatch(now, mdl) and (not engines.model_fits(now, mdl) or (now != was and mdl and not engines.provider_of(mdl))):
                 m["model"] = ""
         if effort is not None:
             m["effort"] = effort
@@ -990,6 +1013,10 @@ def update_session(sid: str, title: str | None = None, model: str | None = None,
                 m["plan_ready"] = False
         if full_access is not None:              # "Allow everything": root commands too, until turned off
             m["full_access"] = bool(full_access)
+        if permission is not None:
+            m["permission"] = _check_permission(engines.of_session(m, config.load_config()), permission) if permission else ""
+        if on is not None:
+            m["on"] = on
     if renamed and cur.get("worktree"):
         from .. import worktrees
         worktrees.rename_for_title(sid, title.strip()[:120])
@@ -1150,6 +1177,7 @@ def handoff(sid: str) -> dict:
                          # what limited this session limits its continuation (a pull request read in plan mode...)
                          plan_mode=bool(meta.get("plan_mode")), permission_mode=meta.get("permission_mode") or "",
                          engine=_text(meta.get("engine_choice")))
+    new.update({k: meta[k] for k in ("harness", "permission", "on") if meta.get(k)})     # its harness, there, its rights
     if meta.get("budget_usd"):
         new["budget_usd"] = meta["budget_usd"]
     if meta.get("favorite"):                 # the continuation stays in the user's favorites

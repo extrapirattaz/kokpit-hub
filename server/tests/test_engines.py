@@ -170,7 +170,7 @@ def test_an_opencode_session_runs_through_its_helper_and_resumes_its_thread(clie
     assert "-s" not in first["argv"] and first["argv"][first["argv"].index("-m") + 1] == "openrouter/openrouter/free"
     assert first["xdg"].startswith(str(mx["state"]))           # OpenCode's data under Harness' state
     assert first["pwd"] == first["cwd"]                         # OpenCode's project = $PWD: the topic, never ours
-    assert "[Harness:" not in first["prompt"]                   # a new session: nothing to catch up on
+    assert "[Kokpit:" not in first["prompt"]                   # a new session: nothing to catch up on
     client.post(f"/api/sessions/{s['id']}/messages", json={"text": "again"})
     done = _turns(client, s["id"], 2)
     second = _calls(oc)[1]
@@ -374,7 +374,7 @@ def test_claude_code_without_its_executable_is_not_ready(client, oc, mx, monkeyp
     from maxxing.api import engines as api_engines
     monkeypatch.setenv("MAXXING_CLAUDE_BIN", str(mx["tmp"] / "no-claude"))   # the installer went on without it
     cc = next(e for e in client.get("/api/engines").json()["engines"] if e["id"] == "claude-code")
-    assert cc["installed"] is False and "install" in cc["needs"] and not cc["ready"]
+    assert cc["installed"] is None and "install" in cc["needs"] and not cc["ready"]
     with pytest.raises(ValueError, match="maxxing deps update claude"):
         api_engines.check_switch("claude-code")
 
@@ -438,7 +438,7 @@ def test_rules_hold_inside_the_sandbox_only_on_these_engines():
     assert engines.unsupported("claude-code", agent=True, guard=True, tools=(["Bash(rm:*)"], [])) == ""
     assert engines.driver("claude-code").enforces(walled=False)["deny"] == "native"
     assert engines.limits("codex", rules=True) == ["Codex does not apply the deny rules or Protect the secrets "
-                                                   "outside Sandbox mode."]
+                                                   "outside a sandbox."]
     assert engines.limits("claude-code", rules=True) == []
 
 
@@ -1363,7 +1363,7 @@ def test_codex_hides_the_secrets_in_sandbox_mode_only_and_says_so_once(client, t
     done = wait_idle(client, s["id"])
     assert done["state"] == "idle", _notes(client, s["id"])
     assert "sk-openai-test" in "".join(_texts(client, s["id"]))                    # not applied outside the Sandbox
-    note = "Codex does not apply the deny rules or Protect the secrets outside Sandbox mode."
+    note = "Codex does not apply the deny rules or Protect the secrets outside a sandbox."
     assert _notes(client, s["id"]).count(note) == 1
     client.post(f"/api/sessions/{s['id']}/messages", json={"text": "again"})
     _turns(client, s["id"], 2)

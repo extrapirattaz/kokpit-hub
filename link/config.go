@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/netip"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -22,7 +23,7 @@ const (
 	logName       = "harness-link.log"
 	lockName      = "harness-link.lock"
 	runningName   = "harness-link.server" // the server of the running app (functions.go: allow / deny act on it)
-	serversName   = "servers.json" // every Harness Maxxing this computer is paired with; config.json = the one in use
+	serversName   = "servers.json" // every Kokpit Hub this computer is paired with; config.json = the one in use
 )
 
 // Trailer is the pairing data the server appends to the generic binary.
@@ -65,7 +66,8 @@ func ensureDir(dir string) error {
 	return nil
 }
 
-// validateServer accepts https URLs, and plain http only for 127.0.0.1 / localhost.
+// validateServer accepts https URLs, and plain http only for this computer and an address of a private network (a server
+// at home without a certificate: the same rule as Kokpit's Windows app).
 // It returns the URL without a trailing slash.
 func validateServer(s string) (string, error) {
 	u, err := url.Parse(strings.TrimSpace(s))
@@ -79,7 +81,7 @@ func validateServer(s string) (string, error) {
 	case "https":
 	case "http":
 		h := u.Hostname()
-		if h != "127.0.0.1" && h != "localhost" {
+		if a, err := netip.ParseAddr(h); h != "localhost" && (err != nil || !a.IsLoopback() && !a.IsPrivate()) {
 			return "", errors.New("server URL must use https")
 		}
 	default:
@@ -180,7 +182,7 @@ func deleteConfig(dir string) error {
 	return removeFile(filepath.Join(dir, configName))
 }
 
-// ---- several Harness Maxxing servers ----
+// ---- several Kokpit Hub servers ----
 // servers.json keeps every pairing (one per server); config.json stays the pairing in use, so older versions,
 // `update` and the functions still read one file. A computer paired before this list existed has only config.json.
 

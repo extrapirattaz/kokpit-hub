@@ -531,7 +531,7 @@ def _code_archive(dest: Path) -> None:
     r = subprocess.run(["tar", "-cf", str(dest), "-C", str(code), "--exclude=./.git", "--exclude=./server/.venv",
                         "--exclude=./web/node_modules", "--exclude=__pycache__", "."], capture_output=True, timeout=600)
     if r.returncode != 0:
-        raise HubError("cannot pack the code of this Harness: " + r.stderr.decode("utf-8", "replace")[-200:], "pack_failed", 500)
+        raise HubError("cannot pack the code of this Kokpit: " + r.stderr.decode("utf-8", "replace")[-200:], "pack_failed", 500)
 
 
 def _push_code(name: str, log) -> None:
@@ -804,7 +804,7 @@ def update_account(aid: str) -> dict:
             _push_code(name, log)
             _install(name, log)
             if incus.exec_(name, ["maxxing", "managed", "status"], timeout=60, env={"HOME": "/root"})[0] != 0:
-                raise HubError("Harness does not answer after the update", "unhealthy", 500)
+                raise HubError("Kokpit does not answer after the update", "unhealthy", 500)
             _apply_doc(name, document(account(aid)))
         except Exception as e:      # noqa: BLE001 - whatever stopped it, the snapshot goes back
             log.write(f"[hub] update failed: {e} - putting the snapshot back\n".encode())

@@ -13,18 +13,19 @@ from typing import Literal
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from .. import claude_auth, claude_models, claude_update, config
+from .. import claude_auth, claude_models, claude_update, config, harness_update
 from ..security import no_cloud, require_auth
 from .. import engines
 from ..engines import accounts, claude_code
 from ..sessions import service, spawn
+from ..sessions.runner import effective_mode
 
 router = APIRouter(prefix="/api/claude", tags=["claude"], dependencies=[Depends(require_auth)])
 
 TEST_MODEL = "haiku"          # Claude Code's name for its newest Haiku
 TEST_PROMPT = "Reply with the single word: ok"
 TEST_TIMEOUT_S = 90
-PERMISSION_MODES = ("bypass", "sandbox", "acceptEdits", "default", "ask")
+PERMISSION_MODES = ("auto", "bypass", "sandbox", "acceptEdits", "default", "ask")
 SECRET_FOR = {"oauth_token": "claude_oauth_token", "api_key": "anthropic_api_key"}
 _version_cache: dict[str, tuple[float, str | None]] = {}
 
@@ -143,6 +144,7 @@ async def startup() -> None:
     if os.environ.get("MAXXING_AUTH_CHECK", "1") != "0":
         _task = asyncio.create_task(_checker())
     claude_update.start()
+    harness_update.start()
     claude_models.start()
 
 
@@ -152,6 +154,7 @@ async def shutdown() -> None:
         _task.cancel()
         _task = None
     claude_update.stop()
+    harness_update.stop()
     claude_models.stop()
 
 
@@ -164,7 +167,7 @@ async def status():
             "auth": await asyncio.to_thread(auth_status),
             "default_model": cfg.get("default_model") or "",
             "subagent_model": cfg.get("subagent_model") or "",
-            "permission_mode": cfg.get("permission_mode") or "bypass",
+            "permission_mode": effective_mode({}, cfg),
             "auto_compact_tokens": config.int_setting(cfg, "auto_compact_tokens"),
             "idle_compact_tokens": config.int_setting(cfg, "idle_compact_tokens"),
             "idle_compact_after_s": config.int_setting(cfg, "idle_compact_after_s"),
@@ -259,20 +262,12 @@ async def settings(body: SettingsIn):
     if body.permission_mode is not None:
         if body.permission_mode not in PERMISSION_MODES:
             raise HTTPException(400, detail={"error": "invalid",
-                                             "message": "permission_mode: bypass, sandbox, acceptEdits, default or ask"})
+                                             "message": "permission_mode: auto, bypass, acceptEdits, default or ask"})
         changes["permission_mode"] = body.permission_mode
     for key in ("auto_compact_tokens", "idle_compact_tokens", "idle_compact_after_s", "smart_resume_tokens",
                 "protect_secrets", "short_titles", "short_titles_model", "claude_auto_update"):
         if getattr(body, key) is not None:
             changes[key] = getattr(body, key)
-    if "permission_mode" in changes:
-        # a mode is chosen (full access too, the default, which _chosen never writes): the install's sandbox
-        # fallback warning is answered - a key taken out of the config is not written back
-        with config._lock:                # noqa: SLF001 - one writer at a time, as update_config
-            cfg = config.load_config()
-            cfg.pop("sandbox_fallback", None)
-            cfg.update(changes)
-            config.save_config(cfg)
-    elif changes:
+    if changes:
         config.update_config(**changes)
     return {"ok": True}

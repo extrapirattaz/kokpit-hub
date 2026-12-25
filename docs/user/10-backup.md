@@ -53,7 +53,7 @@ credentials, logs, `attachments/`, `.git`, `node_modules`, virtual environments,
 ## Setup (Settings -> Backup)
 
 1. On GitHub, create a **fine-grained personal access token**:
-   - Repository access: only the backup repository (or all repositories if you want Claude
+   - Repository access: only the backup repository (or all repositories if you want Kokpit
      Maxxing to create it);
    - Permissions: **Contents: read and write**, **Metadata: read**; add **Administration: read and
      write** only if the repository must be created for you.
@@ -73,10 +73,10 @@ Settings -> Backup.
 - On a **new server** (no session started yet) `maxxing backup restore --from` brings everything back as it was,
   jobs and extensions on; `--hold` keeps off what is described below, and the installer's restore (`RESTORE_FROM`)
   always uses it, then asks before turning anything on. On a server **already in use**, code that runs on the server comes back
-  **turned off**: scheduled jobs (shell or Claude) this server does not
+  **turned off**: scheduled jobs (shell or Kokpit) this server does not
   already have exactly the same and turned on (a job that is off here stays off), and extensions any of whose code files the restore writes (turned off before their
   files are written: their code never runs, even for a moment); Claude Code `hooks` and the other settings that run
-  a command or redirect Claude (`statusLine`, `apiKeyHelper`, `env`, project MCP servers...) are
+  a command or redirect Kokpit (`statusLine`, `apiKeyHelper`, `env`, project MCP servers...) are
   removed from restored `.claude/settings.json` files (kept in `hooks-held.json` in the restore's trash folder); files
   the backup list of this server does not cover (a `.mcp.json`, a script...) are not written but kept aside in the
   `outside` folder of the restore's trash; local MCP servers (a command Claude Code starts at every turn) are
@@ -93,7 +93,7 @@ Settings -> Backup.
 ## Moving to a new server
 
 ```bash
-curl --proto '=https' --tlsv1.2 -fsSL https://get.harness-maxxing.com | RESTORE_FROM=owner/name RESTORE_TOKEN=<token> bash
+curl --proto '=https' --tlsv1.2 -fsSL https://raw.githubusercontent.com/extrapirattaz/kokpit-hub/kokpit/install.sh | RESTORE_FROM=owner/name RESTORE_TOKEN=<token> bash
 ```
 
 The installer restores your memory, settings and jobs. Scheduled jobs, extensions, Claude Code hooks, local MCP

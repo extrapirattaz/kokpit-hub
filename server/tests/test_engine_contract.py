@@ -215,7 +215,7 @@ def test_a_fresh_turn_of_claude_code_is_one_stream_json_command(mx, monkeypatch)
                    "--mcp-config", "--permission-prompt-tool", "--agents"):
         assert absent not in a
     assert plan.env["MAXXING_SESSION"] == "s1" and plan.env["OTHER"] == "no"      # the spec's env is added
-    assert plan.env["BASH_MAX_OUTPUT_LENGTH"] == str(claude_code.BASH_OUTPUT_MAX)
+    assert plan.env["CLAUDE_CODE_MCP_STARTUP_WAIT_MS"] == str(claude_code.MCP_WAIT_MS) and "BASH_MAX_OUTPUT_LENGTH" not in plan.env
 
 
 def test_a_resumed_turn_with_everything_asked_for(mx, monkeypatch):

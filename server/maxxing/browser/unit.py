@@ -56,7 +56,7 @@ def apparmor_profile(chrome: Path | None) -> str:
     """The profile: the unit's mount point and the real path of every Chromium revision in the same folder."""
     base = str(chrome.parent.parent.parent).lstrip("/") if chrome else "var/lib/claude-maxxing/tools/browsers"
     where = "/{opt/mxchrome,%s/chromium-*/chrome-linux*}/chrome" % base   # chrome-linux64, chrome-linux-arm64...
-    return f"""# Harness Maxxing: lets the Chromium of the Harness Browser create user namespaces (its sandbox) on Ubuntu 24.04+
+    return f"""# Kokpit Hub: lets the Chromium of the Kokpit Browser create user namespaces (its sandbox) on Ubuntu 24.04+
 abi <abi/4.0>,
 include <tunables/global>
 profile {APPARMOR_NAME} {where} flags=(unconfined) {{
@@ -419,7 +419,7 @@ async def start(slug: str, profile: Path, run: Path, policy: dict, downloads: Pa
         props.append(f"BindPaths={downloads}:/mxdownloads")
     # in the turns' slice (CPU priorities on): its weight then counts against turns, never against the web server
     cmd = ["systemd-run", "--quiet", "--collect", "--unit", unit_name(slug), *cpu.turn_slice_args(), "--description",
-           f"Harness Maxxing: Harness Browser ({slug})"]
+           f"Kokpit Hub: Kokpit Browser ({slug})"]
     for p in props:
         cmd += ["-p", p]
     cmd += ["/bin/sh", "/mxhost.sh", *args]

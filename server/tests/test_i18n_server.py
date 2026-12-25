@@ -126,7 +126,7 @@ def test_the_configured_language_is_used(mx):
     assert widgets.t("Tasks") == "Aufgaben" and widgets.t("not a known text") == "not a known text"
     assert widgets.ago(None) == "Nie" and widgets._form("ago", v="3 min") == "vor 3 min"
     assert twofactor._w("expires", m=5) == "Läuft in 5 Min. ab."
-    assert push._TEXT.get(config.language())["done"] == "Harness ist fertig"
+    assert push._TEXT.get(config.language())["done"] == "Kokpit ist fertig"
     assert team._me()["name"] == "Ich"
     assert smartupdate._reply_in() == "\n\nAnswer me in German."
     assert gateway._w("stopped") == "⏹ Gestoppt." and gateway._w("stopped", lang="xx") == "⏹ Stopped."

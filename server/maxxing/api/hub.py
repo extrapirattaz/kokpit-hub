@@ -234,7 +234,7 @@ async def managed_enter(request: Request, t: str = ""):
         raise HTTPException(403, detail={"error": "bad_link", "message": "This link is no longer valid: ask for a new one"})
     from .. import feed
     await asyncio.to_thread(feed.post, "Your administrator opened your account",
-                            "The administrator of your organization signed in to this Harness from the Accounts page.",
+                            "The administrator of your organization signed in to this Kokpit from the Accounts page.",
                             "warning", "accounts")
     resp = RedirectResponse("/", status_code=303)
     security.set_cookie(resp, request)

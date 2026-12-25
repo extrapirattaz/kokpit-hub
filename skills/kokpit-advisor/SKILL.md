@@ -11,7 +11,8 @@ Answer in the owner's language. Plan first; start nothing before the owner says 
 - Local models really installed: `maxxing local-models status` (name, kind, engine).
 - Engines and cloud models set up on this server: `maxxing status`. Cloud models run through their own CLI
   (Claude Code, Codex, OpenCode), signed in by the owner; never ask for their keys.
-- Only propose what is there. Say what a missing piece would add, do not install it unasked.
+- Only propose what is there. Say what a missing piece would add, do not install it unasked. Once the
+  owner says yes: `maxxing engines install <engine>` (a harness), `maxxing local-models pull <name>` (a model).
 
 ## 2. Ground each choice
 Use published results (model card, benchmark page) read now, or a measure made on this server, and give the source

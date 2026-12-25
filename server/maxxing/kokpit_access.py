@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Iterator
 from zoneinfo import ZoneInfo
 
-from . import config
+from . import config, security
 
 CHAT_MODES = ("chat", "work", "code", "advisers")    # the modes of a conversation kept in kokpit.db
 # tools: Work with tools, always in a sandbox that goes with the conversation (api/kokpit.py, talk-tools)
@@ -269,19 +269,21 @@ def update_member(mid: str, changes: dict) -> dict:
             c.execute(f"UPDATE members SET {key}=? WHERE id=?", (value, mid))
         if "password" in sets or "role" in sets:   # a new password or role: every device signs in again
             c.execute("DELETE FROM devices WHERE member=?", (mid,))
-        return _member(_require(c, mid))
+        member = _member(_require(c, mid))
+    if "password" in sets or role != "admin" or sets.get("paused"):      # and an admin's browsers (outside `c`: one lock at a time)
+        security.end_signins_of(mid)
+    return member
 
 
 def _by_password(name: object, password: object) -> sqlite3.Row | None:
     """The account behind a name and its password; None when either is wrong (scrypt runs either way)."""
-    from .security import verify_password
     if not isinstance(name, str) or not isinstance(password, str) or len(password) > 200:
         return None
     with db() as c:
         row = c.execute("SELECT * FROM members WHERE removed=0 AND lower(name)=lower(?) AND password!=''",
                         (" ".join(name.split())[:40],)).fetchone()
     stored = row["password"] if row else "scrypt$16384$8$1$" + "00" * 16 + "$" + "00" * 32   # same time when unknown
-    return row if verify_password(password, stored) and row is not None else None
+    return row if security.verify_password(password, stored) and row is not None else None
 
 
 def login(name: object, password: object, device_name: object) -> str:
@@ -361,6 +363,7 @@ def remove_member(mid: str) -> None:
         c.execute("UPDATE members SET removed=1 WHERE id=?", (mid,))
         c.execute("DELETE FROM devices WHERE member=?", (mid,))
         c.execute("DELETE FROM codes WHERE member=?", (mid,))
+    security.end_signins_of(mid)
 
 
 def new_code(mid: str) -> str:

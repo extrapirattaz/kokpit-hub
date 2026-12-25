@@ -530,6 +530,11 @@ async def kno_connect():
     return await _project(projects.kno_connect)
 
 
+@router.post("/api/kokpit/kno/disconnect", dependencies=OWNER)
+async def kno_disconnect():
+    return await _project(projects.kno_disconnect)
+
+
 @router.post("/api/kokpit/projects", dependencies=OWNER)
 async def project_new(request: Request):
     body = await _body(request, 8192)
@@ -547,7 +552,10 @@ async def project_edit(name: str, request: Request):
         if kid and kno is None:
             raise HTTPException(404, detail={"error": "not_found", "message": "Unknown KNO project"})
     folder = body.get("folder")
-    return await _project(projects.update, name, None if folder is None else str(folder), kno)
+    pc = body.get("pc", False)
+    if not (pc is False or pc is None or isinstance(pc, dict)):
+        raise HTTPException(422, detail={"error": "invalid", "message": "pc: a computer and its folder"})
+    return await _project(projects.update, name, None if folder is None else str(folder), kno, pc)
 
 
 @router.get("/api/kokpit/projects/{name}", dependencies=OWNER)
@@ -572,6 +580,29 @@ async def folders(path: str = ""):
             raise projects.ProjectError(403, "refused", str(e)) from None
         return {"path": str(here), "parent": str(here.parent) if here.parent != here else "", "folders": subs}
     return await _project(walk)
+
+
+class FolderIn(BaseModel):
+    parent: str = Field(min_length=1, max_length=4000)
+    name: str = Field(min_length=1, max_length=120)
+
+
+@router.post("/api/kokpit/folders", dependencies=OWNER)
+async def new_folder(body: FolderIn):
+    """A new folder in `parent`, for a project."""
+    def make() -> dict:
+        name = body.name.strip()
+        if not name or name in (".", "..") or "/" in name or "\0" in name:
+            raise projects.ProjectError(422, "invalid", "This is not a folder name")
+        p = Path(projects._folder(body.parent)) / name
+        try:
+            p.mkdir()
+        except FileExistsError:
+            raise projects.ProjectError(409, "taken", f"{p} is already there") from None
+        except OSError as e:
+            raise projects.ProjectError(403, "refused", str(e)) from None
+        return {"path": str(p)}
+    return await _project(make)
 
 
 # ---- the owner's own conversations (Talk page): the same local models, no limit ---------------------------

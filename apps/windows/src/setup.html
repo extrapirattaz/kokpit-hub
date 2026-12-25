@@ -14,11 +14,15 @@
   label.check { display: flex; gap: .5rem; align-items: center; }
   p { margin: 0; color: #D9694A; min-height: 1.5rem; }
   label.check[hidden] { display: none; }
+  #hubs { display: grid; gap: .5rem; color: #B5AB9C; }
+  #hubs button { text-align: left; }
+  #hubs small { display: block; font-weight: 400; }
 </style>
 </head>
 <body>
 <form id="form">
   <h1>Kokpit</h1>
+  <div id="hubs" aria-live="polite"><span id="looking">Looking for your Kokpit Hub on this network…</span></div>
   <label for="address" id="label">Address of your Kokpit Hub server</label>
   <input id="address" placeholder="https://my-server.example" required autofocus>
   <label class="check"><input type="checkbox" id="owner"> <span id="ownerText">I am the owner: open the control room</span></label>
@@ -30,11 +34,28 @@
   if (fr) {
     document.documentElement.lang = "fr";
     label.textContent = "Adresse de ton serveur Kokpit Hub";
+    looking.textContent = "Recherche de ton Kokpit Hub sur ce réseau…";
     ownerText.textContent = "Je suis le propriétaire : ouvrir la salle de contrôle";
   }
+  const open = (url) => window.ipc.postMessage((owner.checked ? "owner " : "member ") + url);
+  // the program answers window.ipc's "find" with the Hubs of this network: [{name, url}]
+  window.found = (list) => {
+    if (!list.length) return void (looking.textContent = fr ? "Aucun Hub trouvé sur ce réseau : tape son adresse." : "No Hub found on this network: type its address.");
+    looking.textContent = fr ? "Trouvé sur ce réseau :" : "Found on this network:";
+    for (const hub of list) {
+      const b = document.createElement("button"), where = document.createElement("small");
+      b.type = "button";
+      b.textContent = (fr ? "Ouvrir " : "Open ") + hub.name;
+      where.textContent = hub.url;
+      b.append(where);
+      b.onclick = () => open(hub.url);
+      hubs.append(b);
+    }
+  };
+  window.ipc.postMessage("find");
   form.onsubmit = (event) => {
     event.preventDefault();
-    window.ipc.postMessage((owner.checked ? "owner " : "member ") + address.value.trim());
+    open(address.value.trim());
     // the program answers by opening the server; if nothing happens, the address was refused
     setTimeout(() => { error.textContent = fr ? "Adresse https attendue (http seulement sur le réseau local)." : "Enter an https address (plain http only on your local network)."; }, 400);
   };

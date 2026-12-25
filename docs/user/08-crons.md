@@ -1,9 +1,9 @@
 ---
-section: Using Harness Maxxing
+section: Using Kokpit Hub
 ---
 # Scheduled jobs (Crons)
 
-**Settings -> Crons** runs things on a schedule: a **shell command** or a **Harness prompt** in a
+**Settings -> Crons** runs things on a schedule: a **shell command** or a **Kokpit prompt** in a
 topic. Each run is recorded (status, duration, output) and can be reported on Telegram. (Crons used to be a
 page of the sidebar; old links to `/crons` open Settings -> Crons.)
 
@@ -20,20 +20,20 @@ Click **New job** and fill in:
 | Name | short label |
 | Schedule | **Repeat**: a cron expression; the editor shows it in words and lists the next runs. **Once**: a date and time (see [One-time jobs](#one-time-jobs)) |
 | Catch up a missed run | repeating jobs: run once a run missed while the server was off (on by default, see below) |
-| Type | **Shell** (a command run with bash) or **Harness prompt** (a prompt sent to a session in a topic: a *Claude job* on this page) |
+| Type | **Shell** (a command run with bash) or **Kokpit prompt** (a prompt sent to a session in a topic: a *Kokpit job* on this page) |
 | Shell command | shell: e.g. `/root/maxxing/projects/acme/scripts/report.sh` |
-| Topic, prompt, model | Claude: where the session runs (follows a rename of the topic or its project), what to do, which model |
-| Reuse session | Claude: keep one session across runs (it accumulates context) instead of a new session each time |
-| Permission mode | Claude: what Claude may do in this job. *Same as the topic (or the global setting)* by default; pick a stricter one for a job that reads content from outside - see [Settings and keys](settings-and-keys#permission-mode). Unattended: what the mode does not allow is refused (in **Ask me**, the request goes to the notifications and Telegram, and is denied without an answer) |
+| Topic, prompt, model | Kokpit: where the session runs (follows a rename of the topic or its project), what to do, which model |
+| Reuse session | Kokpit: keep one session across runs (it accumulates context) instead of a new session each time |
+| Permission mode | Kokpit: what Kokpit may do in this job. *Same as the topic (or the global setting)* by default; pick a stricter one for a job that reads content from outside - see [Settings and keys](settings-and-keys#permission-mode). Unattended: what the mode does not allow is refused (in **Ask me**, the request goes to the notifications and Telegram, and is denied without an answer) |
 | Report | Telegram report: never, on failure (default), always |
-| Budget per run | Claude: the most this job may spend in one run, in dollars. Empty = no cap (the default). Claude stops the run once it has spent that much; the history, the notifications and the Telegram report then say *stopped (budget per run reached)* and the run is not started again. Not for an [agent](agents)'s schedule: its own daily budget decides |
-| Run only if… | Claude: an optional shell command run first, in the topic folder, without Claude (60 seconds at most). When it ends with code 0 the prompt runs, with what the command printed added to it; with code 1 the run is skipped - no session, no cost, no notification, *Skipped · Nothing to do* in the history; any other code is a failure. Example: `test -n "$(ls inbox/)"` runs the job only when the inbox folder has something |
-| If the engine stops, carry on with | Claude: engines tried in order when the job stops on its engine's usage limit or an API error, e.g. `codex, claude-code:sonnet` (empty = the list of [Settings -> Engine](engines), itself empty by default) |
+| Budget per run | Kokpit: the most this job may spend in one run, in dollars. Empty = no cap (the default). Kokpit stops the run once it has spent that much; the history, the notifications and the Telegram report then say *stopped (budget per run reached)* and the run is not started again. Not for an [agent](agents)'s schedule: its own daily budget decides |
+| Run only if… | Kokpit: an optional shell command run first, in the topic folder, without Kokpit (60 seconds at most). When it ends with code 0 the prompt runs, with what the command printed added to it; with code 1 the run is skipped - no session, no cost, no notification, *Skipped · Nothing to do* in the history; any other code is a failure. Example: `test -n "$(ls inbox/)"` runs the job only when the inbox folder has something |
+| If the engine stops, carry on with | Kokpit: engines tried in order when the job stops on its engine's usage limit or an API error, e.g. `codex, claude-code` (empty = the list of [Settings -> Engine](engines), itself empty by default) |
 | Timeout | maximum duration (default 1 hour) |
 | Retries after a failure | shell: try a failed command again, up to 5 times (none by default) |
 
 **Run now** starts a job immediately. The history shows the last runs with their output tail; for
-Claude jobs, a link opens the session.
+Kokpit jobs, a link opens the session.
 
 ## One-time jobs
 
@@ -41,11 +41,11 @@ For a reminder or a single task ("remind me in 30 minutes", "tomorrow at 9, chec
 **Once** in the editor and pick a date and time (in the time zone of Settings -> General). The job runs once at that
 minute, then turns itself off and shows **Done** in the list (its history stays). With **Delete the job once it ran**,
 it is removed instead (`maxxing cron deleted` still lists it). To use it again, give it a new date and switch it on.
-Harness creates such jobs when you ask in a session.
+Kokpit creates such jobs when you ask in a session.
 
 ## Missed runs and retries
 
-**Catch-up.** If the server was off (or the cron daemon stopped) when a job should have run, Harness Maxxing runs it
+**Catch-up.** If the server was off (or the cron daemon stopped) when a job should have run, Kokpit Hub runs it
 **once** when it is back, even if several runs were missed. Only the most recent missed run of the last 24 hours
 counts, and only for jobs that run at most every hour (a job every 15 minutes simply runs again soon); `@reboot` jobs
 are never caught up, nor a job created or changed after the missed time, nor one whose next regular run is close
@@ -55,25 +55,21 @@ starts, then every 5 minutes. The run is marked "Catch-up" in the history and th
 for. Turn **Catch up a missed run** off for a job that must only run at its exact time. A one-time job missed by
 more than 24 hours is not run: it shows **Missed**.
 
-**Retries.** A Claude job that fails for a passing reason is tried again by itself:
-- the usage limit of your Claude plan was reached: one minute after the limit resets (the reset time Claude Code
-  reported, or the one in its message, such as "resets 4pm (UTC)"; else 30 minutes later); not when the reset is more
-  than a day away (a weekly limit: the next scheduled run does it). **Settings -> Usage -> Start again after the usage
-  limit** turns this off or changes the minute;
-- Claude's API was overloaded or unreachable (errors 5xx, 529, 429, network): after 5, then 15, then 30 minutes.
+**Retries.** A Kokpit job that fails for a passing reason is tried again by itself:
+- Kokpit's API was overloaded or unreachable (errors 5xx, 529, 429, network): after 5, then 15, then 30 minutes.
 
 At most 3 retries. A shell job is retried only when you set **Retries after a failure** (`retries`), after any failure,
 with the same delays. A job that hit its timeout is never retried, and a waiting retry is cancelled when you switch
-the job off, delete it, or it runs again meanwhile. Retries are started by the Harness Maxxing server: while it is off,
+the job off, delete it, or it runs again meanwhile. Retries are started by the Kokpit Hub server: while it is off,
 a failure is final at once, and a retry it could not start within an hour of its time is reported as the final failure. The history shows "Attempt 2", "Attempt 3"...; Telegram gets
 only the final outcome (a failure that will be retried appears in the notifications feed as "Cron will retry", not on
 Telegram).
 
 ## Nothing to report
 
-A Claude job that reports every run (notify "always") is told it may answer exactly `[SILENT]` when there is nothing worth reporting (no new order, nothing
+A Kokpit job that reports every run (notify "always") is told it may answer exactly `[SILENT]` when there is nothing worth reporting (no new order, nothing
 changed on the watched page...). Such a run sends nothing on Telegram and shows as a
-success marked "Nothing to report". You can also ask for it in the prompt of any Claude job: "if nothing changed, answer [SILENT]".
+success marked "Nothing to report". You can also ask for it in the prompt of any Kokpit job: "if nothing changed, answer [SILENT]".
 
 ## Schedule syntax
 
@@ -94,11 +90,11 @@ The cron daemon fires jobs in the **server's system time zone**, while the UI (s
 next runs, history) uses the time zone of Settings -> General. Both must be the same, otherwise a
 job shown "at 07:00" runs at another hour. On a fresh server, the zone you pick in the onboarding
 (or Settings -> General) also becomes the system zone; `maxxing doctor` warns if they differ. If the system
-zone cannot be switched (a container without `timedatectl`, for example), Harness Maxxing keeps the server clock
+zone cannot be switched (a container without `timedatectl`, for example), Kokpit Hub keeps the server clock
 (see below) so jobs still run at the times shown.
 
 On a server already in use (other scheduled jobs, other services), the installer **keeps the server
-clock** (`system_clock = keep` in the configuration): Harness Maxxing then writes each job's crontab
+clock** (`system_clock = keep` in the configuration): Kokpit Hub then writes each job's crontab
 line to fire every hour at its minutes, and `maxxing cron run <id> --if-due` checks the schedule in
 your zone before running - so jobs still run at the times you see, daylight saving included, and
 the other programs keep their clock. Switch with `maxxing init --system-clock keep|follow`.
@@ -116,9 +112,9 @@ maxxing init --timezone Europe/Paris && systemctl restart claude-maxxing
 
 ## Built-in jobs
 
-- **Memory compaction** – daily 05:00, Claude job using the `memory-compaction` skill (created at
-  installation, turned on when you finish the onboarding with Claude signed in - so it never fails before
-  Claude is connected; if you skipped that step, enable it in Settings -> Crons; you can edit, disable or delete it).
+- **Memory compaction** – daily 05:00, Kokpit job using the `memory-compaction` skill (created at
+  installation, turned on when you finish the onboarding with Kokpit signed in - so it never fails before
+  Kokpit is connected; if you skipped that step, enable it in Settings -> Crons; you can edit, disable or delete it).
 - **Memory backup** – created when you configure the [Backup](backup) (default 04:40).
 - **Check for updates** – Mondays 09:00, shell job `maxxing update --check --notify`: when a new
   version exists, a Telegram message tells you to open the topic `system/harness` (`system/update` on servers installed before 2.0.0a33) and say "update".
@@ -128,7 +124,7 @@ maxxing init --timezone Europe/Paris && systemctl restart claude-maxxing
   external components, unused browsers, leftovers, oversized logs.
 - **Check dependencies for vulnerabilities** – Mondays 10:00, shell job `maxxing deps check --notify`: a
   notification when an installed component has a known vulnerability.
-- **Morning tasks** (disabled) – daily 08:00, Claude job in `general/inbox` (`system/tasks` before 2.0.0a33):
+- **Morning tasks** (disabled) – daily 08:00, Kokpit job in `general/inbox` (`system/tasks` before 2.0.0a33):
   overdue and today's tasks, sent on Telegram. Enable it in Settings -> Crons.
 - **Renewal reminder** – created when you ask for subscription reminders (Mondays 09:30, in the topic that keeps
   `accounts.md`); servers installed before 2.0.0a33 have it disabled in `system/accounts`.
@@ -136,11 +132,11 @@ maxxing init --timezone Europe/Paris && systemctl restart claude-maxxing
 
 Built-in jobs are created once, at installation (or by the update that introduced them); a job
 you delete is never re-created. With notify "always", the report includes the job's output (the
-answer of a Claude job), so a reminder arrives as a readable message.
+answer of a Kokpit job), so a reminder arrives as a readable message.
 
 ## How it works
 
-Each enabled job becomes one line in root's crontab, inside a block that Harness Maxxing manages:
+Each enabled job becomes one line in root's crontab, inside a block that Kokpit Hub manages:
 
 ```
 # >>> claude-maxxing (managed) >>>
@@ -156,14 +152,14 @@ From a terminal: `maxxing cron list`, `maxxing cron run <id>` (runs it in your t
 `maxxing cron sync` (rewrites the block), `maxxing cron tick` (starts the missed runs and the retries that are due,
 what the server does every 5 minutes), `maxxing cron deleted` (the removed jobs kept) and
 `maxxing cron restore <id>` (puts one back), `maxxing cron show|edit|delete <id>` (change only the fields given:
-Claude uses it instead of rewriting jobs.json, where two sessions at once would lose a change). Two runs of the same job never overlap.
+Kokpit uses it instead of rewriting jobs.json, where two sessions at once would lose a change). Two runs of the same job never overlap.
 
 An [agent](agents)'s schedule is a job of this page too: its link opens the agent, and the agent's limits decide
 (switched off, daily budget or runs per hour reached: the run is skipped, with the reason in its history).
 
 **Daily budget of the server.** With a budget in **Settings -> Usage**, a scheduled prompt job that comes due
 once the day's budget is reached is skipped (its history says so) and runs again the next day. **Run now** and
-the command jobs (no Claude) always run, unless you switch on *The daily budget also stops my messages* there.
+the command jobs (no Kokpit) always run, unless you switch on *The daily budget also stops my messages* there.
 
 ### Memory and time limits
 
@@ -178,7 +174,7 @@ A scheduled run starts exactly like **Run now**: in its own systemd unit (`maxxi
   program that ignores the stop signal.
 
 When the job ends, the programs it left running in the background end with it. To start a program that must
-keep running (a server, a bot), make it a systemd service instead of a cron job (ask Claude). Installations made
+keep running (a server, a bot), make it a systemd service instead of a cron job (ask Kokpit). Installations made
 before 2.0.0-alpha.70 keep the old behavior: their scheduled jobs run in the cron process as before, so the programs
 they leave in the background keep running, without the memory caps above (`"cron_keep_background": true` in
 `config.json`; set it to `false` to get the job units). Same for the protections of sessions and jobs
@@ -188,14 +184,14 @@ On a server without systemd (some containers), the job runs inside the cron proc
 the memory limits do not.
 
 Secrets flagged "expose" in Settings -> Keys are available as environment variables to shell jobs
-and Claude sessions. A key limited to some projects or topics (**Topics** in its dialog) only reaches the jobs of
+and Kokpit sessions. A key limited to some projects or topics (**Topics** in its dialog) only reaches the jobs of
 those topics.
 
-A shell job runs with the same Claude setup as your sessions (Harness' Claude Code folder and the Claude
-account connected in Harness), so a script can call `claude -p "..."` itself - for example a script that
-prepares data, asks Claude for a text, then publishes it.
+A shell job runs with the same Claude setup as your sessions (Kokpit's Claude Code folder and the Claude
+account connected in Kokpit), so a script can call `claude -p "..."` itself - for example a script that
+prepares data, asks Kokpit for a text, then publishes it.
 
-## Tips for Claude jobs
+## Tips for Kokpit jobs
 
 Write the prompt as a complete instruction: what to produce, where to write it, which skill to use.
 The job has no previous conversation unless "Reuse session" is on.

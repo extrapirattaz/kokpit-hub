@@ -103,7 +103,7 @@ fn lender() -> Option<PathBuf> {
 }
 
 /// Processes put in it end with this app, even when it is killed.
-fn with_app(child: &Child) {
+pub fn with_app(child: &Child) {
     static JOB: Mutex<Option<isize>> = Mutex::new(None);
     let Ok(mut job) = JOB.lock() else { return };
     if job.is_none() {
@@ -480,7 +480,7 @@ mod tests {
 
     #[test]
     fn an_address_is_never_an_option_nor_a_command() {
-        for good in ["kokpit-ubuntu", "me@192.168.1.5", "a.b-c_d@srv.example.org"] {
+        for good in ["my-server", "me@192.168.1.5", "a.b-c_d@srv.example.org"] {
             assert!(target_ok(good), "{good}");
         }
         for bad in ["", "-oProxyCommand=calc", "me@-oX", "a b", "a&calc", "a|b", "a\"b", "a%PATH%", "a;b", "@h", "u@", "a@b@c", "a^b", ".", "a\nb"] {

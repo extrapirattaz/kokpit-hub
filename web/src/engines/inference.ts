@@ -4,5 +4,5 @@ export function inferenceOf(model: string): string {
 }
 export const inferenceLabel = (id: string) => ({
   ollama: 'Ollama', llamacpp: 'llama.cpp', sglang: 'SGLang', vllm: 'vLLM',
-  dwarfstar: 'DwarfStar', delta: 'Delta',
+  dwarfstar: 'DwarfStar', delta: 'Model router',
 }[id] || id)

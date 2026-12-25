@@ -1,13 +1,13 @@
 ---
-section: Using Harness Maxxing
+section: Using Kokpit Hub
 ---
 # The system project
 
-Every workspace comes with a project `system` dedicated to Harness Maxxing itself. Each topic has
-instructions telling Claude exactly how to behave there: open the topic, start a session and ask
+Every workspace comes with a project `system` dedicated to Kokpit Hub itself. Each topic has
+instructions telling Kokpit exactly how to behave there: open the topic, start a session and ask
 in your own words.
 
-| Topic | Say for example | What Claude does |
+| Topic | Say for example | What Kokpit does |
 |---|---|---|
 | `tutorial` | "hi", "lesson 3" | four 5-minute hands-on lessons (first steps, files and memory, tasks and crons, Telegram and voice); remembers where you stopped, and at the end offers to delete the topic (it goes to the Trash for 30 days) |
 | `help` | "how do I schedule a job?", "how is the server doing?" | answers from the documentation of the version installed on your server (these pages), then offers to do it for you; looks after the server: health (`maxxing doctor`, `maxxing status`), disk, services, logs, security updates, firewall, and asks before anything destructive or a reboot |
@@ -31,7 +31,7 @@ Ready-made projects with their topics and instructions: `ecommerce`, `affiliate`
 |---|---|---|
 | Check for updates | on, Mondays 09:00 | `maxxing update --check --notify`: a Telegram message when a new version exists ("open system/harness and say: update"). Never updates by itself |
 | Morning tasks | off | daily 08:00 in `general/inbox`: overdue and today's tasks on Telegram |
-| Renewal reminder | not created | ask in `general/inbox` ("remind me of my renewals"): Claude creates it, Mondays 09:30, renewals in the next 30 days on Telegram |
+| Renewal reminder | not created | ask in `general/inbox` ("remind me of my renewals"): Kokpit creates it, Mondays 09:30, renewals in the next 30 days on Telegram |
 
 Turn them on, change the hour or delete them in Settings -> Crons. A deleted default job is never
 re-created.
@@ -40,13 +40,13 @@ re-created.
 
 Updates replace the product code but never edit your files, and keep your changes to the product
 itself ([customizations](customizing)): when they conflict with a new version, nothing changes
-until Claude has adapted them in `system/harness`. When a version needs a change in your
+until Kokpit has adapted them in `system/harness`. When a version needs a change in your
 workspace (for example a new section in the root `CLAUDE.md`), it ships *upgrade notes* for Claude
-in `<code>/docs/upgrade/<version>.md`. In the topic `system/harness`, Claude applies the notes of
+in `<code>/docs/upgrade/<version>.md`. In the topic `system/harness`, Kokpit applies the notes of
 every version you skipped, checking first and asking before touching anything you wrote, and keeps
 track of the last version applied in that topic's `memory.md`.
 
 ## Customising
 
-The `system` project is an ordinary project: edit the topics' `CLAUDE.md` to change how Claude
+The `system` project is an ordinary project: edit the topics' `CLAUDE.md` to change how Kokpit
 behaves, add your own topics, or delete what you do not need (it is not re-created by updates).

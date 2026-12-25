@@ -15,7 +15,7 @@ from typing import Any, Literal
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel
 
-from .. import __version__, bus, config, health, logsearch, mac
+from .. import BASE_VERSION, __version__, bus, config, health, logsearch, mac
 from ..security import require_auth
 
 log = logging.getLogger("maxxing.license")
@@ -276,7 +276,7 @@ def version_info(refresh: bool = False) -> dict:
         from .. import license
         lic = license.status()
         lic = {k: lic.get(k) for k in ("enabled", "moved_to_git", "move_error")}
-        out = {"version": __version__, "commit": commit, "latest_commit": _ver["latest"], "behind": _ver["behind"], "license": lic,
+        out = {"version": __version__, "base_version": BASE_VERSION, "commit": commit, "latest_commit": _ver["latest"], "behind": _ver["behind"], "license": lic,
                "checking": _ver["busy"], "checked_at": _ver["at"] or None, "custom": custom, "pending": pend}
     from .. import smartupdate
     rep = smartupdate.last_report()

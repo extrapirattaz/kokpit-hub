@@ -1,13 +1,13 @@
 ---
 name: maxxing-webhooks
-description: Create, change, test, replay or debug Harness Maxxing webhooks and events - automations WITHOUT AI made of one trigger and one action (run a script, call a URL, store the data, post a notification), shown in Settings -> Automate -> Webhooks / Events (`maxxing webhooks`). Use when the user wants a URL that a service calls (Stripe, Shopify, GitHub, Tally, Typeform, Zapier, n8n, Make, IFTTT, UptimeRobot, any JSON or form), a deploy on git push, sales stored for a widget, an iPhone Shortcut / Tasker / NFC tag that sends a photo or a text to the server, "when X happens in Harness, do Y" (a notification, the end of an agent run, a cron that fails), forwarding notifications to Discord / Slack / ntfy, or asks about "events" or why a webhook did not run.
+description: Create, change, test, replay or debug Kokpit Hub webhooks and events - automations WITHOUT AI made of one trigger and one action (run a script, call a URL, store the data, post a notification), shown in Settings -> Automate -> Webhooks / Events (`maxxing webhooks`). Use when the user wants a URL that a service calls (Stripe, Shopify, GitHub, Tally, Typeform, Zapier, n8n, Make, IFTTT, UptimeRobot, any JSON or form), a deploy on git push, sales stored for a widget, an iPhone Shortcut / Tasker / NFC tag that sends a photo or a text to the server, "when X happens in Kokpit, do Y" (a notification, the end of an agent run, a cron that fails), forwarding notifications to Discord / Slack / ntfy, or asks about "events" or why a webhook did not run.
 ---
 
 # Webhooks and events (no AI)
 
 A **hook** = one trigger + one action, run by the server itself: instant, free, no Claude involved.
 - **Webhooks** page (trigger `in`): another service calls the hook's URL (`<public_url>/api/hooks/<token>`).
-- **Events** page (trigger `event`): something happened in Harness: a notification of the feed, the end of an
+- **Events** page (trigger `event`): something happened in Kokpit: a notification of the feed, the end of an
   automatic agent run, the end of a cron run.
 - Actions: `shell` (run a command, the request given as files and variables), `call` (call a URL), `store` (keep the
   data in the hook's own table), `notify` (post a notification).
@@ -21,7 +21,7 @@ rest (filters, headers, body templates, stored fields, queue, size) is set here,
 | The user wants | Use |
 |---|---|
 | a service calls us and something fixed happens (deploy, store, relay, notify, a script) | a **webhook** (this skill) |
-| when something happens in Harness, something fixed happens (forward, call, run) | an **event** (this skill) |
+| when something happens in Kokpit, something fixed happens (forward, call, run) | an **event** (this skill) |
 | it needs judgement: read, decide, write, answer ("triage the orders", "reply to the lead") | an **agent** (skill `maxxing-agents`, its own webhook / feed / "after another agent" triggers) |
 | at set times | a **cron** (skill `maxxing-cron`) |
 | only "tell me when Stripe / Shopify / GitHub sends something" | a webhook with action `notify` (here), or the feed's own webhook (skill `maxxing-feed`): both post to the feed |
@@ -186,14 +186,14 @@ Connect -> Webhooks.
  "action": {"kind": "call", "url": "{{key:DISCORD_WEBHOOK_URL}}", "body": "{\"content\": \"**{{title}}**\\n{{body}}\"}"}}
 ```
 Slack incoming webhook: body `{"text": "*{{title}}*\n{{body}}"}`. ntfy: `url` `https://ntfy.sh/<topic>`, body
-`{{title}}: {{body}}` (plain text), headers `{"Title": "Harness", "Priority": "high"}`, a private server's token
+`{{title}}: {{body}}` (plain text), headers `{"Title": "Kokpit", "Priority": "high"}`, a private server's token
 `{"Authorization": "Bearer {{key:NTFY_TOKEN}}"}`. Discord / Slack webhook URLs are credentials themselves: put them in the vault
 (`printf %s "$URL" | maxxing keys set DISCORD_WEBHOOK_URL`, or the user adds it in Settings -> Keys) and use
 `"url": "{{key:DISCORD_WEBHOOK_URL}}"`; never copy them into memory, a commit or a message.
 
 **Relay to n8n / Make / Zapier and back**: a generic hook with `reply: wait` and action `call` to the n8n Webhook URL
 (`body: raw`, `retries: 0` so the caller does not wait for retries): the caller gets n8n's "Respond to Webhook" answer.
-Harness -> n8n on its own: an event (`on: agent` / `cron` / `feed`) + `call` with `body: json` and `sign: true` (n8n
+Kokpit -> n8n on its own: an event (`on: agent` / `cron` / `feed`) + `call` with `body: json` and `sign: true` (n8n
 can check `X-Harness-Signature`). Back from n8n / Make / Zapier: a second generic hook (`notify`, `store` or `shell`) whose
 URL they POST to, signed with `X-Signature: sha256=<HMAC hex of the body>` (the secret made at creation).
 

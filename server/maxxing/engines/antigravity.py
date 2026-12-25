@@ -52,7 +52,7 @@ API_DOMAINS = ["generativelanguage.googleapis.com"]
 NOTE = ["Gemini models only, paid with your Gemini API key; its cost is an estimate at list prices for the models "
         "that have one, else none (a budget is then refused).",
         "It has a scheduler of its own and a remote-control mode with no documented way to switch them off: use "
-        "Harness's scheduled jobs.",
+        "Kokpit's scheduled jobs.",
         "Installing it downloads 271 MB."]
 
 # Google's release manifest, pinned: (system, arch) -> (tarball, sha512). The tarball holds one program, `antigravity`.
@@ -104,7 +104,7 @@ def install(version: str = PIN) -> tuple[bool, str]:
     import tarfile
     import urllib.request
     if version != PIN:
-        return False, f"{LABEL} {version} is not available: Harness is tested with {PIN}"
+        return False, f"{LABEL} {version} is not available: Kokpit is tested with {PIN}"
     system, arch = helper.machine()
     if Path("/etc/alpine-release").exists():
         system = "musl"                      # (Google publishes a separate build for it that is not pinned here)

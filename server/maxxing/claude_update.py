@@ -1,17 +1,18 @@
 """Claude Code updates itself while the server is idle. See docs/dev/INTERNALS.md#maxxingclaude_update.
 
 Turns start Claude Code with its own update check off (quiet start), so without this the CLI only moves when
-someone runs `claude update`. Off by default (config `claude_auto_update`). Every CHECK_EVERY_S the `stable`
+someone runs `claude update`. On by default (config `claude_auto_update`). Every CHECK_EVERY_S the `stable`
 release (npm dist-tag: a release already out for some days, not the newest one) is read from the npm registry;
 when it is newer than the installed one and nothing runs (no session turn running or waiting, no cron job, no side
 question, the last turn ended more than IDLE_AFTER_S ago), that exact version is installed the way Claude Code was
 installed (`claude install <v>` for the native installer, `npm install -g` in the same prefix for npm; another
 install is left alone). The update holds <state>/.claude-update.lock exclusively: a turn holds it shared while its
 Claude runs (engines/claude_code.py `in_use`), so an update never starts under a running Claude and a turn starting meanwhile
-waits for it. A version that does not start after the update is rolled back to the previous one.
+waits for it. A version that does not start, or cannot do a whole turn through Kokpit (harness_check.py), is rolled
+back to the previous one.
 
 State: <state>/claude-update.json = {checked_at, latest, installed, last: {from, to, at, ok, error} | null,
-failed_version, failed_at}. Tests replace `latest_version`, `installed_version` and `run_update`.
+failed_version, failed_at}. Tests replace `latest_version`, `installed_version`, `run_update` and `works`.
 """
 from __future__ import annotations
 
@@ -53,7 +54,7 @@ def _save(d: dict) -> None:
 
 
 def enabled(cfg: dict | None = None) -> bool:
-    return bool((cfg or config.load_config()).get("claude_auto_update", False))
+    return bool((cfg or config.load_config()).get("claude_auto_update", True))
 
 
 def public() -> dict:
@@ -127,6 +128,12 @@ def run_update(version: str) -> tuple[bool, str]:
     except OSError as e:
         return False, str(e)
     return r.returncode == 0, ((r.stdout or "") + (r.stderr or "")).strip()[-400:]
+
+
+def works() -> str:
+    """"" when the installed Claude Code does a whole turn through Kokpit, else why not."""
+    from . import harness_check
+    return harness_check.run("claude-code")[1]
 
 
 def _exclusive() -> int | None:
@@ -241,12 +248,13 @@ def _tick(now: float, force_check: bool) -> str:
         from .api import claude as claude_api
         claude_api._version_cache.clear()
         after = installed_version()
-        if not after and installed:          # the new version does not start: back to the one that worked
-            log.warning("Claude Code %s does not start: back to %s", latest, installed)
+        broken = works() if after == latest else "" if after else "it does not start"
+        if broken:                           # back to the one that worked
+            log.warning("Claude Code %s: %s: back to %s", latest, broken, installed)
             run_update(installed)
             claude_api._version_cache.clear()
             after = installed_version()
-            out = (out + f"\nClaude Code {latest} did not start: back to {after or installed}").strip()
+            out = (out + f"\nClaude Code {latest} does not work here ({broken}): back to {after or installed}").strip()
     finally:
         os.close(fd)
     at = time.time()

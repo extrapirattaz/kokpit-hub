@@ -1,9 +1,10 @@
 ---
-section: Using Harness Maxxing
+hidden: yes
+section: Using Kokpit Hub
 ---
 # Events
 
-**Settings -> Automate -> Events** does one thing when something happens inside Harness, by itself and without AI:
+**Settings -> Automate -> Events** does one thing when something happens inside Kokpit, by itself and without AI:
 
 | When | For example |
 |---|---|
@@ -31,7 +32,7 @@ messages to an agent. A cron job that is retried counts once, when its last atte
   keep the data in a table;
 - the **Telegram report**: never, on failure, always.
 
-**Edit** on an open event opens the same form. For levels, headers or a message made to measure, ask Harness in any
+**Edit** on an open event opens the same form. For levels, headers or a message made to measure, ask Kokpit in any
 session, for example:
 
 - *"Send my errors and warnings to my Discord channel."*
@@ -39,7 +40,7 @@ session, for example:
 - *"When the blog writer agent has finished, send its article to my n8n workflow."*
 - *"Each new Stripe sale, post it in the #sales Slack channel."*
 
-Harness creates it, sends a test and tells you what it did. For Discord or Slack, it asks you for the channel's
+Kokpit creates it, sends a test and tells you what it did. For Discord or Slack, it asks you for the channel's
 webhook address (Discord: channel -> Edit channel -> Integrations -> Webhooks; Slack: an *Incoming Webhook* of a Slack
 app). A token for ntfy or an API key goes in Settings -> Keys: the event reads it from there.
 
@@ -48,7 +49,7 @@ app). A token for ntfy or an API key goes in Settings -> Keys: the event reads i
 The same list as the Webhooks page: each event's sentence (*When a cron job fails, notify ntfy*), its state, the last
 time it ran, a switch. Open a row to see the last runs (50 kept) with what was received and what happened,
 **Replay**, **Send a test** (a realistic notification, agent result or cron run), **Edit**, **Fix with
-Harness** after a failure, and the **⋯** menu (Delete).
+Kokpit** after a failure, and the **⋯** menu (Delete).
 
 ## Good to know
 

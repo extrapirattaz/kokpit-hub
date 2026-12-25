@@ -29,7 +29,7 @@ class Server:
             ("GET", "/_matrix/client/versions"): {"versions": ["v1.11"]},
             ("GET", "/_matrix/client/v3/account/whoami"): {"user_id": ME, "device_id": "DEV0"},
             ("POST", "/_matrix/client/v3/login"): {"user_id": ME, "access_token": "syt_new", "device_id": "DEV1"},
-            ("GET", "/_matrix/client/v3/profile/"): {"displayname": "Harness"},
+            ("GET", "/_matrix/client/v3/profile/"): {"displayname": "Kokpit"},
             ("PUT", "/_matrix/client/v3/rooms/"): {"event_id": "$sent1"},
             ("POST", "/_matrix/client/v3/rooms/"): {},
             ("GET", "/_matrix/client/v3/rooms/"): {"joined": {ME: {}, OWNER: {"display_name": "Ann"}}},
@@ -102,7 +102,7 @@ def run(coro):
 
 def chan(core=None):
     ch = matrix.MatrixChannel(core or StubCore())
-    ch.me, ch.my_name = ME, "Harness"
+    ch.me, ch.my_name = ME, "Kokpit"
     return ch
 
 
@@ -129,10 +129,10 @@ def test_check_password_login_stores_token(hs):
     with pytest.raises(ChannelError, match="https://"):
         run(ch.check({**values, "homeserver": ""}))
     out = run(ch.check(values))                    # bare domain: https://hs.test -> its well-known
-    assert out["user_id"] == ME and out["device_id"] == "DEV1" and "Harness" in out["name"]
+    assert out["user_id"] == ME and out["device_id"] == "DEV1" and "Kokpit" in out["name"]
     login = [b for m, p, b, _ in hs.calls if p.endswith("/login")][0]
     assert login["identifier"] == {"type": "m.id.user", "user": ME} and login["password"] == "pw"
-    assert login["initial_device_display_name"] == "Harness Maxxing"
+    assert login["initial_device_display_name"] == "Kokpit Hub"
     assert values["token"] == "syt_new" and values["password"] == ""
     assert store.secret("matrix", "token") == "syt_new" and not store.secret("matrix", "password")
     who = [r for m, p, _, r in hs.calls if p.endswith("/whoami")][0]
@@ -231,7 +231,7 @@ def test_message_mapping(hs):
     # a group: mentioned only when named
     ch._rooms["!g:hs"] = {"count": 5, "enc": False, "names": {}}
     assert not run(ch.incoming("!g:hs", msg("$g1", "hello all"))).mentioned
-    inc = run(ch.incoming("!g:hs", msg("$g2", "Harness: do it")))
+    inc = run(ch.incoming("!g:hs", msg("$g2", "Kokpit: do it")))
     assert inc.mentioned and not inc.private and inc.text == "do it"
     assert run(ch.incoming("!g:hs", msg("$g3", "yo", **{"m.mentions": {"user_ids": [ME]}}))).mentioned
     # voice and files

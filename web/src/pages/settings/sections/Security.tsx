@@ -116,7 +116,7 @@ function RunsCard() {
   const t = useT()
   const { caps } = useActiveEngine()
   const missing = caps
-    ? ['bypass', 'sandbox', 'acceptEdits', 'ask', 'default'].filter((m) => (m === 'ask' ? !caps.approvals : m === 'sandbox' ? caps.sandbox === 'none' : !caps.modes.includes(m)))
+    ? ['bypass', 'acceptEdits', 'ask', 'default'].filter((m) => (m === 'ask' ? !caps.approvals : !caps.modes.includes(m)))
     : []
   return (
     <SettingsCard title={t('security.runs.title')} description={t('security.runs.desc')}>

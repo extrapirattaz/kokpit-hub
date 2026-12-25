@@ -28,9 +28,9 @@ The tools are `mcp__harness-devices__*`; a turn gets them only when a device is 
 | `run` | a computer with **Terminal** on: run a command in the user's shell (bash/zsh, PowerShell on Windows), with their rights; answers the exit code and the output (`cwd`, `timeout` up to 3000 s) |
 | `send_file`, `get_file` | Terminal on: copy a file between this server's workspace (an agent: its folder) and the computer |
 
-**Functions** (`devices` lists the ones on for each device): `screen` (the screen tools), `browser` (a Harness Browser
+**Functions** (`devices` lists the ones on for each device): `screen` (the screen tools), `browser` (a Kokpit Browser
 exit), `models` (its AI models in Local models, `<device>/<model>`), `compute` (`maxxing video render` renders there),
-`terminal` (`run`, `send_file`, `get_file`). The device's **mode** (Settings -> Devices) says which ones Harness uses:
+`terminal` (`run`, `send_file`, `get_file`). The device's **mode** (Settings -> Devices) says which ones Kokpit uses:
 **view only** = screen (look); **power** = + browser, models, compute (no clicks, no typing, no terminal); **control** =
 all. On the device everything is on while Harness Link runs, unless the user turned one off there (`harness-link deny
 terminal`; the phone app's switches): then tell them the command to type there (`harness-link allow terminal`); never
@@ -54,7 +54,7 @@ How to work:
   sentence; its card opens the device's window. It waits 10 minutes: if they keep the device longer, end your turn and
   leave it alone. The Watch line above the message box exists only while a turn runs: after it, Watch is in
   Settings -> Devices.
-- A web page is better done with the Harness Browser, WebFetch or an API; devices are for the apps of the device.
+- A web page is better done with the Kokpit Browser, WebFetch or an API; devices are for the apps of the device.
 - **Terminal on**: prefer `run` to typing in a terminal window (cheaper, exact output). Non-interactive commands only
   (no input can be typed: `-y`, `--yes`, no pager). Ask before anything that deletes or changes the user's files,
   settings or software, installs something, or runs as administrator (`sudo` asks for a password: `ask_human`, or let
@@ -87,7 +87,7 @@ maxxing devices confirm ID [--refuse]  accept the device that just paired (nothi
 maxxing devices mode ID view|power|control
 maxxing devices screen ID N|main       Harness Link before 0.2, several screens: the one Claude sees and uses
 maxxing devices access ID --all | --project NAME ... | --agent PATH ...
-maxxing devices functions ID [--on F] [--off F]   F: screen, browser, models, compute, terminal (Harness's key)
+maxxing devices functions ID [--on F] [--off F]   F: screen, browser, models, compute, terminal (Kokpit's key)
 maxxing devices rename ID NAME / remove ID / enable / disable
 ```
 

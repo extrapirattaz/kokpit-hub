@@ -9,7 +9,7 @@ LDFLAGS="-s -w -buildid= -X main.version=${VERSION}"
 rm -rf dist && mkdir -p dist
 # Windows: console app (it runs in the terminal window that started it); icon + version info (the product logo web/public/icons/icon-512.png, resized by go-winres) as rsrc_windows_*.syso, linked by go build
 "$GO" run github.com/tc-hib/go-winres@v0.3.3 simply --arch amd64,arm64 --manifest gui --icon ../web/public/icons/icon-512.png \
-  --product-name "Harness Link" --file-description "Harness Link - lets Harness Maxxing see and use this computer" \
+  --product-name "Harness Link" --file-description "Harness Link - lets Kokpit Hub see and use this computer" \
   --product-version "$VERSION" --file-version "$VERSION" --original-filename harness-link.exe
 build() { # goos goarch output [extra ldflags]
   GOOS=$1 GOARCH=$2 "$GO" build -ldflags "$LDFLAGS ${4:-}" -o "dist/$3" .

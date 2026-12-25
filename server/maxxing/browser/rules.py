@@ -237,7 +237,7 @@ def check_command(raw: str | bytes) -> tuple[str | None, dict | None]:
     if method in UPLOAD_METHODS and _uploads_only(c):
         return None, c
     if method in r["blocked_methods"] or method.split(".", 1)[0] in r["blocked_domains"]:
-        return f"{method} is not allowed in the Harness Browser", c
+        return f"{method} is not allowed in the Kokpit Browser", c
     p = c.get("params") if isinstance(c.get("params"), dict) else {}
     url = p.get("url")
     if isinstance(url, str) and url and _bad_scheme(url):

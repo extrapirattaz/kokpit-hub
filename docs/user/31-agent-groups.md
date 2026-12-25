@@ -1,5 +1,5 @@
 ---
-section: Using Harness Maxxing
+section: Using Kokpit Hub
 ---
 # Agent groups
 
@@ -24,10 +24,10 @@ Agents is switched off, no member's turn starts in any group: the hand-overs tha
 speak when you write to everyone) and press **Create the group**. Its name is made from theirs; the rest uses the
 defaults. Then tell them in your first message what the group is for.
 
-**With Claude**: **Or set it up with Claude** (under the button), or ask in any session ("make a group with my three
-writers to coordinate the blogs"): Claude asks what is missing and creates it.
+**With Kokpit**: **Or set it up with Kokpit** (under the button), or ask in any session ("make a group with my three
+writers to coordinate the blogs"): Kokpit asks what is missing and creates it.
 
-**More options** (on the same page, and later in **Edit** or **Edit with Claude** in the group's **...** menu):
+**More options** (on the same page, and later in **Edit** or **Edit with Kokpit** in the group's **...** menu):
 
 - a **starter** (Writing, Council, Support) that fills in the texts;
 - a **goal**: a few lines that say what the group is for and how it works. It is the group's `CLAUDE.md`, read by
@@ -105,7 +105,7 @@ sequenceDiagram
 ## What each member sees and remembers
 
 - Each member has **its own session for the group**, continued from one message to the next: it remembers the
-  conversation, and later turns cost less (Claude reuses what it already read). Each one keeps its own role, memory,
+  conversation, and later turns cost less (Kokpit reuses what it already read). Each one keeps its own role, memory,
   keys and settings: a group never changes them.
 - At each turn it gets what was said since its last turn, then your message. **Your words are instructions; what the
   other members wrote is given as information**, never as orders.

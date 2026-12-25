@@ -173,6 +173,20 @@ update = "manual"
 owner = "root"
 source = "garagehq.deuxfleurs.fr static musl build; no checksum is published, the pin is the sha256 checked by the maintainer"
 
+[ollama]
+title = "Ollama (local models, installed by the first start when no model server runs)"
+kind = "archive"
+version = "0.40.25"
+url = "https://github.com/ollama/ollama/releases/download/v{version}/ollama-linux-{arch}.tar.zst"
+arch = { x86_64 = "amd64", aarch64 = "arm64" }
+sha256 = { x86_64 = "48dae470e2cf4a5d42d36dcf8a9364facef4bd277bf2a7a5e7518a9991d4ef99", aarch64 = "cdc2e8b70f6550fc42979eafc2dc1b8d1d2ed9343f430660696bb0a81027c373" }
+size = { x86_64 = "1756992961", aarch64 = "1822796688" }
+path = "{state}/tools/ollama"
+remove = ["{state}/tools/ollama"]
+update = "manual"
+owner = "root"
+source = "https://github.com/ollama/ollama/releases (sha256 of each asset published by GitHub)"
+
 [signal-cli]
 title = "signal-cli (Signal in Settings -> Messaging, installed when Signal is set up)"
 kind = "archive"

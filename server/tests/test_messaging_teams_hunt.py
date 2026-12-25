@@ -64,9 +64,9 @@ def test_command_menu_titles_are_commands(tm):
 
 def test_command_after_channel_mention(tm):
     ch, core, _ = tm
-    act = activity(text="<at>Harness</at> sessions",
+    act = activity(text="<at>Kokpit</at> sessions",
                    conversation={"id": "19:abc@thread.tacv2;messageid=5", "conversationType": "channel"},
-                   entities=[{"type": "mention", "text": "<at>Harness</at>", "mentioned": {"id": f"28:{APP}"}}])
+                   entities=[{"type": "mention", "text": "<at>Kokpit</at>", "mentioned": {"id": f"28:{APP}"}}])
     asyncio.run(hook(ch, core, act))
     assert core.received[0].text == "/sessions"
 

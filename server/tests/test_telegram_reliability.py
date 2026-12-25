@@ -231,7 +231,7 @@ async def test_system_alerts_go_to_the_alerts_thread(api, tg, svc):
     assert gateway.system_alert("Claude Code could not update to 9.9.9")
     await wait_for(lambda: any("could not update" in t for t in _texts(tg, alerts)), what="alert")
     config.update_config(telegram={"login_alerts": False, "notify_crons": False})
-    assert gateway.system_alert("Harness Maxxing 2.0 did not start and was rolled back")   # not tied to those
+    assert gateway.system_alert("Kokpit Hub 2.0 did not start and was rolled back")   # not tied to those
     await wait_for(lambda: any("rolled back" in t for t in _texts(tg, alerts)), what="rollback alert")
     r = await api.put("/api/telegram/settings", json={"notify_system": False})
     assert r.status_code == 200 and gateway.status()["settings"]["notify_system"] is False
@@ -243,8 +243,8 @@ def test_update_notices_use_system_alert(mx_state, monkeypatch):
     sent = []
     monkeypatch.setattr(gateway, "system_alert", lambda text, loud=True: sent.append((text, loud)) or True)
     monkeypatch.setattr(gateway, "notify_cron_report", lambda *a, **k: sent.append(("CRONS", a)))
-    cmd_core._notify("Harness Maxxing 9 did not start and was rolled back")
-    assert sent[-1] == ("Harness Maxxing 9 did not start and was rolled back", True)
+    cmd_core._notify("Kokpit Hub 9 did not start and was rolled back")
+    assert sent[-1] == ("Kokpit Hub 9 did not start and was rolled back", True)
     assert cmd_core.notify_update({"latest": "9", "current": "8", "behind": 3}) is True
     assert sent[-1][1] is False and "9 is available" in sent[-1][0]
     assert deps.notify_vulnerable({"vulnerable": [{"where": "pip", "name": "x", "version": "1", "ids": ["CVE-1"]}]})

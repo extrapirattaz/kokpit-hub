@@ -55,8 +55,8 @@ const routes: RouteObject[] = [
           { path: 'overview', lazy: page(() => import('./features/kokpit/OverviewPage'), ['kokpit']) },
           { path: 'connection', lazy: page(() => import('./features/kokpit/ConnectionPage'), ['kokpit']) },
           { path: 'connectors', lazy: page(() => import('./features/kokpit/ConnectorsPage'), ['kokpit', 'settings']) },
-          { path: 'local-models', lazy: page(() => import('./features/localModels/LocalModelsPage'), ['local']) },
-          { path: 'files/*', lazy: page(() => import('./pages/files'), ['files', 'media', 'ctext']) },
+          { path: 'local-models', lazy: page(() => import('./features/localModels/LocalModelsPage'), ['local', 'kokpit']) },
+          { path: 'files/*', lazy: page(() => import('./pages/files'), ['files', 'media', 'ctext', 'docs']) },
           { path: 'git', lazy: page(() => import('./features/git/GitPage'), ['git']) },
           { path: 'feed', lazy: page(() => import('./pages/feed'), ['team']) },
           // pages of before that are gone: their old links land on the home page (or on People for the team)

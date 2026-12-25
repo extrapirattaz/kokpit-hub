@@ -63,7 +63,7 @@ HINTS = {
     "other": "Read every place where you keep memory, notes, instructions, skills and scheduled jobs.",
 }
 
-PROMPT = """I am moving to Harness Maxxing, a control room for Claude Code. Please export everything you know \
+PROMPT = """I am moving to Kokpit Hub, an app for AI work on my own machines. Please export everything you know \
 and keep about me and my work into ONE zip file that it can import. {hint}
 
 Build a folder `harness-maxxing-export/` with exactly this layout (Markdown, UTF-8):
@@ -184,7 +184,7 @@ def _entries(zf: zipfile.ZipFile) -> tuple[list[tuple[zipfile.ZipInfo, PurePosix
             skipped.append({"file": i.filename, "reason": "Claude Code settings (not imported)"})
             continue
         if any(part.lower() in FOLDER_SETTINGS for part in p.parts):
-            skipped.append({"file": i.filename, "reason": "Harness folder settings (not imported)"})
+            skipped.append({"file": i.filename, "reason": "Kokpit folder settings (not imported)"})
             continue
         if i.file_size > MAX_FILE:
             skipped.append({"file": i.filename, "reason": "larger than 100 MB"})
@@ -276,11 +276,11 @@ def _plan(zf: zipfile.ZipFile, scans: dict[str, list[str] | None]) -> dict[str, 
         low = [x.lower() for x in parts[:5]]
         if low[0] == "projects" and len(parts) >= 6 and low[2] == "topics" and low[4] == "agents":
             # an agent runs by itself (triggers, permissions): never planted by an import, created in Harness
-            skipped.append({"file": info.filename, "reason": "agent folder (not imported: create agents in Harness)"})
+            skipped.append({"file": info.filename, "reason": "agent folder (not imported: create agents in Kokpit)"})
             continue
         if low[0] == "projects" and len(parts) >= 4 and low[2] == "groups":
             # a group makes agents of the project talk together: never planted in a project by an import
-            skipped.append({"file": info.filename, "reason": "agent group (not imported: create groups in Harness)"})
+            skipped.append({"file": info.filename, "reason": "agent group (not imported: create groups in Kokpit)"})
             continue
         if parts[0] == "projects" and len(parts) >= 3:
             pr = proj(parts[1])

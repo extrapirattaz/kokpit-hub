@@ -1,6 +1,6 @@
 # Project system
 
-Harness Maxxing itself: the tutorial, help (including the server) and the product (updates,
+Kokpit Hub itself: the tutorial, help (including the server) and the product (updates,
 widgets, starter packs). Open the topic that matches what you want and just ask. Tasks and
 subscriptions live in `general/inbox`.
 
@@ -11,7 +11,7 @@ subscriptions live in `general/inbox`.
 | Topic | Use it for |
 |---|---|
 | `tutorial` | four 5-minute lessons; say "hi" to start or continue, delete the topic when done |
-| `help` | questions about Harness Maxxing ("how do I ...?"), answered from the installed documentation; server health, disk, services, logs, security updates, firewall |
+| `help` | questions about Kokpit Hub ("how do I ...?"), answered from the installed documentation; server health, disk, services, logs, security updates, firewall |
 | `harness` | check for a new version, update, apply the workspace upgrade notes; build dashboard widgets (Card or HTML: games, canvas), pages and extensions; add starter packs |
 
 ## Facts for every topic of this project

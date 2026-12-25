@@ -335,6 +335,8 @@ class TurnSpec:
     model: str = ""                      # "" = the engine's default; `provider/model` when through a provider
     effort: str = ""                     # one of the engine's CAPS["effort"], "" = its default
     mode: str = "bypass"                 # bypass | acceptEdits | default | plan
+    native: str = ""                     # one of the engine's own permission modes (CAPS `permissions`): it takes the
+    #                                      place of `mode` on the command line ("" = `mode` alone)
     system: str = ""                     # instructions added to the engine's own (Harness notes, upper memory)
     subagents: dict = field(default_factory=dict)        # {name: {description, prompt, tools?, model?}}
     mcp_configs: list[str] = field(default_factory=list)  # files (0600) of the turn's MCP servers, each
@@ -360,6 +362,8 @@ class TurnSpec:
     env: dict = field(default_factory=dict)              # what Harness adds to the turn's environment (MAXXING_*,
     #                                      the session's own variables); the driver adds the engine's and the keys
     keys: list[str] | None = None        # the only vault keys the turn sees (an agent's); None = the topic's
+    pc: dict = field(default_factory=dict)               # the harness runs on a computer of the owner (pc_run.py): {device,
+    #                                      name, dir, argv, env: names of the variables it gets}; {} = on this server
     agent: bool = False                  # an agent's turn (its model may only use a key chosen for its provider)
 
     def to_json(self) -> dict:

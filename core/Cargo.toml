@@ -1,6 +1,6 @@
 [package]
 name = "kokpit-core"
-version = "0.19.0"
+version = "1.0.0"
 edition = "2021"
 publish = false
 description = "Kokpit Hub: the front of the server (port, sign-in, page, live updates, synced folders, conversations with a model), the reader of a conversation's agent and the Infinite process"

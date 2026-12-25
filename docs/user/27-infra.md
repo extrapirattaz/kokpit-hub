@@ -1,28 +1,29 @@
 ---
-section: Using Harness Maxxing
+hidden: yes
+section: Using Kokpit Hub
 ---
 # Infra: sites, databases, buckets, domains, servers
 
 The **Infra page** answers "where is what, and is it working?": every site, database, bucket, domain and server -
 on this server, on your other servers, on Cloudflare and on Hostinger - with its status, its links (this domain ->
-this server -> this site -> this app -> this repository) and the Harness project it belongs to.
+this server -> this site -> this app -> this repository) and the Kokpit project it belongs to.
 
 It is **off by default**: turn it on in **Settings -> Features -> Infra**. An **Infra** entry appears in the
 sidebar (shortcut G then I).
 
 ## How it works
 
-1. **Harness reads everything**: this server directly, your other servers over SSH (read-only), Cloudflare and
+1. **Kokpit reads everything**: this server directly, your other servers over SSH (read-only), Cloudflare and
    Hostinger with their API keys. It links what it finds: a domain to its site, a site to its app, its database and
    its git repository.
 2. **It watches it for you**: every address is checked (does it answer, is its certificate valid), so are domain
    expiry dates and disk space, every 15 minutes (`infra_refresh_min`) or when you click **Refresh**. A problem goes
    to the top of the page and to your notifications, once per incident.
-3. **You create by asking Claude**: "put this folder online", "create a database for my app"... Claude follows the
+3. **You create by asking Kokpit**: "put this folder online", "create a database for my app"... Kokpit follows the
    standard recipes (below) and the result appears on the page.
 
 The page itself never changes your sites or databases; the only thing it does on its own is connecting a server
-(see [Other servers](#other-servers)). To change something, ask Claude: each line has an **Ask Claude** box.
+(see [Other servers](#other-servers)). To change something, ask Kokpit: each line has an **Ask Kokpit** box.
 
 ## The page
 
@@ -34,7 +35,7 @@ show hidden lines (eye button) on every tab except E-mail.
 - **Overview**: a "How it works" box (with a link to this page) (close it with ×, bring it back with **How it works**
   at the top right), the list **To look at**, a table **Where everything runs** (one line per type, one column per
   place: this server, your other servers, then each service such as Cloudflare or Vercel; a number opens that type
-  filtered on that place), and **What Harness reads**: each source with what it gives and, when something is
+  filtered on that place), and **What Kokpit reads**: each source with what it gives and, when something is
   missing, the next step (**Add the key ...**, **Add these rights** for a Cloudflare token that cannot read
   everything, **Connect** for a VPS not read yet).
 - **To look at**: everything down or to check, in one list.
@@ -44,12 +45,12 @@ show hidden lines (eye button) on every tab except E-mail.
   of the site it serves, otherwise its host, otherwise "Points nowhere". **Domains -> Add a domain** watches a domain
   from any registrar.
 - **Servers & services**: one card per server with its address, its system, memory / disk / CPU in use and how many
-  sites, databases and buckets run on it, then what Harness reads.
+  sites, databases and buckets run on it, then what Kokpit reads.
 - **E-mail**: where your addresses come from (see [E-mail](#e-mail) below).
 - Click any line to open its page, in place of the list (the arrow at the top left goes back). Every type has the
-  same blocks: **Details** (its addresses with the result of their checks, then what Harness knows about it), **Manage**
+  same blocks: **Details** (its addresses with the result of their checks, then what Kokpit knows about it), **Manage**
   (what you can do on it from here: a Docker app, a connected server, a domain you added), **Linked to**, **Organize**
-  (project, note, hide) and **Ask Claude**. Above them: its name, its status and the buttons that leave Harness:
+  (project, note, hide) and **Ask Kokpit**. Above them: its name, its status and the buttons that leave Kokpit:
   **Open**, its repository (Git page), its Cloudflare / Hostinger dashboard.
 - **Presentation mode** (eye at the bottom of the sidebar, or Shift+P) blurs names, addresses, server names, projects, details
   and notes on this page too.
@@ -68,7 +69,7 @@ show hidden lines (eye button) on every tab except E-mail.
 | Supabase *(beta)* | each project: its database (state, region, Postgres version; a paused free project shows "paused"), its Storage buckets, its Edge Functions, linked together | the key `SUPABASE_ACCESS_TOKEN` |
 | GitHub Pages *(beta)* | the Pages sites of your repositories, their address and build state | the GitHub tokens already in your keys (Git page) |
 
-Keys go in **Settings -> Keys** (the Infra page links to them). Harness only **reads** with them. Give read rights
+Keys go in **Settings -> Keys** (the Infra page links to them). Kokpit only **reads** with them. Give read rights
 where the provider allows it (Cloudflare, GitHub); Vercel, Netlify and Supabase tokens cannot be limited to reading:
 leave them **not exposed** to sessions (the default in Keys) so only the Infra page uses them. A token without one of
 the rights only hides that part: the page says which.
@@ -80,21 +81,21 @@ names asked, nothing else. Each name is looked up at most every 6 hours.
 
 - **Cloudflare**: [dash.cloudflare.com/profile/api-tokens](https://dash.cloudflare.com/profile/api-tokens) ->
   Create token -> Custom, rights (Read): Zone, DNS, Workers Scripts, Workers Routes, Cloudflare Pages, Workers R2
-  Storage, D1, Registrar; add **DNS Edit** if you want Claude to create DNS records for new sites.
+  Storage, D1, Registrar; add **DNS Edit** if you want Kokpit to create DNS records for new sites.
 - **Hostinger**: hPanel -> Profile -> API -> new token.
 - **Vercel**: [vercel.com/account/settings/tokens](https://vercel.com/account/settings/tokens) -> Create token, scope
-  "Full account" to see every team (Vercel has no read-only token: Harness only reads).
+  "Full account" to see every team (Vercel has no read-only token: Kokpit only reads).
 - **Netlify**: User settings -> Applications -> Personal access tokens -> New access token.
 - **Supabase**: [supabase.com/dashboard/account/tokens](https://supabase.com/dashboard/account/tokens) -> Generate
   new token.
 - **GitHub Pages**: nothing more if the Git page already shows your repositories.
 
 *Beta* means written from the provider's official API reference and tested against its documented answers, not yet
-seen on a real account: if a line shows an error, ask Claude from that line (it sees the error) and tell us.
+seen on a real account: if a line shows an error, ask Kokpit from that line (it sees the error) and tell us.
 
 ### My provider is not listed
 
-- **Domains**: nothing is needed. Add the domain in **Domains -> Add a domain** (or ask Claude "watch the domain
+- **Domains**: nothing is needed. Add the domain in **Domains -> Add a domain** (or ask Kokpit "watch the domain
   example.com"): its registrar, expiry date, DNS provider and host are read from public information, and it is
   linked to your server when it points to it. Alerts before expiry work the same.
 - **A server** (OVH, DigitalOcean, Hetzner, Scaleway...): **Add a server**, it is read over SSH like any other.
@@ -104,8 +105,8 @@ seen on a real account: if a line shows an error, ask Claude from that line (it 
 ## Other servers
 
 - **A Hostinger VPS** shows up by itself once the Hostinger key is in the vault, named **VPS Hostinger**. If it
-  already accepts an SSH key of this server, Harness connects it on its own (the Hostinger API says which key, so
-  nothing is tried blindly). Otherwise open it and click **Connect**: Harness adds its own key
+  already accepts an SSH key of this server, Kokpit connects it on its own (the Hostinger API says which key, so
+  nothing is tried blindly). Otherwise open it and click **Connect**: Kokpit adds its own key
   (`harness-maxxing@<this server>`) to the VPS' `root` account through your Hostinger key, then reads it. That is the
   only change the Infra page makes on a provider; you can remove the key in hPanel -> VPS -> SSH keys.
 - **Any other server**: **Add a server** (top of the page) with its address, SSH user and port. If none of this
@@ -114,7 +115,7 @@ seen on a real account: if a line shows an error, ask Claude from that line (it 
   **Disconnect** it (nothing changes on the server).
 - From the terminal: `maxxing infra server connect <IP or Hostinger VPS id>`, `server rename NAME "Label"`.
 
-Harness only reads the other servers (sites, ports and services, Docker, databases, buckets, disk, memory). The
+Kokpit only reads the other servers (sites, ports and services, Docker, databases, buckets, disk, memory). The
 server needs `python3` (every usual Linux has it).
 
 ### Run a topic on another server
@@ -125,7 +126,7 @@ folder there, **Test**, **Save**. Its sessions and scheduled jobs then run Claud
 over SSH; you follow and steer them here as usual (answers, tools, stop, steer). The topic's memory stays here and
 goes with each turn.
 
-- The server needs **Claude Code** (`claude`) and `python3`. It uses its own Claude sign-in; tick **Send my Claude
+- The server needs **Claude Code** (`claude`) and `python3`. It uses its own Claude sign-in; tick **Send my Kokpit
   sign-in** to use this server's instead (sent for the turn only, never written there). No other key of the vault is
   ever sent.
 - Only Claude Code, in **Full access** or **Accept edits**: the sandbox, asking before actions, the browser and the
@@ -146,41 +147,41 @@ auto-renewed).
 
 ## Create things on this server
 
-Ask Claude in plain words; it follows a fixed recipe (skill `maxxing-infra`, command `maxxing infra`) so everything
+Ask Kokpit in plain words; it follows a fixed recipe (skill `maxxing-infra`, command `maxxing infra`) so everything
 is done the same way, checked before it is applied, and appears on the page:
 
-- **"Put this folder online"** -> `https://<your Harness address>/<name>/`, at once, no DNS. These pages run
-  **isolated** (sandboxed): they can never touch Harness or your session (an app behind such a path never receives
-  your Harness cookie and cannot set one; hidden files like `.env` or `.git` are never served; the workspace root,
+- **"Put this folder online"** -> `https://<your Kokpit address>/<name>/`, at once, no DNS. These pages run
+  **isolated** (sandboxed): they can never touch Kokpit or your session (an app behind such a path never receives
+  your Kokpit cookie and cannot set one; hidden files like `.env` or `.git` are never served; the workspace root,
   the code, the state folder and `.ssh` cannot be published). Perfect for pages, demos, reports, static
-  sites. An app with a login, a cart or cookies needs its **own address** (`shop.example.com`): Claude advises it,
+  sites. An app with a login, a cart or cookies needs its **own address** (`shop.example.com`): Kokpit advises it,
   and creates the DNS record on Cloudflare when the key allows it.
 - **"Create a database for my app"** -> PostgreSQL (installed the first time, reachable from this server only), one
   database and one user per app, its address stored in **Keys** (`DB_<NAME>_URL`), **backed up every night**
   (job "Infra: database backups", 7 copies kept in `/var/backups/maxxing-db`).
 - **"Create a bucket"** -> S3 storage on this server (Garage), its keys in **Keys** (`S3_<NAME>_...`), optionally
-  public at `https://<your Harness address>/<name>/`. Files stay on this disk: for big public files Cloudflare R2 is
-  often better, Claude says so.
+  public at `https://<your Kokpit address>/<name>/`. Files stay on this disk: for big public files Cloudflare R2 is
+  often better, Kokpit says so.
 - **"Install Uptime Kuma"** (or n8n, Umami, Vaultwarden, any open source app published as a Docker image) ->
-  Claude reads the app's official docs and writes its compose file; Harness checks it against fixed rules before
+  Kokpit reads the app's official docs and writes its compose file; Kokpit checks it against fixed rules before
   anything runs, puts it in `/srv/apps/<name>/` and starts it, then gives it its own HTTPS address (see
   [Docker apps](#docker-apps)). Docker is installed the first time, after you say yes.
-- **"Add my other server 203.0.113.7"** -> Claude connects it (`maxxing infra server connect`); if it does not
-  accept a key of this server yet, Claude tells you the line to run there.
+- **"Add my other server 203.0.113.7"** -> Kokpit connects it (`maxxing infra server connect`); if it does not
+  accept a key of this server yet, Kokpit tells you the line to run there.
 
 ## Docker apps
 
 The **Docker** section lists every container of this server (and of your other servers), grouped by app (one compose
-project = one app), with its state, its image and the memory it uses. An app installed by Harness
+project = one app), with its state, its image and the memory it uses. An app installed by Kokpit
 (`maxxing infra app add`) also gets buttons in the **Manage** block of its page:
 
 - **Start**, **Stop**, **Restart**, and **Logs** (the last lines, shown in the page and refreshed while they are open);
-- **Create a page**: the app shows inside Harness, as a page of the sidebar (an extension named `app-<name>`, which you
-  can pin, rename or remove like any other). Harness tells the app's address that Harness may show it. Some apps still
-  refuse to be shown inside another page, and a sign-in inside the page only works when the app and Harness share the
+- **Create a page**: the app shows inside Kokpit, as a page of the sidebar (an extension named `app-<name>`, which you
+  can pin, rename or remove like any other). Kokpit tells the app's address that Kokpit may show it. Some apps still
+  refuse to be shown inside another page, and a sign-in inside the page only works when the app and Kokpit share the
   same domain (`kuma.example.com` and `ui.example.com`): the page always has an **Open in a tab** button.
 
-The rules every app follows (Claude adapts the app's own compose file to them, the check refuses what breaks them):
+The rules every app follows (Kokpit adapts the app's own compose file to them, the check refuses what breaks them):
 
 - **No port open to the internet**: the app listens on `127.0.0.1` only; it is reached through its HTTPS address
   (Caddy). This holds even though Docker bypasses the `ufw` firewall.
@@ -192,12 +193,12 @@ The rules every app follows (Claude adapts the app's own compose file to them, t
   and not the Docker socket unless you agree (`--allow-socket`: it gives the app full control of the server).
 
 Removing an app (`maxxing infra app remove NAME`) stops it and removes its address and its page; its folder stays
-until you ask for `--purge`. Containers that Harness did not install are shown read-only: ask Claude to take one over
+until you ask for `--purge`. Containers that Kokpit did not install are shown read-only: ask Kokpit to take one over
 the standard way to get the buttons.
 
 ## In conversations
 
-When Claude talks about resources, it adds a small `infra` block that the app shows live (status, link to the page):
+When Kokpit talks about resources, it adds a small `infra` block that the app shows live (status, link to the page):
 
 ````
 ```infra
@@ -225,11 +226,11 @@ nothing is created or changed at your providers.
 - **DNS health** of every domain that receives mail: MX, SPF (one record, under 10 lookups), DKIM (looked up on a few
   common selectors), DMARC (its policy), each problem with what to change, for example "No DMARC record: add a TXT
   record `_dmarc.example.com` `v=DMARC1; p=none; rua=mailto:you@example.com`". A subdomain without its own record
-  follows the policy of its parent domain (its `sp=` when it has one): Harness says so, never suggests `p=none` there
+  follows the policy of its parent domain (its `sp=` when it has one): Kokpit says so, never suggests `p=none` there
   (it would weaken it) and never suggests lowering the parent's `p=`. An invalid parent record (two records, no `p=`)
-  protects nothing, and Harness says so. An SPF record must end with `~all` or `-all` (its own, or the one of its
+  protects nothing, and Kokpit says so. An SPF record must end with `~all` or `-all` (its own, or the one of its
   `redirect=` target): `+all`, `?all` or no `all` at all are flagged, and so is an `include:` loop. The suggested SPF
-  record covers the SMTP server of your mailboxes on that domain; when the sending service is not known, Harness says
+  record covers the SMTP server of your mailboxes on that domain; when the sending service is not known, Kokpit says
   which `include:` to add instead of offering a record built from the MX alone. The report address is always on the
   same domain (one of your mailboxes there, else `dmarc@<domain>`): reports sent to another domain never arrive.
 
@@ -250,7 +251,7 @@ when they are on the E-mail page.
 
 ## Safety of `infra.json`
 
-The servers of `<workspace>/infra.json` are reached through `ssh` by the server itself, so Claude may not edit that
+The servers of `<workspace>/infra.json` are reached through `ssh` by the server itself, so Kokpit may not edit that
 file (it is in the deny rules of every turn, like the folder settings); use `maxxing infra server add` or the page.
 An entry written by hand that the CLI would refuse (odd user, host or key path) is ignored. One provider that does
 not answer (Cloudflare, Hostinger, a server) only leaves its own section empty: checks and alerts of the rest go on.

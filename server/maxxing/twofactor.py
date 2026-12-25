@@ -53,7 +53,7 @@ _CODE_RE = re.compile(r"[0-9]{6}")
 TOTP_STEP = 30
 TOTP_PENDING_S = 900           # an enrolment not confirmed within this is dropped
 RECOVERY_N = 10
-ISSUER = "Harness Maxxing"
+ISSUER = "Kokpit Hub"
 _B32 = "abcdefghijklmnopqrstuvwxyz234567"
 _DEVICE_RE = re.compile(r"[0-9]{1,12}\.[0-9a-f]{16}\.[0-9a-f]{64}")
 
@@ -170,6 +170,7 @@ class Challenge:
     created: float = 0.0
     delay: float = 0.0         # what the attempt limiter asks to wait after the last wrong app / recovery code
     silent: bool = False       # no Telegram message: only an app or recovery code answers it
+    who: str = ""              # the admin account signing in ("" = the owner)
 
 
 class Refused(Exception):

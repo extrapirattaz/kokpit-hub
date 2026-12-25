@@ -19,14 +19,14 @@ router = APIRouter(prefix="/api/push", tags=["push"], dependencies=[Depends(requ
 
 PREVIEW = 120
 _TEXT = {
-    "en": {"done": "Harness has finished", "failed": "A Harness turn failed", "test": "Mobile notifications work on this device.", "allow": "Allow", "deny": "Deny"},
-    "fr": {"done": "Harness a terminé", "failed": "Un tour de Harness a échoué", "test": "Les notifications mobiles fonctionnent sur cet appareil.", "allow": "Autoriser", "deny": "Refuser"},
-    "es": {"done": "Harness ha terminado", "failed": "Un turno de Harness ha fallado", "test": "Las notificaciones móviles funcionan en este dispositivo.", "allow": "Permitir", "deny": "Denegar"},
-    "de": {"done": "Harness ist fertig", "failed": "Ein Durchlauf von Harness ist fehlgeschlagen", "test": "Mobile Benachrichtigungen funktionieren auf diesem Gerät.", "allow": "Erlauben", "deny": "Ablehnen"},
-    "it": {"done": "Harness ha finito", "failed": "Un turno di Harness non è riuscito", "test": "Le notifiche mobili funzionano su questo dispositivo.", "allow": "Consenti", "deny": "Rifiuta"},
-    "pt": {"done": "O Harness terminou", "failed": "Um turno do Harness falhou", "test": "As notificações móveis funcionam neste dispositivo.", "allow": "Permitir", "deny": "Negar"},
-    "zh": {"done": "Harness 已完成", "failed": "Harness 的一个回合失败了", "test": "移动通知在此设备上可用。", "allow": "允许", "deny": "拒绝"},
-    "ja": {"done": "Harness が完了しました", "failed": "Harness のターンが失敗しました", "test": "このデバイスでモバイル通知が使えます。", "allow": "許可", "deny": "拒否"},
+    "en": {"done": "Kokpit has finished", "failed": "A Kokpit turn failed", "test": "Mobile notifications work on this device.", "allow": "Allow", "deny": "Deny"},
+    "fr": {"done": "Kokpit a terminé", "failed": "Un tour de Kokpit a échoué", "test": "Les notifications mobiles fonctionnent sur cet appareil.", "allow": "Autoriser", "deny": "Refuser"},
+    "es": {"done": "Kokpit ha terminado", "failed": "Un turno de Kokpit ha fallado", "test": "Las notificaciones móviles funcionan en este dispositivo.", "allow": "Permitir", "deny": "Denegar"},
+    "de": {"done": "Kokpit ist fertig", "failed": "Ein Durchlauf von Kokpit ist fehlgeschlagen", "test": "Mobile Benachrichtigungen funktionieren auf diesem Gerät.", "allow": "Erlauben", "deny": "Ablehnen"},
+    "it": {"done": "Kokpit ha finito", "failed": "Un turno di Kokpit non è riuscito", "test": "Le notifiche mobili funzionano su questo dispositivo.", "allow": "Consenti", "deny": "Rifiuta"},
+    "pt": {"done": "O Kokpit terminou", "failed": "Um turno do Kokpit falhou", "test": "As notificações móveis funcionam neste dispositivo.", "allow": "Permitir", "deny": "Negar"},
+    "zh": {"done": "Kokpit 已完成", "failed": "Kokpit 的一个回合失败了", "test": "移动通知在此设备上可用。", "allow": "允许", "deny": "拒绝"},
+    "ja": {"done": "Kokpit が完了しました", "failed": "Kokpit のターンが失敗しました", "test": "このデバイスでモバイル通知が使えます。", "allow": "許可", "deny": "拒否"},
 }
 
 

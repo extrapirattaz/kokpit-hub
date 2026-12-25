@@ -174,7 +174,7 @@ def set_exit(values: dict, eid: str | None = None, secret: str | None = None) ->
             secret = _userinfo(values.get("url"))[1]
         if secret:
             try:
-                vault.put(secret_name(eid), secret, note=f"Harness Browser: exit {eid}", expose=False)
+                vault.put(secret_name(eid), secret, note=f"Kokpit Browser: exit {eid}", expose=False)
             except vault.VaultError as e:
                 raise browser.BrowserError(400, "bad_secret", str(e)) from None
         browser._save(s)
@@ -412,7 +412,7 @@ def _start_unit(eid: str, argv: list[str], what: str) -> None:
                                        start_new_session=True)
         return
     cmd = ["systemd-run", "--quiet", "--collect", "--unit", unit_name(eid), "--description",
-           f"Harness Maxxing: browser exit {eid} ({what})", "-p", "MemoryMax=256M", "-p", "Restart=on-failure",
+           f"Kokpit Hub: browser exit {eid} ({what})", "-p", "MemoryMax=256M", "-p", "Restart=on-failure",
            "-p", "NoNewPrivileges=yes", "-p", "ProtectHome=yes", "-p", "PrivateTmp=yes", *argv]
     r = subprocess.run(cmd, capture_output=True, text=True, timeout=30)
     if r.returncode != 0:
@@ -1062,7 +1062,7 @@ def _resume_waiters(eid: str) -> None:
         if not store.read(w["session"]):            # a turn still running gets it queued, never dropped
             continue
         try:
-            service.send_message(w["session"], "[Harness Maxxing] The browser's exit is back online: go on with what "
+            service.send_message(w["session"], "[Kokpit Hub] The browser's exit is back online: go on with what "
                                  "you were doing in the browser.", None, "browser",
                                  sender={"kind": "system"})
         except Exception:  # noqa: BLE001

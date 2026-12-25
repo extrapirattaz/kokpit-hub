@@ -499,7 +499,7 @@ class Sync:
                     if not sent:
                         return None
                     first = sent[0]
-                thread = await ch.new_thread(space, name, first, about="Harness Maxxing",
+                thread = await ch.new_thread(space, name, first, about="Kokpit Hub",
                                              **({"group": ""} if ch.groups else {}))
             except ChannelError as e:
                 log.info("messaging %s: no %s place: %s", cid, kind, e)

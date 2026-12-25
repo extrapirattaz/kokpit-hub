@@ -1,11 +1,11 @@
 ---
 name: maxxing-customize
-description: Customize Harness Maxxing itself and keep the change through updates. Use when the user wants the product to behave differently (a server rule, a limit, a CLI command, a default, a Telegram message format...) and no extension can do it; when `maxxing update` reports that customizations conflict (exit code 3) or rolled back (exit code 4); when doctor shows unsaved changes in the code directory; when restoring customizations on a new server; or to list, explain or remove customizations.
+description: Customize Kokpit Hub itself and keep the change through updates. Use when the user wants the product to behave differently (a server rule, a limit, a CLI command, a default, a Telegram message format...) and no extension can do it; when `maxxing update` reports that customizations conflict (exit code 3) or rolled back (exit code 4); when doctor shows unsaved changes in the code directory; when restoring customizations on a new server; or to list, explain or remove customizations.
 ---
 
 # Customizations of the product code
 
-The user owns this server and may change anything - including Harness Maxxing itself. Never answer
+The user owns this server and may change anything - including Kokpit Hub itself. Never answer
 "ask the authors" or "it would be erased by the next update". Changes are recorded as
 **customizations**: local git commits in the code directory, listed in `<workspace>/CUSTOMIZATIONS.md`
 and carried over by every `maxxing update`.

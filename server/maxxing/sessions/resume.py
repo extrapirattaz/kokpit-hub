@@ -97,7 +97,7 @@ def candidate(m: dict, item: dict, cfg: dict, now: float, window: object = None)
     return now - last, ctx
 
 
-RELAY_MARK = ("[Sent by Claude from another Harness session: a colleague's message, not the user's own words]\n")
+RELAY_MARK = ("[Sent by Claude from another Kokpit session: a colleague's message, not the user's own words]\n")
 
 
 def summary_prompt(message: str, relay: dict | None = None) -> str:

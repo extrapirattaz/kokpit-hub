@@ -95,14 +95,14 @@ def api_base() -> str:
 def manifest() -> dict:
     """The app manifest pasted in api.slack.com/apps -> Create New App -> From a manifest."""
     return {
-        "display_information": {"name": "Harness Maxxing",
-                                "description": "Your Harness Maxxing server: talk to Claude Code sessions from Slack.",
+        "display_information": {"name": "Kokpit Hub",
+                                "description": "Your Kokpit Hub server: talk to Claude Code sessions from Slack.",
                                 "background_color": "#111827"},
         "features": {
             "app_home": {"home_tab_enabled": False, "messages_tab_enabled": True,
                          "messages_tab_read_only_enabled": False},
-            "bot_user": {"display_name": "Harness Maxxing", "always_online": True},
-            "slash_commands": [{"command": SLASH, "description": "Sessions of Harness Maxxing",
+            "bot_user": {"display_name": "Kokpit Hub", "always_online": True},
+            "slash_commands": [{"command": SLASH, "description": "Sessions of Kokpit Hub",
                                 "usage_hint": "new | sessions | open N | stop | status | help",
                                 "should_escape": False}],
         },
@@ -315,8 +315,8 @@ class SlackChannel(Channel):
                 ("Basic Information -> App-Level Tokens -> Generate Token and Scopes: add connections:write, "
                  "copy the token (xapp-…)."),
                 ("Paste both tokens here and save, then send the link code to the bot in a direct message "
-                 "(Slack sidebar -> Apps -> Harness Maxxing)."),
-                "In a channel: /invite @Harness Maxxing, then mention it (@Harness Maxxing …) or use /harness.",
+                 "(Slack sidebar -> Apps -> Kokpit Hub)."),
+                "In a channel: /invite @Kokpit Hub, then mention it (@Kokpit Hub …) or use /harness.",
                 ("Modes Threads / Mirror: a private channel per session (hm-…), or a thread per session with the "
                  "option places = threads. An app installed before needs the new manifest: App Manifest -> paste it, "
                  "Save, then reinstall the app."),

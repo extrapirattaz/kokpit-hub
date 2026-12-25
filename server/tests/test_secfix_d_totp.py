@@ -83,8 +83,8 @@ def test_enrolment_needs_password_and_confirm(client):
     body = r.json()
     secret = body["secret"]
     assert len(base64.b32decode(secret)) == 20
-    assert body["uri"].startswith("otpauth://totp/Harness%20Maxxing%3A")
-    for part in (f"secret={secret}", "issuer=Harness%20Maxxing", "algorithm=SHA1", "digits=6", "period=30"):
+    assert body["uri"].startswith("otpauth://totp/Kokpit%20Hub%3A")
+    for part in (f"secret={secret}", "issuer=Kokpit%20Hub", "algorithm=SHA1", "digits=6", "period=30"):
         assert part in body["uri"]
     # not active before a code was typed: the password alone still signs in, the state says off
     assert client.get("/api/auth/second-factor").json() == {"telegram": False, "totp": False, "recovery_left": 0}

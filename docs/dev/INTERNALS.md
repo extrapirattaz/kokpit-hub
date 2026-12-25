@@ -181,8 +181,37 @@ Python modules call each other only through these functions. Keep signatures sta
 - `busy_reason(now=None) -> str|None`: a session `running`, a queue on a session not in `error`, an `aside`
   question, a cron lock held (`crons.is_running`), or the newest `finished_at` less than IDLE_AFTER_S (600 s) ago.
 - State `<state>/claude-update.json`; `public()` = GET /api/claude/status `auto_update`; config `claude_auto_update`.
-- Off by default (config `claude_auto_update` false). Tests monkeypatch `installed_version`, `latest_version`,
+- On by default (config `claude_auto_update`). A version that starts but does not do a whole turn (harness_check) is put back too. Tests monkeypatch `installed_version`, `latest_version`,
   `run_update`, `install_method` (never a real update).
+
+## maxxing.harness_check
+`run(eid, programs=None) -> ""` or why not: one whole turn of the installed harness through its own driver, in a throwaway
+state, on a model server made here (Chat Completions, Responses and Messages). The model asks for one shell command (at most
+CALLS requests), then answers; the turn must carry the command's result back and end. No model, key nor network: seconds.
+`programs`: the `engines/` folder to look in, for a version that is not in use yet.
+
+## maxxing.harness_update
+New versions of the harnesses of `<state>/engines` (`UPDATED`; `CHECKED` = these and Claude Code). Kokpit never changes a
+harness: it starts the official program with its public options, so what a version can break is how it is started and read.
+- `update(eid, version)`: `install_beside` (the module's own `install(version)`, in `<state>/engines/<id>/builds/<version>`),
+  `works` there, then two renames; `""` or why it was refused (kept in `refused`, not tried again). `UpdateError` when busy.
+- `tick()` every POLL_S (600 s; first after FIRST_DELAY_S): registries read every CHECK_EVERY_S (6 h); with
+  `harness_auto_update` a version first seen MIN_AGE_S (3 days) ago is installed while nothing runs. A version that changed
+  without us is checked too; a failure is told once in the feed.
+- `wanted(eid, pin)`: the version to install on a computer (devices/runs.py): the one in use here, else the PIN.
+- State `<state>/harness-updates.json`; `public(eid, ...)` = `update` of GET /api/engines. Tests: never a real download.
+
+## maxxing.pc_run, maxxing.devices.runs
+A turn whose harness runs on the owner's Windows computer (`on: "pc"`). `pc_run.py` is the turn's process on the server: it
+turns the driver's `LaunchPlan` into a `runSpec` (link/run.go), with `{{kokpit:...}}` marks for the paths only the computer
+knows, and puts the model server and the server's MCP servers behind ports of 127.0.0.1 there. Its input, output, errors and
+signals are the harness's own: the drivers read it as if it ran here. No key of the vault nor variable of the server is sent.
+`runs.py` joins it to the computer's connection and installs the harnesses there.
+
+## maxxing.kokpit_first, maxxing.kokpit_lan
+The first start. `kokpit_first`: engines and models found are kept; with none, Ollama is installed (pinned in deps.toml,
+SHA-256 checked) as a service of its own and `<state>/tools/commands/ollama` puts it on the agents' PATH. `kokpit_lan`: the
+machines of the network when asked, and the answer that lets the Windows app find the Hub.
 
 ## maxxing.telegram.gateway  (owner: connectivity)
 - `alert(text, loud=False)` - sign-in alerts thread (no-op when not configured). Thread-safe.
@@ -830,7 +859,7 @@ unless public (no DNS rebinding to a local address). `team_insecure` / MAXXING_T
 
 ## maxxing.local_models  (owner: organisation) - Local models
 
-- `local_models.py`: discovery (`discover()`, cached 5 s: Ollama `/api/version|tags|ps` at `MAXXING_OLLAMA_URL` /
+- `local_models.py`: discovery (`discover()`, cached 5 s: Ollama `/api/version|tags|ps` at `MAXXING_OLLAMA_URL` (the other engines: `MAXXING_ENGINE_URLS`, JSON `{id: address}`, for one that listens on another port) /
   `OLLAMA_HOST` / 127.0.0.1:11434; `/v1/models` on 127.0.0.1 ports of `PROBE_PORTS` (LM Studio 1234, llama.cpp 8080 and
   9931, vLLM 8000, LocalAI 8090; never our own port) and on `local_models_backends`); first server
   wins a duplicate model id; `route(model)` looks again once (fresh) when a model is unknown. Each model has a `kind`

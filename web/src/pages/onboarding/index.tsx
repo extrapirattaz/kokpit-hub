@@ -4,41 +4,40 @@ import * as React from 'react'
 import { store as lsStore } from '@/lib/utils'
 import { useNavigate, useSearchParams } from 'react-router'
 import { ArrowLeft, ArrowRight, Check } from 'lucide-react'
-import { useCompleteOnboarding, useOnboarding, useProfile, useSaveProfile, useSaveSettings, useSettings } from '@/lib/queries'
+import { useCompleteOnboarding, useEngines, useOnboarding, useSaveSettings, useSettings } from '@/lib/queries'
 import { browserTimezone } from '@/lib/timezones'
 import { useUI } from '@/stores/ui'
 import { cn } from '@/lib/utils'
 import { useT, type TKey } from '@/i18n'
 import type { Language, OnboardingState } from '@/lib/types'
-import { Badge, Button, Input, Label, Skeleton, Switch, toast } from '@/components/ui'
+import { Badge, Button, Skeleton, Switch, toast } from '@/components/ui'
 import { useBootReady } from '@/lib/bootLoader'
 import { LogoMark } from '@/components/shell/Logo'
 import { useDocumentTitle } from '@/components/shell/Page'
 import { RegionFields } from '@/features/general/RegionFields'
 import { Callout, SettingRow } from '@/features/common'
 import { usePermission } from '@/pages/settings/sections/Notifications'
-import { useAbout, useSaveAbout, type About } from '@/features/kokpit/api'
-import { KnoStep, ShareStep } from './KokpitSteps'
+import { useFirst } from '@/features/kokpit/api'
+import { AiStep, HarnessStep, MachinesStep } from './FirstSteps'
 
-// Kokpit: the language, who you are (kept on this server), the folder shared by every computer, KNO, and done.
-type StepId = 'language' | 'profile' | 'share' | 'kno' | 'done'
+// Kokpit: the language, what each machine is for, the AI of this machine, the harnesses, and done. The account comes
+// before (pages/auth/Setup.tsx); KNO and the folders kept the same are in Settings and in each project.
+type StepId = 'language' | 'machines' | 'ai' | 'harnesses' | 'done'
 const STEPS: { id: StepId; label: TKey; optional?: boolean }[] = [
   { id: 'language', label: 'onb.step.language' },
-  { id: 'profile', label: 'onb.step.profile', optional: true },
-  { id: 'share', label: 'onb.step.share', optional: true },
-  { id: 'kno', label: 'onb.step.kno', optional: true },
+  { id: 'machines', label: 'onb.step.machines' },
+  { id: 'ai', label: 'onb.step.ai', optional: true },
+  { id: 'harnesses', label: 'onb.step.harnesses', optional: true },
   { id: 'done', label: 'onb.step.done' },
 ]
+const TITLE: Record<'machines' | 'ai' | 'harnesses', [TKey, TKey]> = {
+  machines: ['onb.machines.title', 'onb.machines.desc'],
+  ai: ['onb.ai.title', 'onb.ai.desc'],
+  harnesses: ['onb.harness.title', 'onb.harness.desc'],
+}
 const LS_KEY = 'mx-onboarding-step'
 /** Set once the language step saved a time zone: a UTC chosen there is a choice, not the default to guess over. */
 const LS_TZ = 'mx-onboarding-tz'
-
-function stepDone(id: StepId, o: OnboardingState | undefined): boolean {
-  if (!o) return false
-  if (id === 'language') return true
-  if (id === 'done') return o.completed
-  return !!o.steps[id as keyof OnboardingState['steps']]
-}
 
 export default function OnboardingPage() {
   const t = useT()
@@ -65,6 +64,12 @@ export default function OnboardingPage() {
   )
   const next = () => go(STEPS[Math.min(idx + 1, STEPS.length - 1)].id)
   const back = () => go(STEPS[Math.max(idx - 1, 0)].id)
+  const nav = (id: 'machines' | 'ai' | 'harnesses', skip = false) => ({
+    header: <StepHeader step={id} title={t(TITLE[id][0])} description={t(TITLE[id][1])} />,
+    footer: (save: () => void | Promise<unknown>, busy?: boolean, disabled?: boolean) => (
+      <StepFooter onBack={back} onNext={() => void Promise.resolve(save()).then(next, () => undefined)} loading={busy} nextDisabled={disabled} onSkip={skip && disabled ? next : undefined} />
+    ),
+  })
 
   return (
     <div ref={scroller} className="h-dvh overflow-y-auto overscroll-contain bg-background pt-[var(--safe-top)] pb-[var(--safe-bottom)]">
@@ -92,7 +97,7 @@ export default function OnboardingPage() {
           <nav aria-label={t('onb.progress')} className="max-md:hidden">
             <ol className="grid gap-1">
               {STEPS.map((s, i) => {
-                const done = s.id !== 'done' && (idx > i || stepDone(s.id, onboarding))   // passed, or saved on the server
+                const done = idx > i || (!!onboarding?.completed && s.id !== 'done')   // passed, now or the first time
                 const active = i === idx
                 return (
                   <li key={s.id}>
@@ -128,19 +133,9 @@ export default function OnboardingPage() {
         <main ref={top} tabIndex={-1} className="min-w-0 outline-none" key={current}>
           <div className="animate-in">
             {current === 'language' && <LanguageStep onNext={next} />}
-            {current === 'profile' && <ProfileStep onNext={next} onBack={back} />}
-            {current === 'share' && (
-              <ShareStep
-                header={<StepHeader step="share" title={t('onb.share.title')} description={t('onb.share.desc')} />}
-                footer={(go, busy, disabled) => <StepFooter onBack={back} onNext={() => void Promise.resolve(go()).then(next, () => undefined)} loading={busy} nextDisabled={disabled} onSkip={next} />}
-              />
-            )}
-            {current === 'kno' && (
-              <KnoStep
-                header={<StepHeader step="kno" title={t('onb.kno.title')} description={t('onb.kno.desc')} />}
-                footer={() => <StepFooter onBack={back} onNext={next} />}
-              />
-            )}
+            {current === 'machines' && <MachinesStep {...nav('machines')} />}
+            {current === 'ai' && <AiStep {...nav('ai', true)} />}
+            {current === 'harnesses' && <HarnessStep {...nav('harnesses', true)} />}
             {current === 'done' && <DoneStep onBack={back} onboarding={onboarding} />}
           </div>
         </main>
@@ -250,54 +245,6 @@ function LanguageStep({ onNext }: { onNext: () => void }) {
   )
 }
 
-function ProfileStep({ onNext, onBack }: { onNext: () => void; onBack: () => void }) {
-  const t = useT()
-  const { data: profile } = useProfile()
-  const { data: about } = useAbout()
-  const saveProfile = useSaveProfile()
-  const saveAbout = useSaveAbout()
-  const [name, setName] = React.useState<string | null>(null)
-  const [me, setMe] = React.useState<About | null>(null)
-  React.useEffect(() => {
-    if (profile && name === null) setName(profile.name)
-  }, [profile, name])
-  React.useEffect(() => {
-    if (about && me === null) setMe(about)
-  }, [about, me])
-  const ready = profile && name !== null && me !== null
-  const go = async () => {
-    if (!ready) return
-    if (name.trim() !== profile.name) await saveProfile.mutateAsync({ ...profile, name: name.trim().slice(0, 32) })
-    await saveAbout.mutateAsync(me)
-    onNext()
-  }
-  const field = (key: keyof About, label: string, type = 'text') => (
-    <div className="grid gap-1.5">
-      <Label htmlFor={`onb-${key}`}>{label}</Label>
-      <Input id={`onb-${key}`} type={type} value={me?.[key] || ''} onChange={(e) => me && setMe({ ...me, [key]: e.target.value })} className="max-w-sm" autoComplete="off" />
-    </div>
-  )
-  return (
-    <>
-      <StepHeader step="profile" title={t('onb.profile.title')} description={t('kok.about.desc')} />
-      {!ready ? (
-        <Skeleton className="h-40 max-w-lg" />
-      ) : (
-        <div className="grid max-w-lg gap-5">
-          <div className="grid gap-1.5">
-            <Label htmlFor="onb-pseudo">{t('profile.name')}</Label>
-            <Input id="onb-pseudo" value={name} maxLength={32} placeholder={t('profile.namePlaceholder')} onChange={(e) => setName(e.target.value)} className="max-w-sm" />
-          </div>
-          {field('full_name', t('kok.about.fullName'))}
-          {field('email', t('kok.about.email'), 'email')}
-          {field('phone', t('kok.about.phone'), 'tel')}
-        </div>
-      )}
-      <StepFooter onBack={onBack} onNext={go} loading={saveProfile.isPending || saveAbout.isPending} nextDisabled={!ready} />
-    </>
-  )
-}
-
 function DoneStep({ onBack, onboarding }: { onBack: () => void; onboarding: OnboardingState | undefined }) {
   const t = useT()
   const navigate = useNavigate()
@@ -308,7 +255,15 @@ function DoneStep({ onBack, onboarding }: { onBack: () => void; onboarding: Onbo
     ui.setNotify({ notifyDone: on })
     if (on && perm !== 'granted' && (await ask()) === 'denied') toast.error(t('notify.blocked'), t('notify.blockedDesc'))
   }
-  const rows: { label: TKey; text?: string; ok: boolean; optional?: boolean }[] = [{ label: 'onb.summary.password', ok: !!onboarding?.steps.password }]
+  const { data: ai } = useFirst()
+  const { data: st } = useEngines()
+  const model = ai?.default_model.split('/').slice(1).join('/')
+  const harness = st?.engines.find((e) => e.id === st.active && e.installed)
+  const rows: { label: string; ok: boolean }[] = [
+    { label: t('onb.summary.password'), ok: !!onboarding?.steps.password },
+    { label: model ? t('onb.summary.model', { name: model }) : t('onb.summary.noModel'), ok: !!model },
+    { label: harness ? t('onb.summary.harness', { name: harness.label }) : t('onb.summary.noHarness'), ok: !!harness },
+  ]
   return (
     <>
       <StepHeader step="done" title={t('onb.done.title')} description={t('onb.done.desc')} />
@@ -319,8 +274,8 @@ function DoneStep({ onBack, onboarding }: { onBack: () => void; onboarding: Onbo
               <span className={cn('flex size-5 items-center justify-center rounded-full', r.ok ? 'bg-success/15 text-success' : 'bg-muted text-muted-foreground')}>
                 {r.ok ? <Check className="size-3.5" strokeWidth={3} /> : <span className="size-1.5 rounded-full bg-current" />}
               </span>
-              <span className={cn(!r.ok && 'text-muted-foreground')}>{r.text ?? t(r.label)}</span>
-              {!r.ok && <span className="text-xs text-muted-foreground">{r.optional ? t('onb.summary.skipped') : t('onb.summary.todo')}</span>}
+              <span className={cn(!r.ok && 'text-muted-foreground')}>{r.label}</span>
+              {!r.ok && <span className="text-xs text-muted-foreground">{t('onb.summary.todo')}</span>}
             </li>
           ))}
         </ul>

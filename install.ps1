@@ -1,4 +1,4 @@
-# Harness Maxxing on Windows, through WSL 2 (the Linux that ships with Windows 10 and 11).
+# Kokpit Hub on Windows, through WSL 2 (the Linux that ships with Windows 10 and 11).
 #
 #   irm https://raw.githubusercontent.com/extrapirattaz/kokpit-hub/kokpit/install.ps1 | iex
 #
@@ -9,14 +9,14 @@
 #   3. turns systemd on in that distribution (/etc/wsl.conf);
 #   4. runs the Linux installer (install.sh) inside it, as root: the same one as on a server;
 #   5. adds a task that starts the distribution when you sign in to Windows and keeps it running
-#      (Windows stops a WSL distribution nobody uses, and Harness Maxxing with it).
-# Harness Maxxing then answers on http://localhost:8787 in the browser of this PC.
+#      (Windows stops a WSL distribution nobody uses, and Kokpit Hub with it).
+# Kokpit Hub then answers on http://localhost:8787 in the browser of this PC.
 #
 # Settings (environment variables, all optional):
 #   $env:HM_DISTRO = "Ubuntu-24.04"   the WSL distribution to install into (created when missing)
 #   $env:HM_BRANCH = "kokpit"         the branch to install
 #   $env:HM_KEEPALIVE = "0"           no task at sign-in (start it yourself: wsl -d <distro>)
-# Remove: the uninstall.ps1 next to this file (same address, uninstall.ps1): removes Harness Maxxing from the distribution,
+# Remove: the uninstall.ps1 next to this file (same address, uninstall.ps1): removes Kokpit Hub from the distribution,
 #         the scheduled task, and, only when you say yes, the distribution this script created.
 
 $ErrorActionPreference = "Stop"
@@ -24,7 +24,7 @@ $env:WSL_UTF8 = "1"                    # wsl.exe answers in UTF-16 otherwise
 
 $Distro = if ($env:HM_DISTRO) { $env:HM_DISTRO } else { "Ubuntu-24.04" }
 $Branch = if ($env:HM_BRANCH) { $env:HM_BRANCH } else { "kokpit" }
-$TaskName = "Harness Maxxing (WSL)"
+$TaskName = "Kokpit Hub (WSL)"
 $Raw = "https://raw.githubusercontent.com/extrapirattaz/kokpit-hub/$Branch/install.sh"
 
 function Say($text) { Write-Host "  $text" }
@@ -70,7 +70,7 @@ function Save-InstallInfo($made) {
 }
 
 Write-Host ""
-Write-Host "  Harness Maxxing - installation on Windows (WSL 2)" -ForegroundColor Cyan
+Write-Host "  Kokpit Hub - installation on Windows (WSL 2)" -ForegroundColor Cyan
 Write-Host ""
 
 # ---- 1. WSL -----------------------------------------------------------------------------------
@@ -110,7 +110,7 @@ if (-not (Distro-Exists)) {
     Save-InstallInfo $true
     Ok "$Distro installed"
 } else {
-    Ok "$Distro is already here: Harness Maxxing is installed into it"
+    Ok "$Distro is already here: Kokpit Hub is installed into it"
 }
 $version = Wsl-Out --list --verbose
 if (($version -split "`r?`n") | Where-Object { $_ -match [regex]::Escape($Distro) -and $_.Trim() -match "\s1\s*$" }) {
@@ -168,7 +168,7 @@ if ($env:HM_KEEPALIVE -ne "0") {
         Ok "starts when you sign in to Windows and keeps running (task '$TaskName')"
     } catch {
         Say "! the task that keeps it running could not be created ($($_.Exception.Message))"
-        Say "  Harness Maxxing runs while a terminal of $Distro is open: wsl -d $Distro"
+        Say "  Kokpit Hub runs while a terminal of $Distro is open: wsl -d $Distro"
     }
 }
 
@@ -178,7 +178,7 @@ $cfg = Wsl-Out -d $Distro -u root --exec grep -oE '^...port.:.[0-9]+' /var/lib/c
 if (($LASTEXITCODE -eq 0) -and ($cfg -match '(\d+)')) { $Port = $Matches[1] }
 
 Write-Host ""
-Ok "Harness Maxxing answers on http://localhost:$Port in the browser of this PC."
+Ok "Kokpit Hub answers on http://localhost:$Port in the browser of this PC."
 Say "Open the one-time link printed above to create your password."
 Say "A terminal inside it: wsl -d $Distro -u root        Check: wsl -d $Distro -u root -- maxxing doctor"
 Write-Host ""

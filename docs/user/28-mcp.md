@@ -1,9 +1,9 @@
 ---
-section: Using Harness Maxxing
+section: Using Kokpit Hub
 ---
 # MCP servers
 
-An MCP server gives Claude the tools of a service: read your ads account, search a Notion workspace, query a
+An MCP server gives Kokpit the tools of a service: read your ads account, search a Notion workspace, query a
 database... **Settings -> MCP** lists every MCP server Claude Code uses in your workspace, where each one applies,
 and whether it works.
 
@@ -21,7 +21,7 @@ Click a topic to open it. When a topic is renamed its servers follow it; a delet
 
 | State | What to do |
 |---|---|
-| **Connected** | nothing, Claude has the tools |
+| **Connected** | nothing, Kokpit has the tools |
 | **To connect** | the service needs a sign-in: click **Connect** (below) |
 | **Error** | hover it for the reason (wrong address, program missing, key refused...) |
 | **To approve** | a `.mcp.json` file found in a project folder that Claude Code does not trust yet |
@@ -31,7 +31,7 @@ States are checked in the background when you open the page and with **Check** (
 
 ## Add a server
 
-Simplest: ask Claude in the topic that needs it - "connect the MCP of `<service>`, here is its address". Or
+Simplest: ask Kokpit in the topic that needs it - "connect the MCP of `<service>`, here is its address". Or
 **Add a server**:
 
 - **Name**: short, letters, digits, `-` (e.g. `google-ads`).
@@ -53,11 +53,11 @@ Many services (state **To connect**) use a sign-in instead of a key:
 1. Click **Connect**, then **Open the sign-in page**.
 2. Sign in at the service and accept.
 3. The browser then shows "This site can't be reached" on `localhost`: that is expected. The service sends you
-   back to an address that only exists on the Harness server; the connection code is in that address. Copy the
+   back to an address that only exists on the Kokpit server; the connection code is in that address. Copy the
    whole address from the address bar (it contains `code=`).
-4. Back in Harness, paste it (**Paste** button, or Ctrl+V) and click **Finish**.
+4. Back in Kokpit, paste it (**Paste** button, or Ctrl+V) and click **Finish**.
 
-Do it within a few minutes: the code expires (then click **Try again**). This works whatever the access to Harness
+Do it within a few minutes: the code expires (then click **Try again**). This works whatever the access to Kokpit
 (domain or Tailscale): Claude Code, on the server, finishes the connection with the code you pasted.
 
 The connection is kept for every session (Claude Code renews it on its own). Done once per server.
@@ -75,17 +75,17 @@ such as an ads account adds a few thousand) and time at the start of each turn (
 - the servers its topic already used (in the last 60 days);
 - the servers named in your message ("look at my **Facebook ads**", "the file in my **Drive**");
 - the servers added to its topic (or project), always;
-- the servers Claude asked for in this session.
+- the servers Kokpit asked for in this session.
 
-When Claude needs a server it was not given, it runs `maxxing mcp load <name>` (it knows which ones exist) and stops;
-Harness continues by itself with the server loaded (at most twice in a row), and the topic keeps it from then on.
+When Kokpit needs a server it was not given, it runs `maxxing mcp load <name>` (it knows which ones exist) and stops;
+Kokpit continues by itself with the server loaded (at most twice in a row), and the topic keeps it from then on.
 When a message needs a **claude.ai connector** (Google Drive, Gmail...), that message loads every server, as before
-(Claude Code loads connectors only all together). The tools of the [Harness Browser](browser) and of your
+(Claude Code loads connectors only all together). The tools of the [Kokpit Browser](browser) and of your
 [Devices](devices) are always loaded when a turn may use them.
 
-A message sent while Claude still has commands or agents running in the background goes to that same Claude, with
+A message sent while Kokpit still has commands or agents running in the background goes to that same Kokpit, with
 the servers it started with: what the topic used meanwhile is loaded once that work is over. Only a server you name
-in the message, or one Claude asked for, starts Claude again at once (its background work stops, and the
+in the message, or one Kokpit asked for, starts Kokpit again at once (its background work stops, and the
 conversation says so).
 
 ## Backup and new server

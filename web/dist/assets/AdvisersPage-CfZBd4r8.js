@@ -1,1 +1,0 @@
-import e from"./shared~index~AdvisersPage~InfinitePage~TalkPage~LiveView-CA5gpEd-.js";import{t}from"./vendor-react-3TXWmzc3.js";var n=t();function r(){return(0,n.jsx)(e,{advisers:!0})}export{r as default};

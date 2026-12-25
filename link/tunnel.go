@@ -241,7 +241,7 @@ func (a *agent) run(ctx context.Context) error {
 		n++
 		a.logf("control link down (%v); retry in %s", err, d.Round(100*time.Millisecond))
 		if a.online || n == 1 {
-			a.say(lWarn, "Cannot reach Harness Maxxing ("+shortErr(err)+"), retrying...")
+			a.say(lWarn, "Cannot reach Kokpit Hub ("+shortErr(err)+"), retrying...")
 		}
 		a.online = false
 		t := time.NewTimer(d)
@@ -455,7 +455,7 @@ func (a *agent) handle(r request) bool {
 		if r.On != a.watched {
 			a.watched = r.On
 			if r.On {
-				a.say(lClaude, "Live view: your screen is shown in Harness Maxxing")
+				a.say(lClaude, "Live view: your screen is shown in Kokpit Hub")
 			} else {
 				a.say(lInfo, "Live view closed")
 			}
@@ -486,11 +486,11 @@ func (a *agent) handle(r request) bool {
 		if by != a.busyBy {
 			switch by {
 			case "claude":
-				a.say(lClaude, "Claude is using this computer")
+				a.say(lClaude, "Kokpit is using this computer")
 			case "human":
-				a.say(lWarn, "Someone took over in Harness Maxxing: Claude waits")
+				a.say(lWarn, "Someone took over in Kokpit Hub: Kokpit waits")
 			default:
-				a.say(lInfo, "Claude is not using this computer right now")
+				a.say(lInfo, "Kokpit is not using this computer right now")
 			}
 			a.busyBy = by
 			a.claude.Store(by == "claude")
@@ -587,12 +587,12 @@ func (a *agent) worker(ctx context.Context) {
 // accessLine is what the live log says when the access of this computer changes.
 func accessLine(before, now string) (lineKind, string) {
 	if now == "wait" {
-		return lWarn, "Waiting for your OK: accept this computer in Harness Maxxing (Settings > Devices)"
+		return lWarn, "Waiting for your OK: accept this computer in Kokpit Hub (Settings > Devices)"
 	}
 	what := map[string]string{
-		"view":    "View only): Claude can look at the screen, not click or type",
-		"power":   "Power): Claude can look and use this computer's models, renders and connection, not click or type",
-		"control": "Control): Claude can look, click, type, open apps and use the terminal",
+		"view":    "View only): Kokpit can look at the screen, not click or type",
+		"power":   "Power): Kokpit can look and use this computer's models, renders and connection, not click or type",
+		"control": "Control): Kokpit can look, click, type, open apps and use the terminal",
 	}[now]
 	switch {
 	case before == "wait":

@@ -78,7 +78,7 @@ def test_no_download_is_piped_into_a_shell_anywhere():
     bad = []
     for f in files:
         for i, ln in enumerate(f.read_text(errors="ignore").splitlines(), 1):
-            if (pat.search(ln) and "get.harness-maxxing.com" not in ln      # our own signed installer
+            if (pat.search(ln) and "raw.githubusercontent.com/extrapirattaz/kokpit-hub/" not in ln      # our own installer
                     and "/api/devices/install/" not in ln):                  # Harness Link, from the person's own server
                 bad.append(f"{f.relative_to(ROOT)}:{i}: {ln.strip()[:80]}")
     assert not bad, bad
@@ -222,7 +222,7 @@ def test_verify_finds_files_another_user_could_replace(st):
 def test_remove_lists_and_refuses_essentials(st, capsys):
     rem = st / "tools/remotion/node_modules"
     rem.mkdir(parents=True)
-    with pytest.raises(deps.DepError, match="needed by Harness Maxxing"):
+    with pytest.raises(deps.DepError, match="needed by Kokpit Hub"):
         deps.remove("python")
     assert cli.main(["deps", "remove", "remotion"]) == 0
     assert not (st / "tools/remotion").exists()
@@ -521,7 +521,7 @@ def test_node_links_never_shadow_a_node_the_server_has(st, monkeypatch, tmp_path
     assert deps._up_node(c)[0] in ("installed", "updated")
     assert not os.path.lexists(deps.LINK_DIR / "node")           # the server's Node.js stays the one on PATH
     assert os.path.islink(deps.LINK_DIR / "npm")                 # nothing else named npm: linked
-    assert deps.node_bin() == st / "tools/nodejs/current/bin/node"   # Harness Maxxing still uses its own
+    assert deps.node_bin() == st / "tools/nodejs/current/bin/node"   # Kokpit Hub still uses its own
 
 
 def test_auto_update_keeps_a_uv_that_is_not_ours(st, monkeypatch):

@@ -215,7 +215,7 @@ def test_a_question_is_answered_here_and_nothing_is_sent(client, cloud, mx, monk
 def test_a_request_for_this_installation_comes_back_with_a_ready_prompt(client, cloud, monkeypatch):
     _system_topics(client, "help", "extensions")
     monkeypatch.setenv("FAKE_CLAUDE_FEEDBACK", 'Here it is:\n```json\n' + json.dumps({
-        "verdict": "self", "answer": "Your Harness can do it.", "prompt": "Add a widget that shows the weather",
+        "verdict": "self", "answer": "Your Kokpit can do it.", "prompt": "Add a widget that shows the weather",
         "topic": "/projects/system/topics/extensions/"}) + "\n```")
     got = _check(client, "A weather widget please", "idea")
     assert got["verdict"] == "self" and got["topic"] == "projects/system/topics/extensions"   # fenced JSON is read too

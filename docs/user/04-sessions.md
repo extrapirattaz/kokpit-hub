@@ -1,5 +1,5 @@
 ---
-section: Using Harness Maxxing
+section: Using Kokpit Hub
 ---
 # Sessions
 
@@ -90,12 +90,12 @@ stopped.
 Under the session's title, its **project / topic** is a button: click it, type to search, pick another topic.
 Or drag the session in the session list and drop it on another topic (or on any session of that topic) -
 it is the same move. A session that is working cannot move to another topic until it finishes.
-The session moves there (the list updates) and Claude continues the same conversation, now working in the
-new topic's folder with that topic's context. Possible once Claude has finished (not during a turn or while
+The session moves there (the list updates) and Kokpit continues the same conversation, now working in the
+new topic's folder with that topic's context. Possible once Kokpit has finished (not during a turn or while
 messages wait). Its Telegram thread is renamed. Files it created stay where they are.
 
 The project and the topic of a session show as two badges under its title. Hover one to see what it is (its
-description, what a project or a topic means for Harness, its folder); click them to move the session to
+description, what a project or a topic means for Kokpit, its folder); click them to move the session to
 another topic.
 
 ## The order of the sessions in a topic
@@ -148,8 +148,8 @@ computer. One menu or window is open at a time: opening another one closes it.
 - **Style ›** of a project: its emoji (common ones, or *Other emoji…*), its color (the palette, Random, No color, or
   *Hue and intensity*). Each choice applies at once and the menu stays open, so the project shows its new look while
   you pick. The look of colored projects in the list (**Soft**, **Band** or **Edge**) is in Settings -> Appearance.
-- **Permissions ›** of a topic: the permission mode of its sessions and scheduled jobs (Global setting, Full access,
-  Sandbox, Accept file edits, Ask me, Strict), applied at once, and the rules *Always allowed in this topic* that
+- **Permissions ›** of a topic: the permission mode of its sessions and scheduled jobs (Global setting, Automatic, Full access,
+  Accept file edits, Ask me, Strict), applied at once, and the rules *Always allowed in this topic* that
   *Ask me* collected (**×** removes one). See [Security](15-security.md).
 
 On a phone, a submenu (Style, Permissions) opens as a sheet over the menu.
@@ -173,12 +173,12 @@ Pick a topic, click **New session**, write your message. The topic picker shows 
 (emoji, and their color when project colors are on), and searches as you type. Under the message box, as in every
 session: the model (and its effort). The rest is a command: type `/` (`/plan` for plan mode, `/worktree` for a
 [separate copy](code#separate-copy-code-mode)); what you turn on shows above the message box or as a chip under it. The session runs in the topic folder, so
-Claude automatically loads the workspace, project and topic memory (see [Memory](memory)).
+Kokpit automatically loads the workspace, project and topic memory (see [Memory](memory)).
 A topic has one new-session draft: picking, in a new session, a topic that already has one open takes you to it.
 
-**Its title** is chosen by Claude: the start of the message shows at once, then, a few seconds later, a short title
-naming the subject replaces it - *Automatisation E-ink* (**Titles written by Claude**, Settings -> Engine -> Claude
-Code, on by default: one quick call to the smallest model per new session, counted in your Claude plan). If the call
+**Its title** is chosen by Kokpit: the start of the message shows at once, then, a few seconds later, a short title
+naming the subject replaces it - *Automatisation E-ink* (**Titles written by Kokpit**, Settings -> Engine -> Kokpit
+Code, on by default: one quick call to a local model per new session). If the call
 fails, or with that option off, the message is shortened instead (greetings and "can you…" removed, cut on a word):
 "Tu vas me créer une session d'automatisation de E-ink" becomes *Créer une session d'automatisation*. The same goes for a session started from Telegram (its thread is renamed too) and for an empty session
 on its first message. A title you typed, a Telegram thread you named, or a rename made meanwhile, is never replaced. Turn it off in Settings -> Engine -> Claude Code
@@ -192,56 +192,56 @@ on its first message. A title you typed, a Telegram thread you named, or a renam
   and **+ N more**; typing searches them all). ↑/↓ to choose, **Tab** completes, **Enter** runs, **Esc** closes.
   `/model` and `/effort` show their values next (or type them: `/model opus`, `/effort high`), `/plan` turns plan
   mode on or off, `/compact` and `/handoff` as in the session menu, `/new` opens a new session in the topic,
-  `/rename New title` renames the session. These never reach Claude. A skill (`/post`, `/seo-audit https://…`) is
-  sent as typed: Claude starts that skill with what follows its name.
+  `/rename New title` renames the session. These never reach Kokpit. A skill (`/post`, `/seo-audit https://…`) is
+  sent as typed: Kokpit starts that skill with what follows its name.
 - **Name someone (`@`)**: type `@` anywhere in the message: a menu lists, under a title each, your other sessions
   (the running ones first), your agents and, when Team is on, your Team contacts and groups (a long list shows its
   first ones and **+ N more**); type to filter, **Enter** or **Tab**
   writes `@Name`, shown as a chip in the box and in the sent message (a click opens that session or agent). A
-  `/command` at the start of a message is a chip too. Nothing goes out by itself: Claude is told how to write to each one named, and does it when your
+  `/command` at the start of a message is a chip too. Nothing goes out by itself: Kokpit is told how to write to each one named, and does it when your
   message asks for it - "summarize this and send it to @Shop opening", "ask @Lea if the site works for her",
   "hand this to @Writer". A session receives it as a message (marked **↩ the sending session**, a click opens it),
-  an agent as work handed over, a Team contact as a message in your name. Claude says in its answer what it sent.
+  an agent as work handed over, a Team contact as a message in your name. Kokpit says in its answer what it sent.
   Sessions that keep answering each other stop after 3 sends in a row. With Jarvis on, **@Jarvis** is the first line
   of the menu: one entry that always reaches its conversation of the moment (its daily conversations are never listed
   as sessions).
 - **Attachments**: drag and drop files, paste an image, or use the paperclip. Files are saved in
-  `<topic>/attachments/YYYY-MM/` and their paths are given to Claude. With many files, they sit in a small
+  `<topic>/attachments/YYYY-MM/` and their paths are given to Kokpit. With many files, they sit in a small
   strip of two rows that scrolls (the newest in view), so the conversation keeps its room.
 - **Pasting data**: a paste that is data rather than a message - JSON, XML / HTML, CSV, a log, cookies or keys,
   any very long text that is not prose - becomes an attachment (`pasted-2026-10-29-143205.json`) instead of filling
   the composer. A prompt stays text, even a long one with commas or links. The notice that shows has **Paste as text** to undo it, and
   Ctrl+Shift+V (⌘⇧V) always pastes as text.
-- **Queue**: you can send while Claude is still working. Messages wait in a card above the
+- **Queue**: you can send while Kokpit is still working. Messages wait in a card above the
   composer, with their full text, and are sent one after the other; its **×** clears them. The card shows every
   waiting message, also after a reload or on another device; one that came from Telegram, a scheduled job or
-  Harness itself says so in front of its text.
+  Kokpit itself says so in front of its text.
 - **Stop** interrupts the running turn.
 
-**Steer while Claude works.** A message sent during a turn waits in the queue above the composer.
-Click **Steer** (in the waiting-messages card) to use it immediately: the current turn is interrupted, Claude keeps everything
+**Steer while Kokpit works.** A message sent during a turn waits in the queue above the composer.
+Click **Steer** (in the waiting-messages card) to use it immediately: the current turn is interrupted, Kokpit keeps everything
 it has done so far (same conversation) and continues the task taking your new message into account. Commands and
-sub-agents it started in the background keep running. While a sub-agent is at work, nothing is interrupted: your message is added to the task and Claude reads it as soon as the sub-agent gives its result. Once Claude has answered and only background work runs (a dev server, a watch), a new message no longer waits: it goes to Claude at once, the background work still running (it only stops when the message cannot go to the same Claude: the model, Plan mode or the permissions of the session changed meanwhile, or the message names an MCP server that was not loaded; a line in the conversation says so). Several queued messages are sent together. **Edit** puts the waiting messages back into the composer at once
+sub-agents it started in the background keep running. While a sub-agent is at work, nothing is interrupted: your message is added to the task and Kokpit reads it as soon as the sub-agent gives its result. Once Kokpit has answered and only background work runs (a dev server, a watch), a new message no longer waits: it goes to Kokpit at once, the background work still running (it only stops when the message cannot go to the same Kokpit: the model, Plan mode or the permissions of the session changed meanwhile, or the message names an MCP server that was not loaded; a line in the conversation says so). Several queued messages are sent together. **Edit** puts the waiting messages back into the composer at once
 (attachments included) so you can change them before sending again; if one of them started meanwhile, only the
 others stay in the composer. The **×** of the card empties the queue at once too (it comes back if the server
 refuses). **Stop** still cancels the turn
 and the queue (background work included).
 
 **Add to the task, without interrupting.** **Add to task** (in the same card) hands the waiting messages to the
-task that runs, without stopping anything: Claude reads them at its next step, between two actions, and goes on
+task that runs, without stopping anything: Kokpit reads them at its next step, between two actions, and goes on
 with them in mind ("only the intro for now", "also update the README"). In the conversation the message is marked
 *added to the running task* (hover it for what it means). Where **Steer** cuts the current step short to make
-Claude read you now, **Add to task** lets
+Kokpit read you now, **Add to task** lets
 it finish what it is doing. A voice message or a plan approval cannot be added this way: it goes at the end of the
 task (or use **Steer**).
 
 **Ask without interrupting.** **Question** (in the same card) asks the waiting messages on the side:
-Claude answers about the session - where it is at, why it did something, what is left - without stopping
+Kokpit answers about the session - where it is at, why it did something, what is left - without stopping
 its task. The answer opens in a larger panel above the composer; close it with its **×**. It is not added
-to the conversation and Claude's work is not affected (it answers from a copy of the conversation, read-only).
+to the conversation and Kokpit's work is not affected (it answers from a copy of the conversation, read-only).
 The question and its answer stay there while you visit another page, and after a reload.
 
-**Quote part of an answer.** Select text in one of Claude's replies (or in a side-question answer) and
+**Quote part of an answer.** Select text in one of Kokpit's replies (or in a side-question answer) and
 click **Quote** above the selection (below it on a phone). The text goes into a **Quote** card above the
 composer; quote several passages if you like, and remove one with its **×** (or all with the card's **×**).
 When you send, the quotes go first, as Markdown blockquotes (`> …`), followed by what you typed - you can
@@ -251,7 +251,7 @@ and **New session with it** starts a new session of the same topic with the pass
 write your message there. A quote looks the same everywhere: a blue bar on its left.
 
 **Nothing typed is lost on a reload or another page.** What you type in a session's message box, its quotes and its attached
-files stay saved in the browser: they are still there after a page reload, an update of Harness Maxxing or a
+files stay saved in the browser: they are still there after a page reload, an update of Kokpit Hub or a
 server restart, and while you visit another page (a dictation cut short by a change of page goes into the box). A
 message being sent at the moment the page reloads comes back in the box (a notice says so)
 unless the server had received it. Messages waiting in the queue are kept by the server. After an update the
@@ -273,13 +273,13 @@ into another app, the content arrives as plain text (a file as its path).
 ## What you see
 
 - Answers stream live (markdown, code, images). A picture from another website shows as a **Load image from …**
-  button and loads only when you click it (a page Claude read cannot make the answer send data to its server);
+  button and loads only when you click it (a page Kokpit read cannot make the answer send data to its server);
   links to other websites open in a new tab.
 - **Messages you did not type** are folded into a small card instead of a bubble, so only your own words look like
   yours: who sent it (**Message from <session>** or from Jarvis, **Message from the agent <name>**, **Scheduled job
-  · <name>**, **Group <name>**, **Event**, **E-mail**, **Started by <name>**, **Command line**, **Harness**; the
+  · <name>**, **Group <name>**, **Event**, **E-mail**, **Started by <name>**, **Command line**, **Kokpit**; the
   reports that come back to Jarvis are **Report #N · <session>** with *answered*, *asks you* or *failed*) and its
-  first line. Click it to read the message (what is meant for you, without the instructions for Claude around it);
+  first line. Click it to read the message (what is meant for you, without the instructions for Kokpit around it);
   the arrow opens the session, the agent or the group that sent it. What you type to an agent, on Telegram or by
   voice stays a bubble.
 - **Tool calls** (reading files, running commands, editing) appear as compact cards with a title in plain words
@@ -291,31 +291,31 @@ into another app, the content arrives as plain text (a file as its path).
 - **Reads in a row become one line**: three or more calls that only read (files read, searches, folder listings,
   `git status`) show as "Explored 4 files · 2 searches", a click lists them. A command joins it only when every part
   of it reads: anything that writes, deletes, runs a script or sends data stays on its own card.
-- **Agents and background commands**: when Claude hands work to a sub-agent, or runs a command in the background,
+- **Agents and background commands**: when Kokpit hands work to a sub-agent, or runs a command in the background,
   its card keeps spinning, with the time it has been running, until that work really ends (✓ done, ✗ failed, ⊘
   stopped or interrupted). Expand it for where it is: its last action, the tools and tokens used so far, then the
   agent's report once it is done. While some still run, the last line of the conversation says so (**2 subagents
-  running**, or **· 2 subagents** after what Claude is doing): click it to list them, click one to jump to its card. All of it comes back as it was after a reload or a lost
+  running**, or **· 2 subagents** after what Kokpit is doing): click it to list them, click one to jump to its card. All of it comes back as it was after a reload or a lost
   connection.
-- **Diagrams**: to explain how something works, Claude can draw a small diagram (a flowchart, a sequence, the
+- **Diagrams**: to explain how something works, Kokpit can draw a small diagram (a flowchart, a sequence, the
   states of something...) right in the answer. Click it to open it in the file viewer like a picture (zoom,
   fullscreen, ← / → with the other files of the conversation, **Source** for its code); hover it for **Show the
   code** and **Copy**. On Telegram it arrives as its code.
-- **Git graphs**: when Claude talks about a repository, it shows the real graph of its branches and commits (read
+- **Git graphs**: when Kokpit talks about a repository, it shows the real graph of its branches and commits (read
   live); click a commit for its files. See [Git & GitHub](26-git.md).
 - **Pictures and videos** named in an answer show as thumbnails under it (click to open), and **audio files** as a
   small player you can play right there (its name opens the file viewer); audio you send plays the same way. It
   keeps playing when you scroll away, switch session or open another page; come back to the message to pause it.
   **GIFs** move in the thread (up to 8 MB; a bigger one shows a still, marked GIF).
-  Thumbnails follow the files: when Claude rewrites a picture under the same name, the new version shows as soon as
+  Thumbnails follow the files: when Kokpit rewrites a picture under the same name, the new version shows as soon as
   the tool has run (also in the viewer).
-- **Web pages**: an `.html` page of the server that Claude names in an answer runs right under it (two at most), in
+- **Web pages**: an `.html` page of the server that Kokpit names in an answer runs right under it (two at most), in
   the same sealed frame as the file viewer (the page cannot reach your session); **Open** shows it full size. A page
-  Claude publishes as a **Claude artifact** shows the same way under the tool's card, with a **claude.ai** button
-  once it is published (see [Claude artifacts](#claude-artifacts)). Select text in the page and the **Quote** pill
+  Kokpit publishes as a **Kokpit artifact** shows the same way under the tool's card, with a **claude.ai** button
+  once it is published. Select text in the page and the **Quote** pill
   of the answers appears: the text goes to your message, to another session or to a new one.
 - **Right click** a picture, a video, an attachment or a file path (long press on Android): **Open**, **Download**,
-  **Quote** (adds the file to your next message as one line with its path - Claude reads it only if needed, the
+  **Quote** (adds the file to your next message as one line with its path - Kokpit reads it only if needed, the
   picture does not fill the context), **Send to a session** and **New session with it** (the same, in the message
   box of another session or of a new session of the topic) and **Copy path**.
 - **Turn details**: the ⚙ at the end of the line under an answer -> **Turn details** shows what the turn did, in
@@ -334,43 +334,23 @@ into another app, the content arrives as plain text (a file as its path).
 - A line under each answer shows the model, the time it took, its **cost**, the tokens (input → output) and the
   share of input served from cache. Hover (or tap) any of them to see what it means: the token count splits
   uncached input, cache reads, cache writes and output.
-- **About the cost**: it is what the answer would cost at Anthropic API prices, computed by Claude Code. Signed in
-  with a **Claude subscription** (Pro, Max or Ultra) it is **not billed** - it only shows how much you used; signed in with
-  an **API key** it is billed to your Anthropic account. The tooltip says which case applies to your server.
+- **No cost**: the models run at home, so no price is shown.
 - **Choose what the line shows**: click the ⚙ at its end (it appears on hover; always there on a touch screen),
   or **Settings → Features → Line under each answer**. The choice applies to every device; hiding the cost also
   hides the session total in the header.
 
-## Claude artifacts
-
-Claude Code can publish a page it wrote as an **artifact** on claude.ai (its `Artifact` tool): a link you open
-anywhere, share, and comment on; Claude reads the comments back. In Harness the page shows in the thread under the
-tool's card (see [What you see](#what-you-see)), with a **claude.ai** button to its published page.
-
-Anthropic turns the tool on per account, and Claude Code offers it only when it is signed in to **claude.ai** itself:
-1. Sign Claude in with the CLI on the server: in a terminal (Code mode, Ctrl+J), run `claude auth login`, open the
-   link, paste the code. A long-lived token (`claude setup-token`) or an API key does not give artifacts: remove the
-   one stored in **Settings -> Engine -> Claude Code** (Harness then uses the CLI sign-in, see
-   [Claude authentication](11-settings-and-keys.md#claude-authentication)).
-2. Let Claude Code load its options: Harness starts it without them to start faster. Set `"claude_quiet_start": false`
-   in `config.json`.
-3. Start a new session and ask Claude to "publish this page as an artifact".
-
-The artifact lives on your claude.ai account, not on your server: publish only what you would share there. If Claude
-says artifacts are not available, the account does not have them yet, or one of the two steps above is missing.
-
 ## Plan mode
 
-With plan mode on, Claude **changes nothing before you agree**. It reads and explores what it needs, then
+With plan mode on, Kokpit **changes nothing before you agree**. It reads and explores what it needs, then
 answers with a plan: goal, steps, files concerned, risks and open questions. It cannot write files or run
 commands that modify anything in this mode.
 
 - Turn it on in the session's **…** window, or with `/plan` in the message box (a new session too). The composer shows a *Plan mode* chip (click it to leave).
 - Once the turn is over, a slim *Plan ready* line appears on top of the composer (waiting messages take
   its place while there are some):
-  - **Adjust** (or just write): say what should change - Claude sends the updated plan. Repeat as often as
+  - **Adjust** (or just write): say what should change - Kokpit sends the updated plan. Repeat as often as
     you like.
-  - **Validate**: posts *Plan validated - go ahead.*, plan mode goes off and Claude carries out the latest
+  - **Validate**: posts *Plan validated - go ahead.*, plan mode goes off and Kokpit carries out the latest
     version of the plan.
   - **×**: leave plan mode without running the plan.
 - Plan mode applies to every message of the session, Telegram included; validate the plan from the web
@@ -405,15 +385,15 @@ the switch, the bar and the shortcut below only appear then (turning it off ther
 
 Each session can use its own model (menu in the session header). Empty = the default model from
 Settings -> Engine -> Claude Code. With more than one engine ready, the same menu also lists the **engines**: a
-session can run on another engine than the rest of Harness, and change it like its model (see
-[Engines](engines#another-engine-for-one-session)). The label always shows the model that really answered the last turn; if it
+session can run on another engine than the rest of Kokpit, and change it like its model (see
+[Engines](engines#change-harness-in-the-middle-of-a-conversation)). The label always shows the model that really answered the last turn; if it
 differs from your choice, a marker tells you. Each model has its own prompt cache: on a session past 50k tokens of
 context, switching asks first, because the new model reads the whole conversation once without cache (Compact first
 to make the switch cheap).
 
-**Intelligence**: under the models, the same menu sets how much Claude thinks before answering - **Auto** (Claude
+**Intelligence**: under the models, the same menu sets how much Kokpit thinks before answering - **Auto** (Kokpit
 Code's own default for the model), **Low**, **Medium**, **High**, **Extra high**, **Max**. More thinking gives better
-answers on hard work but is slower and uses more of your Claude plan; Low suits quick, simple tasks. The level stays
+answers on hard work but is slower; Low suits quick, simple tasks. The level stays
 on the session (a hand-off keeps it) and shows next to the model name; `/effort` in the composer does the same.
 A new session starts on Auto; the level can be chosen in the new-session form too.
 
@@ -423,19 +403,19 @@ When a conversation gets long, the context fills up and answers get slower and m
 
 | Action | Effect |
 |---|---|
-| **Compact** | Claude summarizes the conversation, then continues **in the same session** with a fresh context seeded by the summary: your next message starts it, nothing is answered in between. The history stays visible. |
+| **Compact** | Kokpit summarizes the conversation, then continues **in the same session** with a fresh context seeded by the summary: your next message starts it, nothing is answered in between. The history stays visible. |
 | **Hand off** | Creates a **new session** seeded with a summary of this one; the old one is archived. Good when the work changes direction. You can write in the new session right away: your message waits for the summary, then runs with it. |
 
 **Automatic compaction** (Settings -> Engine, 300k tokens by default): when a turn ends with more context than the
-threshold, Harness compacts the session by itself before your next message - a note in the conversation says so.
+threshold, Kokpit compacts the session by itself before your next message - a note in the conversation says so.
 Long sessions then stop re-sending their whole history on every call, which roughly halves the tokens they use.
 Pick a higher threshold (or Off) for a session that needs every detail of a very long exchange. A single long turn
 (many tool calls in a row) is compacted along the way too, near the same threshold, instead of growing up to the
 model's limit. `maxxing sessions token-report` shows, on your own sessions, what each threshold would have saved.
 
-**Compact when you come back** (Settings -> Engine, 200k tokens by default): Claude keeps the start of a conversation
+**Compact when you come back** (Settings -> Engine, 200k tokens by default): Kokpit keeps the start of a conversation
 in a cache for a few minutes (up to an hour). When you write to a session that has been quiet for longer and holds at least that
-much context, the cache is gone and the whole history would be re-sent at full price - so Harness summarizes the
+much context, the cache is gone and the whole history would be re-sent at full price - so Kokpit summarizes the
 session first (a note says "Back after 2 h: ...") and your message runs in a fresh thread seeded with the summary.
 You wait for one summary turn before the reply; every turn after it is much smaller. Messages from scheduled jobs
 never trigger it, nor does a session whose context is mostly what every new thread loads anyway (CLAUDE.md,
@@ -444,10 +424,10 @@ summary cancels only the summary, your message stays: it runs right after, in th
 runs, your message stays shown in the thread, also after a reload, in another window or on another device.
 
 **Smart resume** (Settings -> Engine, 100k tokens by default): when you come back to a session whose cache expired
-with at least that much context - or after 5 minutes or more with twice as much - Harness first has Claude summarize
+with at least that much context - or after 5 minutes or more with twice as much - Kokpit first has Kokpit summarize
 the session **for the message you just sent**. The summary keeps exact what your message needs (the files, commands,
-values, errors, the plan in progress or the question Claude asked), then your message runs in a fresh, much smaller
-thread, with the note "Back after 2 h: Harness summarized the session ... for your message". Measured on real
+values, errors, the plan in progress or the question Kokpit asked), then your message runs in a fresh, much smaller
+thread, with the note "Back after 2 h: Kokpit summarized the session ... for your message". Measured on real
 returns: 38 to 67 % fewer tokens from 100k, and details kept better than with the plain summary. Below the threshold
 the full thread goes on. Off = the "Compact when you come back" rule alone.
 
@@ -460,32 +440,26 @@ window is 200k". Nothing changes on a 1M model, and Off stays off.
 
 ## When a turn stops short
 
-When Claude stops before the end (usage limit reached, Claude's servers down, a crash), the conversation shows one
+When Kokpit stops before the end (usage limit reached, Kokpit's servers down, a crash), the conversation shows one
 card that says what happened in plain words. **Resume** sends "Continue where you stopped."; the model next to it
 is the one of the next turn, change it to resume with another one. A limit adds a link to your usage page, and
 **Details** shows the technical lines. Once you have resumed, the card stays as a trace, without its buttons. A turn
 you stopped yourself keeps its plain **Stopped.** line.
 
-A turn stopped by the usage limit of your Claude plan can also start again by itself, in the same session, once the
-limit resets (plus 60 seconds by default): switch on Settings -> Usage -> **Start again after the usage limit** ->
-**My sessions too** (off by default). A line in the conversation then says at what time. Send a message before then
-and it is cancelled (your message runs instead). It is tried 3 times at most in a row, and not when the limit resets
-more than a day later.
-
 ## Edit or delete a message that got no answer
 
-A message you stopped before Claude answered (it shows **Stopped.** under it) can be fixed or removed. Right-click
+A message you stopped before Kokpit answered (it shows **Stopped.** under it) can be fixed or removed. Right-click
 it (long press on Android), or use the buttons next to its time (always shown on a phone):
 - **Edit** (pencil): its text, its quotes and its attachments come back in the message box (before what you had
   already typed), and the message leaves the conversation. Fix it and send it again.
 - **Delete this message** (bin): it leaves the conversation with its "Stopped." line; **Undo** in the notice brings
   it back.
 
-Only the conversation shown here changes: what Claude already received stays in its own memory of the session.
+Only the conversation shown here changes: what Kokpit already received stays in its own memory of the session.
 
 ## Start a new session from a message
 
-Right-click any message (long press on a phone) - yours, even answered, or a reply of Claude - and pick **New session
+Right-click any message (long press on a phone) - yours, even answered, or a reply of Kokpit - and pick **New session
 from this message**: a new session of the same topic opens with the message already in its box (a reply comes as a
 quote). Read it, change it if you like, and send it. **Copy** is in the same menu. A selected piece of text keeps the
 browser's own menu (and the **Quote** button), a file keeps its own menu (Open, Download, Quote, Copy path).
@@ -507,7 +481,7 @@ The **…** of a session (or a right-click on its header, a long press on a phon
   Settings -> Features -> **Badges** -> Sessions hides the counter of the sidebar and of the Sessions tab.
 - **On your phone, even with the app closed**: Settings -> **Alerts** -> **Mobile notifications** -> turn on
   *Notify on this device* (the browser asks for permission once). Every turn of yours that ends then rings on that
-  device - "Harness has finished", the session title and the start of the answer - and a tap opens the session; the one
+  device - "Kokpit has finished", the session title and the start of the answer - and a tap opens the session; the one
   you are looking at stays quiet. **Send a test** checks it; the list below shows the registered devices and removes
   them. It needs the app served over HTTPS (as for installing it); on iPhone and iPad add it to the Home Screen first.
   Nothing goes through Google or Apple but an empty "wake up" - the text comes from your own server.
@@ -541,7 +515,7 @@ The **…** of a session (or a right-click on its header, a long press on a phon
 Sessions come first: your last sessions before you type, then the sessions whose title holds what you type, then
 the pages, settings and commands. It finds:
 
-- **sessions**, by their title and by what you and Claude wrote;
+- **sessions**, by their title and by what you and Kokpit wrote;
 - with Agents on, every **agent** and **agent group** by its name (and its project, topic or members), and what
   was said in the groups' conversations;
 - **memory** (`memory.md`, `CLAUDE.md`), **tasks** (title, notes, labels) and the **content** of the
@@ -564,7 +538,7 @@ opens that type's chip, which searches further in that type only.
 
 ## Sessions from Telegram and crons
 
-Telegram conversations and Claude cron jobs create normal sessions (marked with their source).
+Telegram conversations and Kokpit cron jobs create normal sessions (marked with their source).
 A Telegram session can be continued from the web UI and the other way round.
 
 ## Keyboard shortcuts
@@ -585,9 +559,9 @@ A Telegram session can be continued from the web UI and the other way round.
 
 - Each turn runs in its own systemd unit (`maxxing-<id>`): it survives a server restart.
 - Claude Code keeps transcripts for ~10 years (`cleanupPeriodDays` is set to 3650), so old
-  sessions can always be resumed. If a transcript is missing, a fresh Claude context is started
+  sessions can always be resumed. If a transcript is missing, a fresh Kokpit context is started
   automatically and a note is shown.
-- The commits and pull requests Claude makes carry no AI credit (no `Co-Authored-By` line, no
+- The commits and pull requests Kokpit makes carry no AI credit (no `Co-Authored-By` line, no
   "Generated with" signature): `attribution` is set to empty in Claude Code's `settings.json`, unless
   you already chose something there (`attribution` or `includeCoAuthoredBy`).
 

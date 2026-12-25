@@ -1,5 +1,6 @@
 ---
-section: Using Harness Maxxing
+hidden: yes
+section: Using Kokpit Hub
 ---
 # Starter projects
 
@@ -39,5 +40,5 @@ overwriting your edits. From the server: `maxxing packs add basics`.
 ## Making it yours
 
 Rename a project or a topic, delete the topics you do not need, or add new ones from the Sessions page: a pack
-is only a starting point. The playbook lives in each topic's `CLAUDE.md` (edit it to change how Claude works
-there); what Claude learns goes to `memory.md`.
+is only a starting point. The playbook lives in each topic's `CLAUDE.md` (edit it to change how Kokpit works
+there); what Kokpit learns goes to `memory.md`.

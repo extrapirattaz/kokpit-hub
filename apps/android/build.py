@@ -5,7 +5,7 @@ Needs ANDROID_HOME (platform + build-tools) and a JDK 11 or later (JAVA_HOME or 
 With --member it builds the member edition (Kokpit-Membre.apk, app.kokpithub.member): it opens only the
 member page, and installs beside the complete one.
 A build for one person of the house (app.kokpithub.<name>.member, installs beside the others) already knows the server:
-  build.py --member --person papa --label "Kokpit Papa" --server https://<server> --pin <SHA-256 of its certificate> OUT
+  build.py --member --person alex --label "Kokpit Alex" --server https://<server> --pin <SHA-256 of its certificate> OUT
 The APK is signed with a key created on first use in ~/.kokpit-hub/ : keep it, updates must use the same one.
 """
 from __future__ import annotations

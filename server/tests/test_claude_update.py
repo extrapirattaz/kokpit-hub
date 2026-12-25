@@ -28,7 +28,15 @@ def fake(mx, monkeypatch):
     monkeypatch.setattr(cu, "latest_version", lambda: st["latest"])
     monkeypatch.setattr(cu, "run_update", run)
     monkeypatch.setattr(cu, "install_method", lambda: ("npm", ["npm", "install", "-g"]))
+    monkeypatch.setattr(cu, "works", lambda: st.get("broken", ""))
     return st
+
+
+def test_a_version_that_cannot_do_a_turn_is_rolled_back(fake):
+    fake["broken"] = "no end of turn"
+    assert cu.tick() == "failed"
+    assert fake["asked"] == ["2.1.5", "2.1.0"] and fake["installed"] == "2.1.0"
+    assert "no end of turn" in cu.load()["last"]["error"]
 
 
 def _session(state: str = "idle", finished_ago: float | None = None) -> str:
@@ -45,8 +53,9 @@ def _events(title_part: str) -> list[dict]:
     return [e for e in feed.list_events()["events"] if title_part in e["title"]]
 
 
-def test_off_by_default(mx, client):
-    assert config.load_config()["claude_auto_update"] is False
+def test_on_by_default_and_turned_off(mx, client):
+    assert config.load_config()["claude_auto_update"] is True
+    config.update_config(claude_auto_update=False)
     assert cu.tick() == "off" and client.get("/api/claude/status").json()["auto_update"]["enabled"] is False
 
 

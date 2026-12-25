@@ -1,5 +1,5 @@
 ---
-section: Using Harness Maxxing
+section: Using Kokpit Hub
 ---
 # Notifications
 
@@ -23,8 +23,8 @@ important e-mails, any script's result - in one place instead of chat messages.
   the app, or a notification of the system when the app is not in front: the browser's, the Windows app's in the
   notification area, the Android app's (checked about every 15 minutes, even closed). A click opens the page. Only
   your server is asked, no push service. Settings -> Alerts -> **Messages from agents and notifications** turns it off.
-- **Telegram** (optional): the bot posts in the thread **Notifications** by itself - no Claude, instant.
-  Under each message, **Ask Harness** opens a session about it, and **Open** follows its link.
+- **Telegram** (optional): the bot posts in the thread **Notifications** by itself - no Kokpit, instant.
+  Under each message, **Ask Kokpit** opens a session about it, and **Open** follows its link.
 
 Click an event to mark it read and open its link (the cron job's history, the Stripe payment, the
 GitHub run…). Its **…** menu marks it read or deletes it. Repeated routine events fold into one row
@@ -52,7 +52,7 @@ page (and the *to handle* count of the dashboard panel) shows only the alerts st
 | Source | Events |
 |---|---|
 | **Cron jobs** | every run: failures one by one (with the error), successes folded into one row |
-| **Harness Maxxing** | an update is available, an update needs attention (customizations, roll-back), 80 % of the server's daily budget is used, the daily budget is reached (Settings -> Usage) |
+| **Kokpit Hub** | an update is available, an update needs attention (customizations, roll-back), 80 % of the server's daily budget is used, the daily budget is reached (Settings -> Usage) |
 | **Sign-ins** | sign-ins (folded), several wrong passwords |
 | **Agents** | an agent waits for your OK (Allow / Deny), a run failed (repeats folded), its daily budget or its runs per hour are reached, its sandbox cannot run, a trigger lost its webhook (Agents page on only) |
 | **Server health** | each new problem of the health card (disk, services, Claude sign-in, backup, failed sign-ins), with *Seen*; ends as *Fixed*. On for new installs; turn it on in Settings -> Feed -> **Server problems in the notifications** |
@@ -66,7 +66,7 @@ relay to n8n, a phone Shortcut) or to forward notifications to Discord, Slack or
 [Events](events) (Settings -> Automate).
 
 Every webhook is on Settings -> Automate -> **Webhooks**, the notification ones too (they say *Posts each event
-to the notifications feed*). To add one, ask Harness: *"connect my Stripe sales to the notifications"*. It
+to the notifications feed*). To add one, ask Kokpit: *"connect my Stripe sales to the notifications"*. It
 creates it and gives you the URL to paste into the service; Settings -> Webhooks shows it, with where to paste
 it in the service.
 
@@ -114,7 +114,7 @@ maxxing feed post "Invoice from ACME: 39 EUR due Friday" --source mail --level w
 (the same key twice is ignored) · `--group KEY` (fold repeats) · `--quiet` (never to Telegram).
 `maxxing feed list`, `maxxing feed read-all`. Run the script with a cron job.
 
-Just ask Claude: *"notify me when an e-mail from my accountant arrives"*, *"tell me when the site is
+Just ask Kokpit: *"notify me when an e-mail from my accountant arrives"*, *"tell me when the site is
 down"*, *"connect my Shopify orders"* - it writes the script and the job, or sets up the webhook.
 
 ## What goes to Telegram
@@ -135,5 +135,5 @@ An agent waiting for your OK always reaches Telegram, with its Allow / Deny butt
 ## Good to know
 
 - Events are kept 30 days. They live on your server (`/var/lib/claude-maxxing/feed.db`).
-- A webhook's content comes from outside: *Ask Harness* treats it as data, never as instructions, and opens the
-  session in plan mode (Claude explains, it changes nothing until you approve a plan).
+- A webhook's content comes from outside: *Ask Kokpit* treats it as data, never as instructions, and opens the
+  session in plan mode (Kokpit explains, it changes nothing until you approve a plan).

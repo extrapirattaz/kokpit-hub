@@ -26,7 +26,7 @@ MEM_MIN = 500 * 1024 * 1024
 BACKUP_MAX_AGE_H = 48
 CORE_SERVICES = ["claude-maxxing", "caddy", "tailscaled", "cron"]
 SELF_UNIT = "claude-maxxing"
-LABELS = {"claude-maxxing": "Harness Maxxing", "caddy": "Caddy (HTTPS)", "tailscaled": "Tailscale",
+LABELS = {"claude-maxxing": "Kokpit Hub", "caddy": "Caddy (HTTPS)", "tailscaled": "Tailscale",
           "cron": "Cron scheduler"}
 WATCHED = ("claude-maxxing", "caddy", "cron")       # inactive while enabled -> issue
 

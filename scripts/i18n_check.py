@@ -45,7 +45,7 @@ def dictionaries(langs: list[str]) -> dict[str, dict[str, str]]:
     """The dictionaries as Python tables, read by node (the files are TypeScript object literals)."""
     js = ("const out={};for(const l of JSON.parse(process.argv[1])){const m=await import(process.argv[2]+'/'+l+'.ts');"
           "out[l]=Object.values(m)[0]}process.stdout.write(JSON.stringify(out))")
-    r = subprocess.run(["node", "--input-type=module", "--no-warnings", "-e", js, json.dumps(langs), str(I18N)],
+    r = subprocess.run(["node", "--input-type=module", "--no-warnings", "-e", js, json.dumps(langs), I18N.resolve().as_uri()],
                        capture_output=True, text=True)
     if r.returncode:
         sys.exit(f"i18n check: node could not read the dictionaries\n{r.stderr.strip()[-600:]}")

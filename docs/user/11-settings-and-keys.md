@@ -5,53 +5,39 @@ section: Settings
 
 Everything is configurable from **Settings**; no file editing is needed.
 
-The sections are grouped in seven blocks, in this order. On a phone, Settings opens on the list of every section,
+The sections are grouped in six blocks, in this order. On a phone, Settings opens on the list of every section,
 grouped the same way (one tap each); inside a section the tabs at the top go to the others (a thin bar between two
 blocks):
 
 | Block | Section | What you find |
 |---|---|---|
 | **General** | **General** | language (English, French, Spanish, German, Italian, Brazilian Portuguese, Simplified Chinese or Japanese - see [Language](#language)), time zone, **App** (install it on this computer or phone, below), the getting started guide and the tutorial |
-| | **Appearance** | saved in this browser, in four cards. **Layout**, first: *Auto*, *Desktop* (the sidebar), *Windows* (every page in a window, see below) or *Touch*, each with a small drawing. **Theme**: *Solid* (the default: plain colors) or *Glass* (the bars, menus and dialogs become see-through over a soft backdrop in your accent color; off when your system asks for less transparency), and the themes Harness installed for you next to them ([Themes](39-themes.md); **Ask Harness** for a new one), each shown as a small preview. **Options of the theme**: mode (dark, light or system), accent color (the logo takes it too), background (neutral or tinted with the accent), interface font (23, grouped by style: modern, with character, rounded, serif, easy to read, monospace) and code font (11; a font other than the default loads the first time you pick it) - the last mode, accent and background you pick also color the sign-in page and any browser that never chose one (new phone, private window). **Layout**: density, **layout** of this device (*Auto*: the touch layout on phones and tablets, the sidebar on computers; *Touch*; *Desktop* when the screen is wide enough), the first screen of the touch layout (*Last session* or *Dashboard*). **Sessions list**: the sort of *Sessions only* (the list chip above the sessions list) |
+| | **Appearance** | saved in this browser, in four cards. **Layout**, first: *Auto*, *Desktop* (the sidebar), *Windows* (every page in a window, see below) or *Touch*, each with a small drawing. **Theme**: *Solid* (the default: plain colors) or *Glass* (the bars, menus and dialogs become see-through over a soft backdrop in your accent color; off when your system asks for less transparency), and the themes Kokpit installed for you next to them ([Themes](39-themes.md); **Ask Kokpit** for a new one), each shown as a small preview. **Options of the theme**: mode (dark, light or system), accent color (the logo takes it too), background (neutral or tinted with the accent), interface font (23, grouped by style: modern, with character, rounded, serif, easy to read, monospace) and code font (11; a font other than the default loads the first time you pick it) - the last mode, accent and background you pick also color the sign-in page and any browser that never chose one (new phone, private window). **Layout**: density, **layout** of this device (*Auto*: the touch layout on phones and tablets, the sidebar on computers; *Touch*; *Desktop* when the screen is wide enough), the first screen of the touch layout (*Last session* or *Dashboard*). **Sessions list**: the sort of *Sessions only* (the list chip above the sessions list) |
 | | **Profile** | your pseudo, a **photo** (kept on this server, shown instead of the color and emoji, also to your Team contacts), color and emoji (picked from a searchable list) for messages, notifications and Team, with a preview; **Stay in touch**: the optional e-mail, news and anonymous counter (see [License](license)) |
 | | **Security** | **Protections** (what protects this server, and what is left to turn on), change the password, **Two-step sign-in** (Telegram, an authenticator app, recovery codes), **Privacy**: the presentation mode by default (new browsers start with your data masked), **Signed-in devices** (the browsers signed in, **Disconnect**, **Disconnect all the others**), sign out; **What the sessions may do** (every engine): protect the secrets, the permission mode - see [Security](security#sign-in) |
 | | **Features** | every page: the ones always there, the optional ones with their switch (on or off), the options of the sessions under Sessions (below); what shows in the sidebar is chosen in the [Apps panel](#apps-panel) |
 | | **Voice** | how voice messages and dictation are transcribed (on the server, Groq, OpenAI, or off), the microphone and call buttons, the voice mode |
-| **AI & tools** (was Claude) | **Engine** | the coding agent that runs the whole of Harness - see [Engines](engines). The active engine, a tab per engine (Claude Code, OpenCode, Codex) that changes nothing until you press **Switch all of Harness to …** (it first shows what that engine would refuse, and why), and in each panel the same blocks: install, sign-in (Claude Code: status, token or API key, live test; Codex: Sign in with ChatGPT), the providers it is paid through, default model, small model, favourite models; Claude Code also has its **sub-agents model** (the model of the sub-agents Claude starts to split up the work: Sonnet by default, "Same as the session" for the old behaviour), short session titles and its automatic updates. A last tab, **Compare**, holds the matrix of what each engine does. |
-| | **Providers** | who you pay for the AI models: the Claude and ChatGPT subscriptions (signed in by their engine) and the API keys (OpenRouter, Anthropic, OpenAI), each one using the key **you choose** among those of Settings -> Keys; OpenRouter shows its credits left - see [Engines](engines) |
+| | **Themes** | the themes installed in `<workspace>/themes` - see [Themes](themes) |
+| **AI & tools** | **Engine** | the harnesses: install, check, update, on this server and on your Windows computer, the one used by default, its default model - see [Harnesses](engines). A last tab, **Compare**, says what each one does. |
 | | **Memory** | **Context of conversations** (every engine): automatic compaction threshold, compaction when you come back to an idle session, smart resume (a summary written for the message you come back with); second brain cleaner: line limit per `memory.md`, **Clean now**, size of every memory file - see [Memory](memory) |
-| | **Skills** | the skills Claude sees on this server: **yours** (in `~/.claude/skills`, the workspace, a project or a topic, with where each one lives) and the ones **shipped with Harness** (refreshed by every update, read-only); **Open**, **Edit with Claude**, **Share with the community**, **New skill** - see [Skills](skills) |
-| | **MCP** | the MCP servers of Claude Code (a service's tools for Claude): every session or one topic, state, **Connect** (sign-in), **Remove** - see [MCP servers](28-mcp.md) |
+| | **KNO** | connects the KNO memory to every harness, or says how to get it |
+| | **Skills** | the skills Kokpit sees on this server: **yours** (in `~/.claude/skills`, the workspace, a project or a topic, with where each one lives) and the ones **shipped with Kokpit** (refreshed by every update, read-only); **Open**, **Edit with Kokpit**, **New skill** - see [Skills](skills) |
+| | **MCP** | the MCP servers of Claude Code (a service's tools for Kokpit): every session or one topic, state, **Connect** (sign-in), **Remove** - see [MCP servers](28-mcp.md) |
 | | **Keys** | your secrets vault (below) |
-| | **Browser** | the Harness Browser, once turned on in Features: your own browser, its profiles and connections - see [Harness Browser](browser) |
+| | **Browser** | the Kokpit Browser, once turned on in Features: your own browser, its profiles and connections - see [Kokpit Browser](browser) |
 | | **Devices** | your computers and phones running Harness Link, once turned on in Features - see [Devices](devices) |
-| | **Usage** | **Daily budget**: a ceiling in dollars per day for the whole server (0 = none), counted at the price Claude Code reports for each turn (on a subscription: what the same turns would cost with an API key). A [notification](feed) at 80 %, an alert when it is reached; from then on the scheduled prompt jobs and the agents' triggers wait for the next day (skipped, with the reason), while your own messages, your messages to an agent and **Run now** still run. Switch on **The daily budget also stops my messages** (off by default) and they stop too once the budget is reached: a message in a session (web, Telegram, `maxxing sessions send`), the first message of a new session, **Run now** and a message to an agent are refused until tomorrow, with a message that says how to lift it (raise the budget or switch the option off; the owner can always do that here). The card shows what today cost so far. **Alerts** (see [below](#usage-alerts)). **Start again after the usage limit** (on by default): a scheduled job or an agent run stopped by the usage limit of your Claude plan starts again by itself once the limit resets, plus a delay (60 seconds by default); **My sessions too** (off by default) does the same for a turn of one of your sessions, in the same session (a message you send before then cancels it). Then Claude plan usage (5-hour window, week) and the plan name (Pro, Max, Ultra): the same figures as the bars at the bottom of the sidebar, read from the last Claude answer; a verified **Ultra** account has no 5-hour limit, so only the week is shown; **Show plan usage** (on for new installs) shows them here (experimental: it may also ask Anthropic directly when no answer came for 10 minutes); the dashboard's **Server and usage** card shows them whenever they are known; the credits left of your OpenRouter key once selected in Providers (the sidebar entry of an engine paid through OpenRouter opens this page too); **Subscription cost (OAuth)** (the value at the API price of the turns paid by a plan: Claude, ChatGPT, and the coding plans reached with a key such as OpenCode Go or Z.AI Coding Plan) and **Real API cost (keys)** (what each API key of Providers really cost, with the name of the key, not shown for a period that ended before today; older turns are counted by their model and engine), a **period** above the figures (Today, 3, 7, 15 or 30 days, last month, all; **Custom** opens a calendar: one click = one day, two clicks = a range, a dot under the days with activity; a click on a bar of the daily chart keeps only that day, a second click goes back to 30 days; kept for your next visit): every figure of the card, the table and its CSV / JSON count only those days (tokens and cost exactly; input / output, cache, turns, engines and payers in each session's own proportions), tokens and cost per engine (the other engines have no subscription limits, their cost is the provider's), tokens and cost per project, topic, **agent** and session (**CSV** / **JSON** under the table download every row of the grouping shown, **Per day** the daily chart; `maxxing usage export`), tokens per day, how fast turns start (Claude Code ready / first answer, median of recent turns) |
 | **Automate** | **Crons** | the scheduled jobs: list, run now, history, editor (see [Crons](crons)); old `/crons` links open it |
-| | **Webhooks** | every URL that a service calls on this server (Stripe, Shopify, GitHub, a form, a phone Shortcut, n8n...): what each one does, its last calls, test, replay, new URL, secret; also the webhooks that post to the notifications feed and the ones of agents. Made by asking Harness - see [Webhooks](webhooks) |
-| | **Events** | when something happens in Harness (a notification, an agent run that ends, a cron that fails), do one thing without AI - see [Events](events) |
-| **Notifications** | **Alerts** | what this browser and your phone do: a notification (and an optional sound) when a Claude session finishes, Team messages, pulsing unread badges (saved per browser), **Mobile notifications** (push, even with the app closed) |
+| **Notifications** | **Alerts** | what this browser and your phone do: a notification (and an optional sound) when a Kokpit session finishes, Team messages, pulsing unread badges (saved per browser), **Mobile notifications** (push, even with the app closed) |
 | | **Feed** | the [notifications feed](feed): its Telegram thread, **Server problems in the notifications**, the sources and what each one does in Telegram |
-| | **Telegram** | bot wizard, linking, mode (simple chat, threads, web mirror), notification options, two-step sign-in (also in Security) – see [Telegram](telegram) |
-| **Extensions** | **Widgets** | the widget extensions of `<workspace>/extensions`: switch on/off, **Rescan**, **Customize the dashboard** (opens the dashboard in edit mode) – see [Dashboard widgets](dashboard-widgets) |
-| | **Pages** | the page extensions: every page, switch on/off (off: it shows nowhere, the Apps panel included), **Open page**, **Rescan** (in the sidebar or not: the [Apps panel](#apps-panel)) – see [Page extensions](page-extensions) |
-| | **Agents views** | the extensions that bring a view of the Overview of the Agents page (a page or a widget that also brings one shows in both), switch on/off, **New view**, **Rescan** – see [Overview views](page-extensions#overview-views-of-the-agents-page) |
-| | **Themes** | the themes installed in `<workspace>/themes`: their state (in use, advanced CSS on or off, values ignored), folders that are not usable, **New theme** (asks Harness), **Choose in Appearance** – see [Themes](themes) |
-| | **Community** | the catalogue of the website in three tabs (Extensions, Themes, Skills): **Check and install** shows what a listing would do on this server, then installs it once you confirm – see [Community extensions](page-extensions#5-community-extensions) |
-| **Workspace** | **Templates** | add a ready-made project (**starter pack**) for your kind of work; an existing project is never overwritten - see [Starter projects](starter-projects) |
-| | **Import** | the memory of another agent (Hermes, OpenClaw, Claude Code, a zip) - see [Import](import); and the way to the other imports: a memory backup (**Backup**), an agent file (Agents page) |
+| **Workspace** | **Import** | one button for the skills, connections and plugins of your Claude Code and Codex; the memory of another agent (a zip) - see [Import](import) |
 | | **Backup** | repository, schedule, whitelist, history, restore – see [Backup](backup) |
 | | **Trash** | deleted sessions, topics and files, restore them or empty the trash |
 | **Server** | **System** | health, **disk space** (see [below](#disk-space)), **CPU priorities** (see [below](#cpu-priorities)), services (start/stop/restart), logs (see [below](#logs)), **metrics for a monitoring tool** (see [below](#metrics-for-a-monitoring-tool)), and the **address of the server**: public URL and files root (the folder the file viewer can show) |
-| | **Updates** | the installed version, **Check** and **Update** (with the smart update preflight), **Automatic update**, **What's new** (also shown once after each update; the main new features have a **Show me** button that takes you to them and highlights them), then every version of Harness Maxxing, newest first, with a search |
-| | **About** | the version and the useful links (docs, GitHub, license, community), **Support**: Harness Maxxing is free, **Donate** opens the donation page of the website in a new tab (nothing is sent from the app); **Hide the Donate buttons** removes them from What's new and the Feedback window, in every browser - see [License](license#donations) |
+| | **Updates** | the installed version, **Check** and **Update** (with the smart update preflight), **Automatic update**, **What's new** (also shown once after each update; the main new features have a **Show me** button that takes you to them and highlights them), then every version of Kokpit Hub, newest first, with a search |
+| | **About** | the version, the license and the project Kokpit Hub comes from - see [License](license) |
 
 The docs are not in Settings: open them with the book icon at the bottom of the sidebar (on a phone: **Apps** → **?** at the bottom).
-The community catalogue (widgets, pages, Agents views, skills and themes shared by other users) is on the website,
-[harness-maxxing.com/community](https://harness-maxxing.com/community), and in **Settings -> Community** (Extensions,
-Themes, Skills): **Check and install** shows what a listing would do on your server, then installs it once you confirm -
-see [Extensions](page-extensions#5-community-extensions).
-Old links keep working: `/settings/claude` and `/settings/engines` open **Engine**, `/settings/stats` opens **Usage**, `/settings/license` and `/settings/support` open **About**, `/settings/packs` and `/settings/projects` open **Templates**, `/settings/extensions` opens
-**Widgets**, `/settings/docs` opens the docs.
+Messaging (Telegram, WhatsApp, Discord) is in **Connectors**, the use of the models in **Local models → Usage**.
 
 ## Language
 
@@ -68,16 +54,16 @@ notifications, the built-in texts of the dashboard. From a terminal: `maxxing in
 
 **Settings -> System -> Disk space** shows how full the disk is, with two buttons:
 
-- **Free up space** measures what Harness can drop by itself and lists it with its size: old versions and
+- **Free up space** measures what Kokpit can drop by itself and lists it with its size: old versions and
   leftovers (previous versions of the components, browsers no longer used, temporary files, oversized logs),
   download caches (uv, npm, pip, npx: downloaded again when needed; what a running tool such as an MCP server
   uses stays), the system journal (cut down to its last 200 MB), the system packages apt already installed, the
-  video previews and thumbnails of the file viewer (made again when shown) and the Harness trash. Untick what you
+  video previews and thumbnails of the file viewer (made again when shown) and the Kokpit trash. Untick what you
   want to keep, then **Free**. The previews and the trash are never ticked by default: once emptied, nothing in
   the trash can be restored. While the components are being updated, old versions and caches are not cleaned
   (the part says so): run it again afterwards. Your projects, attachments and renders are never touched. From a
   terminal, `maxxing deps clean --caches` does the first two.
-- **Clean up with Claude** opens a session in the Harness topic with a ready prompt: Claude measures the disk,
+- **Clean up with Kokpit** opens a session in the Harness topic with a ready prompt: Kokpit measures the disk,
   goes through every project and topic (attachments, renders, `node_modules`, environments, builds, worktrees,
   other tools' caches), finds where each big folder comes from and whether it keeps growing, and gives you a
   table of what to delete, move or keep. It deletes nothing without your OK, and suggests fixing what keeps
@@ -91,7 +77,7 @@ default) gives the processor in this order when it is full:
 
 | Priority | What |
 |---|---|
-| **Live** | the Harness server - the interface you watch |
+| **Live** | the Kokpit server - the interface you watch |
 | **Normal** | the turns of your sessions and agents |
 | **Background** | scheduled jobs and heavy work started with `maxxing heavy` (e.g. `maxxing heavy ffmpeg -i in.mov out.mp4`; `maxxing video render` does it for Remotion videos) |
 
@@ -100,32 +86,15 @@ background work slows down a little and never stops. The server takes its place 
 restarts it). Switch it off and every program gets the same share again.
 
 **Who takes the processor**: click the CPU meter at the bottom of the sidebar. It lists the programs using the
-processor most (Harness, a session, an agent, heavy work, a job, the browser, Docker…) with their priority and how
+processor most (Kokpit, a session, an agent, heavy work, a job, the browser, Docker…) with their priority and how
 long programs wait for the processor. A high CPU figure alone is not a problem, nor is background work waiting
 its turn: when the interface or your sessions and agents wait (more than 20 % of the time) the meter turns amber and
 says **waiting**. If they keep waiting for 10 minutes, a health problem (also in Settings -> Feed) names the program
 that takes the most; it clears itself. (With CPU priorities off, any program waiting counts.)
 
-## Usage alerts
-
-**Settings -> Usage -> Alerts**: a [notification](feed) when the spend leaves its usual range, without a budget to
-set first. Nothing is stopped by an alert (a budget does that); each one is said once.
-
-- **An unusual day** (on, 3 times): what today cost so far is at least 3 times a usual day, the median of the last
-  14 days that had usage. Looked at for the whole server and for each agent, so an agent without a budget that
-  starts to run in a loop is noticed the same day. Silent below $5 for the server and $2 for an agent, and while
-  the server has fewer than 3 days of history. Choose 2, 3, 5 or 10 times, or **Off**.
-- **An expensive turn** (off): one turn costs at least the amount you enter. 0 = no alert.
-- **A turn that keeps failing** (on): at least 8 tool calls of a turn failed, and at least half of them: Claude kept
-  trying something that does not work. The notification opens the session; **Turn details** (the ⚙ under the
-  answer) lists the calls.
-- **Claude plan almost full** (on, from 80 %): the 5-hour or the 7-day window of your Claude plan reaches that share
-  (50, 70, 80, 90, 95 %, or **Off**). One notification per window, saying when it resets; it opens Settings -> Usage.
-  Read from the answers Claude already gives, so it costs nothing and exists only on a subscription.
-
 ## Logs
 
-**Settings -> System -> Logs** shows the journal of a service of this server (Harness Maxxing by default). Three
+**Settings -> System -> Logs** shows the journal of a service of this server (Kokpit Hub by default). Three
 filters narrow it down:
 
 - **Search**: the lines that contain a text (no difference between capitals and small letters);
@@ -151,7 +120,7 @@ figures).
   address answers 401; with the switch off, 404. **New token** replaces it (the old one stops working at once).
 
 What it holds: tokens, cost and turns (in total, today, per project and per agent), the daily budget and whether it
-is reached, the usage of your Claude plan, the scheduled jobs (last run, its result and duration), sessions running,
+is reached, the scheduled jobs (last run, its result and duration), sessions running,
 disk, memory, load, the health checks and the age of the last backup. No session title, message, file name or key
 is in it.
 
@@ -174,24 +143,16 @@ with which icon is chosen in the [Apps panel](#apps-panel) (**Open the Apps pane
 | Page | On a new install | Needs |
 |---|---|---|
 | **Agents** - lasting helpers of a topic (see [Agents](agents)) | on | nothing |
-| **Tasks** - the task board (see [Tasks](tasks)) | off | nothing |
-| **Team** - chats with other Harness users (see [Team](team)) | off | an https address on the internet (domain mode) |
-| **E-mail** - your mailboxes (see [E-mail](mail)) | off | an IMAP/SMTP mailbox |
-| **Infra** - sites, databases, buckets, domains, servers (see [Infra](infra)) | off | nothing for this server; a key for Cloudflare or Hostinger |
 | **Git** - repositories and their graphs (see [Git](git)) | off | a `GITHUB_TOKEN` key for GitHub |
 
-The first-run wizard asks the same question (**What will you use?**), and Settings -> Keys offers the Git page as
-soon as a GitHub key is in the vault. An install made before 2.0.0a132 keeps the pages it had.
+Settings -> Keys offers the Git page as soon as a GitHub key is in the vault.
 
 Under **Sessions**, indented: **Maxxing mode (beta)** and the **line under the answers** (cost, tokens, duration, model: tick what
 it shows) for everyone, and, saved in this browser only (marked **This browser**): the **Tabs mode** (Alt+T; off = Zones). Below
 the pages: **Badges**, one switch per page with a counter in the sidebar (Home: unread notifications, red when one is an
-error; Sessions; Team; Agents), all on by default: turn one off and its page shows no number nor dot (the counts stay on
-the page itself); then **Harness Browser** (see [Harness Browser](browser)) and **Devices**, off by default (Claude uses your own
-computers and phones, see [Devices](devices)). Under **Team**, while Team is on: **Team bubbles** (the chat bubbles at the bottom right of every page,
-saved in this browser). The notification when a session finishes is in **Settings -> Alerts**, the Claude plan usage
-widget in **Settings -> Usage**, the presentation mode by default in **Settings -> Security**, the Telegram mode in
-**Settings -> Telegram**.
+error; Sessions; Agents), all on by default: turn one off and its page shows no number nor dot (the counts stay on
+the page itself); then **Kokpit Browser** (see [Kokpit Browser](browser)) and **Devices**, off by default (Kokpit uses your own
+computers and phones, see [Devices](devices)). The notification when a session finishes is in **Settings -> Alerts**, the presentation mode by default in **Settings -> Security**.
 
 Changing the **time zone** (Settings -> General) does not change the server clock: run
 `timedatectl set-timezone <Zone> && systemctl restart cron` too, so scheduled jobs follow (see
@@ -200,7 +161,7 @@ Changing the **time zone** (Settings -> General) does not change the server cloc
 ## Apps panel
 
 The **Apps** button (the grid of dots: first icon of the bottom line of the sidebar, above Help when the bar is
-folded, first icon of the dock in the Windows layout; also **Settings -> Features -> Open the Apps panel**) opens every page of Harness and every page extension as tiles, like
+folded, first icon of the dock in the Windows layout; also **Settings -> Features -> Open the Apps panel**) opens every page of Kokpit and every page extension as tiles, like
 the app drawer of a phone, in two sections: **Features** and **Extensions**. Type to filter, Enter opens the first one.
 In the Windows layout it takes the whole screen over the desktop (blurred with the Glass material); a click on an empty spot closes it.
 
@@ -228,7 +189,7 @@ sidebar** also puts it in the list of pages, where you like. All of it is saved 
 
 ## Install the app
 
-Harness Maxxing installs like an app (its own window, an icon in the Dock, the taskbar or the home screen,
+Kokpit Hub installs like an app (its own window, an icon in the Dock, the taskbar or the home screen,
 full screen on a phone). Two places: **Install app** at the bottom of the Apps panel on a phone, and **Settings -> General -> App**.
 
 - **Chrome, Edge (computer or Android)**: one click when the browser offers it; otherwise the button shows the
@@ -284,7 +245,7 @@ the page fills the screen above a **tab bar** at the bottom:
 - **Apps** opens the [Apps panel](#apps-panel): every page and extension page, a search field for them, **⌘** for the
   search of everything (the same as ⌘K: files, sessions, topics, settings, actions), **Install app** when this browser
   can install it, then the status card - an update waiting, server health (tap it for the issues), CPU / RAM / disk
-  (opens Settings -> System), your Claude plan (opens Settings -> Usage), the theme, presentation mode and help. A dot
+  (opens Settings -> System), the theme, presentation mode and help. A dot
   on Apps means an update is waiting or the server needs attention.
 
 The bar steps aside while the on-screen keyboard is up, so the message box sits right above the keys.
@@ -299,8 +260,8 @@ The getting started guide (also in Help, **?** at the bottom left) and the inter
 Security**.
 
 Also:
-- **Share to Harness** (installed app, Android): in any app - Photos, Files, the browser, a note - tap **Share** and
-  pick **Harness Maxxing**. A new session of the topic you were in opens with the photo, the file, the link or the
+- **Share to Kokpit** (installed app, Android): in any app - Photos, Files, the browser, a note - tap **Share** and
+  pick **Kokpit Hub**. A new session of the topic you were in opens with the photo, the file, the link or the
   text already in the message box (10 files at most); nothing is sent before you send the message, and you can
   move the session to another topic first. An iPhone does not offer installed web apps in its share sheet: attach
   the file from the message box instead.
@@ -312,75 +273,39 @@ Also:
 - The microphone and send buttons are bigger; while you type, panels stay above the keyboard.
 - The page does not zoom (no pinch, no double tap), like a native app; fields never make the iPhone zoom in.
 
-## Claude authentication
+## Kokpit updates
 
-Three ways, best first:
-1. **Long-lived token**: run `claude setup-token` on any computer with a browser, paste the token.
-2. **API key** from the Anthropic console (billed per use).
-3. **CLI login** done on the server (`claude`, then `/login`): detected automatically.
-
-**Test** makes a real one-line call and shows the model and the latency.
-
-Turns start Claude without its update check, telemetry and feature-flag download (faster start, shorter prompt);
-`"claude_quiet_start": false` in config.json turns that off.
-
-Claude runs its helper agents in the foreground: you get their result in the same turn (several agents still run
-side by side). Claude Code's own habit is to send them to the background, where the turn waits for them to report
-back, which is slower; `"background_agents": true` in config.json goes back to it. You can always ask Claude for a
-background agent in your message.
-
-## New Claude models
-
-Once a day the server asks Anthropic which Claude models exist (with the Claude account it is signed in with) and
-keeps the newest Opus, Sonnet, Haiku and Fable: the model lists (default model, topics, jobs, agents, Telegram
-`/model`) show them as soon as Anthropic releases them, without an update of Harness Maxxing. If your default model
-is the newest of its family (say Sonnet 5.5) and a newer one comes out (Sonnet 6), the default follows it. A model
-you chose on a topic, a job or an agent is never changed. Short titles, the connection test and Team summaries
-always use the newest Haiku or Sonnet.
-
-## Claude Code updates
-
-**Update Claude Code automatically** (off by default): every 6 hours the server looks for a newer **stable** Claude
-Code release (the one Anthropic marks stable: already used for some days, not the very latest). When there is one,
-it installs that version itself - but only when nothing is running: no conversation turn, no message waiting in a
-queue, no scheduled job, and the last turn ended more than 10 minutes ago. Otherwise it waits and tries again a few
-minutes later, so an update never cuts a turn, and a turn that starts during the update waits for it (the
-conversation says so; at most 7 minutes). Only the installed server does it: a second Harness Maxxing started on
-the same machine for development or tests never updates the machine's Claude Code. It works for
-the official installer and for a global npm install (another kind of install is left alone). If the new version
-does not start, the previous one is put back.
-
-Each update shows in the notifications ("Claude Code updated to 2.1.5"), and the switch shows the last one
-(`2.1.4 -> 2.1.5` and its date). A failure is also notified, once per version, with the reason; the server tries
-again 6 hours later. Leave the switch off to update by hand (`claude update` in a terminal); `maxxing doctor` then
-lists Claude Code under `claude_version` when it is behind.
+On by default, for all of them: a new version is tried on the side and takes the place of the old one only if it does a whole
+job. See [Harnesses](engines#new-versions). Claude Code belongs to the whole machine: it follows its publisher's **stable**
+releases, while nothing runs, and goes back to the previous version when the new one fails the same test (the switch is in its
+own panel).
 
 ## Permission mode
 
 | Mode | Behaviour |
 |---|---|
-| `sandbox` (**Sandbox (this topic only)**) | the default of a new installation. Claude works without asking inside the topic folder: its commands write there only and cannot read the server's keys, the SSH keys nor the rest of the home folder. What has to leave the topic (install a package, restart a service, another folder) asks you first, with a **Full access** button that gives the topic full access. The topics of the `system` project keep full access. See [Security](security#what-claude-may-do-on-the-server-permission-mode) |
-| `bypass` (**Full access**) | Claude runs every tool without asking (`--dangerously-skip-permissions`). Needed for unattended work on the whole server; suitable for a server dedicated to Claude. A server installed before the sandbox became the default keeps this mode until you change it. |
+| `auto` (**Automatic**) | the default: each harness in its own automatic mode. It works alone and asks you before what looks risky - see [Harnesses](engines). A conversation can choose another of its harness's modes with the shield under the message box |
+| `bypass` (**Full access**) | Kokpit runs every tool without asking (`--dangerously-skip-permissions`). Needed for unattended work on the whole server; suitable for a server dedicated to Kokpit. Administrator commands still ask for **Allow everything** in the conversation. |
 | `acceptEdits` | file edits are allowed, other actions (commands) are refused unless pre-approved in Claude Code settings |
 | `ask` (**Ask me**) | reading is free; every other tool that is not pre-allowed waits for your **Allow** / **Deny** (see below) |
 | `default` (**Strict**) | Claude Code's standard permissions, nobody is asked: what needs an approval is refused |
 
-A topic can have its own mode (session list -> topic menu -> **Permissions**), and so can a scheduled Claude job
-(**Permission mode** in the job editor): use a stricter mode where Claude reads content from outside - web pages,
+A topic can have its own mode (session list -> topic menu -> **Permissions**), and so can a scheduled Kokpit job
+(**Permission mode** in the job editor): use a stricter mode where Kokpit reads content from outside - web pages,
 e-mails, forwarded messages - so instructions hidden in that content cannot make it do just anything. Order: the
 job's mode, else the topic's, else this global one.
 
-**Ask me** (`ask`): when Claude wants to run a command, edit a file, fetch a page or use an MCP tool that is not
+**Ask me** (`ask`): when Kokpit wants to run a command, edit a file, fetch a page or use an MCP tool that is not
 allowed yet, the session shows a card above its message box with the exact request and **Deny** / **Allow** (a
-message to Claude can go with Deny). The same request reaches the notifications and Telegram, so you can answer
+message to Kokpit can go with Deny). The same request reaches the notifications and Telegram, so you can answer
 from your phone. Without an answer it is denied after 30 minutes; a stopped turn drops its requests. **Always
 allow** answers yes and adds a narrow rule to the topic - the exact command, the exact file, the site's domain, or
 the MCP tool - so its sessions stop asking for it. The topic's **Permissions** dialog lists these rules; remove one
 with ×. A job in an `ask` topic asks too (notifications, Telegram) and gets a denial if nobody answers in time.
 
-**Protect the secrets** (on by default): in every mode, Claude's tools refuse to read or edit the server's secrets
-(`secrets.json`) and the SSH keys (`~/.ssh`). This holds for an engine with built-in rules (Claude Code); Codex and
-OpenCode apply it in Sandbox mode only (see [Engines](engines)). It stops a hidden instruction from simply reading them; a script written
+**Protect the secrets** (on by default): in every mode, Kokpit's tools refuse to read or edit the server's secrets
+(`secrets.json`) and the SSH keys (`~/.ssh`). This holds for a harness with built-in rules (Claude Code); the others apply it
+in a protected agent only. It stops a hidden instruction from simply reading them; a script written
 on purpose to open the file is not stopped, so it does not replace a stricter mode. More rules: `claude_deny` in
 config.json (Claude Code rule syntax, for example `"Bash(rm -rf:*)"`).
 
@@ -394,8 +319,8 @@ Store API keys and tokens your projects need (for example `OPENAI_API_KEY`, `SHO
 - add a note (what it is for, where it comes from);
 - **Add key** refuses a name already in the list (open that key with **Edit** to change it); a pasted
   multi-line value (a PEM or SSH private key) keeps its line breaks;
-- **Expose** makes the secret available as an **environment variable** to every Claude session and
-  every shell cron job – handy for scripts, and Claude never needs to see the value in a chat;
+- **Expose** makes the secret available as an **environment variable** to every Kokpit session and
+  every shell cron job – handy for scripts, and Kokpit never needs to see the value in a chat;
 - **Topics** (under the switch, in the dialog of a key or a file) limits an exposed key to the projects and
   topics you tick: only their sessions and their scheduled jobs get the variable. A ticked project covers all
   its topics, also the ones created later. Nothing ticked means every topic, as before. A limited key is not
@@ -403,8 +328,8 @@ Store API keys and tokens your projects need (for example `OPENAI_API_KEY`, `SHO
   next to it. From the terminal: `maxxing keys set NAME --topics projects/shop,projects/blog/topics/seo`
   (`--topics ""` for every topic again). An agent gets only the keys of its own list, and a limited key
   only when the agent's topic is among the ticked ones. It decides
-  what a session receives at its start; a session with full access can still run `maxxing keys get`, so combine
-  it with the sandbox mode for the topics you do not trust. A limited key cannot be the key of a provider (that key
+  what a session receives at its start; a session with full access can still run `maxxing keys get`, so give
+  the topics you do not trust a stricter mode. A limited key cannot be the key of a provider (that key
   goes to every session using the provider);
 - some names are reserved (system variables, variables that make shells, Node, Python or git load
   code or send credentials elsewhere - `NODE_OPTIONS`, `BASH_ENV`, `SHELLOPTS`, `CLAUDE_CONFIG_DIR`,
@@ -445,7 +370,7 @@ ever shown: name, original file name, size, a short SHA-256 fingerprint (its fir
 versions apart) and your note. The content is never sent to the
 browser; to replace a file, upload it again under the same name (**Edit**, then choose the new file; leave the file empty to change only the note or the switch).
 
-- **Expose** puts the file's **path** (not its content) in the environment variable of that name, for every Claude
+- **Expose** puts the file's **path** (not its content) in the environment variable of that name, for every Kokpit
   session and every shell cron job: `keytool -keystore "$ANDROID_KEYSTORE" ...`. Nothing to copy into a project folder
   and nothing to commit by mistake.
 - From the terminal (the file comes from disk, or from stdin with `-`):

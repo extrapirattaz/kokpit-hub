@@ -127,7 +127,7 @@ func (a *agent) serveFile(r request) (map[string]any, error) {
 			return nil, badRequest("offset outside the file")
 		}
 		if r.Offset == 0 && r.Job == "" {
-			a.say(lAction, "Send file "+shortText(p, shownText)+" to Harness ("+sizeText(st.Size())+")")
+			a.say(lAction, "Send file "+shortText(p, shownText)+" to Kokpit ("+sizeText(st.Size())+")")
 		}
 		buf := make([]byte, n)
 		got, err := f.ReadAt(buf, r.Offset)
@@ -164,7 +164,7 @@ func (a *agent) serveFile(r request) (map[string]any, error) {
 			flags |= os.O_TRUNC
 		}
 		if r.Offset == 0 && r.Truncate && r.Job == "" {
-			a.say(lAction, "Receive file "+shortText(dest, shownText)+" from Harness")
+			a.say(lAction, "Receive file "+shortText(dest, shownText)+" from Kokpit")
 		}
 		f, err := os.OpenFile(p, flags, 0o644)
 		if err != nil {

@@ -23,7 +23,7 @@ import {
   Quote,
   Rows2,
 } from 'lucide-react'
-import { cn } from '@/lib/utils'
+import { cn, store } from '@/lib/utils'
 import { TouchSessionsButton } from '@/components/shell/TouchNav'
 import { Logo } from '@/components/shell/Logo'
 import { useQueryClient } from '@tanstack/react-query'
@@ -104,7 +104,10 @@ import { useTermUI } from '@/features/terminal/store'
 import type { TermPlace } from '@/features/terminal/TermDrawer'
 import { absTopicDir, fileQuote, findAgent, fmtCost, placeOptions, topicLabel, topicPathOf } from './util'
 import { AgentAvatarIcon } from '@/features/agents/Avatar'
-import { FullAccessToggle, TempBoxToggle } from '@/features/kokpit/WorkToggles'
+import { PermissionPicker, type PermissionPatch } from '@/features/kokpit/PermissionPicker'
+import { PlacePicker, type Place as Where } from '@/features/kokpit/PlacePicker'
+import { usePlace } from '@/features/kokpit/pc'
+import { TempBoxToggle } from '@/features/kokpit/WorkToggles'
 import { clearPrepared, preparedFor } from '@/features/kokpit/prepared'
 import { CONTENT_MIME, contentDragLeave, contentDragOver, contentDrop, useContentDrag, type Dropped } from './contentDrag'
 
@@ -689,6 +692,7 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
   }
 
   const head = React.useRef<HTMLElement>(null)
+  const where = usePlace(path)   // the harnesses of the computer that has the project's folder
   const slim = useSlimHeader(head, variant === 'column' && !!place && place.row !== 'full')
   const actions = {
     rename: (title: string) => patch.mutate({ id: sid, title }),
@@ -1028,12 +1032,13 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
             toolbar={
               session ? (
                 <>
-                  <ModelPicker chosen={session.model} real={session.real_model} contextTokens={session.context_tokens} onChange={actions.model} effort={session.effort || ''} onEffort={actions.effort} engine={session.engine_choice || ''} onEngine={actions.engine} lastEngine={session.engine} />
+                  {!agentRun && <PlacePicker path={path} on={session.on || ''} onChange={(on, engines) => patch.mutate({ id: sid, on, ...(on && engines.length && !engines.includes(eng.id) ? { engine: engines[0] } : {}) })} />}
+                  <ModelPicker only={session.on ? where.engines : null} chosen={session.model} real={session.real_model} contextTokens={session.context_tokens} onChange={actions.model} effort={session.effort || ''} onEffort={actions.effort} engine={session.engine_choice || ''} onEngine={actions.engine} lastEngine={session.engine} />
                   <CompactGauge tokens={session.context_tokens} window={session.context_window} model={session.model} realModel={session.real_model} setting={session.compact_tokens} engine={session.engine_choice || ''} />
                   {!agentRun && !isAgentPath(path) && <NativeButton sid={sid} tool={eng.id} model={session.model || eng.caps?.settings?.model || ''} cwd={termPlaces[0]?.path ?? ''} on={!!settings?.code_mode} />}
                   {session.plan_mode && <PlanChip session={session} />}
                   {session.temp_box && <TempBoxToggle on folder={session.temp_box} />}
-                  <FullAccessToggle on={!!session.full_access} onChange={(on) => patch.mutate({ id: sid, full_access: on })} />
+                  <PermissionPicker engine={eng.caps} path={path} value={session.permission} full={!!session.full_access} plan={!!session.plan_mode} onChange={(p) => patch.mutate({ id: sid, ...p })} />
                   <VoiceCall sid={sid} running={running} queueCount={session.queue || 0} onSend={(text, atts, call) => onSend(text, atts, undefined, undefined, call)} onStop={onStop} />
                 </>
               ) : (
@@ -1374,9 +1379,16 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
   React.useEffect(clearPrepared, [])
   const [effort, setEffort] = React.useState<Effort | ''>('')
   const [planMode, setPlanMode] = React.useState(false)
-  const [fullAccess, setFullAccess] = React.useState(false)
+  const [perm, setPerm] = React.useState<PermissionPatch>({})
   const copy = useNewCopy(col.path, hasTask(`new:${col.path}`))
-  const engine = harness.pick || ''   // Kokpit: the harness chosen at the top of the model menu
+  // Kokpit: this server, or the computer that has the project's folder; the last choice made in this project stays
+  const [chosenPlace, setPlace] = React.useState<{ path: string; on: Where }>()
+  const where = usePlace(col.path)
+  const placeKey = `kk-place:${where.project?.name || ''}`
+  const on: Where = chosenPlace?.path === col.path ? chosenPlace.on : where.pc?.online && store.get(placeKey) === 'pc' ? 'pc' : ''
+  const setOn = (on: Where) => (store.set(placeKey, on), setPlace({ path: col.path, on }), setPerm({}))   // maybe another harness there
+  const there = on && !where.engines.includes(harness.value) ? where.engines[0] : ''   // not installed on that computer: its first one
+  const engine = there || harness.pick || ''   // Kokpit: the harness chosen at the top of the model menu
   const eng = useSessionEngine(engine)
   const planOk = !eng.caps || eng.caps.plan_mode
   const newCommands = useSlashCommands(col.path, { model, onModel: setModel, effort, onEffort: setEffort, engine, plan: planMode, onPlan: planOk ? () => setPlanMode((p) => !p) : undefined, planOff: planOk ? undefined : t('engoff.notWith', { engine: eng.caps?.label || eng.id }), copy: copy.want, onCopy: copy.available ? () => copy.toggle(!copy.want) : undefined })
@@ -1412,7 +1424,7 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
     }
     if (copy.failed) toast.info(t('copy.detectFailed'))
     try {
-      const s = await create.mutateAsync({ path: col.path, title: title.trim() || undefined, model: model || undefined, effort: (effort && eng.caps?.effort.includes(effort) && effort) || undefined, plan_mode: (planOk && planMode) || undefined, worktree: copy.value, harness: harness.pick, full_access: fullAccess || undefined, ...body })
+      const s = await create.mutateAsync({ path: col.path, title: title.trim() || undefined, model: model || undefined, effort: (effort && eng.caps?.effort.includes(effort) && effort) || undefined, plan_mode: (planOk && planMode) || undefined, worktree: on ? undefined : copy.value, harness: there || harness.pick, on: on || undefined, full_access: perm.full_access || undefined, permission: perm.permission || undefined, ...body })
       made.current = s.id
       const task = takeTask(`new:${col.path}`, body.message || '')
       if (task) void api.post(`/api/tasks/${seg(task)}/session`, { session: s.id }).catch(() => undefined)   // the task follows this session
@@ -1536,8 +1548,9 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
           placeholder={planMode ? t('plan.placeholder') : t('sessions.new.placeholder')}
           toolbar={
             <>
-              <ModelPicker chosen={model} onChange={setModel} effort={effort} onEffort={setEffort} engine={engine} onEngine={(e) => { harness.set(e); setModel('') }} />
-              <FullAccessToggle on={fullAccess} onChange={setFullAccess} />
+              <PlacePicker path={col.path} on={on} onChange={setOn} />
+              <ModelPicker chosen={model} onChange={setModel} effort={effort} onEffort={setEffort} engine={engine} onEngine={(e) => { harness.set(e); setModel(''); setPerm({}) }} only={on ? where.engines : null} />
+              <PermissionPicker engine={eng.caps} path={col.path} value={perm.permission} full={!!perm.full_access} plan={planMode} onChange={(p) => { setPerm(p); setPlanMode(!!p.plan_mode) }} />
               {/* plan mode (`/plan`) shows once on, as in a session: a click turns it off */}
               {planOk && planMode && (
                 <Tooltip content={t('plan.chipTip')}>

@@ -1,18 +1,18 @@
 ---
 name: maxxing-browser
-description: Turn on, set up, explain or troubleshoot the Harness Browser - a Chromium on this server that sessions and agents drive for sites without an API (sign-ins, forms, clicks, dashboards), that the user watches and takes over in a window (Settings -> Browser). Use when the user wants Claude to open a site, sign in somewhere, fill in a form or click through a page; when the mcp__maxxing-browser__* tools are missing ("you have no browser"); when a page is refused, a site blocks the browser, a connection (phone, proxy, WireGuard) is offline; or when the user asks where the browser, its profiles or its connections are.
+description: Turn on, set up, explain or troubleshoot the Kokpit Browser - a Chromium on this server that sessions and agents drive for sites without an API (sign-ins, forms, clicks, dashboards), that the user watches and takes over in a window (Settings -> Browser). Use when the user wants Claude to open a site, sign in somewhere, fill in a form or click through a page; when the mcp__maxxing-browser__* tools are missing ("you have no browser"); when a page is refused, a site blocks the browser, a connection (phone, proxy, WireGuard) is offline; or when the user asks where the browser, its profiles or its connections are.
 ---
 
-# Harness Browser
+# Kokpit Browser
 
 One Chromium per **profile** on this server (sign-ins + the connection it goes out by). Each project has its own
 profile, **General** is the user's own (also the projects `general` and `system`). Every session and every agent
 gets **its own browser** inside its profile: it sees only its tabs. Docs: `docs/user/33-browser.md` (Docs ->
-Harness Browser).
+Kokpit Browser).
 
 Where it is in the UI (name it in the user's language, as the UI shows it: in French **Réglages -> Fonctionnalités
--> Harness Browser**, **Réglages -> Navigateur**, **Regarder**):
-- **Settings -> Features -> Harness Browser**: the feature switch, **Set up** once;
+-> Kokpit Browser**, **Réglages -> Navigateur**, **Regarder**):
+- **Settings -> Features -> Kokpit Browser**: the feature switch, **Set up** once;
 - **Settings -> Browser**: My browser, Profiles, Connections, how it works (asks, downloads, sleep);
 - Ctrl+K "my browser" (or **Open my browser** in Settings -> Browser): the user's own browser, in a window;
 - in a session: the line above the message box, **Watch** = this session's browser in a window;
@@ -29,7 +29,7 @@ maxxing browser status            # feature on/off, what is missing on the serve
 maxxing browser show <p>/<t>      # what this folder gets, and where it comes from (project, topic, agent)
 ```
 1. **Feature off**: ask the user, then `maxxing browser enable` (installs what is missing as root, about a minute,
-   then switches it on; the same as Settings -> Features -> Harness Browser -> Set up). Never on your own.
+   then switches it on; the same as Settings -> Features -> Kokpit Browser -> Set up). Never on your own.
 2. **Turned off for this project or topic**: the user's choice; `maxxing browser set <p>/<t> on` only if they ask.
 3. **An agent**: off until its owner turns it on (its settings -> Browser, or `maxxing browser set <p>/<t>/<agent> on`;
    the agent's own conversation asks with `maxxing agents set <itself> browser.enabled=true`).
@@ -51,8 +51,8 @@ maxxing browser show <p>/<t>      # what this folder gets, and where it comes fr
 - Your instructions give you the link of your screen: write it in your message whenever you ask the person to do
   something in the browser (`ask_human` still notifies them and waits). It shows your session's window only; other
   sessions of the profile have their own window and their own link.
-- The link opens the browser in its Harness window: the person sees your `ask_human` request in the bar under the screen (always there) and
-  answers with **Hand back to Harness** (with a word for you) or **Skip**; a page asking for a file shows there a button to
+- The link opens the browser in its Kokpit window: the person sees your `ask_human` request in the bar under the screen (always there) and
+  answers with **Hand back to Kokpit** (with a word for you) or **Skip**; a page asking for a file shows there a button to
   pick one; Ctrl/Cmd+V and the **Paste** button type their clipboard (any character), Ctrl/Cmd+C copies the selection.
 - Several sessions of a profile are watched at once (three places on its screen). The remote Chromium always
   takes the size of the person's window (no setting), so a page may change layout when they resize it.

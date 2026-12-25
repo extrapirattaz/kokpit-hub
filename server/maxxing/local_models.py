@@ -45,7 +45,7 @@ MAX_KEYS = 50
 MAX_BACKENDS = 20
 GATEWAY = "/api/local-models/v1"
 # OpenAI-compatible servers looked for on this machine (127.0.0.1 only): port -> name shown
-PROBE_PORTS = {9940: "Delta - moteurs locaux", 8080: "LocalAI / llama.cpp", 1234: "LM Studio", 9931: "llama.cpp", 8000: "vLLM / Speaches", 8090: "LocalAI"}
+PROBE_PORTS = {9940: "Model router", 8080: "LocalAI / llama.cpp", 1234: "LM Studio", 9931: "llama.cpp", 30000: "SGLang", 8000: "vLLM / Speaches", 8090: "LocalAI"}
 # What a model does (`kind`), from the capabilities a server reports (LocalAI's /v1/models/capabilities, Ollama's
 # /api/show): the first match wins, a model with capabilities but none of these is a text model.
 KINDS = ("text", "vision", "embeddings", "image", "transcript", "tts", "video", "3d")
@@ -497,8 +497,21 @@ async def _openai(client: httpx.AsyncClient, base: str, source: str, prefix: str
     for m in data["data"]:
         if isinstance(m, dict) and isinstance(m.get("id"), str) and m["id"]:
             out.append(_model(prefix + m["id"], source, base, "openai", kind_of(m["id"], by_id.get(m["id"])),
-                              upstream=m["id"], **extra))
+                              upstream=m["id"], context=_context(m), loaded=_ready(m), **extra))
     return out
+
+
+def _context(m: dict) -> int:
+    """The context a server says for one model of its list (llama-swap, vLLM and SGLang, llama.cpp); 0 = not said."""
+    meta = m.get("meta") if isinstance(m.get("meta"), dict) else {}
+    told = (m.get("context_length"), m.get("max_model_len"), meta.get("n_ctx"))
+    return next((n for n in told if isinstance(n, int) and n > 0), 0)
+
+
+def _ready(m: dict) -> bool | None:
+    """Whether a server that swaps its models (llama-swap) holds this one now; None = not said."""
+    status = m.get("status")
+    return status.get("value") == "loaded" if isinstance(status, dict) and "value" in status else None
 
 
 async def _device(client: httpx.AsyncClient, srv: dict) -> list[dict] | None:

@@ -45,12 +45,12 @@ STOP_WORDS = {"mcp", "server", "servers", "api", "apps", "the", "and", "for", "w
 TEXT_MAX = 20000                                # characters of a message searched for server names
 LOADED_MAX = 50
 CONTINUE_MAX = 2                                # automatic continuations in a row (a server asked turn after turn)
-CONTINUE_TEXT = ("[Harness: the MCP server{s} {names} {verb} now loaded. Continue where you stopped.]")
+CONTINUE_TEXT = ("[Kokpit: the MCP server{s} {names} {verb} now loaded. Continue where you stopped.]")
 HINT_MAX = 40                                   # servers named in the hint, then "and N more"
 HINT_NAME_MAX = 120                             # characters per server in the hint
-HINT = ("MCP servers NOT loaded in this turn (Harness loads only the ones this topic uses, to save tokens): {items}. "
+HINT = ("MCP servers NOT loaded in this turn (Kokpit loads only the ones this topic uses, to save tokens): {items}. "
         "If you need one, run `maxxing mcp load \"<name>\"` (it is loaded from your next turn on) and end your turn "
-        "saying so; Harness continues automatically.")
+        "saying so; Kokpit continues automatically.")
 
 
 def norm(name: str) -> str:

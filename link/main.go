@@ -1,4 +1,4 @@
-// Harness Link: lets Claude sessions on a Harness Maxxing server see and use this computer
+// Harness Link: lets Claude sessions on a Kokpit Hub server see and use this computer
 // (screenshots, mouse, keyboard, opening apps). See PROTOCOL.md.
 package main
 
@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"syscall"
@@ -23,15 +24,15 @@ var version = "dev" // set with -ldflags "-X main.version=..."
 const usage = `Usage: harness-link [command]
   (no command)          let Claude use this computer while this terminal window is open (Ctrl+C stops),
                         printing what it does; pairs first with the server written into this download
-  pair SERVER CODE      pair with SERVER (https://...) using a one-time CODE from Harness, then run
-  use SERVER            connect to this saved Harness Maxxing (its address, host or number in status)
+  pair SERVER CODE      pair with SERVER (https://..., or http:// on your own network) using a one-time CODE from Kokpit, then run
+  use SERVER            connect to this saved Kokpit Hub (its address, host or number in status)
                         instead of asking at start when several are saved
-  forget SERVER         remove the pairing with one Harness Maxxing (the others stay)
+  forget SERVER         remove the pairing with one Kokpit Hub (the others stay)
   status                print the saved pairings (without the tokens) and what this computer allows
   functions             list the functions and which ones are on (screen, browser, models, compute, terminal)
   allow FUNCTION...     turn functions on (remembered; the running app applies it within 2 s)
   deny FUNCTION...      turn functions off
-  update                download the latest version from the paired Harness Maxxing and install it
+  update                download the latest version from the paired Kokpit Hub and install it
   uninstall             remove every pairing, the configuration and the installed copy
   version               print the version
 `
@@ -56,6 +57,18 @@ func realMain(args []string) int {
 	case "version":
 		cliOutput("Harness Link " + version + " (" + runtime.GOOS + "/" + runtime.GOARCH + ")\n")
 		return 0
+	case "connect", "ctrl-c": // started by a harness, or by this program (run.go)
+		if len(args) != 2 {
+			return 2
+		}
+		if cmd == "connect" {
+			return connectPort(args[1])
+		}
+		pid, err := strconv.Atoi(args[1])
+		if err != nil || pressCtrlC(pid) != nil {
+			return 1
+		}
+		return 0
 	case "help", "h":
 		cliOutput(usage)
 		return 0
@@ -66,7 +79,7 @@ func realMain(args []string) int {
 		}
 		srv, err := validateServer(args[1])
 		if err != nil || strings.TrimSpace(args[2]) == "" {
-			cliOutput("Harness Link: give an https:// server address and a pairing code.\n")
+			cliOutput("Harness Link: give an https:// server address (http:// on your own network only) and a pairing code.\n")
 			return 2
 		}
 		manual = &Trailer{Server: srv, Code: strings.TrimSpace(args[2])}
@@ -140,7 +153,7 @@ func realMain(args []string) int {
 	}
 	code := runAgent(ctx, o)
 	if ctx.Err() != nil {
-		con.emit(lErr, "Stopped: Claude can no longer use this computer. Type harness-link to start again.")
+		con.emit(lErr, "Stopped: Kokpit can no longer use this computer. Type harness-link to start again.")
 	}
 	return code
 }
@@ -177,7 +190,7 @@ func askYes(q string) bool {
 // askPairing lists the saved servers and reads a number (Enter: the first, the last one used).
 func askPairing(list []*Config) *Config {
 	var b strings.Builder
-	fmt.Fprintf(&b, "This computer is paired with %d Harness Maxxing:\n", len(list))
+	fmt.Fprintf(&b, "This computer is paired with %d Kokpit Hub:\n", len(list))
 	for i, c := range list {
 		last := ""
 		if i == 0 {
@@ -187,7 +200,7 @@ func askPairing(list []*Config) *Config {
 	}
 	in := bufio.NewReader(os.Stdin)
 	for range 3 {
-		cliOutput(b.String() + fmt.Sprintf("Which one should Claude use? [1-%d, Enter = 1] ", len(list)))
+		cliOutput(b.String() + fmt.Sprintf("Which one should Kokpit use? [1-%d, Enter = 1] ", len(list)))
 		line, err := in.ReadString('\n')
 		if strings.TrimSpace(line) == "" {
 			return list[0]
@@ -211,11 +224,11 @@ func addOK(o runOpts, list []*Config, tr *Trailer, say func(lineKind, string)) b
 	}
 	host := hostOf(tr.Server)
 	if o.confirm == nil {
-		say(lWarn, "This download pairs with "+host+", a Harness Maxxing this computer does not know yet: "+
+		say(lWarn, "This download pairs with "+host+", a Kokpit Hub this computer does not know yet: "+
 			"run it in a terminal to add it")
 		return false
 	}
-	return o.confirm("Also pair this computer with " + clean(host) + "? (the other Harness Maxxing stay; you pick one at each start)")
+	return o.confirm("Also pair this computer with " + clean(host) + "? (the other Kokpit Hub stay; you pick one at each start)")
 }
 
 func runAgent(ctx context.Context, o runOpts) int {
@@ -272,7 +285,7 @@ func runAgent(ctx context.Context, o runOpts) int {
 		}
 	}
 	if cfg == nil {
-		fatal("Harness Link is not paired. In Harness Maxxing, open Settings > Devices > Add a device and run the command shown there.")
+		fatal("Harness Link is not paired. In Kokpit Hub, open Settings > Devices > Add a device and run the command shown there.")
 		return 2
 	}
 	if o.install {
@@ -318,14 +331,14 @@ func runAgent(ctx context.Context, o runOpts) int {
 		}
 		if len(left) > 0 {
 			say(lErr, "Disconnected: this computer was removed from "+hostOf(cfg.Server)+
-				". Type harness-link to connect to another Harness Maxxing.")
+				". Type harness-link to connect to another Kokpit Hub.")
 			return 3
 		}
 		if errors.Is(err, errRevoked) {
-			fatal("Disconnected from Harness Maxxing: this computer was removed. Add it again from Settings > Devices to reconnect it.")
+			fatal("Disconnected from Kokpit Hub: this computer was removed. Add it again from Settings > Devices to reconnect it.")
 			return 3
 		}
-		say(lErr, "Disconnected: this computer was removed from Harness Maxxing")
+		say(lErr, "Disconnected: this computer was removed from Kokpit Hub")
 		return 0
 	default:
 		logf("stopped: %v", err)
@@ -338,11 +351,11 @@ func pairFailText(err error) string {
 	if errors.As(err, &pe) {
 		switch pe.Code {
 		case "bad_code", "expired":
-			return "This pairing code was already used or has expired. Add the device again from Harness Maxxing (Settings > Devices)."
+			return "This pairing code was already used or has expired. Add the device again from Kokpit Hub (Settings > Devices)."
 		}
-		return "Pairing refused by Harness Maxxing: " + shortErr(pe) // the server's text: no control characters
+		return "Pairing refused by Kokpit Hub: " + shortErr(pe) // the server's text: no control characters
 	}
-	return "Cannot reach Harness Maxxing to pair this computer: " + shortErr(err)
+	return "Cannot reach Kokpit Hub to pair this computer: " + shortErr(err)
 }
 
 func statusText(dir string) string {
@@ -358,7 +371,7 @@ func statusText(dir string) string {
 		fmt.Fprintf(&b, "server: %s\ndevice_id: %s\ntoken: (hidden)\n", cfg.Server, cfg.DeviceID)
 	}
 	if list := loadPairings(dir); len(list) > 1 {
-		b.WriteString("saved Harness Maxxing (asked at start; harness-link use N):\n")
+		b.WriteString("saved Kokpit Hub (asked at start; harness-link use N):\n")
 		for i, c := range list {
 			fmt.Fprintf(&b, "  %d) %s\n", i+1, c.Server)
 		}

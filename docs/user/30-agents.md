@@ -1,5 +1,5 @@
 ---
-section: Using Harness Maxxing
+section: Using Kokpit Hub
 ---
 # Agents
 
@@ -12,7 +12,7 @@ chat: your messages go on in one conversation (see [The agent page](#the-agent-p
 
 **No judgement needed?** When the work is always the same steps (update a site after a push, keep a sale, forward a
 notification to Discord, restart a service on an alert), a [webhook](webhooks) or an [event](events) does it without
-AI: instant, free, no budget. An agent is for work that needs Claude to read, decide or write.
+AI: instant, free, no budget. An agent is for work that needs Kokpit to read, decide or write.
 
 Agents are **on for a new install** (since 2.0.0a132; an older install keeps what it had): switch them on or off in
 **Settings -> Features -> Agents**. An **Agents** entry appears in the
@@ -47,7 +47,7 @@ Click a card to open the agent; point at it for its on/off switch and **Run** (a
   off; the **free console** (**+**) creates a new agent in that project.
 - **Your own views**: views made as extensions (below) are listed after these.
 - **Create my custom view** (last in the menu) opens a new session in `general/inbox` (or your first topic) with the
-  request already typed: say what you would like (a mission control, a farm, a train station, a plain table…), Claude
+  request already typed: say what you would like (a mission control, a farm, a train station, a plain table…), Kokpit
   asks about the style and builds it as an extension. Once it is done, pick it in the same menu; if it is turned off
   or deleted, the Overview shows Classic. How it works: [Page extensions](page-extensions), "Overview views".
 
@@ -83,7 +83,7 @@ An agent is a folder of its topic: `projects/acme/topics/blog/agents/writer/`.
 | `memory.md` | what it learned while working (a 4th level of [memory](memory), under the topic) |
 | `agent.json` | its name, character, settings, triggers and limits - never a secret |
 
-A session of the agent runs in that folder, so Claude also knows the topic, the project and the global memory above
+A session of the agent runs in that folder, so Kokpit also knows the topic, the project and the global memory above
 it: the writer knows the blog's tone without repeating it. Its commands start in the agent's folder: a file it
 writes without a path lands there (`drafts/` = `agents/writer/drafts/`). To make it work in the topic's own folders,
 say so in its role and, with the sandbox, list them under **Other folders it can write in**. The three files are in
@@ -128,7 +128,7 @@ the box, with the part to fill in (`[…]`) selected, to change and send.
 From the command line, the same jobs come ready-made with their safe settings (Protected, read-only tools, the sites
 they reach, the keys they suggest if your vault holds them): `maxxing agents templates`, then
 `maxxing agents create acme/shop/sales --template sales`. You can also ask for an agent in any session ("I want an
-agent that..."): Claude fills in the same brief from your request, asks only what is missing, creates the agent with
+agent that..."): Kokpit fills in the same brief from your request, asks only what is missing, creates the agent with
 the same rules and gives you the link to its conversation.
 
 **New agent -> Import a Claude Code agent file** turns a `.claude/agents/<name>.md` file into an agent (see below).
@@ -190,7 +190,7 @@ answers you, and the message of a run you reply to shows as a card on top of it.
 - **Its answers** open file links in the preview, show images and videos as thumbnails and audio with a player, and
   have a copy menu. Only the files of the agent's own folders (its folder and its writable folders) get a link or a
   preview: any other path stays plain text, since an answer can repeat text from a mail or a webhook.
-- **Continue in Sessions** turns a run into a normal session of the topic: same history, same Claude thread (the run
+- **Continue in Sessions** turns a run into a normal session of the topic: same history, same Kokpit thread (the run
   itself does not change), your own permissions instead of the agent's guards. Use it to take over by hand. A run
   continued already opens the same copy again.
 - Finished runs you have read are filed away by themselves; nothing is lost: every result keeps its **Open the run**.
@@ -202,7 +202,7 @@ it starts folded on screens narrower than 1600 px so the conversation keeps its 
   character is large on the left (**Random** draws another), its parts in tabs: **Hair** (colour and cut), **Face**,
   **Skin** (human, or alien and robot), **Outfit**, **Accessory** and **Special**, a character that replaces the
   whole head (frog, big brain, giga chad). Each choice shows the part alone. The **+** of Special describes a
-  character of your own (a robot, a cat, a pumpkin head...): it opens a session where Harness draws it (skill
+  character of your own (a robot, a cat, a pumpkin head...): it opens a session where Kokpit draws it (skill
   `maxxing-avatar`). It is saved on your server, in `avatars/<id>.json` of the workspace, kept by updates and backups,
   and shows in Special for every agent; the x of its tile removes it (agents wearing it get their own head back).
 - **Its role**: click it to edit (its `CLAUDE.md`). **History** lists its earlier versions, each with **Restore**.
@@ -275,12 +275,12 @@ hop: longer loops (A starts B which starts A) stop after 3 hops, like `maxxing a
 | Limit | Default | |
 |---|---|---|
 | **On / off** | on | an agent switched off starts for nothing (its schedule runs are skipped) |
-| **Daily budget** | 2 USD | once today's sessions of the agent cost that much, it waits until tomorrow (the day of your time zone in Settings); a turn that reaches it is stopped in the middle (Claude Code `--max-budget-usd`, what is left rounded down to a twentieth of the budget, 0.50 USD at least, so the next turn can reuse the same Claude); a run holds what is left of the day until it ends, so a schedule meanwhile is skipped (feed events, runs asked by hand and work handed by another agent wait for it) (0 = no budget; 0.01 USD at least otherwise, 1000 at most) |
+| **Daily budget** | 2 USD | once today's sessions of the agent cost that much, it waits until tomorrow (the day of your time zone in Settings); a turn that reaches it is stopped in the middle (Claude Code `--max-budget-usd`, what is left rounded down to a twentieth of the budget, 0.50 USD at least, so the next turn can reuse the same Kokpit); a run holds what is left of the day until it ends, so a schedule meanwhile is skipped (feed events, runs asked by hand and work handed by another agent wait for it) (0 = no budget; 0.01 USD at least otherwise, 1000 at most) |
 | **Runs per hour** | 6 | more starts by its triggers and scripts in the same hour are refused (0 = no limit, 120 at most); your own messages (agent page, Telegram) never count. A negative value or one above the maximum is refused when you save |
 | **New conversation after** | 6 h | after this long without a message, your next one starts a new conversation (0 = never, 720 at most) |
 | **Time limit** | 30 min | a run is stopped after this; shortly before (15 % of the limit, at least 1 min) it is told to save its work and answer, so a long run ends with something instead of being cut and paid for nothing |
 | **Grouping delay** | 60 s | events closer than this go into one run |
-| **If the engine stops** | none | `fallback` in `agent.json` (or the API): engines tried in order when a run stops on its engine's usage limit or an API error, e.g. `["codex", "claude-code:sonnet"]`; the run carries on there with what was said (see [Engines](engines)). Empty: the list of Settings -> Engine |
+| **If the engine stops** | none | `fallback` in `agent.json` (or the API): engines tried in order when a run stops on its engine's usage limit or an API error, e.g. `["codex", "claude-code"]`; the run carries on there with what was said (see [Engines](engines)). Empty: the list of Settings -> Engine |
 
 A run that was refused is never retried: it is written in Activity with its reason. Agents handing work to each other
 stop after 3 hops, so two agents can never ping-pong forever.
@@ -298,7 +298,7 @@ An agent that runs on a schedule has nobody to tell it a key is missing. Its **r
   it gets that is not in the vault; a key whose daily check failed (below).
 - **MCP servers**: a server its role uses (`mcp__notion__search`) that is not set up in Claude Code; one that is set
   up but may be missing in a run (with MCP auto-loading, a run gets only the servers its topic used lately): pin it.
-- **Browser and devices**: its role uses the Harness Browser or a device while they are off for this agent.
+- **Browser and devices**: its role uses the Kokpit Browser or a device while they are off for this agent.
 - **Paths**: a file or folder its role cites that does not exist, or that sits in a temporary folder (`/tmp`) that
   may be cleaned.
 - **Role size**: a role over 12,000 characters tends to contradict itself.
@@ -338,9 +338,6 @@ memory bullet it added stays in the Notifications without a badge):
   reading that notification (**Seen**, opening it, **Mark all as read**, or **Seen** on Telegram) also takes the
   failure off the agent's card in every view (*Last run failed*, the **!** bubble, the red screen of Space): only a
   newer failure brings it back, and the run itself stays *failed* in its Activity;
-  a run stopped by the usage limit of your Claude plan starts again by itself in the same conversation one minute
-  after the limit resets (the thread says when; within the agent's budget; Settings -> Usage -> **Start again after
-  the usage limit**);
 - its daily budget or its runs per hour are reached (its triggers are skipped; raise the limit on its page, or it
   starts again tomorrow / next hour);
 - its sandbox cannot run on the server, or a trigger lost its webhook (it no longer starts the agent; **Add webhook**
@@ -424,9 +421,7 @@ first, and starts anew instead of going on with an earlier one.
 ### Free or Protected (sandbox)
 
 A new agent is **Free**, like a session: its commands reach the whole server, it works without asking. That suits an
-agent that only reads what you give it. (In a topic whose permission mode is **Sandbox** - the default of a new
-installation - the runs of a Free agent left on *Same as the topic* use **accept edits**, described below: an agent
-that must run commands there is either Protected, or given **Full access** as its own permission mode.) An agent that reads **text from outside** - a mailbox, a webhook, the feed,
+agent that only reads what you give it. An agent that reads **text from outside** - a mailbox, a webhook, the feed,
 web pages - can be told what to do by that text: **Protected** is advised (settings -> **Protection**), and the
 agent proposes it itself when it sets up. One made with a mailbox or a feed trigger, or from a template that reads
 outside text (a webhook, a mailbox, web pages), starts Protected. A Free agent that gets its **first** mailbox,
@@ -447,13 +442,13 @@ the sandbox) or in bypass.
   existing files and folders; never the other agents, the topic's `CLAUDE.md` / `memory.md` / `.claude/`, the files
   other engines read there (`AGENTS.md`, `GEMINI.md`, `QWEN.md`, `.qwen/`, `.gemini/`, `.codex/`), nor a new file at
   the topic's root);
-- they **cannot read the server's secrets**: the Harness state (Keys vault, settings), SSH keys, the Claude sign-in
+- they **cannot read the server's secrets**: the Kokpit state (Keys vault, settings), SSH keys, the Claude sign-in
   and the transcripts of your sessions, other command-line logins (`~/.config`, `~/.local/share`, cloud tools), the
   server's own secrets (password hashes, SSH host keys, TLS certificates, the web server's files, databases, logs,
   other users' folders), **anything else in your home folder** (scripts, notes, histories: only the workspace, git's
-  settings, the shell's settings when they set no secret, Claude's skills, package caches and the tools installed
+  settings, the shell's settings when they set no secret, Kokpit's skills, package caches and the tools installed
   there stay readable), nor the rest of the workspace (other projects, other topics, the other agents of its topic) and the `.env` files of its
-  topic. Claude's own Read / Edit tools are refused there too;
+  topic. Kokpit's own Read / Edit tools are refused there too;
 - they reach **only the domains you list** (`api.github.com`, `*.example.com`; none by default). A wildcard names a
   site: `*.com`, `*.co.uk`, `*.github.io` or a shared host such as `*.s3.amazonaws.com` or `*.blogspot.com` are
   refused (name the bucket or the blog itself). The same domains are allowed for its web page reads;
@@ -521,8 +516,7 @@ You, and the agent when **you** ask it in its conversation.
   **Allow** is refused with the reason and nothing is applied: the agent asks again if it still needs it. A request waits up to 7 days. What only makes it **safer** (its sandbox, approvals
   on, fewer keys or sites, a lower budget) is applied at once.
 - **When you talk with it, it is not limited**: your conversation runs like a session of its topic (the topic's
-  mode - in a **Sandbox** topic, the topic's sandbox and its Allow / Deny requests - without the agent's own sandbox
-  and approvals), because you just asked. Its **runs** (schedules, webhooks, e-mail, notifications,
+  mode, without the agent's own sandbox and approvals), because you just asked. Its **runs** (schedules, webhooks, e-mail, notifications,
   another agent, **Run now**) keep its sandbox, its domains and **Ask before risky actions**. In the conversation it
   still never reads the vault or changes its own settings by hand: a safety setting waits for your OK (above), and it
   only sees its own keys.
@@ -536,7 +530,7 @@ page and its settings.
 ### Rules
 
 **Rules** (settings -> **Rules**, 20 at most) are fixed refusals checked before every action: "refuse **Bash** when it
-contains `sendmail` - write a draft instead". Claude receives the reason and adapts. They hold in every mode, sandbox
+contains `sendmail` - write a draft instead". Kokpit receives the reason and adapts. They hold in every mode, sandbox
 or not (a Claude Code hook). A rule watches a kind of action (command, write, edit, web fetch, or any); rules saved
 under the older tool names (`Bash`, `Write`, `Edit`, `WebFetch`) keep working and are saved as the kind.
 
@@ -555,17 +549,17 @@ take at most 40 % of the screen's height and scroll inside, the one denied soone
 
 ## Claude Code agent files
 
-Harness agents speak Claude Code's own format (`.claude/agents/<name>.md`: a `---` block with `name`, `description`,
+Kokpit agents speak Claude Code's own format (`.claude/agents/<name>.md`: a `---` block with `name`, `description`,
 `tools`, `model`, `permissionMode`, then the role):
 
 - **Export (Claude Code file)** on the agent's page downloads it (`maxxing agents export AGENT`);
 - **New agent -> Import a Claude Code agent file** creates an agent from one, Free and without trigger
   (`maxxing agents import FILE --topic P/T`); its `tools` become the agent's **tools allowed without asking**: read
-  them before you import a file someone else wrote; fields Harness has no equivalent for (`mcpServers`, `hooks`, `memory`…)
+  them before you import a file someone else wrote; fields Kokpit has no equivalent for (`mcpServers`, `hooks`, `memory`…)
   are listed as not imported, and a file that asks for `permissionMode: bypassPermissions` is imported in **accept
   edits** (said in the same list): you set bypass yourself on its page if you want it; an `@path` in its text is kept
   as text between backticks (in a `CLAUDE.md` it would load that file into every run), also said in that list;
-- **Callable from the topic's sessions** (settings): Claude can then hand a task to this agent inside your normal
+- **Callable from the topic's sessions** (settings): Kokpit can then hand a task to this agent inside your normal
   sessions of its topic, as a Claude Code subagent. It works there with the session's permissions and cost (not the
   agent's limits) and reads / writes the agent's memory, as notes only: an order written in that memory (its runs
   may read outside text) is never followed there.
@@ -576,7 +570,7 @@ An agent writes what it learns in its own `memory.md` (sources it uses, what wor
 What is true for the whole topic belongs in the topic memory: every agent of the topic sees it. The daily memory
 cleaning also keeps agents' memory short.
 
-After a run, Harness also looks at what the run taught (the way that worked after a failure, a faster option a tool
+After a run, Kokpit also looks at what the run taught (the way that worked after a failure, a faster option a tool
 pointed to) and adds at most one line to the agent's `memory.md`. It shows in Notifications with **Undo**; at most
 three in 24 hours for one agent. `"memory_review": "ask"` in `config.json` makes each one wait for **Accept** /
 **Refuse**, `false` turns it off - see [Memory](memory#learning-by-itself-what-agents-and-topics-learned).

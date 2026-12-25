@@ -57,11 +57,12 @@ def _turn(client, mx, topic, text, sid=None):
 
 
 def _loaded(argv: list[str]) -> list[str]:
+    """The MCP servers of the user a turn was given (not Harness's own approval tool, in the automatic mode)."""
     i = [k for k, a in enumerate(argv) if a == "--mcp-config"]
     out: list[str] = []
     for k in i:
         out += list(json.loads(Path(argv[k + 1]).read_text())["mcpServers"])
-    return sorted(out)
+    return sorted(n for n in out if n != "maxxing-approval")
 
 
 # ---- pure functions ----------------------------------------------------------------------------

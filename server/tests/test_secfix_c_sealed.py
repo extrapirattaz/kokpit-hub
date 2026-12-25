@@ -90,7 +90,7 @@ def test_nothing_changes_until_encrypt_is_run(creds):
     assert not config.sealed_path().exists() and creds.calls() == []
     assert cmd_core.check_secrets_store()["level"] == cmd_core.INFO
     assert cmd_core.check_secrets_store()["title"] == "secrets stored in clear (0600)"
-    assert "maxxing keys encrypt" in cmd_core.check_secrets_store()["fix"]
+    assert "kokpit keys encrypt" in cmd_core.check_secrets_store()["fix"]
 
 
 def test_encrypt_then_read_write_then_decrypt(creds, capsys):

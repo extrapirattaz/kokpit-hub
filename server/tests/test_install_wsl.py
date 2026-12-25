@@ -48,7 +48,7 @@ def test_doctor_knows_wsl(tmp_path):
     assert c and c["level"] == cmd_core.WARN and "wsl.conf" in c["fix"]
     none.mkdir()
     c = cmd_core.check_wsl(str(tmp_path / "osr"), str(none))
-    assert c and c["level"] == cmd_core.INFO and "Harness Maxxing (WSL)" in c["detail"]
+    assert c and c["level"] == cmd_core.INFO and "Kokpit Hub (WSL)" in c["detail"]
     (tmp_path / "osr").write_text("7.0.0-30-generic\n")
     assert cmd_core.check_wsl(str(tmp_path / "osr"), str(none)) is None
 
@@ -89,7 +89,7 @@ def test_a_failed_wsl_install_is_not_announced_as_done():
 
 
 def test_the_last_screen_shows_the_port_the_installer_chose(tmp_path):
-    assert 'Ok "Harness Maxxing answers on http://localhost:$Port in the browser' in PS1
+    assert 'Ok "Kokpit Hub answers on http://localhost:$Port in the browser' in PS1
     pattern = PS1.split("--exec grep -oE '", 1)[1].split("'", 1)[0]
     f = tmp_path / "config.json"
     f.write_text('{\n  "workspace": "/root/maxxing",\n  "bind": "127.0.0.1",\n  "port": 8790,\n  "x": {"port": 1}\n}\n')

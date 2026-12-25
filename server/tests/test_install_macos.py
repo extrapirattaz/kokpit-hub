@@ -139,7 +139,7 @@ def test_asking_systemd_on_a_mac_answers_no_such_unit(tmp_path, monkeypatch):
 
 
 @pytest.mark.parametrize("arg, says", [("--check", "not available on macOS"), ("--uninstall", "maxxing uninstall"),
-                                       ("--help", "Harness Maxxing on macOS")])
+                                       ("--help", "Kokpit Hub on macOS")])
 def test_options_of_install_sh_never_start_an_install_on_a_mac(arg, says, tmp_path):
     """install.sh hands its options over: --check, --help and --uninstall used to install on a Mac."""
     r = sh(f'mac_args {arg}; echo INSTALLING', tmp_path)

@@ -84,7 +84,7 @@ def test_space_made_once_owners_invited_once(hs):
     assert len(made) == 1
     body = made[0][1]
     assert body["creation_content"] == {"type": "m.space"} and body["invite"] == [OWNER]
-    assert body["preset"] == "private_chat" and body["visibility"] == "private" and body["name"] == "Harness Maxxing"
+    assert body["preset"] == "private_chat" and body["visibility"] == "private" and body["name"] == "Kokpit Hub"
     assert store.load("matrix")["space"] == {"room": SPACE, "invited": [OWNER]}
     store.update("matrix", owners=[OWNER, "@bob:hs.test"])      # a second owner linked later: invited once
     run(ch.space(DM))
@@ -425,7 +425,7 @@ def test_rooms_grouped_in_a_sub_space_per_project(hs):
     assert {"type": "m.space.parent", "state_key": "!acme:hs.test",
             "content": {"via": ["hs.test"], "canonical": True}} in body["initial_state"]
     rules = [e for e in body["initial_state"] if e["type"] == "m.room.join_rules"][0]["content"]
-    assert rules["allow"] == [{"type": "m.room_membership", "room_id": SPACE}]     # members of Harness Maxxing
+    assert rules["allow"] == [{"type": "m.room_membership", "room_id": SPACE}]     # members of Kokpit Hub
     child = [p for p, _ in calls(hs, "PUT", "/state/m.space.child/")]
     assert child == [f"/_matrix/client/v3/rooms/{SPACE}/state/m.space.child/!acme:hs.test",
                      f"/_matrix/client/v3/rooms/!acme:hs.test/state/m.space.child/{rid}"]

@@ -157,7 +157,7 @@ def tm(mx, monkeypatch):
 def activity(**over) -> dict:
     a = {"type": "message", "id": "1700000000001", "channelId": "msteams", "serviceUrl": SVC, "text": "hello",
          "from": {"id": "29:user", "aadObjectId": "aad-user", "name": "Ada"},
-         "recipient": {"id": f"28:{APP}", "name": "Harness"},
+         "recipient": {"id": f"28:{APP}", "name": "Kokpit"},
          "conversation": {"id": "a:personal1", "conversationType": "personal", "tenantId": "t1"}, "locale": "fr-FR"}
     a.update(over)
     return a
@@ -236,10 +236,10 @@ def test_personal_message_mapping(tm):
 
 def test_channel_thread_and_mention(tm):
     ch, core, _ = tm
-    act = activity(text="<at>Harness</at>&nbsp;run the tests", replyToId="1699",
+    act = activity(text="<at>Kokpit</at>&nbsp;run the tests", replyToId="1699",
                    conversation={"id": f"{CHAN};messageid=1699", "conversationType": "channel"},
-                   entities=[{"type": "mention", "text": "<at>Harness</at>",
-                              "mentioned": {"id": f"28:{APP}", "name": "Harness"}}])
+                   entities=[{"type": "mention", "text": "<at>Kokpit</at>",
+                              "mentioned": {"id": f"28:{APP}", "name": "Kokpit"}}])
     asyncio.run(hook(ch, core, act))
     inc = core.received[0]
     assert inc.chat == CHAN and inc.thread == "1699" and inc.reply_to == "1699"

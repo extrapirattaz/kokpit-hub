@@ -148,7 +148,7 @@ func (a *agent) selfUpdate(ctx context.Context) {
 func cliUpdate(dir string) int {
 	cfg, err := loadConfig(dir)
 	if err != nil || cfg == nil {
-		cliOutput("Harness Link is not paired: add this computer in Harness Maxxing (Settings > Devices) first.\n")
+		cliOutput("Harness Link is not paired: add this computer in Kokpit Hub (Settings > Devices) first.\n")
 		return 2
 	}
 	cliOutput("Downloading the latest Harness Link from " + hostOf(cfg.Server) + "...\n")

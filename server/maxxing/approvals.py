@@ -181,7 +181,7 @@ def sandboxed_topic(sid: str) -> str:
     if not topic:
         return ""
     from . import workspace
-    mode = workspace.topic_permission_mode(topic) or config.load_config().get("permission_mode") or "bypass"
+    mode = workspace.topic_permission_mode(topic) or config.load_config().get("permission_mode")
     return topic if mode == "sandbox" else ""
 
 
@@ -191,7 +191,7 @@ def public(d: dict) -> dict:
             "tool": d.get("tool") or "", "input": _redact(d.get("input") if isinstance(d.get("input"), dict) else {}),
             "summary": short(str(d.get("tool") or ""), d.get("input"), tool_kind(d)), "at": d.get("at"),
             "tool_kind": tool_kind(d), "expires": d.get("expires"), "status": d.get("status"), "message": d.get("message") or "",
-            "decided_at": d.get("decided_at"), "clipped": bool(d.get("clipped")), "kind": d.get("kind") or "",
+            "decided_at": d.get("decided_at"), "why": d.get("why") or "", "clipped": bool(d.get("clipped")), "kind": d.get("kind") or "",
             **({"role": _role_card(d)} if d.get("kind") == "agent_role" else {})}
 
 
@@ -203,7 +203,7 @@ def _role_card(d: dict) -> dict:
 _parsed: dict[str, tuple[tuple[int, int, int], dict | None]] = {}   # path -> ((inode, mtime_ns, size), content)
 
 
-TEXT_FIELDS = ("session", "agent_path", "tool", "status", "kind", "tool_kind")
+TEXT_FIELDS = ("session", "agent_path", "tool", "status", "kind", "tool_kind", "why")
 
 
 def _clean(d: dict) -> dict:

@@ -21,9 +21,11 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
+import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.TextView;
 
 /** A window on one Kokpit Hub server: asks its address once, then shows the whole app (the
  *  member edition: the member page). No native bridge: the page never calls the app; Watch rings for the owner. */
@@ -196,6 +198,9 @@ public class MainActivity extends Activity {
         boolean fr = getResources().getConfiguration().getLocales().get(0).getLanguage().equals("fr");
         switch (key) {
             case "title": return fr ? "Adresse du serveur" : "Server address";
+            case "looking": return fr ? "Recherche de ton Hub sur ce réseau…" : "Looking for your Hub on this network…";
+            case "found": return fr ? "Trouvé sur ce réseau. Touche ton Hub, ou tape une autre adresse :" : "Found on this network. Tap your Hub, or type another address:";
+            case "notFound": return fr ? "Aucun Hub trouvé sur ce réseau : tape son adresse." : "No Hub found on this network: type its address.";
             case "unreachable": return fr ? "Serveur injoignable." : "The server cannot be reached.";
             case "refused": return fr ? "En http, seule une adresse du réseau local est acceptée. Sinon utilise https."
                     : "Plain http is only accepted for a local network address. Use https otherwise.";
@@ -259,6 +264,12 @@ public class MainActivity extends Activity {
         form.setOrientation(LinearLayout.VERTICAL);
         int pad = Math.round(20 * getResources().getDisplayMetrics().density);
         form.setPadding(pad, 0, pad, 0);
+        TextView looking = new TextView(this);
+        looking.setText(text("looking"));
+        LinearLayout found = new LinearLayout(this);
+        found.setOrientation(LinearLayout.VERTICAL);
+        form.addView(looking);
+        form.addView(found);
         form.addView(field);
         AlertDialog dialog = new AlertDialog.Builder(this).setTitle(text("title")).setMessage(why.isEmpty() ? null : why)
                 .setView(form).setCancelable(false)
@@ -268,6 +279,54 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton(text("quit"), (d, w) -> finish()).create();
         dialog.show();
+        new Thread(() -> {
+            java.util.Map<String, String> hubs = hubs();
+            runOnUiThread(() -> {
+                looking.setText(text(hubs.isEmpty() ? "notFound" : "found"));
+                hubs.forEach((url, name) -> {
+                    Button one = new Button(this);
+                    one.setAllCaps(false);
+                    one.setText(name + "\n" + url);
+                    one.setOnClickListener(v -> {
+                        dialog.dismiss();
+                        asking = false;
+                        connect(url);
+                    });
+                    found.addView(one);
+                });
+            });
+        }).start();
+    }
+
+    /** The Hubs of the home network that answer (server/maxxing/kokpit_lan.py): address -> name, so that nobody types one.
+     *  An answer counts only for the address it comes from: a machine cannot send the person to another one. */
+    private static java.util.Map<String, String> hubs() {
+        java.util.Map<String, String> found = new java.util.LinkedHashMap<>();
+        try (java.net.DatagramSocket socket = new java.net.DatagramSocket()) {
+            socket.setBroadcast(true);
+            socket.setSoTimeout(200);
+            byte[] question = "KOKPIT?1".getBytes(java.nio.charset.StandardCharsets.US_ASCII), b = new byte[1024];
+            for (java.net.NetworkInterface net : java.util.Collections.list(java.net.NetworkInterface.getNetworkInterfaces()))
+                for (java.net.InterfaceAddress a : net.getInterfaceAddresses())
+                    if (a.getBroadcast() != null) socket.send(new java.net.DatagramPacket(question, question.length, a.getBroadcast(), 8787));
+            for (long end = System.nanoTime() + 1_500_000_000L; System.nanoTime() < end; ) {
+                java.net.DatagramPacket got = new java.net.DatagramPacket(b, b.length);
+                try {
+                    socket.receive(got);
+                    org.json.JSONObject hub = new org.json.JSONObject(new String(b, 0, got.getLength(), java.nio.charset.StandardCharsets.UTF_8));
+                    Uri url = Uri.parse(hub.getString("url"));
+                    String name = hub.getString("name"), host = got.getAddress().getHostAddress();
+                    if (hub.getInt("kokpit") == 1 && name.length() <= 80 && host != null && host.equals(url.getHost()) && isLocal(host)
+                            && ("http".equals(url.getScheme()) || "https".equals(url.getScheme())))
+                        found.put(url.getScheme() + "://" + url.getEncodedAuthority(), name);
+                } catch (java.net.SocketTimeoutException | org.json.JSONException e) {
+                    // nobody yet, or not an answer of a Hub: the others are still waited for
+                }
+            }
+        } catch (java.io.IOException e) {
+            // no network: the address is typed
+        }
+        return found;
     }
 
     static String fingerprint(SslCertificate certificate) {

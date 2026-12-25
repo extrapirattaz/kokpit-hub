@@ -5,37 +5,37 @@ Each app is a window on **your** server: it asks for the address once, then show
 | Platform | Build | Choose another server |
 |---|---|---|
 | Android 11+ | `python apps/android/build.py` (needs `ANDROID_HOME` and a JDK 11+); add `--member` for the member edition, and `--person` for a build that already knows your server (see `build.py`) | Back button |
-| Windows 10/11 | `cargo build --release --manifest-path apps/windows/Cargo.toml` (needs Rust; uses the WebView2 runtime); add `--features member` for the member edition | start with `--change` |
+| Windows 10/11 | `bash link/build.sh`, then `python apps/windows/build.py` (needs Rust and Go; uses the WebView2 runtime): both editions | start with `--change` |
 | Linux | nothing to build: `bash apps/linux/kokpit.sh` (`--install` adds it to the menu) | `--change` |
 | iPhone, iPad | open the page in Safari, then **Add to Home Screen** | |
 
 - The Android APK is written to `apps/android/dist/Kokpit.apk` and signed with a key created on first use in
   `~/.kokpit-hub/`. Keep that folder: an update must be signed with the same key.
-- The Windows program is `apps/windows/target/release/kokpit.exe`. It is not signed: Windows may warn.
+- The Windows programs are in `apps/windows/dist/`. They are not signed: Windows may warn.
 - Two editions on Android and Windows. **Complete** (`Kokpit Hub`): Android opens the whole app; on Windows the owner can open the control room instead of the
   member page, with a tick box. **Member** (`Kokpit`, `Kokpit-Membre.apk` / `.exe`): only the member page, never the
   control room. They install side by side and keep their own settings. On Linux: `--owner` with `--change`.
-- Agent on this computer (complete Windows edition): Machines -> *Agent on this computer* runs Claude Code or Codex,
-  when installed on the PC, in a folder picked in the app's own dialog (remembered in `%APPDATA%\KokpitHub\folders.txt`),
-  on a model of the server's Ollama (port 11434 of the server's address). The page can ask for nothing else: only these
-  two programs, only a picked folder, the instructions on stdin. Claude Code edits files without asking but runs no
-  command; Codex works in its Windows sandbox (writes in the folder only). See `apps/windows/src/runner.rs`.
-  - **Allow everything** (remembered on this PC): Claude Code with `--dangerously-skip-permissions`, Codex with
-    `danger-full-access`. It has the rights of the app.
+- Harnesses on this computer (complete Windows edition, 1.0.0): Settings -> Engine -> *This computer* -> **Allow**. The app then
+  runs the embedded Harness Link (`link/dist/harness-link-windows-amd64.exe`, function `terminal`) as long as it is open, and the
+  server can start there the official harnesses, in a folder picked for a project (`apps/windows/src/harness.rs`,
+  `link/run.go`, `server/maxxing/pc_run.py`). They are installed in `%LOCALAPPDATA%\HarnessLink\harness`, apart from yours.
   - **Restart as administrator** starts the app again elevated (Windows asks you; ShellExecute `runas`); **Back to
     normal user** starts it again through Explorer. The elevated app keeps its own WebView data
     (`%LOCALAPPDATA%\KokpitHub\webview-admin`), so you sign in once there. See `apps/windows/src/pc.rs`.
+- Finding the server (1.0.0): at the first start the app asks the home network who is a Kokpit Hub (`apps/windows/src/find.rs`,
+  `MainActivity.hubs()`, `server/maxxing/kokpit_lan.py`) and proposes the answer: Windows and Android, both editions. An
+  answer counts only for the address it comes from.
 - This computer on the Machines page (complete Windows edition): its processor, memory, fixed disks, uptime (one
   PowerShell call, CIM) and NVIDIA graphics cards (`nvidia-smi`), read each time the page asks.
-- Folders kept in sync (complete Windows edition): SSH and sync -> *Folders kept in sync with the server*, one switch per
-  picked folder. Its copy is `~/Kokpit-PC/<computer>/<folder>` on the server. Every 15 s while the app is open, each
+- A project's folder kept the same on both sides (complete Windows edition): in the project, harness menu -> **Sync**, a folder of
+  the server and a folder of this computer. Every 15 s while the app is open, each
   side gets what changed on the other. Rules:
   - a file removed on one side is moved to `.kokpit-corbeille/<date>/` on the other, never deleted;
   - changed on both sides: the PC keeps the server's version beside it, `name (serveur YYYYmmdd-HHMMSS).ext`;
   - files over 32 MB, links and the folders `.git`, `node_modules`, `.venv`, `venv`, `__pycache__`, `target` stay
     out; the page shows how many files were left out;
   - the app reads and writes only inside a folder picked in its own dialog, never through a link or a junction (`apps/windows/src/files.rs`); the
-    server only inside `~/Kokpit-PC` (`server/maxxing/kokpit_sync.py`).
+    server only inside the folder picked there (`server/maxxing/kokpit_sync.py`).
   Turning the switch off stops the sync and keeps both copies.
 - Work window (complete Windows edition, 0.16.0): in Project mode, *New Work window* opens the conversation in a second
   window of the app, signed in like the first. It shows the Hub only; sync, runs and notifications stay with the first.

@@ -25,7 +25,7 @@ import (
 // The app runs from a terminal of the graphical session, so DISPLAY / XAUTHORITY come from it.
 
 const waylandNote = "This computer uses a Wayland session: screenshots and mouse / keyboard control are not " +
-	"supported yet. Choose an X11 session at login (for example \"Ubuntu on Xorg\") to let Claude see and use it."
+	"supported yet. Choose an X11 session at login (for example \"Ubuntu on Xorg\") to let Kokpit see and use it."
 
 func init() { xgb.Logger = log.New(io.Discard, "", 0) }
 
@@ -125,7 +125,7 @@ func (b *x11Backend) Info() backendInfo {
 		inf.Screen = &screenInfo{W: b.cur.W, H: b.cur.H, Scale: 1}
 		inf.Input = b.xtestOK
 		if !b.xtestOK {
-			inf.Note, inf.Code = "The X server has no XTEST extension: Claude can see the screen but not use the mouse or keyboard.", "unsupported"
+			inf.Note, inf.Code = "The X server has no XTEST extension: Kokpit can see the screen but not use the mouse or keyboard.", "unsupported"
 		}
 	}
 	b.info, b.infoAt = inf, time.Now()

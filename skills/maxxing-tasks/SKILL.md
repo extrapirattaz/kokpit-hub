@@ -1,6 +1,6 @@
 ---
 name: maxxing-tasks
-description: Read or edit the Harness Maxxing task board (<workspace>/tasks.json) safely - add, update, move, complete or list tasks and task projects. Use when the user talks about their tasks, to-do list, kanban, what is due today, or asks to add/close a task.
+description: Read or edit the Kokpit Hub task board (<workspace>/tasks.json) safely - add, update, move, complete or list tasks and task projects. Use when the user talks about their tasks, to-do list, kanban, what is due today, or asks to add/close a task.
 ---
 
 # Tasks (tasks.json)
@@ -24,7 +24,7 @@ in the UI within seconds.
 ```
 - `status`: `todo` | `doing` | `done`. `priority`: 0 (none) … 3 (urgent). `due`: `YYYY-MM-DD` or null.
 - `project_id` refers to `projects[].id`. Every workspace project has its task project, linked by
-  `"workspace": "<project folder name>"` (created by Harness, renamed with the project): to file a task under
+  `"workspace": "<project folder name>"` (created by Kokpit, renamed with the project): to file a task under
   workspace project `acme`, use the id of the project whose `workspace` is `acme`. Projects without `workspace`
   are free projects (e.g. "Personal"); a task may also have no project. `hidden: true` = left out of the
   page's projects bar. Never delete a linked project.
@@ -32,7 +32,7 @@ in the UI within seconds.
   and no `project_id` is attached to that project's task project automatically.
 - `order`: float, sort order inside a column (to insert between two tasks use the mean of their orders).
 - Timestamps are Unix seconds (float). Set `done_at` when moving to `done`, null otherwise.
-- `session` and `work` (a task started from the Tasks page: its session, branch, pull request, checks) are written by Harness: keep them as they are, never write them yourself.
+- `session` and `work` (a task started from the Tasks page: its session, branch, pull request, checks) are written by Kokpit: keep them as they are, never write them yourself.
 - `after`: ids of the tasks it waits for (max 20, never a loop). When the owner starts the session of a task, the tasks waiting for it get `chain: true` and start their session by themselves once what they wait for is done. You may set `after` when the owner describes an order ("do X, then Y"); never set `chain`, `split` or `parent` yourself.
 - Ids: `t_` + 6 hex chars for tasks, `p_` + 4 hex for projects; must be unique.
 

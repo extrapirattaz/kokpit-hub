@@ -32,7 +32,7 @@ ROUTES: tuple[tuple[str, re.Pattern[str], int], ...] = (
     ("POST", re.compile(r"^/api/sessions/[^/]+/(messages|steer|ask)$"), 8 * MB),
     ("POST", re.compile(r"^/api/kokpit/sync/[0-9a-f]{16}/plan$"), 8 * MB),   # kokpit_sync.FILES_MAX paths, sizes
     ("PUT", re.compile(r"^/api/kokpit/sync/[0-9a-f]{16}/file$"), 48 * MB),   # one file <= kokpit_sync.FILE_MAX, base64
-    ("POST", re.compile(r"^/api/kokpit/connectors/import/(preview|apply)$"), 90 * MB),   # Claude Code files of a PC
+    ("POST", re.compile(r"^/api/kokpit/connectors/import/(preview|one)$"), 90 * MB),   # a skill of a PC (kokpit_plugins.SKILL_BYTES_MAX), base64
     ("POST", re.compile(r"^/api/kokpit/infinite/rooms/[^/]+/ask$"), 16 * MB),   # a whole conversation, sealed
     ("PUT", re.compile(r"^/api/kokpit/infinite/saved/[^/]+$"), 32 * MB),        # the same with its commands, to keep
     ("*", re.compile(r"^/api/ext/"), 5 * MB),                 # extension routes (api/extensions.py MAX_BODY)

@@ -136,8 +136,8 @@ def normalize(ev: dict) -> list[dict]:
     if C.newer(ev):                        # written by a later Harness (after a rollback): said once per turn,
         if t == "init":                    # never read as another format
             return [{"type": "note", "level": "warn", "at": at, "text":
-                     f"This turn was written by a newer version of Harness (journal format {ev.get('v')}): "
-                     "update Harness to read it."}]
+                     f"This turn was written by a newer version of Kokpit (journal format {ev.get('v')}): "
+                     "update Kokpit to read it."}]
         return []
     if not isinstance(t, str) or t.startswith("mx_"):
         return []

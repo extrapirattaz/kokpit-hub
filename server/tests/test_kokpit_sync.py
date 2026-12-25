@@ -19,6 +19,15 @@ STAMP = "20261217-120000"
 STAMPED = re.compile(r"\d{8}-\d{6}")
 
 
+def _pair(http, base: Path, device: str, there: str, **kw):
+    """A project whose folder is <base>/<device>/<name of the computer's folder>, kept there too."""
+    name = re.split(r"[\\/]", there)[-1]
+    (base / device / name).mkdir(parents=True, exist_ok=True)
+    r = http.post("/api/kokpit/projects", json={"name": f"{device} {name}", "folder": str(base / device / name), "kno": "none"}, **kw)
+    assert r.status_code == 200, r.text
+    return http.post("/api/kokpit/sync", json={"device": device, "dir": there, "project": r.json()["name"]}, **kw)
+
+
 def _ops(acts):
     return {a["path"]: a["op"] for a in acts}
 
@@ -74,8 +83,7 @@ def _b64(s: bytes) -> str:
 
 
 def test_a_folder_round_trip(client, mx, monkeypatch):
-    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
-    r = client.post("/api/kokpit/sync", json={"device": "PC-1", "dir": "C:\\Users\\me\\Notes"})
+    r = _pair(client, mx["tmp"] / "Kokpit-PC", "PC-1", "C:\\Users\\me\\Notes")
     assert r.status_code == 200, r.text
     pair = r.json()
     folder = mx["tmp"] / "Kokpit-PC" / "PC-1" / "Notes"
@@ -119,8 +127,7 @@ def test_a_folder_round_trip(client, mx, monkeypatch):
 
 
 def test_paths_stay_inside_the_folder(client, mx, monkeypatch):
-    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
-    pair = client.post("/api/kokpit/sync", json={"device": "PC-1", "dir": "D:\\work"}).json()
+    pair = _pair(client, mx["tmp"] / "Kokpit-PC", "PC-1", "D:\\work").json()
     base = f"/api/kokpit/sync/{pair['id']}"
     for bad in ("../x.txt", "/etc/passwd", "a/../../x", "a\\b", "c:x", "a.", ""):
         r = client.put(f"{base}/file", json={"path": bad, "data": _b64(b"x"), "pc": [1, 1], "srv": None})
@@ -134,45 +141,25 @@ def test_paths_stay_inside_the_folder(client, mx, monkeypatch):
     assert client.post("/api/kokpit/sync/0123456789abcdef/plan", json={"files": {}}).status_code == 404
 
 
-def test_the_same_folder_name_twice_gets_two_folders(client, mx, monkeypatch):
-    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
-    a = client.post("/api/kokpit/sync", json={"device": "PC-1", "dir": "C:\\a\\Notes"}).json()
-    b = client.post("/api/kokpit/sync", json={"device": "PC-1", "dir": "D:\\Notes"}).json()
-    again = client.post("/api/kokpit/sync", json={"device": "PC-1", "dir": "C:\\a\\Notes"}).json()
-    assert a["folder"].endswith("/Notes") and b["folder"].endswith("/Notes-2") and again["id"] == a["id"]
-
-
-def test_every_computer_shares_one_folder(mx, monkeypatch):
-    import pytest
-    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
-    with pytest.raises(sync.SyncError):
-        sync.set_shared("relative/folder")
-    shared = sync.set_shared(str(mx["tmp"] / "Partage"))
-    assert shared.is_dir() and sync.shared_root() == shared
-    a = sync.add("pc-a", "C:/Users/a/Partage", shared=True)
-    b = sync.add("pc-b", "D:/Partage", shared=True)
-    again = sync.add("pc-a", "C:/Users/a/Partage")                # already kept: never carried twice
-    assert a["folder"] == b["folder"] == str(shared) and a["shared"] and b["shared"]
-    assert again["id"] == a["id"] and again["folder"] == str(shared) and len(sync.pairs("pc-a")) == 1
-
-
-def test_the_shared_folder_is_where_the_agents_work_unless_chosen(mx):
-    from maxxing import config
-    assert sync.shared_root() == config.workspace() / "projects"
-
-
-def test_a_computer_keeps_one_shared_folder(mx, monkeypatch):
-    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
-    first = sync.add("pc-a", "C:/Dev", shared=True)
-    second = sync.add("pc-a", "D:/Agents", shared=True)             # chosen again: replaces, never two copies
-    other = sync.add("pc-b", "E:/Agents", shared=True)              # another computer keeps its own side
-    assert [p["id"] for p in sync.pairs("pc-a")] == [second["id"]] and first["id"] != second["id"]
-    assert [p["id"] for p in sync.pairs("pc-b")] == [other["id"]]
+def test_only_the_folder_of_a_project_is_kept(client, mx):
+    """What a version before 1.0 kept without a project (a shared folder, a folder of its own) rests: nothing is
+    carried any more, nothing is removed, and a project inside it can be synced."""
+    assert client.post("/api/kokpit/sync", json={"device": "PC-1", "dir": "D:\\Dev"}).status_code == 422
+    old = {"id": "0" * 16, "device": "PC-1", "dir": "D:\\Dev", "folder": str(mx["tmp"]), "files": {}, "at": 0, "shared": True}
+    sync._save(old)
+    assert client.get("/api/kokpit/sync", params={"device": "PC-1"}).json() == []
+    pair = _pair(client, mx["tmp"] / "a", "PC-1", "D:\\Dev\\Jeu").json()
+    assert [p["id"] for p in client.get("/api/kokpit/sync", params={"device": "PC-1"}).json()] == [pair["id"]]
+    # the project moves: its old folder is not carried to the new one's computer
+    (mx["tmp"] / "b").mkdir()
+    client.patch("/api/kokpit/projects/pc-1-jeu", json={"folder": str(mx["tmp"] / "b")})
+    assert client.get("/api/kokpit/sync", params={"device": "PC-1"}).json() == []
+    again = client.post("/api/kokpit/sync", json={"device": "PC-1", "dir": "D:\\Dev\\Jeu", "project": "pc-1-jeu"})
+    assert again.status_code == 200 and again.json()["folder"] == str(mx["tmp"] / "b")
 
 
 def test_a_python_environment_is_left_alone_on_both_sides(client, mx, monkeypatch):
-    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
-    pair = client.post("/api/kokpit/sync", json={"device": "PC-1", "dir": "C:\\work"}).json()
+    pair = _pair(client, mx["tmp"] / "Kokpit-PC", "PC-1", "C:\\work").json()
     base, folder = f"/api/kokpit/sync/{pair['id']}", mx["tmp"] / "Kokpit-PC" / "PC-1" / "work"
     for rel in ("srv-env/pyvenv.cfg", "srv-env/lib/a.py", "keep.txt"):
         (folder / rel).parent.mkdir(parents=True, exist_ok=True)
@@ -188,21 +175,19 @@ def test_a_python_environment_is_left_alone_on_both_sides(client, mx, monkeypatc
     assert "srv-env/lib/a.py" not in _ops(acts) and (folder / "srv-env/lib/a.py").exists()
 
 
-def test_a_folder_inside_a_synced_one_uses_its_place(mx, monkeypatch):
-    import pytest
-    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
-    outer = sync.add("pc-a", "D:\\Dev")
-    inner = sync.add("pc-a", "d:\\dev\\Jeu")
-    assert inner["id"] == outer["id"] and inner["folder"] == outer["folder"] + "/Jeu" and len(sync.pairs("pc-a")) == 1
-    assert sync.add("pc-a", "D:\\Development")["id"] != outer["id"]        # a name that only starts the same
-    with pytest.raises(sync.SyncError):
-        sync.add("pc-a", "D:\\")                                          # around it: carried twice
+def test_no_file_is_carried_twice(client, mx):
+    base = mx["tmp"] / "k"
+    first = _pair(client, base, "PC-1", "D:\\Dev")
+    assert first.status_code == 200
+    for there in ("d:\\dev\\Jeu", "D:\\"):                          # inside it, around it
+        r = client.post("/api/kokpit/projects", json={"name": "x", "folder": str(base), "kno": "none"}).json()["name"]
+        r = client.post("/api/kokpit/sync", json={"device": "PC-1", "dir": there, "project": r})
+        assert r.status_code == 409 and r.json()["error"] == "nested", there
+    assert _pair(client, base, "PC-1", "D:\\Development").status_code == 200      # a name that only starts the same
 
 
 def test_a_project_folder_on_two_computers(client, mx, monkeypatch):
-    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
-    first = client.post("/api/kokpit/sync", json={"device": "PC-1", "dir": "C:\\Jeu"}).json()
-    name = client.post("/api/kokpit/projects", json={"name": "Jeu", "folder": first["folder"]}).json()["name"]
+    first, name = _pair(client, mx["tmp"], "PC-1", "C:\\Jeu").json(), "pc-1-jeu"
     second = client.post("/api/kokpit/sync", json={"device": "PC-2", "dir": "E:\\Mes jeux", "project": name})
     assert second.status_code == 200 and second.json()["folder"] == first["folder"]
     page = client.get(f"/api/kokpit/projects/{name}").json()
@@ -219,7 +204,7 @@ class Computer:
     def __init__(self, http, folder: Path, name: str, **kw) -> None:
         self.http, self.folder, self.kw = http, folder, kw
         folder.mkdir()
-        self.pair = http.post("/api/kokpit/sync", json={"device": name, "dir": f"C:/{name}"}, **kw).json()
+        self.pair = _pair(http, folder.parent / "server", name, f"C:/{name}", **kw).json()
         self.server, self.base = Path(self.pair["folder"]), f"/api/kokpit/sync/{self.pair['id']}"
 
     def _ok(self, r):
@@ -293,7 +278,6 @@ rust = pytest.mark.skipif(not CORE.is_file() or os.name == "nt", reason="no fron
 @pytest.fixture
 def both(client, mx, monkeypatch):
     """The same state served by Python alone, and through the Rust front."""
-    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
     hub = Hub(mx, monkeypatch)
     client.cookies.clear()
     client.cookies.update(hub.cookies)                               # one password for the state they share
@@ -364,7 +348,7 @@ def test_an_exchange_begun_by_one_goes_on_with_the_other(both, mx):
 @rust
 def test_the_front_answers_as_python_what_it_refuses(both, mx):
     client, hub = both
-    pair = client.post("/api/kokpit/sync", json={"device": "x", "dir": "C:/x"}).json()
+    pair = _pair(client, mx["tmp"], "x", "C:/x").json()
     base = f"/api/kokpit/sync/{pair['id']}"
     Path(pair["folder"], "here").write_text("x")
     ok = {"path": "a", "data": _b64(b"x"), "pc": [1, 1], "srv": None}
@@ -389,7 +373,6 @@ def httpx_plain(hub, url: str, **kw):
 
 
 def test_what_cannot_be_read_is_never_taken_for_removed(client, mx, monkeypatch):
-    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
     c = Computer(client, mx["tmp"] / "pc", "pc")
     for rel in ("a.txt", "d/b.txt"):
         (c.folder / rel).parent.mkdir(exist_ok=True)
@@ -408,7 +391,6 @@ def test_what_cannot_be_read_is_never_taken_for_removed(client, mx, monkeypatch)
 
 
 def test_a_pair_survives_a_line_cut_inside_a_letter_and_odd_names(client, mx, monkeypatch):
-    monkeypatch.setattr(sync, "root", lambda: mx["tmp"] / "Kokpit-PC")
     c = Computer(client, mx["tmp"] / "pc", "pc")
     c.exchange()
     log, known = sync._log(sync._load(c.pair["id"])), {"pc": [1, 1], "srv": [1, 1]}

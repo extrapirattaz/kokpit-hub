@@ -156,7 +156,7 @@ func textColor(k lineKind, col string) string {
 	return col
 }
 
-// logo is "LINK" in big letters, as the Harness Maxxing installer writes "MAXXING" (same blues, top to bottom).
+// logo is "LINK" in big letters, as the Kokpit Hub installer writes "MAXXING" (same blues, top to bottom).
 var logo = [...]string{
 	"██╗     ██╗███╗   ██╗██╗  ██╗",
 	"██║     ██║████╗  ██║██║ ██╔╝",
@@ -184,7 +184,7 @@ func (c *console) header() {
 	} else {
 		fmt.Fprintln(c.out, "  "+c.paint(cBold, "HARNESS LINK"))
 	}
-	fmt.Fprintln(c.out, "  "+c.paint(cDim, "v"+version+" · Claude can use this computer while this window stays open"))
+	fmt.Fprintln(c.out, "  "+c.paint(cDim, "v"+version+" · Kokpit can use this computer while this window stays open"))
 	fmt.Fprintln(c.out, "  "+c.paint(cDim, "Type \"functions\", \"allow terminal\" or \"deny screen\" here to choose what it may do · Ctrl+C stops it"))
 	fmt.Fprintln(c.out)
 }

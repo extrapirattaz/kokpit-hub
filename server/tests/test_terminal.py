@@ -136,8 +136,9 @@ def test_a_tool_opens_on_the_model_of_the_conversation(on, term_env, monkeypatch
     t = on.post("/api/term", json=ask).json()
     assert t["title"] == "qwen · ollama/gemma4:31b"
     with on.websocket_connect(f"/api/term/{t['id']}/ws?token={t['token']}", headers=ORIGIN) as ws:
-        got = _read_until(ws, b"43ee|")
-    assert b"launch qwen --model ollama/gemma4:31b --session 98c57d90-53da-43ee" in got and str(term_env["state"]).encode() in got
+        got = _read_until(ws, b"auto|")
+    assert b"--session 98c57d90-53da-43ee -- --approval-mode auto|" in got      # its permission mode goes with it
+    assert b"launch qwen --model ollama/gemma4:31b" in got and str(term_env["state"]).encode() in got
     for bad in ({"native_harness": "sh"}, {"native_model": "openai/gpt"}, {"native_session": "--print"}):
         assert on.post("/api/term", json={**ask, **bad}).status_code == 400, bad
 

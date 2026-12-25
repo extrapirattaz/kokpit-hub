@@ -158,8 +158,9 @@ def _cookie_key() -> bytes:
     return secret_key("cookie_key")
 
 
-def make_cookie(ua: str = "", ip: str = "") -> str:
-    """A new sign-in cookie, listed as a signed-in browser (`ua`, `ip`: what the list shows)."""
+def make_cookie(ua: str = "", ip: str = "", who: str = "") -> str:
+    """A new sign-in cookie, listed as a signed-in browser (`ua`, `ip`: what the list shows; `who`: the admin account
+    of People it signed in with, "" = the owner)."""
     now = int(time.time())
     did = secrets.token_hex(8)
 
@@ -170,7 +171,7 @@ def make_cookie(ua: str = "", ip: str = "") -> str:
         if len(devs) >= SIGNINS_MAX:                 # one sort: a copied file with thousands of entries stays quick
             for k in sorted(devs, key=lambda k: _num(devs[k], "seen"))[:len(devs) - SIGNINS_MAX + 1]:
                 del devs[k]
-        devs[did] = {"created": now, "seen": now, "ua": (ua or "")[:200], "ip": (ip or "")[:64]}
+        devs[did] = {"created": now, "seen": now, "ua": (ua or "")[:200], "ip": (ip or "")[:64], "who": who}
     _edit_signins(add)
     _seen_at[did] = time.time()
     body = f"{now}.{secrets.token_hex(8)}.{did}"
@@ -280,7 +281,7 @@ def signins(current: str | None = None) -> dict:
     now = time.time()
     mine = device_id(current)
     devs = [{"id": k, "ua": str(d.get("ua") or ""), "ip": str(d.get("ip") or ""), "created": int(_num(d, "created")),
-             "seen": int(_num(d, "seen")), "current": k == mine}
+             "seen": int(_num(d, "seen")), "who": str(d.get("who") or ""), "current": k == mine}
             for k, d in data["devices"].items() if _num(d, "created") + COOKIE_MAX_AGE > now]
     devs.sort(key=lambda d: (not d["current"], -d["seen"]))
     legacy = bool(data.get("legacy")) and now - _num(data, "since") < COOKIE_MAX_AGE \
@@ -300,6 +301,12 @@ def end_signin(did: str) -> bool:
     _seen_at.pop(did, None)
     recheck_sockets()
     return bool(found)
+
+
+def end_signins_of(who: str) -> None:
+    """Disconnect every browser an admin account signed in with (account removed, paused, or no admin any more)."""
+    for did in [k for k, d in _signins()["devices"].items() if who and d.get("who") == who]:
+        end_signin(did)
 
 
 def end_other_signins(keep: str | None) -> None:
@@ -409,8 +416,8 @@ def is_https(request: Request) -> bool:
     return request.headers.get("x-forwarded-proto", request.url.scheme).startswith("https")
 
 
-def set_cookie(response, request: Request) -> str:
-    value = make_cookie(request.headers.get("user-agent", ""), request.client.host if request.client else "")
+def set_cookie(response, request: Request, who: str = "") -> str:
+    value = make_cookie(request.headers.get("user-agent", ""), request.client.host if request.client else "", who)
     response.set_cookie(COOKIE, value, max_age=COOKIE_MAX_AGE, httponly=True,
                         samesite="strict", secure=is_https(request), path="/")
 

@@ -13,8 +13,8 @@ installed themes with their state (in use, advanced CSS on or off, values ignore
 
 ## Getting a theme
 
-Themes are installed by Harness, never by a click: ask in any session ("make me a theme in the colors of my brand",
-"install the theme `nord` from Community") or use **Ask Harness** under the themes. Harness uses the skill
+Themes are installed by Kokpit, never by a click: ask in any session ("make me a theme in the colors of my brand",
+"install the theme `nord` from Community") or use **Ask Kokpit** under the themes. Kokpit uses the skill
 `maxxing-theme`: it writes or reads the theme, checks it, installs it, and you pick it in Settings -> Appearance.
 
 A theme is **data, never code**: a `theme.json` file of values (colors, sizes, shadows, fonts) and, optionally, images.
@@ -65,7 +65,7 @@ rules in **one field**, `"css"` of `theme.json`: a string, or a list of lines, a
   backslashes, control characters, unbalanced braces or quotes.
 - **Unlike the values, these rules may look wrong after an update** (the interface they style changes). So an update
   that changes the interface's CSS **switches them off by itself**: Settings -> Appearance -> Options says "Switched
-  off" with a button that asks Harness to check them. Harness looks at the pages with the new version, fixes the
+  off" with a button that asks Kokpit to check them. Kokpit looks at the pages with the new version, fixes the
   rules if needed and switches them back on (`maxxing themes verify <id>`). Rules edited by hand wait for the same
   check.
 - You can switch them off yourself at any time: Settings -> Appearance -> Options -> **Advanced CSS** (this browser).
@@ -80,7 +80,7 @@ themes/nord/
   theme.json          the theme (required, at most 64 KB)
   wallpaper.webp      optional, a Glass theme's backdrop (png, jpg, webp or avif, at most 4 MB and 8192 px a side)
   wallpaper-dark.webp optional, the backdrop of the dark mode
-  logo.png            optional, a logo shown instead of the Harness one (png, jpg, webp or avif, at most 512 KB and 4096 px a side)
+  logo.png            optional, a logo shown instead of the Kokpit one (png, jpg, webp or avif, at most 512 KB and 4096 px a side)
   logo-dark.png       optional, the logo of the dark mode
   preview.png         optional, the picture of its Community listing (the card in Settings is drawn from its colors)
   README.md, LICENSE  optional
@@ -110,7 +110,7 @@ themes/nord/
 - `id`: 2-40 lowercase letters, digits and dashes, the name of the folder (not `solid` nor `glass`).
 - `name`, `description`: a text, or one per language (`en`, `fr`...).
 - `base`: `solid` or `glass`. A wallpaper only shows on a Glass theme.
-- `logo`, `logo_dark`: your logo instead of the Harness one, in the sidebar, the phone header, the dialogs and the
+- `logo`, `logo_dark`: your logo instead of the Kokpit one, in the sidebar, the phone header, the dialogs and the
   browser tab, while the theme is in use (one of the two is enough for both modes). Square, about 256 x 256, readable
   small. Not on the sign-in page (shown before you sign in) nor on the icon of an installed app (fixed at install).
 - `css`: optional, see [Advanced CSS](#advanced-css).
@@ -198,9 +198,3 @@ it; a theme with findings asks to confirm. A reading aid, not a verdict: see
 `install` copies only `theme.json`, the images it names, `README.md` and `LICENSE`. An agent cannot install, verify or remove
 a theme (it asks you in its answer).
 
-## Sharing a theme on Community
-
-A theme is listed on [Community](https://harness-maxxing.com/community) like an extension: put its folder in a public
-GitHub repository (alone, or with `path` for one theme among several), add a `preview.png` (about 1200 x 630), and
-submit it from the site or let Harness do it with your Community API key. Themes have their own category; a theme is
-checked like the app does (the same rules) before it is accepted.

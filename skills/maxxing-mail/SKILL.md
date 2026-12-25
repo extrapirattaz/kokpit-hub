@@ -1,6 +1,6 @@
 ---
 name: maxxing-mail
-description: Read, sort, search, file and answer e-mail from the mailboxes of the Harness Maxxing E-mail page (`maxxing mail`), and give an agent a mailbox - its rights, its senders, whether its messages wait for the owner's OK, a start on each new mail. Use when the user talks about their inbox, mail to answer, sorting or archiving mail, drafts, invoices received by mail, "an agent that handles my e-mails", or why a mail did not start an agent.
+description: Read, sort, search, file and answer e-mail from the mailboxes of the Kokpit Hub E-mail page (`maxxing mail`), and give an agent a mailbox - its rights, its senders, whether its messages wait for the owner's OK, a start on each new mail. Use when the user talks about their inbox, mail to answer, sorting or archiving mail, drafts, invoices received by mail, "an agent that handles my e-mails", or why a mail did not start an agent.
 ---
 
 # E-mail
@@ -11,7 +11,7 @@ goes through `maxxing mail`. Docs: `docs/user/32-mail.md` (Docs -> E-mail).
 ## The user's own mail server
 
 Mailboxes on the user's domain hosted on this server (E-mail -> Host a mailbox, `maxxing mailserver`): Postfix, Dovecot
-and OpenDKIM installed from the system's packages (Debian / Ubuntu, Harness as root). Only on the user's request, and
+and OpenDKIM installed from the system's packages (Debian / Ubuntu, Kokpit as root). Only on the user's request, and
 never from an agent.
 
 ```bash

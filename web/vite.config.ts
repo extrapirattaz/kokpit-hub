@@ -236,6 +236,9 @@ export default defineConfig(({ mode }) => {
               { name: 'icons', test: /node_modules[\\/]lucide-react[\\/]/, priority: 18 },
               { name: 'app', tags: ['$initial'], priority: 15 },
               // (features/team apart: grouped, two of its files would import each other)
+              // (these few together: spread over the shared files, two of those would import each other - tests/test_web_chunks.py)
+              { name: 'project', test: /[\\/]src[\\/]features[\\/]kokpit[\\/](FolderSync|ProjectDialog|ProjectList)\.tsx$/, priority: 12 },
+              { name: 'people', test: /[\\/]src[\\/]features[\\/]team[\\/](people|SendTo)\.tsx$/, priority: 12 },
               { name: 'shared', test: /[\\/]src[\\/](?!i18n[\\/]|features[\\/]team[\\/])/, minShareCount: 2, entriesAware: true, entriesAwareMergeThreshold: 20_000, priority: 10 },
             ],
           },

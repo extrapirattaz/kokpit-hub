@@ -5,7 +5,7 @@
  },
  "server/maxxing/agent_templates.py": {
   "n": 7,
-  "why": "Agent templates are written in Harness's rule syntax, which keeps the reference engine's tool names (WebFetch, Bash(curl:*)): documented format, not renamed."
+  "why": "Agent templates are written in Kokpit's rule syntax, which keeps the reference engine's tool names (WebFetch, Bash(curl:*)): documented format, not renamed."
  },
  "server/maxxing/agents.py": {
   "n": 4,
@@ -25,7 +25,7 @@
  },
  "server/maxxing/approvals.py": {
   "n": 1,
-  "why": "A docstring that shows Harness's rule syntax, which keeps the reference engine's tool names."
+  "why": "A docstring that shows Kokpit's rule syntax, which keeps the reference engine's tool names."
  },
  "server/maxxing/claude_auth.py": {
   "n": 1,

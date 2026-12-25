@@ -48,7 +48,7 @@ def _enable_pending_jobs() -> list[str]:
 
 @router.post("/complete")
 async def complete():
-    config.update_config(onboarding_completed=True)
+    config.update_config(onboarding_completed=True, local_models_feature=True)     # (the Hub lives on local models)
     enabled = await asyncio.to_thread(_enable_pending_jobs)
     bus.invalidate("health")
     if enabled:

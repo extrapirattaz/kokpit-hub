@@ -1,5 +1,5 @@
 // Connectors page (server api/kokpit_connectors.py): the MCP catalogue, the Google account, Claude Code's plugins and
-// skills, the import from Claude Code. In the Windows app, sign-in pages open in the browser and their return is
+// skills, the import from Claude Code and Codex. In the Windows app, sign-in pages open in the browser and their return is
 // caught by the app (apps/windows/src/hub.rs): nothing to paste.
 import { useQuery } from '@tanstack/react-query'
 import { api, seg } from '@/lib/api'
@@ -36,8 +36,10 @@ export type PluginContents = {
 /** A server of the official MCP registry; `runs`: the command or the address it really uses. */
 export type RegistryServer = { id: string; name: string; description: string; home: string; runs: string; local: boolean; installed: boolean; fields: { name: string; about: string; secret: boolean; required: boolean; default: string }[] }
 export type Marketplace = { name: string; source?: string; url?: string; repo?: string }
-export type ImportItem = { name?: string; id?: string; exists: boolean; works_here?: boolean; target?: string; origin?: string; description?: string; source?: string }
-export type ImportPreview = { from: string; mcp: ImportItem[]; skills: ImportItem[]; marketplaces: ImportItem[]; plugins: ImportItem[] }
+export type ImportKind = 'mcp' | 'skills' | 'marketplaces' | 'plugins'
+type ImportItem = { name?: string; id?: string; exists?: boolean; works_here?: boolean }
+/** `no_plugins`: why this server cannot install plugins (no Claude Code), or "". */
+export type ImportPreview = Record<ImportKind, ImportItem[]> & { no_plugins: string }
 export type Bundle = { files: Record<string, string> }
 
 const K = { all: ['kokpit', 'connectors'] as const, plugins: ['kokpit', 'plugins'] as const, skills: ['kokpit', 'skills'] as const }
@@ -71,8 +73,8 @@ export const usePluginAction = () =>
 export const useRemoveMarketplace = () => useMut((name: string) => api.del(`${ROOT}/plugins/marketplaces/${seg(name)}`), { invalidate: [K.plugins] })
 
 export const importPreview = (bundle: Bundle | null) => api.post<ImportPreview>(`${ROOT}/import/preview`, bundle ? { bundle } : {})
-export const importApply = (bundle: Bundle | null, pick: Record<string, string[]>) =>
-  api.post<Record<string, string[]>>(`${ROOT}/import/apply`, bundle ? { bundle, pick } : { pick })
+export const importOne = (bundle: Bundle | null, kind: ImportKind, name: string) =>
+  api.post<{ state: 'added' | 'updated' | 'same' | 'kept' | 'reserved' }>(`${ROOT}/import/one`, { kind, name, ...(bundle && { bundle }) })
 
 /** In the Windows app: the sign-in page in the browser, and the address it comes back to, caught here. */
 export const inApp = () => typeof window !== 'undefined' && !!window.ipc
@@ -81,4 +83,6 @@ export async function signInHere(url: string, redirect: string): Promise<string>
   await call('open', { url })
   return (await back).url
 }
-export const readPcClaude = () => call<Bundle>('claude', {})
+/** What Claude Code and Codex keep on this PC (an app from before 1.0 has no `skills`: it sent every file at once). */
+export const readPc = () => call<Bundle & { skills?: string[] }>('claude', {})
+export const readPcSkill = (skill: string) => call<Bundle>('claude', { skill })

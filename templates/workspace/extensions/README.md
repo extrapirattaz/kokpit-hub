@@ -1,6 +1,6 @@
 # Extensions
 
-Each sub-folder here is an extension of Harness Maxxing: a dashboard **widget** or a full **page**.
+Each sub-folder here is an extension of Kokpit Hub: a dashboard **widget** or a full **page**.
 They live in your workspace, so updates of the product never touch them, and they are included in
 the memory backup.
 

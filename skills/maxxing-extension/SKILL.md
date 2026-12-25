@@ -1,6 +1,6 @@
 ---
 name: maxxing-extension
-description: Build a Harness Maxxing extension - a dashboard widget (a Card with stats, lists, charts, or a free-form HTML widget such as a game or canvas), a full page with its own API, or a custom view of the Overview of the Agents page - in <workspace>/extensions/<id>/. Use when the user asks for a new widget, a dashboard card, a mini-game, a custom page, an integration shown in the UI, or to fix an existing extension. Always the first choice before touching the product code.
+description: Build a Kokpit Hub extension - a dashboard widget (a Card with stats, lists, charts, or a free-form HTML widget such as a game or canvas), a full page with its own API, or a custom view of the Overview of the Agents page - in <workspace>/extensions/<id>/. Use when the user asks for a new widget, a dashboard card, a mini-game, a custom page, an integration shown in the UI, or to fix an existing extension. Always the first choice before touching the product code.
 ---
 
 # Extensions (widgets & pages)
@@ -271,8 +271,8 @@ Overview -> the view menu -> its name.
    Errors (bad manifest, import error, exception in card) are shown on the extension's row there.
 5. Record the extension's purpose and data source in the topic memory (`memory` skill).
 
-Community library (https://harness-maxxing.com/community): extensions, widgets and skills by other people.
-- **Install one**: only on the user's request. Clone it at the commit the listing names into a new empty folder
+Extensions, widgets and skills made by other people:
+- **Install one**: only on the user's request. Clone it at the commit the user chose into a new empty folder
   outside the workspace, never run its code to "try it", then:
   1. `maxxing community check <folder>`: what it would do (code on the server, network, keys, processes, downloads,
      paths outside its folder, with file and line) and the sha256 of its content. It is a reading aid, not a verdict:
@@ -285,8 +285,7 @@ Community library (https://harness-maxxing.com/community): extensions, widgets a
      longer the one that was checked: run the check again and show it again. Then Rescan.
   A skill from outside goes the same way (it lands in `<workspace>/.claude/skills/<name>/`); a theme: skill
   `maxxing-theme`. Never copy a package from outside into `extensions/` or `.claude/skills/` by hand.
-- **Publish one the user made**: follow https://harness-maxxing.com/community/publish.md (key `HM_COMMUNITY_KEY` in
-  the vault; never print it). Ask before creating a public repository or pushing.
+- **Share one the user made**: a public GitHub repository of theirs, without personal data. Ask before creating it or pushing.
 
 The HTTP API needs a signed-in browser session, so do not try to test it with curl; use the
 Python test above and the UI.

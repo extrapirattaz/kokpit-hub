@@ -1,6 +1,7 @@
 """`maxxing local-models` - the AI models that run on this server (the Local models page), from a terminal.
 
     maxxing local-models status [--json]     every model found (text, vision, embeddings, image, transcript, tts, video), the address, the keys
+    maxxing local-models pull NAME           download a model of ollama.com/library (Ollama itself first when missing)
     maxxing local-models url                 the address to give an OpenAI / Anthropic client (+ the local one)
     maxxing local-models key                 the default API key (also in the Keys vault: $LOCAL_MODELS_API_KEY)
     maxxing local-models key new NAME        another key (shown once)
@@ -9,13 +10,14 @@
     maxxing local-models server rm URL       stop serving it
     maxxing local-models enable|disable      switch the feature on / off (as Settings -> Features)
 
-Engines and models are installed with their own tools (ollama pull, LocalAI's API...): skill maxxing-local-models.
+Other engines and models are installed with their own tools (LocalAI's API...): skill maxxing-local-models.
 """
 from __future__ import annotations
 
 import asyncio
 import json
 import sys
+import time
 
 from . import cli
 
@@ -24,6 +26,8 @@ def _configure(p) -> None:
     sub = p.add_subparsers(dest="cmd")
     s = sub.add_parser("status", help="the models found, the address and the keys")
     s.add_argument("--json", action="store_true")
+    s = sub.add_parser("pull", help="download a model of ollama.com/library (and Ollama when it is missing)")
+    s.add_argument("name")
     sub.add_parser("url", help="the address of the models (OpenAI and Anthropic clients)")
     s = sub.add_parser("key", help="the default API key; `key new NAME`, `key revoke ID`")
     s.add_argument("action", nargs="?", choices=["show", "new", "revoke"], default="show")
@@ -39,6 +43,25 @@ def _size(n: int) -> str:
     return f"{n / 1e9:.1f} GB" if n >= 1e8 else (f"{n / 1e6:.0f} MB" if n else "")
 
 
+def _pull(name: str) -> int:
+    from . import kokpit_first as first
+    try:
+        job = first.pull(name)
+        said = -1
+        while job["state"] == "running":
+            time.sleep(1)
+            job = next(j for j in first.jobs() if j["id"] == name)
+            tenth = 10 * job["done"] // job["total"] if job["total"] else -1
+            if tenth > said:                               # (one line every 10 %: an agent reads them all)
+                print(f"{job['step']}: {_size(job['done']) or '0 MB'} of {_size(job['total'])}", flush=True)
+            said = tenth
+    except first.FirstError as e:
+        print(e, file=sys.stderr)
+        return 1
+    print(job["error"] or f"Installed: ollama/{name}", file=sys.stderr if job["error"] else sys.stdout)
+    return 1 if job["error"] else 0
+
+
 def _handler(a) -> int:
     from . import config, local_models as lm
     cmd = a.cmd or "status"
@@ -48,6 +71,8 @@ def _handler(a) -> int:
             lm.ensure_default_key()
         print("Local models: " + ("on (the Local models page)" if cmd == "enable" else "off"))
         return 0
+    if cmd == "pull":
+        return _pull(a.name)
     if not lm.enabled():
         print("Local models are off: `maxxing local-models enable` (or Settings -> Features)", file=sys.stderr)
         return 1
@@ -60,7 +85,7 @@ def _handler(a) -> int:
         print(f"On this server: {st['local_url']}")
         print(f"Models ({len(st['models'])}):")
         for m in st["models"]:
-            extra = " · ".join(x for x in (m["params"], m["quant"], _size(m["size"]), "loaded" if m["loaded"] else "", "used by Harness" if m.get("used") else "") if x)
+            extra = " · ".join(x for x in (m["params"], m["quant"], _size(m["size"]), "loaded" if m["loaded"] else "", "used by Kokpit" if m.get("used") else "") if x)
             print(f"  {m['id']:<36} {m.get('kind', 'text'):<10} {m['source']:<20} {extra}")
         for s in st["servers"]:
             if s["added"] and not s["ok"]:

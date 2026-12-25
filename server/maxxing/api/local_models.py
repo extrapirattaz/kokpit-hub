@@ -290,7 +290,7 @@ async def _harness(path: str, m: dict, form, data: dict):
     if path != want:
         return _err(400, "invalid_request_error", f"{m['id']} is served on /v1/{want}")
     if _voice >= MAX_VOICE:          # a queue of transcriptions would starve the other routes of threads
-        return _err(429, "rate_limit_exceeded", "The voice of Harness is busy: try again in a moment")
+        return _err(429, "rate_limit_exceeded", "The voice of Kokpit is busy: try again in a moment")
     _voice += 1
     try:
         return await _harness_run(path, m, form, data, want)

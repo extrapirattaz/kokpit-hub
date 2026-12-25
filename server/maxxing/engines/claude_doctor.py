@@ -24,9 +24,9 @@ def claude_bin() -> str | None:
 def sign_in() -> tuple[str | None, str]:
     """-> (method, detail). method None = not signed in."""
     if config.get_secret("claude_oauth_token"):
-        return "oauth_token", "long-lived token stored in Harness Maxxing"
+        return "oauth_token", "long-lived token stored in Kokpit Hub"
     if config.get_secret("anthropic_api_key"):
-        return "api_key", "API key stored in Harness Maxxing"
+        return "api_key", "API key stored in Kokpit Hub"
     if os.environ.get("CLAUDE_CODE_OAUTH_TOKEN"):
         return "oauth_token", "CLAUDE_CODE_OAUTH_TOKEN in the environment"
     if os.environ.get("ANTHROPIC_API_KEY"):

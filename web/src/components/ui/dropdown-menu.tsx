@@ -31,7 +31,7 @@ export function DropdownMenuContent({ className, sideOffset = 6, ref, ...props }
   const sheet = useMenuSheetDrag(ref)
   return (
     <DM.Portal>
-      <DM.Content ref={sheet} sideOffset={sideOffset} className={cn(panel, 'mx-sheet max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto', className)} {...props} />
+      <DM.Content ref={sheet} sideOffset={sideOffset} collisionPadding={8} className={cn(panel, 'mx-sheet max-h-[var(--radix-dropdown-menu-content-available-height)] overflow-y-auto', className)} {...props} />
     </DM.Portal>
   )
 }

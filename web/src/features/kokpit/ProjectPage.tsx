@@ -2,21 +2,24 @@
 // computers keep it, its helpers, its conversations, its agents and the ideas written in it.
 import * as React from 'react'
 import { Link, useParams } from 'react-router'
-import { Bot, FileText, Folder, FolderOpen, FolderSync, Lightbulb, MessageCircle, Plus, Settings2 } from 'lucide-react'
+import { Bot, FileText, Folder, FolderOpen, FolderSync, Lightbulb, MessageCircle, Monitor, Plus, Server, Settings2 } from 'lucide-react'
 import { useLang, useT } from '@/i18n'
 import { errorMessage } from '@/lib/api'
 import { fmtRelative } from '@/lib/format'
 import { AGENT_PATH_RE, agentRoute, useAgents, useSessions, useSettings, useWorkspace } from '@/lib/queries'
-import { Button, Card, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, EmptyState, Spinner, StatusDot, WithContextMenu } from '@/components/ui'
+import { Button, Card, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, EmptyState, Spinner, WithContextMenu } from '@/components/ui'
 import { Page, Section } from '@/components/shell/Page'
 import { AgentAvatarIcon } from '@/features/agents/Avatar'
 import { byFolder, FolderHead } from '@/features/agents/folders'
 import { AdviserTiles } from './AdvisersManager'
 import { useProjectPage, useTalk } from './api'
-import { usePickFolder } from './appBridge'
-import { canSync, keepFolder, thisDevice } from './FolderSync'
+import { canSync, thisDevice } from './FolderSync'
 import { CreateItems, useOpenProject } from './ModeBar'
+import { inApp, usePlace } from './pc'
+import { usePickPcFolder } from './PlacePicker'
+import { BUILT_IN } from './ProjectList'
 import { useProjectMode } from './projectMode'
+import { Synced, SyncDialog } from './SyncDialog'
 
 const SHOWN = 8
 const LINE = 'flex items-center gap-2.5 rounded-md px-2.5 py-2 text-sm outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring pointer-coarse:py-3'
@@ -31,7 +34,7 @@ function AllProjects() {
   const open = useOpenProject()
   const ask = useProjectMode((s) => s.ask)
   const { data: ws } = useWorkspace()
-  const projects = (ws?.projects || []).filter((p) => p.name !== 'system')
+  const projects = (ws?.projects || []).filter((p) => !BUILT_IN.includes(p.name))
   return (
     <Page title={t('kok.project.all')} description={t('kok.project.allDesc')}
       actions={<Button size="sm" onClick={() => ask({ what: 'project', project: '' })}><Plus /> {t('shell.mode.newProject')}</Button>}>
@@ -41,7 +44,7 @@ function AllProjects() {
             <button key={p.name} type="button" onClick={() => open(p.name)} className="rounded-xl text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <Card className="grid h-full gap-1 p-4 hover:bg-fill-1">
                 <span className="flex items-center gap-2 font-semibold">{p.emoji ? <span aria-hidden>{p.emoji}</span> : <Folder className="size-4 shrink-0" />}<span className="truncate">{p.name}</span></span>
-                <span className="truncate text-xs text-muted-foreground">{p.folder || p.description || t('kok.project.shared')}</span>
+                <span className="truncate text-xs text-muted-foreground">{p.folder || p.description || t('kok.pc.ownFolder')}</span>
               </Card>
             </button>
           ))}
@@ -129,28 +132,30 @@ function OneProject({ name }: { name: string }) {
   )
 }
 
-/** Where the project is: this server, and each computer that keeps it; this computer joins in one click. */
+/** Where the project is: on this server, on the computer whose harnesses work in it, and the sync of both. */
 function Computers({ name, page }: { name: string; page?: ReturnType<typeof useProjectPage>['data'] }) {
   const t = useT()
-  const lang = useLang()
   const [fail, setFail] = React.useState('')
-  const { refetch } = useProjectPage(name)
-  const pick = usePickFolder((dir) => {
-    setFail('')
-    keepFolder(dir, { project: name }).then(() => refetch(), (e) => setFail(errorMessage(e)))
-  })
+  const [syncing, setSyncing] = React.useState(false)
+  const { os, pc } = usePlace(`projects/${name}`)
+  const pick = usePickPcFolder()
   if (!page) return <Spinner />
-  const here = page.computers.some((c) => c.device === thisDevice())
+  const row = 'flex flex-wrap items-center gap-x-2.5 gap-y-1'
+  const dir = 'min-w-0 flex-1 basis-40 truncate font-mono text-xs text-muted-foreground'
   return (
-    <Card className="grid grid-cols-1 gap-2 p-4 text-sm">
-      <div className="flex items-center gap-2.5"><StatusDot tone="ok" /><span className="shrink-0 font-medium">{t('kok.project.server')}</span><span className="min-w-0 truncate font-mono text-xs text-muted-foreground" title={page.folder}>{page.folder}</span></div>
-      {page.computers.map((c) => (
-        <div key={c.device} className="flex flex-wrap items-center gap-x-2.5"><FolderSync className="size-4 shrink-0 text-primary" /><span className="shrink-0 font-medium">{c.device}</span><span className="min-w-0 flex-1 basis-40 truncate font-mono text-xs text-muted-foreground" title={c.dir}>{c.dir}</span><span className="text-xs text-muted-foreground">{c.at ? t('kok.project.syncedAt', { when: fmtRelative(c.at, lang) }) : t('kok.sync.waiting')}</span></div>
-      ))}
-      {!here && (canSync() ? (
-        <Button size="sm" variant="outline" className="justify-self-start" onClick={pick} data-testid="project-join"><FolderOpen /> {t('kok.project.join')}</Button>
-      ) : <p className="text-muted-foreground">{t('kok.project.joinHint')}</p>)}
+    <Card className="grid grid-cols-1 gap-3 p-4 text-sm">
+      <div className={row}><Server className="size-4 shrink-0 text-muted-foreground" /><span className="shrink-0 font-medium">{os}</span><span className={dir} title={page.folder}>{page.folder}</span></div>
+      <div className={row}>
+        <Monitor className="size-4 shrink-0 text-muted-foreground" /><span className="shrink-0 font-medium">Windows{pc && ` · ${pc.name}`}</span>
+        <span className={dir} title={page.pc?.dir}>{page.pc?.dir || (inApp() ? '' : t('kok.pc.needApp'))}</span>
+        {inApp() && <Button size="sm" variant="outline" onClick={() => pick(name).then(() => setFail(''), (e) => setFail(errorMessage(e)))} data-testid="project-pc-folder"><FolderOpen /> {t('kok.proj.herePick')}</Button>}
+      </div>
+      {page.computers.length > 0 && <div className="grid gap-1 border-t pt-3"><Synced page={page} /></div>}
+      {(canSync() ? !page.computers.some((c) => c.device === thisDevice()) : !page.computers.length) && (
+        <Button size="sm" className="justify-self-start" onClick={() => setSyncing(true)} data-testid="project-sync"><FolderSync /> {t('kok.pc.syncOpen')}</Button>
+      )}
       {fail && <p className="text-destructive">{fail}</p>}
+      {syncing && <SyncDialog project={name} onClose={() => setSyncing(false)} />}
     </Card>
   )
 }

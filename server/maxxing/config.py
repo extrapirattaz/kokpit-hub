@@ -77,7 +77,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # same work as on Opus, as fast, for a third less. "" = Claude Code's default (the turn's model). An agent's own
     # `subagent_model` wins; a Haiku turn keeps its own model (never a dearer one). An explicit `model` wins too.
     "subagent_model": "sonnet",
-    "permission_mode": "bypass",          # bypass | sandbox | acceptEdits | default | ask
+    "permission_mode": "auto",            # auto (each harness's own automatic mode) | bypass | acceptEdits | default | ask
     # A turn that ends above this context (tokens) is followed by a summary turn and a fresh thread seeded with it
     # (the same as "Compact"): long sessions stop re-sending their whole history. 0 = off. This threshold and the two
     # below follow the model: never above its context window - 70k (sessions/resume.fit), 130k on a 200k model.
@@ -98,7 +98,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "short_titles": True,
     "short_titles_model": True,           # short titles by the smallest model (a call per new session), the local heuristic as fallback
     "claude_deny": [],
-    "claude_auto_update": False,          # Claude Code updated by the server while nothing runs (claude_update.py)
+    "claude_auto_update": True,           # Claude Code updated by the server while nothing runs (claude_update.py)
+    "harness_auto_update": True,          # the other harnesses too, once a new version did a whole turn (harness_update.py)
     "auto_update": False,                 # Harness updates itself while nobody is on the interface (auto_update.py)
     "auto_update_adapt": True,            # ... and, when the new version needs this server's changes adapted, opens the "Update with Harness" session itself
     "claude_quiet_start": True,           # CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: faster start, smaller prompt
@@ -121,7 +122,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "code_mode": False,                # Settings -> Features -> Sessions -> Code mode: the terminal drawer (POST /api/term/enable: password)
     "infra_page": False,               # Settings -> Features: the Infra page (sites, databases, buckets, domains, servers)
     "infra_refresh_min": 15,           # Infra: background refresh period (minutes) while the page is on
-    "result_line_hidden": [],          # Sessions: parts of the line under each answer that are hidden (cost, tokens...)
+    "result_line_hidden": ["cost"],    # Sessions: parts of the line under each answer that are hidden; local models cost nothing
     "donation_hidden": False,
     "screenshot_button": False,        # Settings -> Features: the sidebar button that downloads a PNG of a part of the page          # Settings -> About: hide the donation links shown elsewhere in the app
     "mail_page": False,                # Settings -> Features: the E-mail page (IMAP/SMTP mailboxes)
@@ -910,7 +911,7 @@ def no_systemd_shim(folder: Path | None = None) -> Path | None:
         for name in NO_SYSTEMD:
             f = folder / name
             if not f.exists():
-                f.write_text("#!/bin/sh\n# Harness Maxxing: there is no systemd on macOS\nexit 1\n")
+                f.write_text("#!/bin/sh\n# Kokpit Hub: there is no systemd on macOS\nexit 1\n")
                 f.chmod(0o755)
     except OSError:
         return None

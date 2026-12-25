@@ -469,7 +469,7 @@ def _import(a) -> int:
         return _fail(e.message)
     print(f"created {r['path']}")
     if r["ignored"]:
-        print("not imported (no equivalent in Harness): " + ", ".join(r["ignored"]), file=sys.stderr)
+        print("not imported (no equivalent in Kokpit): " + ", ".join(r["ignored"]), file=sys.stderr)
     return 0
 
 

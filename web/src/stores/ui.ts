@@ -115,7 +115,7 @@ export const useUI = create<UIState>()(
   persist(
     (set) => ({
       theme: 'dark',
-      accent: 'blue',
+      accent: 'clay',
       density: 'comfortable',
       tint: 'neutral',
       material: 'solid',
@@ -186,7 +186,7 @@ export const useUI = create<UIState>()(
       // v2: the teal and graphite accents were removed; unknown values fall back to the defaults.
       migrate: (old) => {
         const s = (old || {}) as Partial<UIState>
-        if (!ACCENTS.includes(s.accent as Accent)) s.accent = 'blue'
+        if (!ACCENTS.includes(s.accent as Accent)) s.accent = 'clay'
         return s as UIState
       },
       merge: (persisted, current) => {
@@ -194,7 +194,7 @@ export const useUI = create<UIState>()(
         const out = { ...current, ...p }
         // Saved before lookChosen existed: a browser that stored a theme or accent had picked it.
         if (p.lookChosen === undefined) out.lookChosen = p.theme !== undefined || p.accent !== undefined
-        if (!ACCENTS.includes(out.accent)) out.accent = 'blue'
+        if (!ACCENTS.includes(out.accent)) out.accent = 'clay'
         if (!(out.font in SANS_FONTS)) out.font = 'inter'
         if (out.tint !== 'tinted') out.tint = 'neutral'
         if (out.material !== 'glass') out.material = 'solid'

@@ -210,7 +210,7 @@ class Pool:
                       key=lambda b: b.last_use)
         if not free:
             raise browser.BrowserError(409, "too_many_profiles",
-                                       f"{limit} browser profiles are in use right now (Settings -> Features -> Harness Browser): "
+                                       f"{limit} browser profiles are in use right now (Settings -> Features -> Kokpit Browser): "
                                        "try again when one is free")
         await self._stop_locked(free[0].pid, "to make room for another profile")
 
@@ -309,7 +309,7 @@ class Pool:
             await b.proxy.stop()
         b.tabs.all_asleep()
         await asyncio.to_thread(b.tabs.save)
-        log.info("Harness Browser profile %s stopped (%s)", pid, why or "asked")
+        log.info("Kokpit Browser profile %s stopped (%s)", pid, why or "asked")
 
     async def stop_other_display(self, display: str) -> None:
         """The screen was installed: the running profiles shown another way that nobody uses stop (their next use
@@ -449,7 +449,7 @@ class Pool:
         for tab in going:
             await b.watcher.close_tab(tab["target"], sleep=True)
         if going:
-            log.info("Harness Browser %s: %d tab(s) of %s asleep (turn ended)", b.pid, len(going), nav)
+            log.info("Kokpit Browser %s: %d tab(s) of %s asleep (turn ended)", b.pid, len(going), nav)
             self._changed()
         return True
 
@@ -469,7 +469,7 @@ class Pool:
                           or (b.watcher and b.watcher.watched(nav))):
                     continue
                 if now - max((t["used"] for t in tabs.of_nav(nav)), default=0) > idle:
-                    log.info("Harness Browser %s: the tabs of %s closed (session idle)", pid, nav)
+                    log.info("Kokpit Browser %s: the tabs of %s closed (session idle)", pid, nav)
                     await self.drop_nav(pid, nav)
 
     def mem_level(self, b: Browser | None = None) -> str:
@@ -504,7 +504,7 @@ class Pool:
         for t in going:
             await b.watcher.close_tab(t["target"], sleep=True)
         if going:
-            log.info("Harness Browser %s: %d tab(s) asleep", b.pid, len(going))
+            log.info("Kokpit Browser %s: %d tab(s) asleep", b.pid, len(going))
             self._changed()
         return len(going)
 
@@ -616,7 +616,7 @@ class Pool:
             if sites is not None:
                 extra += await self._keep_to(b, t, sites)
             if told:
-                extra.append("[Harness Maxxing] Since your last action, the person drove a tab of yours: " + told)
+                extra.append("[Kokpit Hub] Since your last action, the person drove a tab of yours: " + told)
             content = list(res.get("content") or [])
             if name == "list_pages":
                 content += self._tabs_note(b, t)
@@ -896,7 +896,7 @@ class Pool:
                 handed["files"] = True
             await cdp.call("DOM.setFileInputFiles", {"files": kept, "nodeId": nodes[0]}, session=s, timeout=15)
         except Exception as e:  # noqa: BLE001 - a page that changed meanwhile
-            log.info("Harness Browser %s: upload to the file field failed: %s", b.pid, e)
+            log.info("Kokpit Browser %s: upload to the file field failed: %s", b.pid, e)
             return None
         note = "" if len(kept) == len(staged) else " This field takes one file: only the first was given."
         return {"content": [{"type": "text", "text": f"File field filled with {', '.join(kept)}.{note} "
@@ -939,10 +939,10 @@ class Pool:
             try:
                 await b.watcher.cdp_navigate(tab["target"], "about:blank")
             except Exception as e:  # noqa: BLE001
-                log.info("Harness Browser %s: page outside the domains not left: %s", b.pid, e)
+                log.info("Kokpit Browser %s: page outside the domains not left: %s", b.pid, e)
                 await b.watcher.close_tab(tab["target"])
             await asyncio.to_thread(domains.blocked, t.owner, url, sites)
-            out.append(f"[Harness Maxxing] A tab of yours reached {replays.page(url)}, outside this agent's domains: "
+            out.append(f"[Kokpit Hub] A tab of yours reached {replays.page(url)}, outside this agent's domains: "
                        "it was emptied. " + DOMAINS_HINT.split("] ", 1)[1].format(sites=", ".join(sites) or "none yet"))
         return out
 
@@ -1084,7 +1084,7 @@ class Pool:
         if sleeping:
             notes.append("Asleep tabs (open one again with new_page and its address if you need it): " + "; ".join(
                 f"{x['title'] or x['url']} ({replays.page(x['url'])})" for x in sleeping[-10:]))
-        return [{"type": "text", "text": "[Harness Maxxing] " + " ".join(notes)}] if notes else []
+        return [{"type": "text", "text": "[Kokpit Hub] " + " ".join(notes)}] if notes else []
 
     def _untold(self, b: Browser, t: Turn) -> list[dict]:
         out: list[dict] = []
@@ -1414,10 +1414,10 @@ def pool() -> Pool:
     return _pool
 
 
-BLOCKED_HINT = ("[Harness Maxxing] ERR_BLOCKED_BY_ADMINISTRATOR = this page, or the page it redirected to, is never "
+BLOCKED_HINT = ("[Kokpit Hub] ERR_BLOCKED_BY_ADMINISTRATOR = this page, or the page it redirected to, is never "
                 "opened by this browser: a page of this server or of a local network, a file, or a page of the browser "
                 "itself. Do not try to get around it.")
-DOMAINS_HINT = ("[Harness Maxxing] This agent runs in its sandbox: its browser opens only its domains ({sites}). "
+DOMAINS_HINT = ("[Kokpit Hub] This agent runs in its sandbox: its browser opens only its domains ({sites}). "
                 "The owner got a notification to add the site for the next runs: go on another way, or end the run "
                 "and say what you needed it for.")
 

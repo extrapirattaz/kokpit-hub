@@ -13,7 +13,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Page, Section } from '@/components/shell/Page'
 import { Callout } from '@/features/common'
 import { ConnectDialog } from '@/features/mcp/ConnectDialog'
-import { ImportDialog } from './ConnectorsImport'
 import { MessagingTab } from './MessagingTab'
 import { match, PluginsTab } from './PluginsTab'
 import { RegistrySearch } from './RegistrySearch'
@@ -29,15 +28,14 @@ export default function ConnectorsPage() {
   const t = useT()
   const [params, setParams] = useSearchParams()
   const tab: Tab = TABS.includes(params.get('tab') as Tab) ? (params.get('tab') as Tab) : 'mcp'
-  const [importing, setImporting] = React.useState(false)
   return (
     <Page
       title={t('nav.connectors')}
       description={t('kok.conn.desc')}
       width="wide"
       actions={
-        <Button size="sm" onClick={() => setImporting(true)} data-testid="conn-import">
-          <Download /> {t('kok.conn.import')}
+        <Button size="sm" asChild data-testid="conn-import">
+          <Link to="/settings/import"><Download /> {t('kok.conn.import')}</Link>
         </Button>
       }
     >
@@ -53,7 +51,6 @@ export default function ConnectorsPage() {
         <TabsContent value="skills"><SkillsTab on={tab === 'skills'} /></TabsContent>
         <TabsContent value="messaging"><MessagingTab /></TabsContent>
       </Tabs>
-      <ImportDialog open={importing} onOpenChange={setImporting} />
     </Page>
   )
 }

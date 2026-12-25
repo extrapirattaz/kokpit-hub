@@ -28,7 +28,7 @@ DEFAULT = "172.17.0.1:8790"
 HEADER = b"x-maxxing-proxy"
 SECRET_NAME = "proxy_secret"
 UFW_FROM = ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16")   # container networks (bridge, overlay)
-UFW_COMMENT = "Harness Maxxing (proxy in a container)"
+UFW_COMMENT = "Kokpit Hub (proxy in a container)"
 PRIVATE_NETS = tuple(ipaddress.ip_network(n) for n in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fc00::/7"))
 DOMAIN = re.compile(r"^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z][a-z0-9-]{0,61}[a-z0-9]\Z")   # = install.sh valid_domain
 HEADER_TIMEOUT = 10.0       # s: a connection on the proxy address must send a whole request head in that time
@@ -221,11 +221,11 @@ def _host_of(cfg: dict) -> str:
 
 def traefik_block(domain: str, host: str, port: int, secret: str) -> str:
     target = f"[{host}]" if ":" in host else host
-    return f"""# Harness Maxxing behind Traefik (a Traefik in Docker: Dokploy, Coolify or your own).
+    return f"""# Kokpit Hub behind Traefik (a Traefik in Docker: Dokploy, Coolify or your own).
 # Copy this file into the folder of Traefik's dynamic configuration (file provider), e.g.
 #   Dokploy: /etc/dokploy/traefik/dynamic/harness-maxxing.yml    Coolify: /data/coolify/proxy/dynamic/harness-maxxing.yml
 # Check the names of the HTTPS entry point (websecure / https) and of the certificate resolver (letsencrypt) in
-# your Traefik. The header below is a secret: Harness Maxxing refuses every request on {target}:{port} without it.
+# your Traefik. The header below is a secret: Kokpit Hub refuses every request on {target}:{port} without it.
 # Uploads that take more than a minute need a longer readTimeout on the entry point (Traefik v3: 60 s by default).
 http:
   routers:
@@ -287,7 +287,7 @@ def enable(address: str = "", domain: str = "", new_secret: bool = False) -> dic
     if len(domain) > 253 or not DOMAIN.match(domain):
         raise ValueError(f"{domain!r}: not a domain name (e.g. ui.example.com)")
     if port == int(cfg.get("port") or 8787):
-        raise ValueError(f"port {port} is the main port of Harness Maxxing: pick another one")
+        raise ValueError(f"port {port} is the main port of Kokpit Hub: pick another one")
     if ":" in host and _ufw_active():
         raise ValueError(f"ufw is active: use an IPv4 address, or open {host} port {port} to your containers by hand")
     old = saved(cfg)

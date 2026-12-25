@@ -1,5 +1,5 @@
 "use strict";
-// The owner's page: it uses the Harness sign-in of this browser.
+// The owner's page: it uses the Kokpit sign-in of this browser.
 const FR = (navigator.language || "").toLowerCase().startsWith("fr");
 const T = {
   title: ["Kokpit Hub", "Kokpit Hub"], back: ["Control room", "Salle de contrôle"],

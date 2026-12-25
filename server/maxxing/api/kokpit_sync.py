@@ -1,4 +1,4 @@
-"""Folders of a computer kept the same as folders of this server (kokpit_sync.py): the owner's Windows app asks. The
+"""Projects kept the same on a computer and on this server (kokpit_sync.py): the owner's Windows app asks. The
 requests of an exchange (plan, file, done, trash) only come here when the Rust front does not answer them itself."""
 from __future__ import annotations
 
@@ -19,12 +19,7 @@ router = APIRouter(prefix="/api/kokpit/sync", dependencies=[Depends(require_auth
 class PairIn(BaseModel):
     device: str
     dir: str
-    shared: bool = False             # the shared folder of every computer, not a folder of its own
-    project: str = ""                # the folder of this project: it is then kept on this computer too
-
-
-class SharedIn(BaseModel):
-    path: str
+    project: str                     # its folder is kept the same as `dir`
 
 
 class PlanIn(BaseModel):
@@ -65,20 +60,7 @@ async def pairs(device: str):
 
 @router.post("")
 async def add(body: PairIn):
-    folder = str(await _call(projects.place, body.project)) if body.project else ""
-    return await _call(sync.add, body.device, body.dir, body.shared and not folder, folder)
-
-
-@router.get("/shared")
-async def shared():
-    p = sync.shared_root()
-    return {"path": str(p), "exists": p.is_dir()}
-
-
-@router.put("/shared")
-async def set_shared(body: SharedIn):
-    p = await _call(sync.set_shared, body.path)
-    return {"path": str(p), "exists": True}
+    return await _call(sync.add, body.device, body.dir, str(await _call(projects.place, body.project)))
 
 
 @router.delete("/{pid}")

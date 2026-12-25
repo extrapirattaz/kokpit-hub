@@ -47,7 +47,7 @@ WINDOW = 262_144
 API_DOMAINS = ["openrouter.ai", "api.moonshot.ai", "api.kimi.ai"]
 NOTE = ["It reports no cost and no tokens per call: budgets are refused and the usage shown is the size of the "
         "context.",
-        "Its own scheduled tasks are off: use Harness's scheduled jobs."]
+        "Its own scheduled tasks are off: use Kokpit's scheduled jobs."]
 
 # Kimi's tool -> (kind, {its input field: Harness's}); the tool keeps its own name
 _PATH = {"path": "file_path"}

@@ -94,7 +94,7 @@ def _copy_zip(path: Path, dest: Path) -> list[dict]:
             entries, skipped = importer._entries(zf)
             # never part of a package (the product writes them): left out like in a folder, so that nothing is
             # installed that the report and the sha256 did not cover
-            skipped += [{"file": rel.as_posix(), "reason": "file name used by Harness"}
+            skipped += [{"file": rel.as_posix(), "reason": "file name used by Kokpit"}
                         for _, rel in entries if rel.name in OWN_FILES]
             entries = [(i, rel) for i, rel in entries if rel.name not in OWN_FILES]
             if len(entries) > MAX_FILES:
@@ -389,7 +389,7 @@ def _scan_line(fs: _Findings, kind: str, rel: str, n: int, line: str, role: str,
         elif _IP.fullmatch(host):
             fs.add(WARN, "host", f"network destination by raw IP address: {host}", rel, n, line, key=host)
         elif role == "browser" and kind == "extension":
-            fs.add(WARN, "host", f"code in your browser (signed in to Harness) names the host {host}", rel, n,
+            fs.add(WARN, "host", f"code in your browser (signed in to Kokpit) names the host {host}", rel, n,
                    line, key=host)
         else:
             fs.add(INFO, "host", f"network destination: {host}", rel, n, line, key=host)
@@ -556,7 +556,7 @@ def _scan(kind: str, root: Path, skipped: list[dict]) -> dict:
             fs.add(INFO, "other-file", "file of an unusual type (read as text)", rel)
         if role == "server":
             runs = True
-            fs.add(WARN, "server-code", "runs inside the Harness server, with its rights (root on a standard "
+            fs.add(WARN, "server-code", "runs inside the Kokpit server, with its rights (root on a standard "
                    "install): it can read your files, keys and sessions", rel, 1, "")
         elif role == "script":
             runs = runs or kind != "theme"

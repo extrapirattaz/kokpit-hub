@@ -67,12 +67,18 @@ def test_direct_and_systemd_preserve_the_same_tuning(monkeypatch, tmp_path):
     assert capture_unit(monkeypatch, TUNING) == captured[0]
 
 
-def test_bash_output_is_capped_unless_tuned(monkeypatch):
+WAIT = "CLAUDE_CODE_MCP_STARTUP_WAIT_MS"
+
+
+def test_a_silent_mcp_server_does_not_hold_the_first_message(monkeypatch):
+    monkeypatch.delenv(WAIT, raising=False)
     monkeypatch.delenv("BASH_MAX_OUTPUT_LENGTH", raising=False)
-    assert claude_code.claude_env()["BASH_MAX_OUTPUT_LENGTH"] == str(claude_code.BASH_OUTPUT_MAX)
-    monkeypatch.setenv("BASH_MAX_OUTPUT_LENGTH", "30000")
-    assert claude_code.claude_env()["BASH_MAX_OUTPUT_LENGTH"] == "30000"
-    assert claude_code.claude_env({"BASH_MAX_OUTPUT_LENGTH": "5000"})["BASH_MAX_OUTPUT_LENGTH"] == "5000"
+    env = claude_code.claude_env()
+    assert env[WAIT] == str(claude_code.MCP_WAIT_MS)
+    assert "BASH_MAX_OUTPUT_LENGTH" not in env                     # Claude Code's own limit
+    monkeypatch.setenv(WAIT, "60000")
+    assert claude_code.claude_env()[WAIT] == "60000"
+    assert claude_code.claude_env({WAIT: "5000"})[WAIT] == "5000"
 
 
 def test_unit_still_stopping_is_awaited_by_polling(monkeypatch):

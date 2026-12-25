@@ -69,7 +69,7 @@ SIGNAL_CLI_SHA256 = {
 }
 TOOLS_DIR = ("tools", "signal-cli")
 DATA_DIR = ("messaging", "signal")
-DEVICE_NAME = "Harness Maxxing"
+DEVICE_NAME = "Kokpit Hub"
 CAPTCHA_URL = "https://signalcaptchas.org/registration/generate.html"
 DOWNLOAD_TIMEOUT = 1800.0
 BINARY_MAX = 1024 * 1024 * 1024    # the binary in the archive (~400 MB today)
@@ -112,14 +112,14 @@ _EXT = {"audio/aac": ".aac", "audio/mp4": ".m4a", "audio/ogg": ".ogg", "audio/mp
         "application/pdf": ".pdf", "text/plain": ".txt"}
 
 LINK_STEPS = [
-    ("Best: a second phone number for Harness (a cheap SIM or a second phone with Signal). You then write to that "
+    ("Best: a second phone number for Kokpit (a cheap SIM or a second phone with Signal). You then write to that "
      "number from your own Signal, and link with the code shown here."),
-    "On the phone of the account Harness should use: Signal -> Settings -> Linked devices -> Link new device.",
+    "On the phone of the account Kokpit should use: Signal -> Settings -> Linked devices -> Link new device.",
     "Scan this QR code.",
-    "Your own account works too: then write to Harness in \"Note to Self\" (Harness ignores your other chats).",
+    "Your own account works too: then write to Kokpit in \"Note to Self\" (Kokpit ignores your other chats).",
 ]
 REGISTER_STEPS = [
-    "Enter a phone number that is NOT used by a Signal app (it becomes Harness's own account) and save.",
+    "Enter a phone number that is NOT used by a Signal app (it becomes Kokpit's own account) and save.",
     (f"If Signal asks for a captcha: open {CAPTCHA_URL}, solve it, right-click \"Open Signal\", copy the link, paste "
      "it in Captcha and save again."),
     "Signal sends a code by SMS to that number: enter it in Verification code and save again.",
@@ -263,7 +263,7 @@ class _PlacesCaps:
 def _group_name(title: str) -> str:
     """A place title within Signal's 32 characters: "[emoji ]project/topic · session" keeps the emoji and the session
     title when the whole does not fit (the description says where it lives)."""
-    title = " ".join(str(title or "").split()) or "Harness"
+    title = " ".join(str(title or "").split()) or "Kokpit"
     if len(title) > GROUP_NAME_MAX and " · " in title:
         head, tail = title.split(" · ", 1)
         icon = head.split(" ", 1)[0] if " " in head and not head[0].isalnum() else ""
@@ -341,11 +341,11 @@ class SignalChannel(Channel):
     def fields(cls) -> list[Field]:
         return [
             Field("mode", "Connection", kind="select", options=list(MODES), placeholder="link", required=False,
-                  help="link (recommended) = Harness becomes a linked device of a Signal account, by QR code: best "
-                       "with a second number for Harness; your own account works too (Note to Self). register = a "
-                       "spare number registered by Harness itself (SMS code)."),
+                  help="link (recommended) = Kokpit becomes a linked device of a Signal account, by QR code: best "
+                       "with a second number for Kokpit; your own account works too (Note to Self). register = a "
+                       "spare number registered by Kokpit itself (SMS code)."),
             Field("number", "Phone number", required=False, placeholder="+33612345678",
-                  help="register only: the number Harness registers, with its country code. It must not be used by "
+                  help="register only: the number Kokpit registers, with its country code. It must not be used by "
                        "a Signal app (registering it would sign that app out)."),
             Field("captcha", "Captcha", secret=True, required=False, kind="password",
                   help=f"register only, when Signal asks for it: open {CAPTCHA_URL}, solve it, right-click "
@@ -380,7 +380,7 @@ class SignalChannel(Channel):
                         "next": "Registered. Write to this number from your own Signal and send the link code."}
             return await running._register_step(values)
         return {"name": number, "mode": "register",
-                "next": "Harness installs signal-cli, then asks Signal for a code by SMS (see this screen)."}
+                "next": "Kokpit installs signal-cli, then asks Signal for a code by SMS (see this screen)."}
 
     def setup_info(self) -> dict:
         state = self._state
@@ -616,7 +616,7 @@ class SignalChannel(Channel):
                 store.set_secret(CID, "code", None)
             await asyncio.to_thread(done)
             with contextlib.suppress(ChannelError):
-                await self._call("updateProfile", {"account": number, "givenName": "Harness", "familyName": "Maxxing"},
+                await self._call("updateProfile", {"account": number, "givenName": "Kokpit", "familyName": "Maxxing"},
                                  account=False)
             log.info("signal: %s registered", _mask(number))
             self._set_state("starting", "")
@@ -729,7 +729,7 @@ class SignalChannel(Channel):
             if "rate limit" in low or "ratelimit" in low:     # the sync stops its pass and goes on later
                 raise ChannelError(f"Signal: {msg[:300]}", "rate_limited")
             if "authorizationfailed" in low or "not registered" in low or "unregistered user" in low.replace(" ", ""):
-                self._set_state("logged_out", "Signal signed Harness out (device unlinked or number re-registered): "
+                self._set_state("logged_out", "Signal signed Kokpit out (device unlinked or number re-registered): "
                                               "set Signal up again.")
             raise ChannelError(f"Signal: {msg[:300]}", "refused")
         self._seen = time.time()

@@ -3,7 +3,7 @@ section: Connectivity
 ---
 # Messaging apps
 
-Talk to Harness from Discord, Slack, Signal, Matrix, Microsoft Teams, WhatsApp, LINE or WeChat, as from
+Talk to Kokpit from Discord, Slack, Signal, Matrix, Microsoft Teams, WhatsApp, LINE or WeChat, as from
 [Telegram](telegram). Each app is set up in **Settings -> Messaging** with a few fields, then linked: you send the
 code shown there to the bot in a private conversation, and from then on only you (the linked owners) get answers.
 Everything is off until you set it up; `maxxing messaging status|link|test|restart|on|off` does the same from a
@@ -35,7 +35,7 @@ It works like the [Telegram threads](telegram#threads-one-per-open-session):
 | Delete the place by hand in the app while the session is open | the session gets a new place (at once when the app tells the bot, else the next time something is sent to it) |
 | Write in the home conversation (your private chat with the bot) | the message goes to its session as in Simple mode, is copied into that session's place, and the answer comes there ("↪ … continues in …") |
 | Write in a session's place | it goes to that session: no mention of the bot needed there |
-| Go back to **Simple**, or choose another kind of place | the places opened by Harness are closed (and opened again in the new kind) |
+| Go back to **Simple**, or choose another kind of place | the places opened by Kokpit are closed (and opened again in the new kind) |
 
 Which sessions get a place: the ones you talk to (not those started by scheduled jobs: their reports go to *Crons*),
 not archived, active in the last **30 days** or running, the most recent first, up to a limit per app (below). A
@@ -55,14 +55,14 @@ session has Notify on. A turn that came from the app itself, or from a scheduled
 
 | App | Option *Session places* | A session is | Closing it | At most |
 |---|---|---|---|---|
-| [Discord](#discord) | `channels` (default) | a private text channel in the category of its project (the reports in a "Harness Maxxing" category) | the channel is deleted | 45 |
+| [Discord](#discord) | `channels` (default) | a private text channel in the category of its project (the reports in a "Kokpit Hub" category) | the channel is deleted | 45 |
 | | `forum` | a post in a private forum "harness-maxxing" of that category | the post is archived and locked | 50 |
 | | `threads` | a thread in a server text channel | the thread is archived and locked | 50 |
 | [Slack](#slack) | `channels` (default) | a private channel (`hm-…`), you invited | the channel is archived | 50 |
 | | `threads` | a thread in your conversation with the bot | its first message is marked archived | 50 |
 | [Signal](#signal) | `groups` (default) | a Signal group (in your chat list) | you are removed, the bot leaves the group | 30 |
 | | `none` | no places: Simple or Mirror only | | |
-| [Matrix](#matrix) | `rooms` (default) | a room in the space of its project, inside a private space "Harness Maxxing" | the room leaves the space, you are removed, the bot leaves | 50 |
+| [Matrix](#matrix) | `rooms` (default) | a room in the space of its project, inside a private space "Kokpit Hub" | the room leaves the space, you are removed, the bot leaves | 50 |
 | | `threads` | a thread in your room with the bot | its first message is marked archived | 50 |
 | [Teams](#teams) | `posts` (default) | a post in one channel of a team | its first message is marked archived (a bot cannot delete posts) | 50 |
 | | `channels` | a standard channel of that team | the channel is deleted | 50 |
@@ -71,7 +71,7 @@ session has Notify on. A turn that came from the app itself, or from a scheduled
 The places are private: only the linked owners and the bot are in them (Teams: a channel is as private as its team).
 
 Grouped by project: on Discord (`channels`) each project gets its own category, and on Matrix (`rooms`) its own space
-inside "Harness Maxxing"; the report places (jobs, alerts, notifications, Jarvis) stay in "Harness Maxxing". A place
+inside "Kokpit Hub"; the report places (jobs, alerts, notifications, Jarvis) stay in "Kokpit Hub". A place
 made before, or one whose project was renamed, is moved there (the same channel or room, its history kept), and a
 project category or space that no open session uses any more is removed. The other apps have nothing a bot can group
 places in: Slack sections, Signal folders and Telegram have no API for it, Teams channels have no folders, and
@@ -99,9 +99,9 @@ have it: open the invite link of Settings -> Messaging -> Discord again and acce
   the server -> Copy Server ID, with Developer Mode on).
 - **Session places**: `channels` (one private channel per session, like Telegram's threads), `forum` or `threads`.
   Each project gets a private category (named like the project, with its emoji), its sessions' channels inside
-  without the project in their name (`blog-plan-the-launch`); the report channels are in the "Harness Maxxing"
+  without the project in their name (`blog-plan-the-launch`); the report channels are in the "Kokpit Hub"
   category. @everyone cannot see these categories nor their channels; the bot and you can. A channel you create
-  yourself in the "Harness Maxxing" category becomes the place of a new session; a session channel you move out of
+  yourself in the "Kokpit Hub" category becomes the place of a new session; a session channel you move out of
   these categories stays where you put it. At most 45 sessions get a channel (the most recent), so no category goes
   over Discord's 50 channels.
 - **Thread channel id**: `threads` only, the server text channel the session threads open in (empty: the home
@@ -115,7 +115,7 @@ session channel included.
 Setup: api.slack.com/apps -> **Create New App -> From a manifest**, paste the manifest shown in Settings ->
 Messaging -> Slack, **Install to Workspace**, then paste the **Bot token** (`xoxb-…`) and an **App-level token**
 (`xapp-…`, Basic Information -> App-Level Tokens, scope `connections:write`). Send the link code to the bot in a
-direct message (Slack sidebar -> Apps -> Harness Maxxing). No public address needed (Socket Mode).
+direct message (Slack sidebar -> Apps -> Kokpit Hub). No public address needed (Socket Mode).
 
 The session places need new permissions (scopes). An app installed before this version: open Settings -> Messaging
 -> Slack, copy the manifest, paste it in api.slack.com/apps -> your app -> **App Manifest**, Save, then **reinstall**
@@ -125,28 +125,28 @@ the app to the workspace (the error "reinstall the app with the new manifest" sa
   purpose giving the project, topic and web link; you are invited) or `threads` (a thread per session in your
   conversation with the bot).
 - Commands: `/harness <command>` (for example `/harness sessions`; `/harness close` in a session channel archives it).
-  Slack runs no slash command inside a thread: there, write `!close` (or `@Harness Maxxing /close`).
+  Slack runs no slash command inside a thread: there, write `!close` (or `@Kokpit Hub /close`).
 - Archiving or deleting a session channel in Slack, or removing the bot from it, gives the session a new one while
   it is open.
 
 ## Signal
 
-Harness runs signal-cli on the server (downloaded and checked on first use; not available on arm64 servers). Two
+Kokpit runs signal-cli on the server (downloaded and checked on first use; not available on arm64 servers). Two
 ways to connect (**Connection**):
 
-- `link` (recommended): Harness becomes a linked device of a Signal account, by QR code (Signal -> Settings ->
-  Linked devices -> Link new device). Best with a **second number** for Harness: you write to that number from your
-  own Signal and link with the code shown in Settings. Your own account works too: then you talk to Harness in
-  **Note to Self**, and Harness ignores your other chats.
-- `register`: a spare number registered by Harness itself (a captcha when Signal asks for one, then the SMS code).
+- `link` (recommended): Kokpit becomes a linked device of a Signal account, by QR code (Signal -> Settings ->
+  Linked devices -> Link new device). Best with a **second number** for Kokpit: you write to that number from your
+  own Signal and link with the code shown in Settings. Your own account works too: then you talk to Kokpit in
+  **Note to Self**, and Kokpit ignores your other chats.
+- `register`: a spare number registered by Kokpit itself (a captcha when Signal asks for one, then the SMS code).
 
 **Session places** (`groups` by default): Signal has no threads, so each open session gets a **Signal group** of its
 own (name = the session title cut to 32 characters, description = where it lives and its web link), at most 30 since
 each one shows in your chat list. `none` keeps one conversation (Simple or Mirror only). Leaving or deleting a
 session's group gives the session a new one while it is open.
 
-With your own account (link + Note to Self), the groups have you as their only member and Harness writes in them as
-you: your phone does not ring for its answers. To be notified, use a second number for Harness.
+With your own account (link + Note to Self), the groups have you as their only member and Kokpit writes in them as
+you: your phone does not ring for its answers. To be notified, use a second number for Kokpit.
 
 ## Matrix
 
@@ -154,9 +154,9 @@ Setup: a separate Matrix account for the bot (matrix.org or your own server). Gi
 id** (`@name:server`) and its password (used once; only the resulting token is kept) or an access token. From your
 own account, start a direct message with the bot, **end-to-end encryption off**, and send it the link code.
 
-Harness cannot read end-to-end encrypted rooms: in one, the bot posts one notice and ignores the room.
+Kokpit cannot read end-to-end encrypted rooms: in one, the bot posts one notice and ignores the room.
 
-- **Places** `rooms` (default): the bot creates a private space **Harness Maxxing** and invites you once: **accept
+- **Places** `rooms` (default): the bot creates a private space **Kokpit Hub** and invites you once: **accept
   the invitation of the space**. Each project gets a space inside it (you are invited too), each session a room of
   its project's space (named without the project), without encryption; join it from the space (Element lists it there) or accept its invitation. Closing a session takes its room out of the space and removes
   you (Element keeps it greyed with **Forget**, its history readable).
@@ -178,7 +178,7 @@ Personal chats have no threads, so the session places live in a team:
 2. **Mention the bot once** in the channel where the sessions should go, or paste that channel's link in **Channel
    for the sessions** (… next to the channel -> Get link to channel).
 
-- **Session places** `posts` (default): one post per session in that channel. Replies in a post reach Harness
+- **Session places** `posts` (default): one post per session in that channel. Replies in a post reach Kokpit
   without mentioning the bot thanks to a permission of the app package (`ChannelMessage.Read.Group`): a package
   downloaded before this version lacks it, so download it again and update the app in Teams (Apps -> Manage your
   apps).
@@ -193,18 +193,18 @@ Sending files is not available on Teams yet.
 
 Two ways to connect (**Connection**):
 
-- `cloud` (recommended): the official WhatsApp Cloud API of Meta (a business number of a Meta app), with Harness's
+- `cloud` (recommended): the official WhatsApp Cloud API of Meta (a business number of a Meta app), with Kokpit's
   webhook address (needs a public HTTPS address). Meta lets a business write first only within 24 hours of your last
-  message: Harness answers, but cannot start a conversation after that.
+  message: Kokpit answers, but cannot start a conversation after that.
 - `web`: your own number as a linked device (WhatsApp -> Settings -> Linked devices -> Link a device, scan the QR
-  code). Unofficial: WhatsApp may ban numbers that use it. You talk to Harness in **Message yourself**; every other
-  chat is ignored and Harness never writes to your contacts.
+  code). Unofficial: WhatsApp may ban numbers that use it. You talk to Kokpit in **Message yourself**; every other
+  chat is ignored and Kokpit never writes to your contacts.
 
 One conversation only: Simple or Mirror (see [above](#what-a-session-becomes-in-each-app)).
 
 ## LINE
 
-A Messaging API channel of a LINE Official Account, with Harness's webhook address (needs a public HTTPS address).
+A Messaging API channel of a LINE Official Account, with Kokpit's webhook address (needs a public HTTPS address).
 The first answer to a message is free; anything else (the next parts of a long answer, a late answer, alerts and
 reports) counts against the monthly message quota of the Official Account's plan, and LINE refuses once it is used
 up. Buttons are quick replies under the last message. Files and audio answers are not sent.

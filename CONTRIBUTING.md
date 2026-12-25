@@ -1,14 +1,15 @@
-# Contributing to Harness Maxxing
+# Contributing to Kokpit Hub
 
-Thank you for helping. Harness Maxxing is open source ([AGPL-3.0-only](LICENSE)), and
-contributions are welcome under the [Contributor License Agreement](CLA.md). This guide walks you from an idea to
-a merged pull request.
+Thank you for helping. Kokpit Hub is open source: what you send is published under its license,
+[AGPL-3.0-only](LICENSE) with the terms of [NOTICE.md](NOTICE.md), and you keep your rights on it. There is nothing to sign
+([CLA.md](CLA.md) belongs to the original project, [Harness Maxxing](https://github.com/makushingu/harness-maxxing): it applies to
+what you send there). This guide walks you from an idea to a merged pull request.
 
 ## 1. Open an issue first
 
-- **Bug**: open a [bug report](https://github.com/makushingu/harness-maxxing/issues/new?template=bug.yml) with the
-  version (`maxxing status`), what you did, what you expected and what happened (`maxxing doctor` output helps).
-- **Feature or bigger change**: open a [feature request](https://github.com/makushingu/harness-maxxing/issues/new?template=feature.yml)
+- **Bug**: open a [bug report](https://github.com/extrapirattaz/kokpit-hub/issues/new?template=bug.yml) with the
+  version (`kokpit status`), what you did, what you expected and what happened (`kokpit doctor` output helps).
+- **Feature or bigger change**: open a [feature request](https://github.com/extrapirattaz/kokpit-hub/issues/new?template=feature.yml)
   and wait for a go from a maintainer **before** writing code. It saves you a pull request that cannot be merged.
 - Small fixes (typo, obvious bug, a test) can go straight to a pull request.
 - **Security issue**: never a public issue - see [SECURITY.md](SECURITY.md).
@@ -16,8 +17,8 @@ a merged pull request.
 ## 2. Fork and branch
 
 1. Fork the repository on GitHub, then clone your fork:
-   `git clone https://github.com/<you>/harness-maxxing.git && cd harness-maxxing`
-2. Create a branch from `beta` named after the change:
+   `git clone https://github.com/<you>/kokpit-hub.git && cd kokpit-hub`
+2. Create a branch from `kokpit` named after the change:
    - `feat/<short-name>` for a feature (`feat/telegram-reactions`);
    - `fix/<short-name>` for a bug fix (`fix/cron-timezone`).
 3. Keep one topic per branch and per pull request.
@@ -36,6 +37,8 @@ the UI rules [docs/dev/DESIGN.md](docs/dev/DESIGN.md): change the contract docs 
   `MAXXING_SPAWN=direct`, `MAXXING_CRONTAB_FILE` and mocks for Telegram and GitHub (`MAXXING_TELEGRAM_API`,
   `MAXXING_GITHUB_API`). Never point a test at your real crontab, a real Telegram bot or a real install. Unset a
   `PYTHONPATH` that points at an installed copy before running the tests.
+  A few need `ffmpeg`, `git` and Node.js 22, or root for the installer. `server/tests/kokpit_differences.txt` lists the inherited
+  tests that describe what Kokpit Hub does differently on purpose: they are expected to fail.
 - **Front** (Rust, `core/`; holds the port, starts Python behind it, see INTERNALS "maxxing.corelink"):
   ```bash
   rustup target add x86_64-unknown-linux-musl aarch64-unknown-linux-musl && python core/build.py
@@ -46,7 +49,7 @@ the UI rules [docs/dev/DESIGN.md](docs/dev/DESIGN.md): change the contract docs 
   cd web && npm ci && npm run typecheck && npm run build
   ```
   Then `scripts/ui-check.sh`: a real browser clicks through the built interface on the mock backend (every page,
-  computer and phone, English and French, about 4 minutes). It needs `uv` and a Chromium (the one Harness installs,
+  computer and phone, English and French, about 4 minutes). It needs `uv` and a Chromium (the one Kokpit installs,
   or `MAXXING_E2E_CHROME=/path/to/chrome`).
 - **Harness Link** (devices), only if you touched `link/` (Go) or `android/` (Kotlin):
   ```bash
@@ -64,15 +67,15 @@ request. When it does not touch `web/`, do not commit a rebuilt `web/dist`.
 
 ## 4. Write the change
 
-- Code, comments and docs are in **English**; the UI texts exist in English and French (`web/src/i18n/en.ts`,
-  `fr.ts`): add both.
+- Code, comments and docs are in **English**; the UI texts exist in eight languages (`web/src/i18n/`):
+  add English and French at least; `python scripts/i18n_check.py` lists what the others miss.
 - Stay product-neutral: no personal data, names, domains, tokens or server paths. Examples use `ui.example.com`,
   `acme`, `blog`.
 - State writes are atomic (`config.write_json`); never block the event loop (`asyncio.to_thread`).
 - Add or update tests for what you change. A bug fix comes with a test that fails without it.
 - When you add or upgrade a dependency (Python, JavaScript, Go or Rust), run `python3 scripts/third_party_notices.py`
   (after `uv sync --extra voice` in `server/` and `npm ci` in `web/`) and commit the updated
-  `THIRD_PARTY_NOTICES.md`. A new dependency must have a license compatible with the [CLA](CLA.md) (no GPL / AGPL).
+  `THIRD_PARTY_NOTICES.md`. A new dependency must have a license compatible with the AGPL-3.0.
 - Update the user docs page (`docs/user/`) of every visible change.
 
 ## 5. Changelogs
@@ -89,11 +92,7 @@ set the version at release time):
 ## 6. Open the pull request
 
 1. Run the checks of step 3 for the parts you touched; they must pass.
-2. Push your branch and open a pull request to **`beta`** (not `main`). Fill in the template (tests, changelogs,
-   `web/dist`, CLA).
-3. **Sign the CLA**: on your first pull request, post this comment once, exactly and alone:
-   `I have read the CLA Document and I hereby sign the CLA`. Contributing for a company? Sign it on behalf of that
-   entity (see [CLA.md](CLA.md)). The maintainers check it before merging: the pull request waits until it is signed.
+2. Push your branch and open a pull request to **`kokpit`**. Fill in the template (tests, changelogs, `web/dist`).
 
 Commits credit people only: no AI author, no "Generated with" signature, no `Co-Authored-By` naming an AI
 (co-authoring people is fine). Once per clone, `git config core.hooksPath .githooks` turns on the `commit-msg`
@@ -101,14 +100,10 @@ hook that refuses them.
 
 ## 7. Review and release
 
-A maintainer, **FEU** or **Romain**, reviews the pull request. Expect questions and change requests; push new
-commits to the same branch. The path of a change:
+The maintainer reviews the pull request. Expect questions and change requests; push new commits to the same branch. Once merged in
+`kokpit`, it is what a new installation gets, and what `kokpit update` brings to the others.
 
-1. **`beta`**: a maintainer integrates the pull request (full test suite, version number, `web/dist` rebuilt;
-   a large pull request may be adapted - your authorship is kept). The maintainers run `beta` on their own
-   servers.
-2. **`main`**: once a maintainer has checked the version in real use, `main` moves to it: it is the release for
-   everyone (`stable`, the branch installs follow, is a copy of `main`).
+A change that also makes sense for the original project is better proposed there first: Kokpit Hub follows its versions.
 
 ## What gets refused
 
@@ -118,9 +113,8 @@ commits to the same branch. The path of a change:
 - a `web/dist` that does not match the sources (or a rebuilt `web/dist` with no web change);
 - personal data, secrets, real domains or server paths in code, docs or tests;
 - tests that touch the real system (crontab, Telegram, a real install);
-- code you do not have the right to submit, or under a license incompatible with the [CLA](CLA.md);
+- code you do not have the right to submit, or under a license incompatible with the AGPL-3.0;
 - changes that weaken security defaults (binding to a public interface, disabling checks of downloads or
-  signatures) without a strong reason agreed in an issue;
-- pull requests without a signed CLA.
+  signatures) without a strong reason agreed in an issue.
 
 By contributing you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).

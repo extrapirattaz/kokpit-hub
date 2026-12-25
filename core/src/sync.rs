@@ -45,8 +45,6 @@ struct Pair {
     files: BTreeMap<String, Last>,
     at: f64,
     #[serde(default)]
-    shared: bool,
-    #[serde(default)]
     gen: u64,
 }
 
@@ -363,7 +361,7 @@ impl Folders {
             touch().map_err(|e| io("pair", &e))?;
         }
         Ok(json!({"id": pair.id, "dir": pair.dir, "folder": pair.folder, "skip": SKIP, "files": pair.files.len(),
-                  "at": pair.at, "shared": pair.shared, "actions": actions}))
+                  "at": pair.at, "actions": actions}))
     }
 
     fn read(&self, pid: &str, rel: &str) -> Res<Value> {
@@ -549,7 +547,7 @@ mod tests {
             let d = tempfile::tempdir().unwrap();
             fs::create_dir_all(d.path().join("kokpit-sync")).unwrap();
             fs::create_dir_all(d.path().join("f")).unwrap();
-            let pair = json!({"id": PID, "device": "pc", "dir": "C:/x", "folder": d.path().join("f"), "files": {}, "at": 0, "shared": false});
+            let pair = json!({"id": PID, "device": "pc", "dir": "C:/x", "folder": d.path().join("f"), "files": {}, "at": 0});
             fs::write(d.path().join(format!("kokpit-sync/{PID}.json")), pair.to_string()).unwrap();
             let s = Folders::new(d.path());
             Self(d, s)

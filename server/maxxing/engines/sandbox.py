@@ -358,7 +358,7 @@ try:
     s = socket.create_connection(("127.0.0.1", int(port)), timeout=30)
     s.settimeout(None)
 except (KeyError, ValueError, OSError) as e:
-    sys.stderr.write("maxxing: Harness cannot be reached from this sandbox (%s)\n" % e)
+    sys.stderr.write("maxxing: Kokpit cannot be reached from this sandbox (%s)\n" % e)
     sys.exit(1)
 try:
     cwd = os.getcwd()
@@ -385,7 +385,7 @@ code = 1
 while True:
     head = _exact(s, 5)
     if head is None:
-        sys.stderr.write("maxxing: the connection to Harness was cut\n")
+        sys.stderr.write("maxxing: the connection to Kokpit was cut\n")
         break
     data = _exact(s, struct.unpack(">I", head[1:])[0]) or b""
     if head[:1] == b"O":
@@ -1274,5 +1274,5 @@ def prepare(spec) -> tuple[Box, str]:
     m = os.uname().machine.lower()
     if m not in ARCHES:
         return box, (f"The sandbox cannot run on this processor ({m}): its filter of local sockets is written for "
-                     "x86-64 and ARM64 only, and Harness never runs a walled turn without it.")
+                     "x86-64 and ARM64 only, and Kokpit never runs a walled turn without it.")
     return box, ""

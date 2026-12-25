@@ -102,6 +102,7 @@ impl Tool {
                     env("CLAUDE_CODE_MAX_OUTPUT_TOKENS", &answer.to_string());
                 }
                 env("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1");
+                env("IS_DEMO", "1"); // its first start asks to sign in to an account: a local model has none
                 // the `env` of a settings.json, the person's or the folder's, wins over the environment: said there too
                 let mut same: serde_json::Map<_, _> = r.env.iter().map(|(k, v)| (k.clone(), json!(v))).collect();
                 same.extend(["CLAUDE_CODE_USE_BEDROCK", "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY"].map(|k| (k.into(), json!(""))));

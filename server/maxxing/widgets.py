@@ -57,7 +57,7 @@ _T = {
         "4 short lessons, at your pace": "4 courtes leçons, à votre rythme",
         "Add a starter project": "Ajouter un projet de départ",
         "Online store, creator, freelance... ready to use": "Boutique, créateur, freelance… prêts à l'emploi",
-        "Welcome! Everything starts with a session: Claude works in a topic, with its memory, on your server.":
+        "Welcome! Everything starts with a session: Kokpit works in a topic, with its memory, on your server.":
             "Bienvenue ! Tout commence par une session : Kokpit travaille dans un topic, avec sa mémoire, sur votre serveur.", "today": "aujourd'hui", "tomorrow": "demain",
     },
     "es": {
@@ -128,7 +128,7 @@ _T = {
         "4 short lessons, at your pace": "4 lecciones cortas, a tu ritmo",
         "Add a starter project": "Añadir un proyecto de inicio",
         "Online store, creator, freelance... ready to use": "Tienda online, creador, freelance… listos para usar",
-        "Welcome! Everything starts with a session: Claude works in a topic, with its memory, on your server.": "¡Te damos la bienvenida! Todo empieza con una sesión: Claude trabaja en un tema, con su memoria, en tu servidor.",
+        "Welcome! Everything starts with a session: Kokpit works in a topic, with its memory, on your server.": "¡Te damos la bienvenida! Todo empieza con una sesión: Kokpit trabaja en un tema, con su memoria, en tu servidor.",
         "today": "hoy",
         "tomorrow": "mañana",
     },
@@ -200,7 +200,7 @@ _T = {
         "4 short lessons, at your pace": "4 kurze Lektionen, in deinem Tempo",
         "Add a starter project": "Startprojekt hinzufügen",
         "Online store, creator, freelance... ready to use": "Onlineshop, Creator, Freelancer … sofort einsatzbereit",
-        "Welcome! Everything starts with a session: Claude works in a topic, with its memory, on your server.": "Willkommen! Alles beginnt mit einer Sitzung: Claude arbeitet in einem Thema, mit seinem Gedächtnis, auf deinem Server.",
+        "Welcome! Everything starts with a session: Kokpit works in a topic, with its memory, on your server.": "Willkommen! Alles beginnt mit einer Sitzung: Kokpit arbeitet in einem Thema, mit seinem Gedächtnis, auf deinem Server.",
         "today": "heute",
         "tomorrow": "morgen",
     },
@@ -262,17 +262,17 @@ _T = {
         "Last known values - next reading at": "Ultimi valori noti - prossima lettura alle",
         "Start your first session": "Avvia la tua prima sessione",
         "Ask anything: a question, a task, an idea.": "Chiedi quello che vuoi: una domanda, un compito, un'idea.",
-        'No open task. Add one on the Tasks page, or just tell Harness "remind me to...".': 'Nessuna attività aperta. Aggiungine una nella pagina Attività, o di\' semplicemente a Harness "ricordami di…".',
+        'No open task. Add one on the Tasks page, or just tell Kokpit "remind me to...".': 'Nessuna attività aperta. Aggiungine una nella pagina Attività, o di\' semplicemente a Kokpit "ricordami di…".',
         "Nothing scheduled today.": "Niente di pianificato oggi.",
         "Next run": "Prossima esecuzione",
         "No active scheduled job.": "Nessun job pianificato attivo.",
-        "Ask Harness to schedule one": "Chiedi a Harness di pianificarne uno",
+        "Ask Kokpit to schedule one": "Chiedi a Kokpit di pianificarne uno",
         "Make it yours": "Rendilo tuo",
         "Take the tutorial": "Segui il tutorial",
         "4 short lessons, at your pace": "4 brevi lezioni, al tuo ritmo",
         "Add a starter project": "Aggiungi un progetto iniziale",
         "Online store, creator, freelance... ready to use": "Negozio online, creator, freelance… pronti all'uso",
-        "Welcome! Everything starts with a session: Claude works in a topic, with its memory, on your server.": "Benvenuto! Tutto parte da una sessione: Claude lavora in un argomento, con la sua memoria, sul tuo server.",
+        "Welcome! Everything starts with a session: Kokpit works in a topic, with its memory, on your server.": "Benvenuto! Tutto parte da una sessione: Kokpit lavora in un argomento, con la sua memoria, sul tuo server.",
         "today": "oggi",
         "tomorrow": "domani",
     },
@@ -334,17 +334,17 @@ _T = {
         "Last known values - next reading at": "Últimos valores conhecidos - próxima leitura às",
         "Start your first session": "Comece sua primeira sessão",
         "Ask anything: a question, a task, an idea.": "Peça o que quiser: uma pergunta, uma tarefa, uma ideia.",
-        'No open task. Add one on the Tasks page, or just tell Harness "remind me to...".': 'Nenhuma tarefa aberta. Adicione uma na página Tarefas ou simplesmente diga ao Harness "me lembre de…".',
+        'No open task. Add one on the Tasks page, or just tell Kokpit "remind me to...".': 'Nenhuma tarefa aberta. Adicione uma na página Tarefas ou simplesmente diga ao Kokpit "me lembre de…".',
         "Nothing scheduled today.": "Nada agendado hoje.",
         "Next run": "Próxima execução",
         "No active scheduled job.": "Nenhuma tarefa agendada ativa.",
-        "Ask Harness to schedule one": "Peça ao Harness para agendar uma",
+        "Ask Kokpit to schedule one": "Peça ao Kokpit para agendar uma",
         "Make it yours": "Deixe do seu jeito",
         "Take the tutorial": "Fazer o tutorial",
         "4 short lessons, at your pace": "4 lições curtas, no seu ritmo",
         "Add a starter project": "Adicionar um projeto inicial",
         "Online store, creator, freelance... ready to use": "Loja online, criador, freelancer… prontos para usar",
-        "Welcome! Everything starts with a session: Claude works in a topic, with its memory, on your server.": "Boas-vindas! Tudo começa com uma sessão: o Claude trabalha em um tópico, com sua memória, no seu servidor.",
+        "Welcome! Everything starts with a session: Kokpit works in a topic, with its memory, on your server.": "Boas-vindas! Tudo começa com uma sessão: o Kokpit trabalha em um tópico, com sua memória, no seu servidor.",
         "today": "hoje",
         "tomorrow": "amanhã",
     },
@@ -416,7 +416,7 @@ _T = {
         "4 short lessons, at your pace": "4 节短课，按你的节奏来",
         "Add a starter project": "添加入门项目",
         "Online store, creator, freelance... ready to use": "网店、创作者、自由职业……开箱即用",
-        "Welcome! Everything starts with a session: Claude works in a topic, with its memory, on your server.": "欢迎！一切从会话开始：Claude 在你的服务器上、在一个主题中带着它的记忆工作。",
+        "Welcome! Everything starts with a session: Kokpit works in a topic, with its memory, on your server.": "欢迎！一切从会话开始：Kokpit 在你的服务器上、在一个主题中带着它的记忆工作。",
         "today": "今天",
         "tomorrow": "明天",
     },
@@ -488,7 +488,7 @@ _T = {
         "4 short lessons, at your pace": "短いレッスン 4 つ、自分のペースで",
         "Add a starter project": "スタータープロジェクトを追加",
         "Online store, creator, freelance... ready to use": "オンラインストア、クリエイター、フリーランス…すぐに使えます",
-        "Welcome! Everything starts with a session: Claude works in a topic, with its memory, on your server.": "ようこそ！すべてはセッションから始まります。Claude はあなたのサーバー上で、トピックの中で、メモリを持って作業します。",
+        "Welcome! Everything starts with a session: Kokpit works in a topic, with its memory, on your server.": "ようこそ！すべてはセッションから始まります。Kokpit はあなたのサーバー上で、トピックの中で、メモリを持って作業します。",
         "today": "今日",
         "tomorrow": "明日",
     },
@@ -1055,7 +1055,7 @@ _EXAMPLES = {
         ("star", "Le ultime recensioni dei clienti", "Google, Trustpilot, store di app…",
          "Aggiungi un widget alla dashboard con le ultime recensioni dei clienti e il voto medio. "
          "Chiedimi dove sono le mie recensioni."),
-        ("sparkles", "Qualcos'altro…", "Descrivilo, Harness fa le domande giuste",
+        ("sparkles", "Qualcos'altro…", "Descrivilo, Kokpit fa le domande giuste",
          "Vorrei un nuovo widget sulla mia dashboard. Fammi le domande che ti servono per crearlo."),
     ],
     "pt": [
@@ -1071,7 +1071,7 @@ _EXAMPLES = {
         ("star", "Minhas avaliações mais recentes", "Google, Trustpilot, lojas de apps…",
          "Adicione um widget ao painel com as avaliações mais recentes dos meus clientes e a nota média. "
          "Pergunte onde ficam minhas avaliações."),
-        ("sparkles", "Outra coisa…", "Descreva, o Harness faz as perguntas certas",
+        ("sparkles", "Outra coisa…", "Descreva, o Kokpit faz as perguntas certas",
          "Quero um novo widget no meu painel. Faça as perguntas de que você precisa para criá-lo."),
     ],
     "zh": [
@@ -1130,13 +1130,13 @@ _CUSTOMIZE_TEXT = {
                     "Bestellverfolgung …): [so geht's](/x/pages).",
            "hide": "Blende diese Karte mit **Layout bearbeiten** aus."},
     "it": {"intro": "**Questa dashboard si costruisce parlando.** In qualsiasi sessione, chiedi \"aggiungi un widget "
-                    "che mostri…\": Harness lo scrive nelle tue estensioni, compare qui e gli aggiornamenti non lo "
+                    "che mostri…\": Kokpit lo scrive nelle tue estensioni, compare qui e gli aggiornamenti non lo "
                     "toccano mai. Provane uno:",
            "pages": "Ti serve più di una card? Chiedi una pagina intera (un elenco clienti, il monitoraggio degli "
                     "ordini…): [scopri come](/x/pages).",
            "hide": "Nascondi questa card con **Modifica layout**."},
     "pt": {"intro": "**Este painel se constrói conversando.** Em qualquer sessão, peça \"adicione um widget que "
-                    "mostre…\": o Harness o escreve nas suas extensões, ele aparece aqui e as atualizações nunca "
+                    "mostre…\": o Kokpit o escreve nas suas extensões, ele aparece aqui e as atualizações nunca "
                     "mexem nele. Experimente um:",
            "pages": "Precisa de mais que um card? Peça uma página inteira (uma lista de clientes, um acompanhamento de "
                     "pedidos…): [veja como](/x/pages).",

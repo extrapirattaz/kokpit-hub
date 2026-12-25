@@ -3,13 +3,15 @@
   GET  /api/engines                    the active engine, every engine of the matrix: its capabilities, installed and
                                        pinned version, settings {model, small_model, favorites}, the providers it
                                        accepts (connected or not), `ready` and what it `needs`
-  PUT  /api/engines                    {engine?, settings?: {id: {model?, small_model?, favorites?}}} - `engine`
+  PUT  /api/engines                    {engine?, auto_update?, settings?: {id: {model?, small_model?, favorites?}}} - `engine`
                                        switches the whole of Harness (409 `not_ready` when it lacks something)
   GET  /api/engines/{id}/impact        what switching to it would refuse (plan mode, agents, modes it cannot do)
   GET  /api/engines/models             the chat's model list for the active engine (?engine= another): its own
                                        models and the favourites chosen in Settings -> Engine, by provider
   GET  /api/engines/{id}/catalog       every model it could run (to pick favourites), by provider
   POST /api/engines/{id}/install       install (or move to) the pinned version - a few minutes (download)
+  POST /api/engines/{id}/update        its publisher's newest version, once it did a whole turn (harness_update.py)
+  POST /api/engines/{id}/check         one whole turn of the version installed: `update.tested`
   POST /api/engines/codex/login        start `codex login --device-auth` (ChatGPT plan): {state, url, code}
   GET  /api/engines/codex/login        where it is: waiting (url + code to enter) | done | failed (error)
   DELETE /api/engines/codex/login      cancel a sign-in waiting for its code
@@ -31,7 +33,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from .. import bus, config, engines, fallback, providers
+from .. import bus, config, engines, fallback, harness_update, providers
 from ..engines import accounts
 from ..security import no_cloud, require_auth
 
@@ -71,6 +73,9 @@ def _engine(eid: str, cfg: dict, keys: set[str]) -> dict:
     mod = engines.module(eid)
     if mod is not None and hasattr(mod, "info"):
         out.update(mod.info(cfg, keys))
+    if out["pinned"]:
+        out["pinned"] = harness_update.wanted(eid, out["pinned"])
+    out["update"] = harness_update.public(eid, out["installed"], out["pinned"])
     out["login"] = "device" if hasattr(mod, "login_device") else ""     # /api/engines/<id>/login
     out["accounts"] = accounts.supported(eid)                          # several subscription accounts: /accounts
     out["account_count"] = accounts.count(eid)
@@ -135,6 +140,7 @@ class EnginesIn(BaseModel):
     engine: Optional[str] = Field(None, max_length=40)
     settings: Optional[dict[str, EngineSettingsIn]] = None
     fallback: Optional[list[str]] = Field(None, max_length=fallback.MAX_CHAIN)   # [] = no fallback (the default)
+    auto_update: Optional[bool] = None                 # the harnesses but Claude Code (its own setting): harness_update.py
 
 
 @router.put("")
@@ -153,6 +159,8 @@ async def put_engines(body: EnginesIn):
                 fallback.check_known(changes["engine_fallback"])
             except fallback.FallbackError as e:
                 raise HTTPException(400, detail={"error": "bad_fallback", "message": str(e)}) from None
+        if body.auto_update is not None:
+            changes["harness_auto_update"] = body.auto_update
         to = body.engine if body.engine is not None and body.engine != engines.active(config.load_config()) else None
         if to is not None:                             # checked with the new settings, before any of them is written
             try:
@@ -171,8 +179,8 @@ async def put_engines(body: EnginesIn):
 def _agent_refused(eid: str, a: dict, cfg: dict) -> str:
     """Why an agent's runs would be refused on `eid` (engines.unsupported, as the runner asks it)."""
     from .. import agent_guard
-    mode = str(a.get("permission_mode") or cfg.get("permission_mode") or "bypass")
-    mode = "acceptEdits" if mode == "sandbox" else mode
+    mode = str(a.get("permission_mode") or cfg.get("permission_mode") or "auto")
+    mode = "bypass" if mode in ("auto", "sandbox") else mode
     if a.get("approvals"):
         mode = "default"
     if a.get("sandbox"):
@@ -184,7 +192,7 @@ def _agent_refused(eid: str, a: dict, cfg: dict) -> str:
 
 def _mode_refused(eid: str, m: str) -> str:
     """Why a topic's permission mode would be refused on `eid` (as the runner asks it: `ask` = default + approvals)."""
-    return engines.unsupported(eid, mode="default" if m == "ask" else m, approvals=m == "ask", sandbox=m == "sandbox")
+    return engines.unsupported(eid, mode={"ask": "default", "auto": "bypass", "sandbox": "bypass"}.get(m, m), approvals=m == "ask")
 
 
 def impact(eid: str) -> dict:
@@ -210,7 +218,7 @@ def impact(eid: str) -> dict:
             out["agents"] += 1
         elif _agent_refused(eid, a, cfg):
             out["agents_boxed"] += 1
-    modes = {str(cfg.get("permission_mode") or "bypass")}
+    modes = {str(cfg.get("permission_mode") or "auto")}
     root = config.workspace()
     for d in sorted(root.glob("projects/*/topics/*")):
         if d.is_dir():
@@ -303,12 +311,45 @@ async def install(eid: str):
         if eid in _installing:
             raise HTTPException(409, detail={"error": "busy", "message": "Already installing"})
         _installing.add(eid)
-    try:
-        ok, msg = await asyncio.to_thread(engines.install, eid)
-    finally:
-        _installing.discard(eid)
+
+    def run() -> tuple[bool, str]:                       # frees its place itself: the page may be closed before the end
+        try:
+            ok, msg = engines.install(eid)
+            if ok and eid in harness_update.CHECKED:
+                harness_update.check(eid)
+            return ok, msg
+        finally:
+            _installing.discard(eid)
+            bus.invalidate("engines")
+    ok, msg = await asyncio.to_thread(run)
     if not ok:
         raise HTTPException(502, detail={"error": "install_failed", "message": msg})
+    return await asyncio.to_thread(_state)
+
+
+@router.post("/{eid}/check")
+async def check(eid: str):
+    """One whole turn of the harness installed on this server, on a model made for it (harness_check.py): seconds."""
+    if eid not in harness_update.CHECKED:
+        raise HTTPException(400, detail={"error": "bad_engine", "message": "Nothing to check for this engine"})
+    await asyncio.to_thread(harness_update.check, eid)
+    return await asyncio.to_thread(_state)
+
+
+@router.post("/{eid}/update")
+async def update(eid: str):
+    """The publisher's newest version, now: it takes the place of the one in use only if it does a whole turn."""
+    if eid not in harness_update.UPDATED:
+        raise HTTPException(400, detail={"error": "bad_engine", "message": "Nothing to update for this engine"})
+    v = await asyncio.to_thread(harness_update.latest_version, eid)
+    if not v:
+        raise HTTPException(502, detail={"error": "no_version", "message": "Its publisher does not answer"})
+    try:
+        why = await asyncio.to_thread(harness_update.update, eid, v)
+    except harness_update.UpdateError as e:
+        raise HTTPException(409, detail={"error": "busy", "message": str(e)}) from None
+    if why:
+        raise HTTPException(502, detail={"error": "not_compatible", "message": f"{v} does not work with Kokpit Hub yet: {why}"})
     return await asyncio.to_thread(_state)
 
 

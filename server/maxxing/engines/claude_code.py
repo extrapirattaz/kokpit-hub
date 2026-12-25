@@ -25,7 +25,7 @@ def info(cfg: dict, keys: set[str]) -> dict:
     via = engines.provider_of(engines.settings_of(cfg, "claude-code")["model"])
     if not method and via and providers.connected(cfg, via):
         method = via                         # no Claude account: its default model goes through another provider
-    there = installed()
+    there = version() if installed() else None
     return {"installed": there, "pinned": PIN, "signed_in": signed,
             "needs": [n for n, missing in (("install", not there), ("signin", not method)) if missing]}
 
@@ -36,6 +36,21 @@ def installed() -> bool:
     import shutil
     from maxxing.sessions import spawn
     return shutil.which(claude_bin(), path=spawn.base_env()["PATH"]) is not None
+
+
+def version() -> str:
+    from maxxing.engines import helper
+    return helper.version_of(claude_bin()) or "?"        # (there, but it does not start)
+
+
+def install() -> tuple[bool, str]:
+    """Anthropic's own build, the one of deps.toml checked by its SHA-256. It updates itself from then on."""
+    from maxxing import deps
+    try:
+        r = deps.update(["claude"], log=lambda line: None)[0]
+    except deps.DepError as e:
+        return False, str(e)
+    return r["result"] != "failed", r["text"]
 
 
 # ==== accounts (engines/accounts.py, docs/dev/ENGINES.md "Accounts") =================================================
@@ -114,11 +129,12 @@ import math as _math        # noqa: E402
 import os as _os            # noqa: E402
 import re as _re            # noqa: E402
 
+from maxxing import providers as _providers   # noqa: E402
 from maxxing.engines import contract as C   # noqa: E402
 
 ID, LABEL = "claude-code", "Claude Code"
 SUBSCRIPTION = {"id": "claude", "label": "Claude subscription", "quota": "claude", "url": "https://claude.ai"}
-PROVIDERS = ("openrouter", "ollama", "delta")        # key providers it accepts (providers.KEY_PROVIDERS)
+PROVIDERS = ("openrouter", *_providers.LOCAL_PROVIDER_IDS)        # key providers it accepts (providers.KEY_PROVIDERS)
 FALLBACK_MODELS = (("claude-opus-5-5", "Opus 5.5"), ("claude-sonnet-5-5", "Sonnet 5.5"),
                    ("claude-haiku-5-5", "Haiku 5.5"))   # offered when its list of models cannot be read
 REVIEW_MODELS = {"haiku": "claude-haiku-5-5", "sonnet": "claude-sonnet-5-5"}   # memory review: an alias -> a pinned id
@@ -187,21 +203,31 @@ CAPS: dict = {
     "acceptEdits", "default", "plan", "sandbox", "ask"], "sandbox": "native", "memory": "native", "skills":
     True, "mcp": True, "cost": "reported", "quotas": True, "effort": ["low", "medium", "high", "xhigh", "max"],
     "models": "default", "images": True, "thinking": True, "agents": True, "oneshot": True,
-    "via": ["openrouter", "ollama", "delta"],
+    "via": list(PROVIDERS),
     "subagents": True, "ask_user": True, "voice": True,
+    "permissions": [
+        # its own `auto` has Anthropic's service check each action, and refuses the rest with a local model: here the
+        # conversation's model does it (approval_mcp.judge), through the tool Claude Code asks before a command
+        {"id": "auto", "name": "Auto", "kind": "auto", "asks": True, "judge": True, "default": True,
+         "cli": ["--permission-mode", "acceptEdits"]},
+        {"id": "bypassPermissions", "name": "Bypass permissions", "kind": "full", "cli": ["--dangerously-skip-permissions"]},
+        {"id": "acceptEdits", "name": "Accept edits", "kind": "edits", "asks": True, "cli": ["--permission-mode", "acceptEdits"]},
+        {"id": "manual", "name": "Manual", "kind": "ask", "asks": True, "cli": ["--permission-mode", "manual"]},
+        {"id": "dontAsk", "name": "Don't ask", "kind": "refuse", "cli": ["--permission-mode", "dontAsk"]},
+    ],
 }
 
 # ---- the process: executable, environment, flags that belong to Claude Code only ----------------------------------
 TUNING_ENV = ("CLAUDE_CODE_EFFORT_LEVEL", "MAX_THINKING_TOKENS", "CLAUDE_CODE_PROMPT_CACHE_TTL",
               "CLAUDE_CODE_SUBAGENT_PROMPT_CACHE_TTL", "CLAUDE_CODE_SUBAGENT_EFFORT", "FORCE_PROMPT_CACHING_5M",
               "ENABLE_PROMPT_CACHING_1H", "DISABLE_PROMPT_CACHING", "ENABLE_TOOL_SEARCH",
-              "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "BASH_MAX_OUTPUT_LENGTH",
+              "CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS", "BASH_MAX_OUTPUT_LENGTH", "CLAUDE_CODE_MCP_STARTUP_WAIT_MS",
               "CLAUDE_CODE_AUTO_COMPACT_WINDOW", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC")  # never secrets: shown in `ps`
 # What the runner unit receives besides the generic names (engines.forwarded_env)
 FORWARDED_ENV = ("MAXXING_CLAUDE_BIN", "FAKE_CLAUDE_DIR") + TUNING_ENV
-# Characters of a Bash command's output Claude keeps (Claude Code's own default is 30 000): every byte stays in the
-# conversation and is re-sent on each later call; the end of a longer output is cut, Claude sees it was cut.
-BASH_OUTPUT_MAX = 15000
+# How long a conversation's first message waits for its MCP servers (ms); a slower one joins later. Claude Code's own
+# 30 s is what one server that never answers costs every new conversation (measured 31.8 s, then 5.5 s with 4000).
+MCP_WAIT_MS = 5000
 # Claude Code's own compaction inside a turn (between tool calls): it starts about 43k tokens below the window it is
 # given (measured with a 100k window: compacted at ~57k), so the window is the session threshold + this margin - a
 # long turn is summarized near `auto_compact_tokens` too, instead of growing up to ~1M.
@@ -250,11 +276,13 @@ def account_env(secrets: dict | None = None) -> dict[str, str]:
     return {**config_env(), **credentials_env(secrets)}
 
 
-def permission_args(mode: str) -> tuple[list[str], dict[str, str]]:
+def permission_args(mode: str, native: str = "") -> tuple[list[str], dict[str, str]]:
     """CLI flags + env for a permission mode (bypass | sandbox | acceptEdits | default | ask). `ask` = default + the
     approval tool (runner.approval_config): what is not pre-allowed waits for the user's Allow / Deny instead of being
     refused. `sandbox` = acceptEdits + Claude Code's sandbox around the topic (agent_guard.topic_policy) + the
-    approval tool for what leaves it."""
+    approval tool for what leaves it. `native`: one of its own modes (CAPS `permissions`), as it is."""
+    if native and native != "bypassPermissions":
+        return ["--permission-mode", "acceptEdits" if native == "auto" else native], {}
     if mode in ("acceptEdits", "sandbox"):
         return ["--permission-mode", "acceptEdits"], {}
     if mode in ("default", "ask"):
@@ -369,7 +397,7 @@ def claude_env(extra: dict | None = None, permission_mode: str = "bypass", keys:
     env = spawn.base_env()
     config_env(env)
     cfg = config.load_config()
-    env.setdefault("BASH_MAX_OUTPUT_LENGTH", str(BASH_OUTPUT_MAX))
+    env.setdefault("CLAUDE_CODE_MCP_STARTUP_WAIT_MS", str(MCP_WAIT_MS))
     if cfg.get("claude_quiet_start", True):
         env.setdefault(QUIET_START_ENV, "1")
     env.update(spawn.vault_env(keys=keys, path=path))
@@ -586,9 +614,9 @@ def _system(ev: dict) -> list[dict]:
     if sub == "ui_status" and str(ev.get("text") or "").strip():     # a plugin's line under the conversation
         return [C.ev("note", text=_plain(ev["text"]), level="info", plugin=str(ev.get("plugin") or "")[:80])]
     if sub == "compact_boundary":
-        return [C.ev("note", text="Harness compacted its context automatically.", level="info")]
+        return [C.ev("note", text="Kokpit compacted its context automatically.", level="info")]
     if sub == "status" and ev.get("status") == "compacting":    # the start: a summary that may take a minute
-        return [C.ev("note", text="Harness is compacting its context…", level="info", compacting=True)]
+        return [C.ev("note", text="Kokpit is compacting its context…", level="info", compacting=True)]
     if sub == "status" and (ev.get("compact_result") == "failed" or ev.get("compact_error")):
         why = str(ev.get("compact_error") or "").strip()[:300]
         return [C.ev("note", text="Compaction failed" + (f": {why}" if why else "."), level="warn")]
@@ -1111,7 +1139,7 @@ class Driver(C.Engine):
         from maxxing import config, engines, providers
         cfg = config.load_config()
         b = [*engines.command(self.id), "-p", "--output-format", "stream-json", "--verbose"]
-        b += permission_args(spec.mode)[0] + settings_args(turn_settings(spec.policy, cfg))
+        b += permission_args(spec.mode, spec.native)[0] + settings_args(turn_settings(spec.policy, cfg))
         # one flag only: Claude Code keeps the last of several
         b += ["--append-system-prompt", "\n\n".join(
             x for x in ("" if cfg.get("background_agents") else FOREGROUND_AGENTS, spec.system) if x)]

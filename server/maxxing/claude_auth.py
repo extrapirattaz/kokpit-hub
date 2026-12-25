@@ -60,9 +60,9 @@ def auth_method() -> tuple[str | None, str]:
     if not providers.CLOUD_ACCOUNTS:
         return None, "Not used: Kokpit Hub is 100 % local"
     if config.get_secret("claude_oauth_token"):
-        return "oauth_token", "Long-lived token stored in Harness Maxxing"
+        return "oauth_token", "Long-lived token stored in Kokpit Hub"
     if config.get_secret("anthropic_api_key"):
-        return "api_key", "API key stored in Harness Maxxing"
+        return "api_key", "API key stored in Kokpit Hub"
     f = credentials_file()
     if f.is_file():
         sub = plan_name()

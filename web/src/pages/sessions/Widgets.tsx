@@ -16,9 +16,10 @@ function shortModel(id: string): string {
   return id.includes('/') ? id.split('/').pop() || id : id
 }
 
-/** Family aliases follow resolved versions; pinned model ids still compare exactly. */
+/** Family aliases follow resolved versions; pinned model ids still compare exactly (a local server answers with its own
+ *  name for the model: `essai` for `ollama/essai`). */
 function matchesModel(real: string, chosen: string): boolean {
-  return real === chosen || (['sonnet', 'opus', 'haiku'].includes(chosen) && real.startsWith(`claude-${chosen}-`))
+  return real === chosen || chosen.endsWith(`/${real}`) || (['sonnet', 'opus', 'haiku'].includes(chosen) && real.startsWith(`claude-${chosen}-`))
 }
 
 /** Context size from which switching the model asks first: each model has its own prompt cache, so the new one
@@ -76,7 +77,10 @@ export function ModelPicker({
   engine,
   onEngine,
   lastEngine,
+  only,
 }: {
+  /** The harnesses of the computer it runs on (PlacePicker), instead of this server's. */
+  only?: string[] | null
   /** The engine that answered the last turn (Session.engine): when the next turns run on another one, the button
    *  shows what comes next, not the model of an engine that is no longer the session's. */
   lastEngine?: string
@@ -108,9 +112,9 @@ export function ModelPicker({
   const { caps } = eng
   const { data: all_engines } = useEngines()
   // the engines that can answer now; a choice is only offered when there is one to make
-  const ready = (all_engines?.engines || []).filter((e) => e.ready || e.id === eng.id)
+  const ready = (all_engines?.engines || []).filter((e) => (only ? only.includes(e.id) : e.ready || e.id === eng.id))
   // (a session with its own engine can always come back to following Harness's, even when it is the only one ready)
-  const engines = onEngine && (ready.length > 1 || !!engine) ? ready : []
+  const engines = onEngine && (ready.length > 1 || !!engine || only) ? ready : []
   const confirmSwitch = async () => {
     const ctx = contextTokens ?? 0
     if (!real || ctx < SWITCH_WARN_TOKENS) return true
@@ -264,8 +268,8 @@ export function CompactGauge({ tokens, window: reported, model, realModel, setti
   if (!tokens) return <ContextMenu model={ref} />
   const windows = Object.fromEntries((claude?.models || []).map((m) => [m.id, m.context_window]))
   const win = own?.window || windowOf(tokens, reported, { chosen: model || claude?.default_model || null, real: realModel, windows })
-  // `setting`: the session's own threshold (Jarvis); else the one chosen for this model, else the general one
-  const at = setting == null && own?.choice ? own.at : compactAt(setting ?? claude?.auto_compact_tokens, win)
+  // `setting`: the session's own threshold (Jarvis); else this model's as the server says it (kokpit_window), else the general one
+  const at = (setting == null ? own?.at : null) ?? compactAt(setting ?? claude?.auto_compact_tokens, win)
   const max = at ?? win
   const pct = Math.round(Math.min(1, tokens / max) * 100)
   const tip = at

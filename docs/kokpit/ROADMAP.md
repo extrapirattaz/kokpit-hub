@@ -22,6 +22,9 @@ serves the shipped build.
 | 13 | One app: a single menu (Home, Talk, Projects, Mixte, Agents, People, Machines, Local models, Files); guides, tours, starter packs, topics, newsletters, Telegram and extension widgets removed; onboarding in 3 steps | `web/src/components/shell/`, `web/src/features/kokpit/`, `web/src/pages/` | done |
 | 14 | Projects = a server folder linked to a KNO project (one-click KNO connection), local models in every conversation and in Mixte, owner's name, e-mail and phone kept on the server and told to local models only | `kokpit_projects.py`, `api/kokpit.py`, `sessions/runner.py`, `api/engines.py` | done |
 | 15 | Project mode: one tab per project, its folder kept the same on every computer, two helpers (ideas, questions about the project) | `web/src/features/kokpit/projectMode.ts`, `ModeBar.tsx`, `ProjectPage.tsx`, `kokpit_project_tools.py` | done |
+| 16 | 1.0: first start in a few screens, each harness's own permissions, harnesses on a Windows computer, sync per project, one-button import, new versions of the harnesses tried before they are used | `kokpit_first.py`, `pc_run.py`, `harness_check.py`, `harness_update.py`, `web/src/pages/onboarding/FirstSteps.tsx` | done |
+| 17 | Harnesses on a Mac or another Linux computer (only Windows today) | `devices/runs.py`, `link/run.go` | to do |
+| 18 | Signed Windows program | `apps/windows` | to do: needs a certificate |
 
 Members are kept outside the control room on purpose (own cookie, own routes) instead of filtering the owner's routes:
 a route added upstream cannot open by mistake. If members ever need agent sessions, they need a session confined to

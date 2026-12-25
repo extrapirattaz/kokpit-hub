@@ -114,7 +114,7 @@ async def post_password(address: str, body: PasswordIn):
 async def get_password(address: str):
     pw = await _run(mailserver.mailbox_password, address)
     if pw is None:
-        raise HTTPException(404, {"error": "not_found", "message": "Harness does not keep this mailbox's password"})
+        raise HTTPException(404, {"error": "not_found", "message": "Kokpit does not keep this mailbox's password"})
     return {"password": pw}
 
 

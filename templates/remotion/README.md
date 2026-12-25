@@ -1,4 +1,4 @@
-# Remotion starter (shipped with Harness Maxxing)
+# Remotion starter (shipped with Kokpit Hub)
 
 Copied by the `video-motion-design` skill into a topic folder. The installer prepared Node.js and the
 npm cache, so `npm install` is quick and offline-friendly; `remotion.config.js` renders with the server's

@@ -21,7 +21,7 @@ type request struct {
 	T  string          `json:"t"`
 	ID json.RawMessage `json:"id,omitempty"`
 
-	// access: accepted in Harness Maxxing, and what Claude may do
+	// access: accepted in Kokpit Hub, and what Claude may do
 	OK   *bool  `json:"ok"`
 	Mode string `json:"mode"`
 	// display: the screen to use (index in hello.screens); watch: someone watches the live view
@@ -151,7 +151,7 @@ func (a *agent) serve(r request) map[string]any {
 	case screenReq[t] && !a.fn.allowed("screen"): // turned off on this computer: whatever the server says
 		err = &opError{"off", "the Screen function is turned off on this computer (harness-link allow screen turns it on)"}
 	case acting[t] && a.viewOnly(): // defence in depth: the server refuses these too
-		err = &opError{"view_only", "this computer is View only (or not accepted yet) in Harness Maxxing: Claude can look, not act"}
+		err = &opError{"view_only", "this computer is View only (or not accepted yet) in Kokpit Hub: Kokpit can look, not act"}
 	case t == "shot":
 		a.screenForShot(r)
 		var s *shotResult

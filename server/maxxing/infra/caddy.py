@@ -229,9 +229,9 @@ def add_site(name: str, root: str | None = None, port: int | None = None, host: 
     meta = f"{HEADER} name={name} kind={kind}" + (f" project={project}" if project else "")
     if not host:
         if name in reserved():
-            raise CaddyError(f"/{name} is used by Harness itself: pick another name", "reserved_name")
+            raise CaddyError(f"/{name} is used by Kokpit itself: pick another name", "reserved_name")
         if not harness_site().exists() or not hh:
-            raise CaddyError("path sites need Harness served by Caddy on a domain (Settings -> System -> Public URL); "
+            raise CaddyError("path sites need Kokpit served by Caddy on a domain (Settings -> System -> Public URL); "
                              "give the site its own host with --host instead", "no_harness_site")
         if any(s.get("host") == hh and (s.get("path") or "").rstrip("/") == f"/{name}" for s in _served()):
             raise CaddyError(f"https://{hh}/{name} is already served by another part of the Caddy configuration", "taken")
@@ -250,7 +250,7 @@ def add_site(name: str, root: str | None = None, port: int | None = None, host: 
         if not HOST_RE.match(host):
             raise CaddyError(f"{host} is not a valid host name", "invalid_host")
         if host == hh:
-            raise CaddyError("that is the address of Harness itself: use a path site (no --host)", "taken")
+            raise CaddyError("that is the address of Kokpit itself: use a path site (no --host)", "taken")
         if any(s.get("host") == host for s in _served()):
             raise CaddyError(f"{host} is already served by the Caddy configuration", "taken")
         f = sites_dir() / f"{name}.caddy"

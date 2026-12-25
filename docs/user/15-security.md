@@ -3,32 +3,30 @@ section: Reference
 ---
 # Security
 
-Harness Maxxing gives a browser (and a Telegram chat) control over Claude Code on your server.
+Kokpit Hub gives a browser (and a Telegram chat) control over Claude Code on your server.
 Read this page once.
 
-## What Claude may do on the server (permission mode)
+## What Kokpit may do on the server (permission mode)
 
-**A new installation works in the sandbox by default.** A session works without asking inside
-its topic folder; its commands cannot write elsewhere nor read the server's keys, the SSH keys or the rest of the
-home folder; what has to leave the topic (installing a package, a service, another folder) arrives as an Allow /
-Deny request, and **Full access** on that request gives the topic full rights for good. The topics of the `system`
-project keep full access: that is where Harness repairs, updates and changes itself. When the sandbox cannot start
-on a server (no bubblewrap, an AppArmor profile in the way), the installation keeps full access, warns at its end and `maxxing doctor`
-warns until you pick a mode in Settings → Claude → Permissions (`maxxing agents sandbox-setup`, as root, makes the sandbox start).
+**By default, each harness works in its own automatic mode.** It reads, writes, runs commands and installs what the work
+needs by itself, and stops to ask you before what looks risky - see [Harnesses](engines). It works on the computer itself,
+with the rights of the account the server runs under: the automatic mode is a careful assistant, **not a wall**. A model can
+be wrong, and a script can hide what it does. For text you do not trust, choose a stricter mode, or a Chat in a temporary
+environment.
 
-**A server that was installed before this default keeps the mode it had** (full access, unless you changed it): nothing switches by
-itself. `maxxing doctor` shows the mode in use; Settings → Security changes the default, a topic's
-menu → Permissions changes one topic.
+The shield under the message box changes one conversation. A topic's menu → **Permissions** changes one topic, **Settings →
+Security** changes the default, `maxxing doctor` shows it. Never allowed without you, whatever the mode: administrator commands
+(`sudo`...), until **Allow everything** is on for that conversation.
 
 ### Full access (bypass mode)
 
-**Sessions, Claude jobs and shell jobs run as root, with full rights on the server.** In this mode `claude` runs
-with `--dangerously-skip-permissions`: Claude can read and change any file (your secrets, SSH keys, other sites'
+**Sessions, Kokpit jobs and shell jobs run as root, with full rights on the server.** In this mode `claude` runs
+with `--dangerously-skip-permissions`: Kokpit can read and change any file (your secrets, SSH keys, other sites'
 data), install software, change the firewall, start or stop services and run any command, without asking.
 That is what makes unattended work, crons, server administration and phone conversations possible – and why
-we recommend **a server dedicated to Harness Maxxing**, with no other critical service or data on it.
+we recommend **a server dedicated to Kokpit Hub**, with no other critical service or data on it.
 
-**The risks:** a malicious instruction hidden in content Claude reads (a web page, an e-mail, a document, a
+**The risks:** a malicious instruction hidden in content Kokpit reads (a web page, an e-mail, a document, a
 forwarded message, a webhook) can make it act on the whole server; so can a mistake. Anyone who gets into the UI
 or your Telegram chat gets the same power. Nothing on the server (deny rules, "Protect the secrets") stops
 code that runs as root on purpose.
@@ -40,8 +38,8 @@ the only extra place a member may write is the group's shared folder (turn off "
 that read outside content: a hand-over then asks for your OK before risky actions).
 
 **What limits it:**
-- **Permission modes, per topic and per job** (the real limit): `bypass` (no questions), `sandbox`
-  (free inside the topic folder, see below; the default of a new installation), `acceptEdits` (edits files, refuses commands), `ask` (asks you before anything but reading: **Allow** / **Deny** in the
+- **Permission modes, per topic and per job** (the real limit): `auto` (the harness's own automatic
+  mode, the default), `bypass` (no questions), `acceptEdits` (edits files, refuses commands), `ask` (asks you before anything but reading: **Allow** / **Deny** in the
   session, the notifications or Telegram), `default` (refuses edits and commands). Whatever the mode, a session in plan mode reads only and proposes a
   plan (see [Sessions](sessions)). Set them for the whole server (Settings -> Engine), a topic (topic menu -> **Permissions**) or a
   scheduled job. Put every topic and job that reads untrusted content in a stricter mode. A topic whose mode cannot be
@@ -52,33 +50,18 @@ that read outside content: a hand-over then asks for your OK before risky action
 
 A stricter mode costs refused actions in web sessions. See [Settings and keys](settings-and-keys).
 
-**The `sandbox` mode** keeps the comfort of full access for the work of one topic, without giving the server
-away. Claude asks nothing while it stays in the topic: commands write in the topic folder only (and the separate
-copy of a session), cannot read the server's keys, the SSH keys nor the rest of the home folder, and reach any
-website. The files that decide what the topic may do (its permission mode, its MCP servers, its agents) cannot be
-changed from inside. What has to leave the topic - install a package, restart a service, write in another
-folder, most `maxxing` commands - is asked to you first (**Allow** / **Deny**, in the session, the notifications
-or Telegram). **Full access** on that request allows it and switches the topic to `bypass` from its next
-message: one click for the topics that administer the server. It uses the same sandbox as the agents (bubblewrap;
-`maxxing agents sandbox-setup` installs what is missing). Limits to know: the keys of Settings -> Keys are still
-given to the session as environment variables, so a script of the topic can use them - limit a key to the projects
-or topics that need it (**Topics** in the key's dialog, see [Settings and keys](settings-and-keys)) and the others never
-receive it; and a scheduled job in this
-mode waits for an answer nobody may give, so choose it for jobs that stay inside their topic.
-
-Treat anything you paste into a session (documents, web pages, emails) as instructions Claude may
+Treat anything you paste into a session (documents, web pages, emails) as instructions Kokpit may
 follow: do not feed it untrusted content with the bypass mode on. Topics and jobs that read the web, e-mails or
 forwarded messages are the ones to put in a stricter mode.
 
-**Protect the secrets** (Settings -> Security, on by default) makes Claude's tools refuse to read or edit
-`secrets.json`, `~/.ssh`, the Harness SSH key of your other servers, Claude Code's sign-in
-(`~/.claude/.credentials.json`) and the Harness Browser's profiles (the cookies of the sites you signed in to), in
+**Protect the secrets** (Settings -> Security, on by default) makes Kokpit's tools refuse to read or edit
+`secrets.json`, `~/.ssh`, the Kokpit SSH key of your other servers, Claude Code's sign-in
+(`~/.claude/.credentials.json`) and the Kokpit Browser's profiles (the cookies of the sites you signed in to), in
 every mode **when the engine has built-in rules** (Claude Code). It is a speed bump, not a wall: a script written on
-purpose to open the file still can. **Codex and OpenCode have no such rules** and Harness does not write any into
-them: outside **Sandbox** mode they do not apply Protect the secrets or any deny rule (a note says so once per
-session); inside the Sandbox, Harness's own walls hide the vault, the secret files and the Harness SSH key from them
-(their `maxxing` commands still reach them), and `~/.ssh` stays readable so that git and ssh work. On those engines,
-use the Sandbox for any topic or agent that reads untrusted content or handles secrets (see [Engines](engines)).
+purpose to open the file still can. **Codex and OpenCode have no such rules** and Kokpit does not write any into
+them: they do not apply Protect the secrets or any deny rule (a note says so once per
+session), except in a protected agent, whose walls hide the vault, the secret files and the Hub's SSH key. On those harnesses,
+use a protected [agent](agents#free-or-protected-sandbox) for work that reads untrusted content or handles secrets.
 
 ## Who can reach the UI
 
@@ -96,7 +79,7 @@ The installer hardens the server (step "Server security"; `bash /opt/claude-maxx
 
 - **Firewall (ufw)**: everything incoming is refused except SSH (the ports sshd really listens on
   are detected first, so you are never locked out), 80/443 in domain mode and the `tailscale0`
-  interface in Tailscale mode. This matters here: if Claude starts a dev server or a quick file
+  interface in Tailscale mode. This matters here: if Kokpit starts a dev server or a quick file
   server on `0.0.0.0`, it stays private. To publish something on purpose: `ufw allow 3000/tcp`.
   Skip the firewall with `FIREWALL=0` (e.g. your provider's firewall already does the job).
   On a server already in use the default (`FIREWALL=auto`) is careful: the firewall is not turned on
@@ -133,7 +116,7 @@ The installer hardens the server (step "Server security"; `bash /opt/claude-maxx
   log, read-only cgroups, no set-uid files, a cap on processes). They live in
   `/etc/systemd/system/claude-maxxing.service.d/10-hardening.conf`. Installs older than 2.0.0a32 get
   it with `maxxing harden` (restarts the service; if it does not come back, the change is undone);
-  `maxxing harden --undo` removes it. The service still runs as root: Claude sessions run in their own
+  `maxxing harden --undo` removes it. The service still runs as root: Kokpit sessions run in their own
   units and are not limited by it (they get the lighter protections described at the top of this page).
 
 Recommended on top: SSH keys instead of passwords (`PasswordAuthentication no` once your key works).
@@ -150,7 +133,7 @@ Recommended on top: SSH keys instead of passwords (`PasswordAuthentication no` o
 - **Session cookie**: signed, `HttpOnly`, `SameSite=Strict`, `Secure` over HTTPS, valid 30 days.
   **Sign out** revokes that browser's cookie on the server too (a copied cookie stops working); your other
   browsers stay signed in. Live views already open in a signed-out browser (conversations, the dashboard's updates)
-  stop within 15 seconds; its open terminals and its live views of the Harness Browser and of your devices are
+  stop within 15 seconds; its open terminals and its live views of the Kokpit Browser and of your devices are
   closed at once (within 5 seconds when the change comes from a `maxxing` command). To sign out **every** browser,
   change the password (Settings, or `maxxing password`): the browser you change it from stays signed in.
 - **Signed-in devices** (Settings -> Security): the list of the browsers signed in - browser and system, the
@@ -179,7 +162,7 @@ Recommended on top: SSH keys instead of passwords (`PasswordAuthentication no` o
   send.
 - **Request size**: a request from a browser that is not signed in is refused before the server reads it
   (the sign-in form itself takes at most 64 kB), and signed-in requests are capped too (1 MB, more for the file
-  editor, messages to Claude and uploads), so nobody can fill the server's memory with a huge request. Live
+  editor, messages to Kokpit and uploads), so nobody can fill the server's memory with a huge request. Live
   views (open conversations, dashboard updates) are capped as well: 24 per browser, 96 in total; past that, a view
   retries a few seconds later.
 - **Throttling**: after a wrong password the next attempts are delayed (1, 2, 4, 8 s); after 8 wrong
@@ -195,7 +178,7 @@ Recommended on top: SSH keys instead of passwords (`PasswordAuthentication no` o
 
 The gateway answers only the chat linked with the one-time code, and only the Telegram account that opened
 the link. A chat linked without its owner (by hand, or by a very old version) answers nobody - `maxxing doctor`
-warns, link it again from Settings -> Telegram. Anyone with access to that Telegram account can drive Claude:
+warns, link it again from Settings -> Telegram. Anyone with access to that Telegram account can drive Kokpit:
 protect it (2-step verification).
 
 ## What is stored where
@@ -234,7 +217,7 @@ What it protects:
 What it does not protect:
 
 - **someone who is already root on the server** (or a session with full access): the key is on the machine so that
-  the server restarts alone, and `maxxing keys get NAME` answers root. Permission modes and the sandbox are what
+  the server restarts alone, and `maxxing keys get NAME` answers root. Permission modes are what
   limit a session, not this;
 - the Keys that are files (`secret-files/`), the Claude CLI's own credentials (`~/.claude/`) and the values given
   to sessions and jobs as environment variables: unchanged.
@@ -267,7 +250,7 @@ trash.
   directly in the files root, the home folder, the workspace root, `projects/`, a project or its `topics/` folder
   (or in a hidden folder) is shown alone: its images and styles next to it do not load - move it into its own
   folder.
-- **Ask Harness** on a notification opens a session in **plan mode**: Claude reads and explains, it changes nothing
+- **Ask Kokpit** on a notification opens a session in **plan mode**: Kokpit reads and explains, it changes nothing
   until you approve a plan - a webhook's text cannot make it act.
 - **Webhooks** refuse unknown links before reading anything, and any request over 1 MB.
 - **Import** never brings Claude Code settings, hooks, sub-agents or commands (`.claude/settings.json`,
@@ -275,8 +258,8 @@ trash.
 
 ## Extensions, skills and themes from other people
 
-A community extension's `api.py` runs inside the Harness server with its rights, and a skill is a set of instructions
-(and sometimes scripts) Claude follows: installing one is trusting its author. Before anything is copied,
+A community extension's `api.py` runs inside the Kokpit server with its rights, and a skill is a set of instructions
+(and sometimes scripts) Kokpit follows: installing one is trusting its author. Before anything is copied,
 `maxxing community check <folder or zip>` reads the package without running it and lists the code that would run on
 the server, the hosts it contacts, the keys and secret files it reads, the processes and downloads it starts and the
 paths outside its folder, with file and line. `maxxing community install` shows that report, asks (twice for
@@ -292,19 +275,13 @@ on, one line each, read from the same checks as `maxxing doctor`:
 
 - **two-step sign-in**: on (with Telegram, the authenticator app, and the recovery codes left) or off - then the
   password alone opens the server;
-- **permission mode**: sessions in a sandbox by default, or full access to the server;
+- **permission mode**: the automatic mode of each harness by default, or full access to the server;
 - **secrets**: stored in clear (mode 600) or sealed on disk;
 - **server**: firewall, fail2ban and automatic security updates;
 - **updates**: whether the signature of a new version is checked before it is installed;
 - **listen address**: this machine only (reached through the reverse proxy), or another address.
 
 A line that is not green says what to open or which command to run. The card only reads: it changes nothing.
-
-## Anthropic account
-
-Harness Maxxing runs the official Claude Code CLI with **your** account or API key on **your**
-server; it never shares or proxies credentials. Make sure your use complies with Anthropic's terms
-for your plan.
 
 ## Checklist
 

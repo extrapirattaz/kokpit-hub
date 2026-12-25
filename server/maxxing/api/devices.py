@@ -38,7 +38,7 @@ from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketDisconnect
 
 from .. import config, devices, downloads
-from ..devices import asks, dist, store, tools, turns
+from ..devices import asks, dist, runs, store, tools, turns
 from ..devices.hub import DeviceError, Offline, hub
 from ..security import COOKIE, client_key, cookie_valid, hold_socket, loopback, require_auth
 from .browser import LiveTokens
@@ -177,6 +177,33 @@ async def put_device(device_id: str, body: DeviceIn) -> dict:
     if body.mode is not None:                          # a function the new mode leaves out ends its streams at once
         await hub().functions_changed(device_id)
     return _view(dev)
+
+
+# ---- the harnesses installed on a computer (devices/runs.py) ----
+async def _there(fn, *a) -> dict:
+    try:
+        return {"harnesses": await fn(*a)}
+    except Offline:
+        raise HTTPException(409, detail={"error": "offline", "message": "This computer is not connected"}) from None
+    except DeviceError as e:
+        raise HTTPException(409, detail={"error": e.code, "message": e.message}) from None
+    except asyncio.TimeoutError:
+        raise HTTPException(504, detail={"error": "timeout", "message": "This computer did not answer in time"}) from None
+
+
+@router.get(P + "/{device_id}/harnesses", dependencies=AUTH)
+async def harnesses(device_id: str, look: bool = False) -> dict:
+    """The harnesses found on this computer; `look`: ask it again now."""
+    return await _there(runs.find, device_id) if look else {"harnesses": await asyncio.to_thread(runs.known, device_id)}
+
+
+class HarnessIn(BaseModel):
+    engine: str = Field(max_length=40)
+
+
+@router.post(P + "/{device_id}/harnesses", dependencies=AUTH)
+async def install_harness(device_id: str, body: HarnessIn) -> dict:
+    return await _there(runs.install, device_id, body.engine)
 
 
 @router.post(P + "/{device_id}/update", dependencies=AUTH)
@@ -645,7 +672,9 @@ async def mcp(sid: str, request: Request):
 
 async def startup() -> None:
     await asyncio.to_thread(turns.clear_turns)
+    await runs.startup()
 
 
 async def shutdown() -> None:
+    await runs.shutdown()
     await hub().shutdown()

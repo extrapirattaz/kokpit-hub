@@ -60,8 +60,8 @@ UNREACHABLE = ("did not answer", "unreachable")
 WINDOW_ERROR = 131047              # "re-engagement message": more than 24 h since the user's last message
 
 WINDOW_MESSAGE = ("WhatsApp refused the message: more than 24 hours passed since your last message to this number. "
-                  "Write anything to the WhatsApp number first, then Harness can answer again.")
-WEB_WARNING = ("Unofficial connection: Harness links to your own WhatsApp account as a linked device (like WhatsApp "
+                  "Write anything to the WhatsApp number first, then Kokpit can answer again.")
+WEB_WARNING = ("Unofficial connection: Kokpit links to your own WhatsApp account as a linked device (like WhatsApp "
                "Web), through the open source Baileys library. WhatsApp does not allow this and may ban the number. "
                "Use a number you can afford to lose, or the official Cloud API mode.")
 _EXT = {"audio/ogg": ".ogg", "audio/opus": ".ogg", "audio/mpeg": ".mp3", "audio/mp4": ".m4a", "audio/aac": ".aac",
@@ -240,7 +240,7 @@ class WhatsAppChannel(Channel):
             Field("app_secret", "App secret", secret=True, required=False, kind="password",
                   help="Cloud API: App settings -> Basic -> App secret (checks that webhook calls come from Meta)."),
             Field("verify_token", "Webhook verify token", secret=True, required=False, kind="password",
-                  help="Cloud API: leave empty, Harness makes one and shows it below."),
+                  help="Cloud API: leave empty, Kokpit makes one and shows it below."),
         ]
 
     async def check(self, values: dict[str, str]) -> dict:
@@ -282,7 +282,7 @@ class WhatsAppChannel(Channel):
                     "me": self._me_user, "warning": WEB_WARNING, "error": self._error,
                     "steps": ["On your phone: WhatsApp -> Settings -> Linked devices -> Link a device.",
                               "Scan this QR code.",
-                              ("Write to Harness in the \"Message yourself\" chat (your own name at the top of "
+                              ("Write to Kokpit in the \"Message yourself\" chat (your own name at the top of "
                                "the chat list).")]}
         from ..core import hook_url
         url = hook_url(CID)

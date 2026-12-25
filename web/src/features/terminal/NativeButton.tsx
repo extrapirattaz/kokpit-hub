@@ -1,5 +1,5 @@
 // Under the chat: opens the tool's own interface (Claude Code, Codex…) in the terminal drawer, on the conversation's
-// model and context, in its folder. The conversation here goes on as before.
+// model and context, in its folder, on the computer its harness runs on. The conversation here goes on as before.
 import * as React from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { SquareTerminal } from 'lucide-react'
@@ -27,6 +27,7 @@ export function NativeButton({ sid, tool, model, cwd, on }: { sid: string; tool:
       // the drawer keeps only the terminals of the list: the new one is in it before the drawer shows
       await qc.fetchQuery({ queryKey: termKey, queryFn: termApi.state, staleTime: 0 })
       useTermUI.getState().add(sid, r.id)
+      toast.info(t('term.apart'))
     } catch (e) {
       toast.error(t('term.openFailed'), isApiError(e, 'too_many') ? t('term.tooMany') : errorMessage(e))
     } finally {
