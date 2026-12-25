@@ -91,3 +91,9 @@ def test_this_servers_load_is_measured(tmp_path):
     assert s["disk_total_gb"] >= s["disk_used_gb"] >= 0
     if Path("/proc/meminfo").exists():
         assert 0 < s["ram_used_gb"] <= s["ram_total_gb"] and 0 <= s["cpu"] <= 100 and s["up_s"] > 0
+
+
+def test_an_engine_of_this_server_added_by_hand_is_not_another_machine():
+    from maxxing import kokpit_machines as km
+    got = km._group([{"added": True, "base": "http://127.0.0.1:30000", "ok": False}, {"added": True, "base": "http://192.168.1.9:8000", "ok": True}], [])
+    assert set(got) == {km.HERE, "192.168.1.9"} and len(got[km.HERE]["servers"]) == 1

@@ -166,6 +166,9 @@ def advise(m: dict) -> dict:
     return {"role": "center", "why": "small"}
 
 
+LOOPBACK = ("127.0.0.1", "localhost", "::1")      # an address added by hand for an engine of this very server
+
+
 def _group(servers: list[dict], devices: list[dict]) -> dict[str, dict]:
     """Model servers -> machines: this server, one per paired device, one per host of an added server."""
     names = {d["id"]: d for d in devices}
@@ -178,7 +181,7 @@ def _group(servers: list[dict], devices: list[dict]) -> dict[str, dict]:
             key = s["device"]
         elif s.get("device"):
             continue                                 # a device not confirmed: not shown as this server's
-        elif s.get("added"):
+        elif s.get("added") and (urlsplit(s.get("base") or "").hostname or "") not in LOOPBACK:
             key = (urlsplit(s.get("base") or "").hostname or s.get("base") or "?").lower()
             out.setdefault(key, {"key": key, "kind": "added", "name": key, "online": False, "servers": []})
             out[key]["online"] = out[key]["online"] or bool(s.get("ok"))
