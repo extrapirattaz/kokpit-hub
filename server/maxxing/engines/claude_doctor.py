@@ -82,8 +82,8 @@ def check_auth(live: bool = False) -> Check:
         if via and providers.connected(cfg, via):        # as claude_code.info: its turns go through that provider
             return _c("claude_auth", OK, f"Claude Code runs through {via} (no Claude account)",
                       "its default model is a model of that provider")
-        return _c("claude_auth", FAIL, "Claude is not signed in", detail,
-                  "run `claude setup-token` (any machine with a browser) and paste the token in "
+        return _c("claude_auth", INFO, "No Claude account (not needed: Kokpit Hub works with your local models)", detail,
+                  "only for Claude's own models: run `claude setup-token` (any machine with a browser) and paste the token in "
                   "Settings -> Engine -> Claude Code, or set an API key there")
     if not live:
         from maxxing import claude_auth as ca

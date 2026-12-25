@@ -1447,12 +1447,12 @@ def check_tools() -> Check:
     from . import cmd_video
     st = cmd_video.status()
     fm = st["fm"]
-    if fm["doctor"] and st["remotion"] and st["browser"] and st["scrapling"]:
-        return _c("tools", OK, f"tools ready (Node.js {st['node']}, Frame Maxxing {fm['commit'][:9]}, Remotion, Scrapling)",
-                  st["tools_dir"])
-    missing = ", ".join(x for x, ok in (("Node.js", st["node"]), ("Frame Maxxing", fm["doctor"]), ("Remotion", st["remotion"]),
+    if st["node"] and st["remotion"] and st["browser"] and st["scrapling"]:
+        return _c("tools", OK, f"tools ready (Node.js {st['node']}, {'Frame Maxxing ' + fm['commit'][:9] + ', ' if fm['doctor'] else ''}"
+                  "Remotion, Scrapling)", st["tools_dir"])
+    missing = ", ".join(x for x, ok in (("Node.js", st["node"]), ("Remotion", st["remotion"]),
                                          ("headless browser", st["browser"]), ("Scrapling", st["scrapling"])) if not ok)
-    return _c("tools", WARN, f"tools not ready ({missing})", "fm: " + cmd_video.fm_line(fm) if not fm["doctor"] else "",
+    return _c("tools", WARN, f"tools not ready ({missing})", "",
               "maxxing deps update  (or: bash " + str(config.CODE) + "/install.sh --tools)")
 
 

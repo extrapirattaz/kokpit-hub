@@ -146,7 +146,7 @@ version = "27e4607378a7d80008cc7f9a243a760f666a8b3a"
 repo = "https://github.com/makushingu/frame-maxxing"
 path = "{state}/tools/frame-maxxing"
 remove = ["{state}/tools/frame-maxxing", "{state}/tools/commands/fm"]
-update = "auto"
+update = "manual"                                   # its repository is no longer public (404): one already here keeps working
 owner = "root"
 source = "git over HTTPS, checked out at the pinned commit (the sha1 of its whole tree)"
 

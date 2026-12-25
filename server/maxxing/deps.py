@@ -583,7 +583,7 @@ def claude_needed() -> bool:
 
 def wanted(name: str) -> bool:
     """Should this install have it? (the tools are part of every install; the rest only when used)"""
-    if name in ("uv", "python", "node", "scrapling", "chromium", "remotion", "frame-maxxing"):
+    if name in ("uv", "python", "node", "scrapling", "chromium", "remotion"):
         return True
     if name == "claude":
         return claude_needed()

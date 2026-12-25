@@ -214,4 +214,4 @@ def test_doctor_accepts_claude_code_through_a_provider(mx, tmp_path, monkeypatch
     c = claude_doctor.check_auth(False)
     assert c["level"] == "ok" and "zai" in c["title"]
     monkeypatch.setattr(providers, "connected", lambda cfg, pid: False)
-    assert claude_doctor.check_auth(False)["level"] == "fail"
+    assert claude_doctor.check_auth(False)["level"] == "info"       # Kokpit Hub runs on local models

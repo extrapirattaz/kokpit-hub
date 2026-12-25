@@ -11,6 +11,7 @@ import { Badge, Button, Select, Skeleton, Spinner } from '@/components/ui'
 import { ProgressBar } from '@/components/ui/progress'
 import { QRCode } from '@/components/ui/qr-code'
 import { EngineLogo } from '@/engines/EngineLogo'
+import { inferenceLabel } from '@/engines/inference'
 import { Callout } from '@/features/common'
 import { useFirst, useFirstChoose, useFirstPull, useMachines, useNameMachine, useScan, type FirstJob, type FirstState, type Machine } from '@/features/kokpit/api'
 import { call } from '@/features/kokpit/appBridge'
@@ -136,7 +137,7 @@ export function AiStep({ header, footer }: Nav) {
           <section className="grid gap-3">
             <div>
               <h2 className="text-sm font-medium">{t('onb.ai.found')}</h2>
-              <p className="text-[13px] text-muted-foreground">{t('onb.ai.foundDesc', { engines: [...new Set(data.engines.map((e) => e.source))].join(', ') })}</p>
+              <p className="text-[13px] text-muted-foreground">{t('onb.ai.foundDesc', { engines: [...new Set(data.models.map((m) => inferenceLabel(m.engine)))].join(', ') })}</p>
             </div>
             <div role="radiogroup" aria-label={t('onb.ai.found')} className="max-h-80 divide-y overflow-y-auto rounded-xl border" data-testid="onb-models">
               {data.models.map((m) => (
@@ -144,7 +145,7 @@ export function AiStep({ header, footer }: Nav) {
                   className={cn('flex w-full items-center gap-3 px-4 py-2.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset', current === m.id && 'bg-primary/8')}>
                   <span className={cn('flex size-4 shrink-0 items-center justify-center rounded-full border', current === m.id && 'border-primary bg-primary text-primary-foreground')}>{current === m.id && <Check className="size-3" strokeWidth={3} />}</span>
                   <span className="min-w-0 flex-1 truncate font-mono text-[13px]">{m.name}</span>
-                  <span className="shrink-0 text-xs text-muted-foreground">{m.engine}{m.gb ? ` · ${t('onb.gb', { n: m.gb })}` : ''}{m.context ? ` · ${t(m.context < 32768 ? 'onb.ai.small' : 'onb.ai.context', { n: Math.round(m.context / 1024) })}` : ''}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">{inferenceLabel(m.engine)}{m.gb ? ` · ${t('onb.gb', { n: m.gb })}` : ''}{m.context ? ` · ${t(m.context < 32768 ? 'onb.ai.small' : 'onb.ai.context', { n: Math.round(m.context / 1024) })}` : ''}</span>
                 </button>
               ))}
             </div>
