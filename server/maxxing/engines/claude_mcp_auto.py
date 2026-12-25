@@ -229,6 +229,10 @@ def candidates(cwd: str, claude_json: dict) -> tuple[list[Server], list[Server]]
     disabled = set(_l(here.get("disabledMcpServers")))
     users = [Server(n, "user", c) for n, c in _d(claude_json.get("mcpServers")).items()
              if isinstance(c, dict) and n not in TURN_NAMES and n not in disabled]
+    from maxxing import kokpit_plugins
+    mine = {s.name for s in users}
+    users += [Server(n, "plugin", c) for n, c in kokpit_plugins.plugin_servers().items()
+              if n not in mine and n not in TURN_NAMES and n not in disabled]
     folder: dict[str, Server] = {}
     p = Path(cwd)
     settings = mcpjson_settings(cwd)

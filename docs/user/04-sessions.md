@@ -339,6 +339,17 @@ into another app, the content arrives as plain text (a file as its path).
   or **Settings → Features → Line under each answer**. The choice applies to every device; hiding the cost also
   hides the session total in the header.
 
+## A terminal beside the conversation
+
+Under the message box, next to the button that opens the harness's own interface, **Terminal** opens a plain one: choose the
+server (Ubuntu, Debian...) or **Windows**. It does not depend on where the harness runs: a model can work on the server while you
+type on your PC, and the other way round. It opens in the project's folder when that computer has one, else in your own folder.
+Each terminal is a tab under the conversation; **+** opens another one, 4 at most. No SSH to set up: the Windows terminal goes
+through the Kokpit Hub app of that computer, which must be open and allowed (the first time, the app asks you).
+
+A terminal runs any command with your rights: it asks for your password the first time (**Settings -> Features -> Code mode**
+turns it off), and agents never get one.
+
 ## Plan mode
 
 With plan mode on, Kokpit **changes nothing before you agree**. It reads and explores what it needs, then

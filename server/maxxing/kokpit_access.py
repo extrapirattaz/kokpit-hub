@@ -19,7 +19,7 @@ from datetime import datetime
 from typing import Iterator
 from zoneinfo import ZoneInfo
 
-from . import config, security
+from . import config, kokpit_stats, security
 
 CHAT_MODES = ("chat", "work", "code", "advisers")    # the modes of a conversation kept in kokpit.db
 # tools: Work with tools, always in a sandbox that goes with the conversation (api/kokpit.py, talk-tools)
@@ -528,6 +528,7 @@ def hide_chat(mid: str, cid: str) -> None:
     with db() as c:
         if not c.execute("UPDATE chats SET hidden=1 WHERE id=? AND member=?", (cid, mid)).rowcount:
             raise Refused(404, "not_found", "No such conversation")
+    kokpit_stats.forget(cid)
 
 
 def check_room(mid: str, more: int) -> None:

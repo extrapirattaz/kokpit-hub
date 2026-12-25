@@ -30,10 +30,10 @@ and engines you already have (or one to install), the harnesses to download.
 
 | File | For |
 |---|---|
-| `Kokpit-Hub-1.0.0-complet.exe` | Windows 10 and 11, the whole app; lets the harnesses work on this PC |
-| `Kokpit-Hub-1.0.0-complet.apk` | Android 11 and later, the whole app |
-| `Kokpit-Hub-1.0.0-membre.exe`, `-membre.apk` | the people you add to your Hub |
-| `Kokpit-Hub-1.0.0-linux.sh` | Linux |
+| `Kokpit-Hub-1.1.0-complet.exe` | Windows 10 and 11, the whole app; lets the harnesses work on this PC |
+| `Kokpit-Hub-1.1.0-complet.apk` | Android 11 and later, the whole app |
+| `Kokpit-Hub-1.1.0-membre.exe`, `-membre.apk` | the people you add to your Hub |
+| `Kokpit-Hub-1.1.0-linux.sh` | Linux |
 | `SHA256SUMS.txt` | checksums |
 
 iPhone and iPad: open the server's address in Safari, then Share → **Add to Home Screen**. The programs are not signed: Windows
@@ -53,10 +53,14 @@ may warn (**More info → Run anyway**).
 - **On the server or on your PC.** The same harness can run on your Windows computer, in its folders, with the model on the server.
   A project can keep the same folder on both.
 - **The terminal, one click away.** The harness's own interface, with the model, the permissions and the folder you chose.
+- **A terminal beside the chat.** On the server or on your Windows PC, one click, whichever the harness runs on.
 - **Three modes.** Normal shows everything, Project shows one project only, Infinite is an encrypted chat that leaves nothing
   ([how, and its limits](docs/kokpit/INFINITE.md)).
 - **Agents.** Lasting roles with a mission, a schedule and a memory. They write to you when they have something to say.
-- **Your setup, in one button.** Import the skills, connections and plugins of your Claude Code and Codex. Connect
+- **"Download Ponytail", "use Serena".** Ask any harness for a plugin, a skill or an MCP server: it finds it, installs it and says
+  what it adds. It then works in every harness.
+- **Model stats.** For the curious: tokens per second, time to the first token, memory and graphics cards, live.
+- **Your setup, in one button.** Import the skills, connections and plugins of Claude Code, the Claude app and Codex. Connect
   [KNO](https://github.com/extrapirattaz/kno) and every harness shares the same memory.
 - **Several people.** Each with an account, the models, the tools and the hours you allow.
 - **The rest of the house.** Machines, local models (text, images, voice, video), files, Git and pull requests, connectors.

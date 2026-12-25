@@ -12,8 +12,8 @@
  * POST /api/push/pending (same origin, the app's cookie) what to show, one notification per session or per event of
  * the Notifications feed (with its Allow / Deny buttons when it waits for an answer); a tap opens it.
  */
-const VERSION = "d572ed20723c"
-const PRECACHE = ["/assets/index-Df-5Sefr.js","/assets/rolldown-runtime-BLXQ4ufn.js","/assets/vendor-react-atJqy6ht.js","/assets/vendor-query-4KXfypsD.js","/assets/vendor-ui-DPNTBBih.js","/assets/icons-DRxwNS18.js","/assets/vendor-router-DP-75JW1.js","/assets/index-CSBze4ou.css","/assets/inter-latin-wght-normal-B-_oQOMI.woff2"]
+const VERSION = "849bf2259e32"
+const PRECACHE = ["/assets/index-DV1b8Wd3.js","/assets/rolldown-runtime-BLXQ4ufn.js","/assets/vendor-react-atJqy6ht.js","/assets/vendor-query-4KXfypsD.js","/assets/vendor-ui-DPNTBBih.js","/assets/icons-DRxwNS18.js","/assets/vendor-router-DP-75JW1.js","/assets/index-Dn28-BQ-.css","/assets/inter-latin-wght-normal-B-_oQOMI.woff2"]
 const SHELL = `mx-shell-${VERSION}`
 const ASSETS = `mx-assets-${VERSION}`
 const OFFLINE = '/offline.html'

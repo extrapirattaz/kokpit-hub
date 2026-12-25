@@ -1,7 +1,7 @@
 """Terminals of the web app (engine: maxxing/terminal.py). Off by default; turning it on asks for the password again.
 
 - `GET /api/term` -> `{enabled, terms:[…]}`; `POST /api/term/enable {password}`, `POST /api/term/disable`
-- `POST /api/term {cwd, cols, rows}` -> `{…term, token}`; `POST /api/term/{id}/token`; `DELETE /api/term/{id}`
+- `POST /api/term {cwd, cols, rows, pc?}` -> `{…term, token}`; `POST /api/term/{id}/token`; `DELETE /api/term/{id}`
 - `WS /api/term/{id}/ws?token=`: the session cookie, the same origin and a one-time token (30 s). Server -> browser:
   binary frames of output (what came since the start first). Browser -> server: text frames, JSON
   `{"i": "<input>"}` or `{"r": [cols, rows]}`.
@@ -14,7 +14,7 @@ import logging
 from urllib.parse import urlsplit
 
 from fastapi import APIRouter, Depends, HTTPException, Request, WebSocket
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.websockets import WebSocketDisconnect
 
 from .. import config, security, terminal
@@ -73,13 +73,14 @@ class OpenIn(BaseModel):
     native_harness: str = ""
     native_model: str = ""
     native_session: str = ""
+    pc: str = Field("", max_length=80)            # a shell on this computer of the owner, `cwd` being a folder there
 
 
 @router.post("", dependencies=AUTH)
 async def open_term(body: OpenIn):
     try:
         t = await asyncio.to_thread(terminal.open_term, body.cwd, body.cols, body.rows, body.native_harness, body.native_model,
-                                    body.native_session)
+                                    body.native_session, body.pc)
         return {**t.info(), "token": terminal.token(t.id)}
     except TermError as e:
         _raise(e)

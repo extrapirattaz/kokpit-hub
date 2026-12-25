@@ -276,6 +276,28 @@ print(json.dumps({"program": "", "args": ["--ext", own + "/models.json", *a[a.in
     assert p.wait(10) == 5
 
 
+def test_a_terminal_opens_there_as_the_person_s_own(mx, monkeypatch):
+    dev = {"id": "dev_1", "name": "Desk", "confirmed": True, "os": "windows"}
+    monkeypatch.setattr(store, "get", lambda i: dev if i == "dev_1" else {**dev, "os": "darwin"} if i == "dev_mac" else None)
+
+    def spec(folder: str) -> dict:
+        argv = pc_run.shell("dev_1", folder)
+        return json.loads(Path(argv[-1]).read_text())["spec"]
+    there = spec("D:/Work/Site")
+    assert there["argv"] == [pc_run.POWERSHELL, "-NoLogo"] and there["cwd"] == "D:/Work/Site" and there["pty"]
+    assert there["unset"] == [] and there["env"] == {} and there["ports"] == 0
+    assert spec("")["argv"][-1] == "Set-Location ~"
+    for other in ("dev_mac", "dev_none"):
+        with pytest.raises(pc_run.PcError):
+            pc_run.shell(other, "")
+    from maxxing import terminal
+    monkeypatch.setattr(terminal, "enabled", lambda: True)
+    monkeypatch.setattr(terminal, "_start", lambda p, cols, rows, native, title: (str(p), native, title))
+    monkeypatch.setattr(pc_run, "shell", lambda device, folder: [device, folder])
+    assert terminal.open_term("D:\\Work\\Site\\", pc="dev_1")[1:] == (["dev_1", "D:\\Work\\Site\\"], "Windows · Site")
+    assert terminal.open_term("", pc="dev_1")[2] == "Windows · ~"
+
+
 def test_a_harness_of_the_computer_does_not_need_one_on_the_server(client, topic, mx, monkeypatch):
     monkeypatch.setattr(pc_run, "place", lambda path: {"device": "dev_1", "dir": "D:/x"})
     monkeypatch.setattr(store, "get", lambda d: {"id": d, "name": "Desk", "confirmed": True, "os": "windows"})

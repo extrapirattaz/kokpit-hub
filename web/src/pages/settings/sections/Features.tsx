@@ -83,6 +83,16 @@ export function FeaturesSection() {
         <FeaturePages core sub={{ '/sessions': sessionOptions, '/agents': agentsOptions, '/team': teamOptions }} />
       </SettingsCard>
 
+      <SettingsCard title={t('features.stats')} description={t('features.statsDesc')}>
+        {!s ? (
+          <Skeleton className="h-9" />
+        ) : (
+          <SettingRow label={t('features.statsSwitch')} htmlFor="ft-stats">
+            <Switch id="ft-stats" data-tour="stats" checked={!!s.stats_mode} onCheckedChange={(v) => save.mutate({ stats_mode: v })} />
+          </SettingRow>
+        )}
+      </SettingsCard>
+
       <SettingsCard title={t('features.screenshot')} description={t('features.screenshotDesc')}>
         {!s ? (
           <Skeleton className="h-9" />

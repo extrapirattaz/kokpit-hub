@@ -87,14 +87,15 @@ def _run(args: list[str]) -> str:
 def gpus() -> list[dict]:
     if not shutil.which("nvidia-smi"):
         return []
-    out = _run(["nvidia-smi", "--query-gpu=name,memory.used,memory.total,utilization.gpu",
+    out = _run(["nvidia-smi", "--query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu,power.draw",
                 "--format=csv,noheader,nounits"])
     found = []
     for line in out.splitlines():
         parts = [p.strip() for p in line.split(",")]
-        if len(parts) == 4 and all(p.replace(".", "").isdigit() for p in parts[1:]):
-            found.append({"name": parts[0], "used_mb": int(float(parts[1])), "total_mb": int(float(parts[2])),
-                          "busy": int(float(parts[3]))})
+        said = [int(float(p)) if p.replace(".", "", 1).isdigit() else None for p in parts[1:]]      # ("[N/A]" on some cards)
+        if len(said) >= 3 and None not in said[:3]:
+            found.append({"name": parts[0], "used_mb": said[0], "total_mb": said[1], "busy": said[2],
+                          **{k: v for k, v in zip(("celsius", "watts"), said[3:]) if v is not None}})
     return found
 
 

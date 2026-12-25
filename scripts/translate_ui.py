@@ -108,7 +108,7 @@ def write_dict(lang: str, texts: dict[str, str], order: list[str]) -> None:
              "// changes: corrections made here by hand stay). Must have every key of en.ts (TypeScript).",
              f"export const {lang}: Record<keyof typeof en, string> = {{"]
     lines += [f"  {json.dumps(k, ensure_ascii=False)}: {json.dumps(texts[k], ensure_ascii=False)}," for k in order]
-    (chk.I18N / f"{lang}.ts").write_text("\n".join(lines) + "\n}\n")
+    (chk.I18N / f"{lang}.ts").write_text("\n".join(lines) + "\n}\n", encoding="utf-8", newline="\n")
 
 
 @functools.cache
@@ -199,7 +199,7 @@ def load_state(en: dict[str, str]) -> dict:
 
 
 def save_state(st: dict) -> None:
-    chk.STATE.write_text(json.dumps(st, indent=0, sort_keys=True, ensure_ascii=False) + "\n")
+    chk.STATE.write_text(json.dumps(st, indent=0, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n")
 
 
 def main() -> int:

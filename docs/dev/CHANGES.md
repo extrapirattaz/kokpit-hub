@@ -5,6 +5,26 @@ Private, technical counterpart of `CHANGELOG.md`. `CHANGELOG.md` is **public**: 
 `maxxing update`. This file is for us: API, data formats, migrations, internals, gotchas. It is never
 shown in the product. Newest first, same version headings as `CHANGELOG.md`.
 
+## 1.1.0 - 2026-12-25
+
+- **Stats mode** (`kokpit_stats.py`, `meter.py`, `features/stats/`): setting `stats_mode`; `GET /api/sessions/{sid}/stats`,
+  `GET /api/kokpit/talk/{cid}/stats`. The relay's address is part of `runner.who`: switching the mode starts a new process at the next
+  message. `kokpit_machines.gpus` gives `celsius` and `watts`.
+- **Installs on request** (`kokpit_extensions.py`, `cmd_kokpit_extensions.py`, `extensions_mcp.py`, skill `kokpit-extensions`,
+  `spawn.INSTALLS`): `maxxing plugins`, `maxxing skills`, `maxxing mcp find|install`; routes `/api/kokpit/connectors/skills/find`,
+  `/install`, `DELETE /skills/{name}`. The adviser's `find_extension` and `prepare_install` know the kind `skill`.
+- **Who may install**: `kokpit_extensions._wanted` lets a repository of an unknown author (`KNOWN_OWNERS`) in only when the person
+  wrote its name, or answered after the model named it (read in the session's journal); `agent_guard.OWNER_SUBS` refuses
+  `plugins|skills install|remove` and `mcp install` in every agent turn. A plugin's MCP server is not started for a walled turn
+  of a harness other than Claude Code. It is a rule for the commands of Kokpit, not a wall: a turn with full access has a shell.
+- **Desktop app's plugins**: `apps/windows/src/hub.rs` reads them (`Claude-Data`, `~/.claude/plugins/synced`), sent one by one as kind
+  `desktop`, kept in the local marketplace `claude-desktop`.
+- **Terminal on a computer** (`pc_run.shell`, `POST /api/term` `pc`, `TerminalButton.tsx`): the `run` stream of Harness Link with
+  PowerShell in place of a harness; Harness Link itself does not change.
+- **Servers of plugins**: `mcp_bridge.servers` adds them for the harnesses other than Claude Code and for conversations on the PC.
+- `kokpit_plugins.ON_DEMAND`: a marketplace too large to be added by default (Ruflo, 265 MB).
+- No data format changes. Going back to 1.0.0: `stats_mode` and `<state>/meter` are ignored.
+
 ## 1.0.0 - 2026-12-25
 
 Kokpit Hub counts its own versions: `maxxing.__version__` = 1.0.0, `BASE_VERSION` = 2.3.0 (Harness Maxxing, shown in Settings ->

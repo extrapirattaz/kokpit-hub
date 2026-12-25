@@ -36,7 +36,8 @@ export type PluginContents = {
 /** A server of the official MCP registry; `runs`: the command or the address it really uses. */
 export type RegistryServer = { id: string; name: string; description: string; home: string; runs: string; local: boolean; installed: boolean; fields: { name: string; about: string; secret: boolean; required: boolean; default: string }[] }
 export type Marketplace = { name: string; source?: string; url?: string; repo?: string }
-export type ImportKind = 'mcp' | 'skills' | 'marketplaces' | 'plugins'
+/** `desktop`: a plugin of the Claude desktop app */
+export type ImportKind = 'mcp' | 'skills' | 'marketplaces' | 'plugins' | 'desktop'
 type ImportItem = { name?: string; id?: string; exists?: boolean; works_here?: boolean }
 /** `no_plugins`: why this server cannot install plugins (no Claude Code), or "". */
 export type ImportPreview = Record<ImportKind, ImportItem[]> & { no_plugins: string }
@@ -47,7 +48,7 @@ const ROOT = '/api/kokpit/connectors'
 
 export const useConnectors = () => useQuery({ queryKey: K.all, queryFn: () => api.get<{ connectors: Connector[]; google: GoogleState }>(ROOT) })
 export const usePlugins = (on: boolean) =>
-  useQuery({ queryKey: K.plugins, queryFn: () => api.get<{ installed: InstalledPlugin[]; available: Plugin[]; marketplaces: Marketplace[]; /** the first visit: the marketplaces are being downloaded */ loading?: boolean }>(`${ROOT}/plugins`), enabled: on, staleTime: 60_000, refetchInterval: (q) => (q.state.data?.loading ? 4000 : false) })
+  useQuery({ queryKey: K.plugins, queryFn: () => api.get<{ installed: InstalledPlugin[]; available: Plugin[]; marketplaces: Marketplace[]; /** known by name, large: downloaded when asked for */ suggested?: { name: string; repo: string }[]; /** the first visit: the marketplaces are being downloaded */ loading?: boolean }>(`${ROOT}/plugins`), enabled: on, staleTime: 60_000, refetchInterval: (q) => (q.state.data?.loading ? 4000 : false) })
 export const usePluginContents = (id: string) =>
   useQuery({ queryKey: [...K.plugins, 'contents', id], queryFn: () => api.get<PluginContents>(`${ROOT}/plugins/contents?id=${encodeURIComponent(id)}`), staleTime: 60_000 })
 export const useRegistry = (q: string) =>
@@ -56,7 +57,13 @@ export const useRegistryServer = (id: string) =>
   useQuery({ queryKey: ['kokpit', 'registry', 'one', id], queryFn: () => api.get<{ servers: RegistryServer[] }>(`${ROOT}/registry?id=${encodeURIComponent(id)}`), enabled: !!id, retry: false })
 export const useRegistryInstall = () =>
   useMut((b: { id: string; values: Record<string, string>; runs: string }) => api.post<{ id?: string }>(`${ROOT}/registry`, b), { invalidate: [K.all, ['mcp'], ['kokpit', 'registry']] })
-export const useSkillList = (on: boolean) => useQuery({ queryKey: K.skills, queryFn: () => api.get<{ skills: { name: string; description?: string; origin: string; path: string; hidden?: boolean }[] }>(`${ROOT}/skills`), enabled: on })
+export const useSkillList = (on: boolean) => useQuery({ queryKey: K.skills, queryFn: () => api.get<{ skills: { name: string; description?: string; origin: string; path: string; hidden?: boolean }[]; /** names: those that came from elsewhere */ removable: string[] }>(`${ROOT}/skills`), enabled: on })
+/** A skill of skills.sh; `id`: owner/repository/skill. */
+export type FoundSkill = { id: string; name: string; source: string; installs: number; installed: boolean }
+export const useSkillFind = (q: string) =>
+  useQuery({ queryKey: [...K.skills, 'find', q], queryFn: () => api.get<{ skills: FoundSkill[] }>(`${ROOT}/skills/find?q=${encodeURIComponent(q)}`), enabled: q.length > 1, staleTime: 5 * 60_000, retry: false, placeholderData: (old) => old })
+export const useSkillInstall = () => useMut((id: string) => api.post<{ name: string }>(`${ROOT}/skills/install`, { id }), { invalidate: [K.skills, ['skills']] })
+export const useSkillRemove = () => useMut((name: string) => api.del(`${ROOT}/skills/${seg(name)}`), { invalidate: [K.skills, ['skills']] })
 
 export const useInstallConnector = () =>
   useMut(({ id, values }: { id: string; values: Record<string, string> }) => api.post<{ id?: string; auth?: string }>(`${ROOT}/item/${seg(id)}`, { values }), { invalidate: [K.all, ['mcp']] })
@@ -83,6 +90,7 @@ export async function signInHere(url: string, redirect: string): Promise<string>
   await call('open', { url })
   return (await back).url
 }
-/** What Claude Code and Codex keep on this PC (an app from before 1.0 has no `skills`: it sent every file at once). */
-export const readPc = () => call<Bundle & { skills?: string[] }>('claude', {})
-export const readPcSkill = (skill: string) => call<Bundle>('claude', { skill })
+/** What Claude Code and Codex keep on this PC (an app from before 1.0 has no `skills`: it sent every file at once; from
+ *  before 1.1, no `desktop`). */
+export const readPc = () => call<Bundle & { skills?: string[]; desktop?: string[] }>('claude', {})
+export const readPcOne = (one: { skill: string } | { plugin: string }) => call<Bundle>('claude', one)

@@ -1,5 +1,7 @@
 """`maxxing mcp` - the MCP servers of Claude Code (Settings -> MCP) from scripts and sessions.
 
+    maxxing mcp find WORDS                the servers that do it: the catalogue, then the official registry
+    maxxing mcp install ID [--set NAME=VALUE]      one of them, by the id `find` gave (serena, owner/server)
     maxxing mcp list [--json]             every server, where it applies, its state (checks first)
     maxxing mcp add NAME URL [--where projects/acme/topics/blog] [--header 'Authorization: Bearer ${KEY}']
     maxxing mcp add NAME --command 'npx -y pkg' [--env KEY=VALUE] [--where ...]
@@ -25,6 +27,11 @@ def _configure(p) -> None:
     ls = sub.add_parser("list", help="servers, where they apply and their state")
     ls.add_argument("--json", action="store_true")
     ls.add_argument("--no-check", action="store_true", help="do not ask Claude Code for the states")
+    f = sub.add_parser("find", help="servers of the catalogue and of the official registry")
+    f.add_argument("words", nargs="+")
+    i = sub.add_parser("install", help="add a server by the id `find` gave")
+    i.add_argument("id")
+    i.add_argument("--set", action="append", default=[], help="NAME=VALUE for what it asks (repeatable); never a key")
     a = sub.add_parser("add", help="add a server (URL, or --command for a local program)")
     a.add_argument("name")
     a.add_argument("url", nargs="?")
@@ -84,6 +91,22 @@ def _handler(a) -> int:
     from . import mcp
     if a.action == "load":
         return _load(a)
+    if a.action in ("find", "install"):
+        from . import kokpit_extensions as ext, kokpit_market
+        from .kokpit_connectors import ConnectorError
+        try:
+            if a.action == "find":
+                rows = kokpit_market.find("mcp", " ".join(a.words))
+                print("\n".join(f"{r['id']}  {r['name']}: {' '.join(r['description'].split())[:200]}" for r in rows) or "nothing found: try other words")
+                return 0
+            done = ext.install_mcp(a.id, _pairs(a.set, "="))
+            print(f"{done['name']} added. It runs: {done.get('runs') or '-'}\n" + (
+                "It needs a sign-in first: the person does it in Connectors -> MCP." if done.get("auth") == "oauth"
+                else "There from the next message, in every session."))
+            return 0
+        except (ConnectorError, mcp.McpError, ValueError) as e:
+            print(f"mcp {a.action}: {e}", file=sys.stderr)
+            return 1
     try:
         if a.action == "list":
             if not a.no_check:

@@ -948,7 +948,8 @@ server name and URL), `McpError`, and `auto` (the part that chooses the servers 
 
 `mcp_bridge.servers(spec, cwd, engine)` -> Claude Code configs: those of `spec.mcp_configs` (Harness's own servers;
 with `mcp_auto`, the servers chosen for the turn), plus, when the turn is not `spec.mcp_strict`, every server Claude
-Code would load in the folder. `${VAR}` / `${VAR:-default}` are expanded from the turn's environment (the Keys vault).
+Code would load in the folder, those of the installed plugins (Claude Code reads these by itself on this server), and for a
+conversation on the owner's computer the `kokpit_extensions` tool (`extensions_mcp.py`: `plugins`, `skills`, `mcp`, nothing else). `${VAR}` / `${VAR:-default}` are expanded from the turn's environment (the Keys vault).
 An http/sse server without an `Authorization` header that has an OAuth token in Claude Code's `.credentials.json`
 gets `Authorization: Bearer` while the token is valid (> 60 s left); an expired one is not passed, marked in
 `<state>/engines/mcp-auth.json`, named in the instructions (`mcp_bridge.note`) and shown by `GET /api/mcp`

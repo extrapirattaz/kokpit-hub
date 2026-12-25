@@ -47,8 +47,9 @@ def _inside(root: Path, rel: Any) -> Path | None:
 
 
 def _known_markets() -> dict:
+    """The marketplaces Claude Code noted, without starting it."""
     d = _load(config.claude_dir() / "plugins" / "known_marketplaces.json")
-    return d if isinstance(d, dict) else {}
+    return {k: v for k, v in d.items() if isinstance(v, dict)} if isinstance(d, dict) else {}
 
 
 def _folder(pid: str) -> tuple[Path | None, dict]:
@@ -127,6 +128,22 @@ def _whole(command: Any) -> str:
     return text if len(text) <= COMMAND_MAX else text[:COMMAND_MAX] + f" […] (+{len(text) - COMMAND_MAX} characters not shown)"
 
 
+def _manifest(root: Path, entry: dict) -> dict:
+    own = _load(root / ".claude-plugin" / "plugin.json")
+    return {**entry, **(own if isinstance(own, dict) else {})}
+
+
+def servers_in(root: Path, entry: dict | None = None) -> dict[str, dict]:
+    """The MCP servers a plugin's folder declares, as written there; `entry`: its line in the marketplace."""
+    servers: dict = {}
+    given = _manifest(root, entry or {}).get("mcpServers")
+    for book in [*(_load(p) for p in _paths(root, given if not isinstance(given, dict) else None, ".mcp.json")),
+                 {"mcpServers": given} if isinstance(given, dict) else None]:
+        if isinstance(book, dict):
+            servers |= book["mcpServers"] if isinstance(book.get("mcpServers"), dict) else book
+    return {k: v for k, v in servers.items() if isinstance(v, dict)}
+
+
 def contents(pid: str) -> dict:
     from .kokpit_plugins import _check_id
     root, entry = _folder(_check_id(pid))
@@ -135,14 +152,8 @@ def contents(pid: str) -> dict:
            "commands": [], "skills": [], "agents": [], "hooks": [], "mcp": [], "draws": False}
     if not root:
         return out
-    own = _load(root / ".claude-plugin" / "plugin.json")
-    m = {**entry, **(own if isinstance(own, dict) else {})}
-    servers: dict = {}
-    given = m.get("mcpServers")
-    for book in [*(_load(p) for p in _paths(root, given if not isinstance(given, dict) else None, ".mcp.json")),
-                 {"mcpServers": given} if isinstance(given, dict) else None]:
-        if isinstance(book, dict):
-            servers |= book["mcpServers"] if isinstance(book.get("mcpServers"), dict) else book
+    m = _manifest(root, entry)
+    servers = servers_in(root, entry)
     skills = [p / "SKILL.md" if (p / "SKILL.md").is_file() else p for p in _paths(root, m.get("skills"), "skills")]
     hooks, draws = _hooks(root, m.get("hooks"))
     return {**out,
@@ -153,7 +164,7 @@ def contents(pid: str) -> dict:
             "agents": _described(_files(_paths(root, m.get("agents"), "agents"), "**/*.md")),
             "hooks": hooks, "draws": draws,
             "mcp": [{"name": str(k)[:80], "target": _whole(v.get("url") or " ".join(map(str, [v.get("command") or "", *(v.get("args") or [])])))}
-                    for k, v in servers.items() if isinstance(v, dict)][:ITEMS_MAX]}
+                    for k, v in servers.items()][:ITEMS_MAX]}
 
 
 def commands() -> list[dict]:
@@ -352,7 +363,7 @@ def _score(words: list[str], *texts: Any) -> int:
 
 
 def find(kind: str, text: str) -> list[dict]:
-    """[{kind, id, name, description}]: plugins (skills come in them) or MCP servers (the catalogue first)."""
+    """[{kind, id, name, description}]: plugins, skills (skills.sh), or MCP servers (the catalogue first)."""
     words = [w for w in re.findall(r"\w+", text.lower()) if len(w) > 2]
     if not words:
         raise ValueError("Give at least one word of three letters")
@@ -364,11 +375,12 @@ def find(kind: str, text: str) -> list[dict]:
         except ConnectorError:
             pass                                                     # the registry is away: the catalogue still answers
         return rows[:2 * FOUND_MOST]
-    from . import kokpit_plugins as plugins
+    from . import kokpit_extensions as ext
     try:
-        listed = plugins.overview()["available"]
-    except plugins.PluginError as e:
+        if kind == "skill":
+            return [{"kind": "skill", "id": s["id"], "name": s["name"], "description": f"{s['installs']} installs, by {s['source']}"}
+                    for s in ext.find_skills(text)[:2 * FOUND_MOST]]
+        return [{"kind": "plugin", "id": p["id"], "name": p["name"], "description": p["about"][:TEXT_MAX]}
+                for p in ext.find_plugins(text) if "@" in p["id"]][:FOUND_MOST]      # (the window that installs one shows marketplaces')
+    except ext.PluginError as e:
         raise ValueError(e.message) from None
-    ranked = sorted(((_score(words, p["name"], p["description"]), p) for p in listed), key=lambda x: -x[0])
-    return [{"kind": "plugin", "id": p["pluginId"], "name": p["name"], "description": str(p["description"] or "")[:TEXT_MAX]}
-            for n, p in ranked if n][:FOUND_MOST]

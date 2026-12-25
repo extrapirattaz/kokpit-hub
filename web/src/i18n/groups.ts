@@ -96,6 +96,8 @@ export const GROUPS = {
   listen: ['listen'],
   // "Turn details" of the line under an answer (pages/sessions/TurnDetails.tsx): when that menu is reached
   trace: ['trace'],
+  // stats mode (features/stats/StatsBar.tsx): on its first text asked
+  meter: ['meter'],
   // the plain-language titles of tool calls in a thread (pages/sessions/toolLabel.ts): on the first title shown
   tlabel: ['tl'],
   // rarely shown, on their first text asked: the install dialog of the app (pwa/), the donation links, a diagram's

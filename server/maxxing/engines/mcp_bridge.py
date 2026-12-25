@@ -3,7 +3,7 @@
 Harness's own servers come with the turn (`contract.mcp_servers(spec)`: the browser, the devices, and with `mcp_auto`
 the servers chosen for the turn); when the turn is not restricted (`spec.mcp_strict` False) every server of Settings
 -> MCP that Claude Code would load in the folder is added (mcp_auto.candidates: user scope, then local and approved
-project ones). `${VAR}` / `${VAR:-default}` in their values are expanded from the turn's environment (the Keys vault).
+project ones), then those of the installed plugins (kokpit_plugins.plugin_servers). `${VAR}` / `${VAR:-default}` in their values are expanded from the turn's environment (the Keys vault).
 
 An agent's forbidden servers (`mcp(<server>)` in `spec.tools_off` or the policy's deny rules) are never given
 (sandbox.mcp_allowed).
@@ -101,10 +101,14 @@ def servers(spec, cwd: str, engine: str) -> tuple[dict, list[str]]:
             except (OSError, ValueError, RecursionError):
                 cfg = {}
             users, folder = mcp_auto.candidates(cwd, cfg if isinstance(cfg, dict) else {})
-            for s in users + folder:
-                out.setdefault(s.name, s.cfg)
+            for s in users + folder:             # a plugin's program does not run outside the walls of a walled turn
+                if s.scope != "plugin" or not spec.policy.walled:
+                    out.setdefault(s.name, s.cfg)
         except (OSError, ValueError, RecursionError, ImportError):
             pass
+    if spec.pc and not spec.agent and not spec.ephemeral and spec.mode != "plan":
+        from maxxing import config, extensions_mcp
+        out[extensions_mcp.NAME] = extensions_mcp.config(str(config.STATE), spec.session)
     from maxxing.engines import sandbox
     out = {n: _expand(s) for n, s in sandbox.mcp_allowed(spec, out).items()}
     tokens = _tokens()

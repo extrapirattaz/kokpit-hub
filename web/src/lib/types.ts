@@ -1116,6 +1116,8 @@ export type Settings = {
   maxxing_mode?: boolean
   /** The AI may write to the owner later by itself (Settings -> General -> Automatic agent). */
   auto_agent?: boolean
+  /** Settings -> Features: the figures of the local models under each conversation (features/stats). */
+  stats_mode?: boolean
   /** Settings -> Features: the E-mail page (/mail) and its sidebar entry */
   mail_page?: boolean
   /** Settings -> System: CPU priorities (the UI first, then turns, then jobs and `maxxing heavy`), default on */

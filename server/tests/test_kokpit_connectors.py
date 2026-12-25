@@ -243,3 +243,88 @@ def test_a_plugin_already_here_is_not_imported_again(mx, monkeypatch):
     monkeypatch.setattr(kp, "marketplaces", lambda: [{"name": "m"}])
     monkeypatch.setattr(kp, "_json", lambda *a: [{"id": "a@m", "enabled": True}])
     assert {p["id"]: p["exists"] for p in kp.preview({"files": {}})["plugins"]} == {"a@m": True, "b@m": False}
+
+
+@pytest.fixture
+def cli(mx, monkeypatch):
+    """`claude plugin`, as far as it matters here: what was asked, and the notes it keeps in its folder."""
+    asked: list[tuple] = []
+    notes = config.claude_dir() / "plugins"
+
+    def run(*args, **_):
+        asked.append(args)
+        notes.mkdir(parents=True, exist_ok=True)
+        markets = config.read_json(notes / "known_marketplaces.json", {})
+        plugins = config.read_json(notes / "installed_plugins.json", {}).get("plugins", {})
+        if args[:2] == ("marketplace", "add"):
+            markets[json.loads((kp.Path(args[2]) / ".claude-plugin" / "marketplace.json").read_text())["name"]] = {"installLocation": args[2]}
+        elif args[0] == "install":
+            name, _, market = args[1].partition("@")
+            plugins[args[1]] = [{"installPath": str(kp.Path(markets[market]["installLocation"]) / "plugins" / name)}]
+        elif args[0] == "uninstall":
+            plugins.pop(args[1])
+        config.write_json(notes / "known_marketplaces.json", markets)
+        config.write_json(notes / "installed_plugins.json", {"plugins": plugins})
+        return ""
+    monkeypatch.setattr(kp, "_claude", run)
+    return asked
+
+
+def _desktop(name: str, **files: bytes) -> dict:
+    return kp.check_bundle({"files": {f"desktop/{name}/{k}": base64.b64encode(v).decode() for k, v in {
+        ".claude-plugin/plugin.json": json.dumps({"name": name, "version": "1.0"}).encode(), **files}.items()}})
+
+
+def test_a_plugin_of_the_desktop_app_is_copied_then_installed(cli):
+    root = config.claude_dir() / kp.DESKTOP
+    legal = _desktop("legal", **{"skills/nda/SKILL.md": b"x", "hooks/run.sh": b"#!/bin/sh\n", ".mcp.json": b'{"mcpServers": {}}'})
+    assert kp.add_one(legal, "desktop", "legal") == "added"
+    assert cli == [("marketplace", "add", str(root)), ("install", "legal@claude-desktop", "--scope", "user")]
+    assert os.stat(root / "plugins" / "legal" / "hooks" / "run.sh").st_mode & stat.S_IXUSR
+    assert kp.add_one(legal, "desktop", "legal") == "same" and len(cli) == 2
+    assert kp.add_one(_desktop("data"), "desktop", "data") == "added"
+    listed = json.loads((root / ".claude-plugin" / "marketplace.json").read_text())
+    assert [(p["name"], p["source"], p["version"]) for p in listed["plugins"]] == [("data", "./plugins/data", "1.0"), ("legal", "./plugins/legal", "1.0")]
+    assert sum(a[0] == "marketplace" for a in cli) == 1
+    assert kp.add_one(_desktop("legal"), "desktop", "legal") == "updated"                 # a file gone there goes here
+    assert not (root / "plugins" / "legal" / ".mcp.json").exists() and cli[-2:] == [
+        ("uninstall", "legal@claude-desktop"), ("install", "legal@claude-desktop", "--scope", "user")]
+
+
+def test_a_desktop_plugin_never_takes_the_place_of_another(cli):
+    notes = config.claude_dir() / "plugins"
+    notes.mkdir(parents=True)
+    (notes / "installed_plugins.json").write_text(json.dumps({"plugins": {"data@knowledge-work-plugins": [{"installPath": "/x"}]}}))
+    assert kp.add_one(_desktop("data"), "desktop", "data") == "kept"
+    assert kp.add_one(_desktop("docs", **{"skills/pdf/LICENSE.txt": b"not outside the Services"}), "desktop", "docs") == "reserved"
+    for name, files in (("../up", {}), ("a", {"files": {"desktop/a/x": ""}})):
+        with pytest.raises(kp.PluginError):
+            kp.add_one(files or _desktop("a"), "desktop", name)
+    assert "desktop/a/../../x" not in kp.check_bundle({"files": {"desktop/a/../../x": ""}})["files"] and cli == []
+
+
+def test_this_servers_own_desktop_plugins_are_found(cli, monkeypatch, tmp_path):
+    monkeypatch.setattr(kp.Path, "home", lambda: tmp_path)
+    for folder, name in ((".config/Claude/rpm/o/a/plugin_1", "legal"), (".claude/plugins/synced/me/1", "legal"), (".claude/plugins/synced/me/2", "data")):
+        (tmp_path / folder / ".claude-plugin").mkdir(parents=True)
+        (tmp_path / folder / ".claude-plugin" / "plugin.json").write_text(json.dumps({"name": name, "version": folder}))
+    assert [p["name"] for p in kp.preview(None)["desktop"]] == ["data", "legal"]
+    assert kp.add_one(None, "desktop", "legal") == "added"
+    assert "rpm" in (config.claude_dir() / kp.DESKTOP / "plugins" / "legal" / ".claude-plugin" / "plugin.json").read_text()
+
+
+def test_the_servers_of_plugins_reach_the_other_harnesses(cli):
+    from maxxing.engines import contract, mcp_bridge
+    servers = {"own": {"command": "uvx", "args": ["${CLAUDE_PLUGIN_ROOT}/x.py"]}, "sign-in": {"type": "http", "url": "https://x/mcp"},
+               "key": {"url": "https://y/mcp", "headers": {"X": "1"}}, "asks": {"command": "x", "args": ["${user_config.a}"]}}
+    kp.add_one(_desktop("tools", **{".mcp.json": json.dumps({"mcpServers": servers}).encode()}), "desktop", "tools")
+    got = kp.plugin_servers()
+    assert sorted(got) == ["key", "own"]
+    assert got["own"]["args"] == [str(config.claude_dir() / kp.DESKTOP / "plugins" / "tools" / "x.py")]
+
+    def turn(strict: bool) -> dict:
+        spec = contract.TurnSpec(session="s", cwd=str(config.workspace()), mcp_strict=strict)
+        return mcp_bridge.servers(spec, str(config.workspace()), "opencode")[0]
+    assert "own" in turn(False) and "own" not in turn(True)
+    (config.claude_dir() / "settings.json").write_text(json.dumps({"enabledPlugins": {"tools@claude-desktop": False}}))
+    assert kp.plugin_servers() == {}

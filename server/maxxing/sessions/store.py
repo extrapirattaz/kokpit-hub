@@ -31,7 +31,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
-from .. import config
+from .. import config, kokpit_stats
 
 ID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 SPAWN_GRACE_S = 30.0          # a runner just spawned may not hold its run lock yet
@@ -403,6 +403,7 @@ def remove(sid: str) -> None:
             raw_log_path(sid).unlink()
         except OSError:
             pass
+        kokpit_stats.forget(sid)
     _ids["ids"] = _ids["ids"] - {sid}
 
 

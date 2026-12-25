@@ -20,6 +20,21 @@ installer used other paths than the defaults; `maxxing init` (run by every updat
 
 The page only reads the skills: changes go through Kokpit (or your editor), never through a form.
 
+## Find and install a skill, a plugin or an MCP server
+
+**Ask in a conversation**, with any harness: "download Ponytail", "find a skill for PDFs", "download this skill" with its GitHub
+address, "use Serena". The model searches, installs what you named, says what it adds and what it runs by itself, and asks when
+several things have that name. Something made by someone Kokpit does not know is only installed once you named it in full or
+answered yes. It is there from your next message. An agent and the plan mode never install anything.
+
+Or click: **Connectors** -> **Skills** (a search in skills.sh, the directory of the skills on GitHub), **Plugins** (the
+marketplaces, and any GitHub repository that is one) and **MCP**.
+
+**Bring yours**: in the Windows app, **Connectors** -> **Plugins** -> the import button takes the plugins of Claude Code and those
+of the Claude app from this computer. Run it again whenever you like: what is already there stays.
+
+A skill or a plugin is somebody else's instructions and programs: install those whose author you trust.
+
 A skill can also appear by itself in a topic: when you asked for the same procedure in three sessions, Kokpit
 writes one into the topic's `.claude/skills/` and tells you in Notifications, with **Undo**. A skill of yours with
 the same name is never replaced. See [Memory](memory#learning-by-itself-what-agents-and-topics-learned).
@@ -42,6 +57,7 @@ the same name is never replaced. See [Memory](memory#learning-by-itself-what-age
 | `maxxing-webhooks` | you want a URL that a service calls (Stripe, GitHub, a form, n8n, a phone Shortcut) or "when X happens, do Y" without AI: Settings -> Webhooks / Events |
 | `maxxing-mail` | you talk about your inbox, mail to answer or sort, drafts, or want an agent to handle a mailbox |
 | `maxxing-mcp` | you want Kokpit to use a service through MCP ("connect the Google Ads MCP"), an MCP tool is missing or needs a sign-in |
+| `kokpit-extensions` | you want a plugin, a skill or an MCP server found, installed, used or removed ("download Ponytail", "use Serena") |
 | `maxxing-theme` | you want a theme (other colors, your brand's look, a wallpaper behind Glass) or to install one from Community: Settings -> Appearance -> Theme |
 | `maxxing-avatar` | you want a special character for your agents (a robot, an animal, a mascot): the + of an agent's Name and look -> Special asks for it |
 | `maxxing-browser` | you want Kokpit to open a site, sign in or fill in a form for you, it says it has no browser, a page is refused or a connection is down |

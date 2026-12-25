@@ -22,7 +22,7 @@ import httpx
 from . import config
 from . import kokpit_access as access
 from . import kokpit_context as context
-from . import kokpit_window
+from . import kokpit_stats, kokpit_window
 from . import kokpit_project_tools as inside
 from . import kokpit_tools as tools
 from . import local_models as lm
@@ -465,6 +465,8 @@ async def _plan(mid: str, cid: str, content: str | None, model: str, member: dic
     if content is None and sum(len(x["content"]) for x in chat["messages"]) < min(chars, context.WARM_CHARS):
         return None
     access.check_room(mid, len(content or ""))
+    if mid == OWNER and not m.get("device"):
+        m = {**m, "base": await asyncio.to_thread(kokpit_stats.through, m["base"], cid)}
     return {"served": m, "left": left, "names": names, "project": project, "system": system, "most": most, "chars": chars,
             "lookups": advises or reads,         # room is kept for what the tools bring back
             "tools": [*(inside.offered(chat["adviser"] if helper else "") if reads else []),

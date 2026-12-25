@@ -100,14 +100,81 @@ fn add(files: &mut Map<String, Value>, rel: &str, p: &Path) {
     }
 }
 
+/// The folders in `d`, by name; a link to one counts.
+fn folders(d: &Path) -> Vec<PathBuf> {
+    let mut v: Vec<PathBuf> = fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+    v.sort();
+    v
+}
+
+/// Where the Claude desktop app keeps its files, its present place first: from the Microsoft Store it had them in its own package.
+fn desktop_folders(local: &Path, roaming: &Path) -> Vec<PathBuf> {
+    let named = |d: PathBuf, start: &str| -> Vec<PathBuf> {
+        folders(&d).into_iter().filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().to_lowercase().starts_with(start))).collect()
+    };
+    let mut out = named(local.join("Claude-Data"), "claude_");
+    out.extend(named(local.join("Packages"), "claude_").iter().map(|p| p.join("LocalCache").join("Roaming").join("Claude")));
+    out.push(roaming.join("Claude"));
+    out
+}
+
+/// The MCP servers of the desktop app, and nothing else of its configuration; the first of a name wins.
+fn desktop_servers(apps: &[PathBuf]) -> Value {
+    let mut servers = Map::new();
+    for text in apps.iter().filter_map(|d| fs::read_to_string(d.join("claude_desktop_config.json")).ok()) {
+        let all = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).unwrap_or(Value::Null);
+        for (name, s) in all["mcpServers"].as_object().into_iter().flatten() {
+            servers.entry(name.clone()).or_insert_with(|| s.clone());
+        }
+    }
+    json!({ "mcpServers": servers })
+}
+
+/// The plugins of the desktop app (`rpm/<organisation>/<account>/<plugin>`), and the account's own that Claude Code
+/// fetched (`synced`). Named as their manifest says; the first of a name wins.
+fn plugin_folders(home: &Path, apps: &[PathBuf]) -> Vec<(String, PathBuf)> {
+    let mut roots: Vec<PathBuf> = apps.iter().flat_map(|d| folders(&d.join("rpm"))).flat_map(|d| folders(&d)).collect();
+    roots.extend(folders(&home.join(".claude").join("plugins").join("synced")));
+    let mut out: Vec<(String, PathBuf)> = Vec::new();
+    for p in roots.iter().flat_map(|r| folders(r)) {
+        let Ok(text) = fs::read_to_string(p.join(".claude-plugin").join("plugin.json")) else { continue };
+        let manifest = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}')).unwrap_or(Value::Null);
+        let Some(name) = manifest["name"].as_str() else { continue };
+        if !out.iter().any(|(n, _)| n == name) {
+            out.push((name.into(), p));
+        }
+    }
+    out
+}
+
+/// The files of a skill or of a plugin, under `to`. A plugin keeps its hidden ones (its manifest is one of them).
+fn read_tree(folder: PathBuf, to: &str, hidden: bool) -> Result<Map<String, Value>, String> {
+    let mut files = Map::new();
+    let mut todo = vec![(folder, String::new())];
+    while let Some((dir, rel)) = todo.pop() {
+        for e in fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
+            let name = e.file_name().to_string_lossy().into_owned();
+            if name == ".git" || (name.starts_with('.') && !hidden) || name == "node_modules" || name == "__pycache__" {
+                continue;
+            }
+            let Ok(kind) = e.file_type() else { continue };
+            let r = if rel.is_empty() { name } else { format!("{rel}/{name}") };
+            if kind.is_dir() {
+                todo.push((e.path(), r));
+            } else if kind.is_file() {
+                if files.len() >= SKILL_FILES_MAX || e.metadata().map_or(true, |m| m.len() > FILE_MAX) {
+                    return Err("too big".into());
+                }
+                add(&mut files, &format!("{to}/{r}"), &e.path());
+            }
+        }
+    }
+    Ok(files)
+}
+
 /// The skills of Claude Code (terminal, desktop and the account's own, `synced`) and of Codex: the first of a name wins.
 /// A folder may be a link (`npx skills` makes them): it is followed, what it holds is not followed further.
 fn skill_folders(home: &Path) -> Vec<(String, PathBuf)> {
-    let folders = |d: &Path| -> Vec<PathBuf> {
-        let mut v: Vec<PathBuf> = fs::read_dir(d).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
-        v.sort();
-        v
-    };
     let claude = home.join(".claude").join("skills");
     let mut roots = vec![claude.clone()];
     roots.extend(folders(&claude.join("synced")));
@@ -150,55 +217,40 @@ fn codex_servers(text: &str) -> String {
     out
 }
 
-/// What Claude Code and Codex (terminal and desktop) keep on this computer, for the import. `skill` empty: the MCP
-/// servers, the plugin lists and the names of the skills; else the files of that skill (one at a time: together they
-/// can weigh more than a page can send).
-pub fn claude(skill: &str) -> Result<Value, String> {
+/// What Claude Code and Codex (terminal and desktop) keep on this computer, for the import. Without `skill` nor `plugin`:
+/// the MCP servers, the plugin lists, the names of the skills and of the desktop app's plugins; else the files of that one
+/// (one at a time: together they can weigh more than a page can send).
+pub fn claude(skill: &str, plugin: &str) -> Result<Value, String> {
     let home = home();
-    let mut files = Map::new();
+    let folder = |name: &str| env::var_os(name).map(PathBuf::from).unwrap_or_default();
     let skills = skill_folders(&home);
-    if skill.is_empty() {
-        let mut keep = |rel: &str, text: String| files.insert(rel.into(), Value::String(STANDARD.encode(text)));
-        if let Ok(text) = fs::read_to_string(home.join(".claude.json")) {
-            keep("claude.json", claude_servers(&text).to_string());
-        }
-        if let Ok(text) = fs::read_to_string(home.join(".codex").join("config.toml")) {
-            keep("codex.toml", codex_servers(&text));
-        }
-        // the desktop app from the Microsoft Store keeps its files in its own package
-        let stores = env::var_os("LOCALAPPDATA").and_then(|d| fs::read_dir(PathBuf::from(d).join("Packages")).ok());
-        let store = stores.into_iter().flatten().flatten().filter(|e| e.file_name().to_string_lossy().starts_with("Claude_"))
-            .map(|e| e.path().join("LocalCache").join("Roaming"));
-        for dir in env::var_os("APPDATA").map(PathBuf::from).into_iter().chain(store) {
-            add(&mut files, "desktop.json", &dir.join("Claude").join("claude_desktop_config.json"));
-        }
-        let plugins = home.join(".claude").join("plugins");
-        for name in ["installed_plugins.json", "known_marketplaces.json"] {
-            add(&mut files, &format!("plugins/{name}"), &plugins.join(name));
-        }
-        return Ok(json!({ "files": files, "skills": skills.into_iter().map(|(n, _)| n).collect::<Vec<_>>() }));
+    let apps = desktop_folders(&folder("LOCALAPPDATA"), &folder("APPDATA"));
+    let desktop = plugin_folders(&home, &apps);
+    let one = |list: Vec<(String, PathBuf)>, name: &str, under: &str, hidden: bool| {
+        let (_, dir) = list.into_iter().find(|(n, _)| n == name).ok_or(format!("no {name} here"))?;
+        Ok(json!({ "files": read_tree(dir, &format!("{under}/{name}"), hidden)? }))
+    };
+    if !skill.is_empty() {
+        return one(skills, skill, "skills", false);
     }
-    let Some((_, folder)) = skills.into_iter().find(|(n, _)| n == skill) else { return Err(format!("no skill {skill} here")) };
-    let mut todo = vec![(folder, String::new())];
-    while let Some((dir, rel)) = todo.pop() {
-        for e in fs::read_dir(&dir).map_err(|e| e.to_string())?.flatten() {
-            let name = e.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') || name == "node_modules" || name == "__pycache__" {
-                continue;
-            }
-            let Ok(kind) = e.file_type() else { continue };
-            let r = if rel.is_empty() { name } else { format!("{rel}/{name}") };
-            if kind.is_dir() {
-                todo.push((e.path(), r));
-            } else if kind.is_file() {
-                if files.len() >= SKILL_FILES_MAX || e.metadata().map_or(true, |m| m.len() > FILE_MAX) {
-                    return Err("too big".into());
-                }
-                add(&mut files, &format!("skills/{skill}/{r}"), &e.path());
-            }
-        }
+    if !plugin.is_empty() {
+        return one(desktop, plugin, "desktop", true);
     }
-    Ok(json!({ "files": files }))
+    let mut files = Map::new();
+    let mut keep = |rel: &str, text: String| files.insert(rel.into(), Value::String(STANDARD.encode(text)));
+    if let Ok(text) = fs::read_to_string(home.join(".claude.json")) {
+        keep("claude.json", claude_servers(&text).to_string());
+    }
+    if let Ok(text) = fs::read_to_string(home.join(".codex").join("config.toml")) {
+        keep("codex.toml", codex_servers(&text));
+    }
+    keep("desktop.json", desktop_servers(&apps).to_string());
+    let plugins = home.join(".claude").join("plugins");
+    for name in ["installed_plugins.json", "known_marketplaces.json"] {
+        add(&mut files, &format!("plugins/{name}"), &plugins.join(name));
+    }
+    let names = |list: Vec<(String, PathBuf)>| list.into_iter().map(|(n, _)| n).collect::<Vec<_>>();
+    Ok(json!({ "files": files, "skills": names(skills), "desktop": names(desktop) }))
 }
 
 #[cfg(test)]
@@ -231,6 +283,35 @@ mod tests {
         assert_eq!(names, ["a", "b", "c"]);
         assert!(found[0].1.starts_with(home.join(".claude")));
         fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
+    fn the_desktop_apps_plugins_and_servers_are_found_wherever_it_keeps_them() {
+        let root = env::temp_dir().join(format!("kokpit-desktop-{}", std::process::id()));
+        let (home, local, roaming) = (root.join("h"), root.join("l"), root.join("r"));
+        let now = local.join("Claude-Data").join("claude_x");
+        let plugin = |dir: PathBuf, text: &str| {
+            fs::create_dir_all(dir.join(".claude-plugin")).unwrap();
+            fs::create_dir_all(dir.join(".git")).unwrap();
+            fs::write(dir.join(".claude-plugin").join("plugin.json"), text).unwrap();
+            fs::write(dir.join(".mcp.json"), "{}").unwrap();
+            fs::write(dir.join(".git").join("config"), "x").unwrap();
+        };
+        plugin(now.join("rpm/o/a/plugin_1"), r#"{"name": "legal"}"#);
+        plugin(now.join("rpm/o/a/plugin_2"), "broken");
+        plugin(home.join(".claude/plugins/synced/a/1"), r#"{"name": "legal"}"#);
+        plugin(home.join(".claude/plugins/synced/a/2"), "\u{feff}{\"name\": \"data\"}");
+        fs::create_dir_all(roaming.join("Claude")).unwrap();
+        fs::write(now.join("claude_desktop_config.json"), r#"{"account": 1, "mcpServers": {"a": {"command": "new"}}}"#).unwrap();
+        fs::write(roaming.join("Claude/claude_desktop_config.json"), r#"{"mcpServers": {"a": {"command": "old"}, "b": {}}}"#).unwrap();
+        let apps = desktop_folders(&local, &roaming);
+        assert_eq!(desktop_servers(&apps), json!({"mcpServers": {"a": {"command": "new"}, "b": {}}}));
+        let found = plugin_folders(&home, &apps);
+        assert_eq!(found.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["legal", "data"]);
+        assert!(found[0].1.starts_with(&now));
+        let files = read_tree(found[0].1.clone(), "desktop/legal", true).unwrap();
+        assert_eq!(files.keys().collect::<std::collections::BTreeSet<_>>().into_iter().collect::<Vec<_>>(), ["desktop/legal/.claude-plugin/plugin.json", "desktop/legal/.mcp.json"]);
+        fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

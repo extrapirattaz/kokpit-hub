@@ -64,6 +64,7 @@ from maxxing import kokpit_memory                      # noqa: E402
 from maxxing import kokpit_window                      # noqa: E402
 from maxxing import kokpit_projects                    # noqa: E402
 from maxxing import kokpit_turn                        # noqa: E402
+from maxxing import kokpit_extensions, kokpit_stats    # noqa: E402
 
 SUMMARY_PROMPT = (
     "Summarize this conversation in at most 15 lines so that a NEW session (same folder, same "
@@ -624,6 +625,7 @@ class Runner:
         """Run one queue item; returns an error string when the turn failed (None when ok)."""
         handed = self.keep_proc                        # the previous turn left its process to this item
         self.keep_proc = False                         # set again only when this turn hands its process over
+        kokpit_stats.direct()
         meta = store.read(self.sid) or {}
         cfg = config.session_config(config.load_config(), meta.get("path"))   # Jarvis: its own compaction
         kind = item.get("kind") or "user"
@@ -852,7 +854,10 @@ class Runner:
             hint = "\n\n".join(x for x in (mcp.hint, spawn.CRON_SILENT if item.get("silent_ok") else "", copy,
                                            memory) if x)
             eph = bool(meta.get("chat_tools"))         # an ephemeral Chat: nothing told to keep notes anywhere
-            system = "\n\n".join(x for x in ("" if pc else spawn.RECALL, spawn.LANGUAGE, "" if eph else kokpit_memory.note(cfg, engines.caps(eng)["mcp"]),
+            system = "\n\n".join(x for x in ("" if pc else spawn.RECALL, spawn.LANGUAGE,
+                                             "" if eph or agent or plan or meta.get("temp_box") else spawn.INSTALLS.format(
+                                                 how="the kokpit_extensions tool:" if pc else "`maxxing`"),
+                                             "" if eph else kokpit_memory.note(cfg, engines.caps(eng)["mcp"]),
                                              kokpit_memory.auto_note(cfg) if not agent else "",
                                              "" if eph else kokpit_memory.who_note(
                                                  cfg, str(model), self.sid, str(meta.get("title") or ""),
@@ -905,7 +910,9 @@ class Runner:
         if moved:
             self._switched_note(moved, before=True)
         acct = accounts.active_id(eng)                 # a process kept from before a switch still has the old account
-        who = acct + "\0" + self.thread               # and its engine: two engines never share a process
+        # and its engine: two engines never share a process; nor the address of its model (stats mode); and what was
+        # installed since it started (a plugin, a skill, an MCP server) is only there for a new one
+        who = "\0".join((acct, self.thread, kokpit_stats.measure(self.sid, model, bool(self.remote)), kokpit_extensions.fingerprint(cwd)))
         live = self.proc
         launch = same(spec) + who + json.dumps(self.remote, sort_keys=True, default=str)   # (a topic moved)
         core = (same(spec_of(mcp_auto.NO_PLAN)) + who, bool(cfg.get("mcp_auto")))

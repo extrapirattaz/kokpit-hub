@@ -16,9 +16,10 @@ import { ConnectDialog } from '@/features/mcp/ConnectDialog'
 import { MessagingTab } from './MessagingTab'
 import { match, PluginsTab } from './PluginsTab'
 import { RegistrySearch } from './RegistrySearch'
+import { SkillSearch } from './SkillSearch'
 import {
   googleFinish, googleStart, inApp, signInHere, useConnectors, useGoogleClient, useGoogleForget, useInstallConnector,
-  useRemoveConnector, useSkillList, type Connector,
+  useRemoveConnector, useSkillList, useSkillRemove, type Connector,
 } from './connectorsApi'
 
 const TABS = ['mcp', 'plugins', 'skills', 'messaging'] as const
@@ -297,10 +298,13 @@ function GoogleCard({ services, lang, google }: { services: Connector[]; lang: s
 function SkillsTab({ on }: { on: boolean }) {
   const t = useT()
   const { data, isLoading } = useSkillList(on)
+  const remove = useSkillRemove()
   const [q, setQ] = React.useState('')
   if (isLoading || !data) return <Skeleton className="h-64" />
   const list = data.skills.filter((s) => match(q, s.name, s.description))
   return (
+    <div className="grid gap-8">
+    <SkillSearch />
     <Section title={t('kok.conn.skills.title', { count: data.skills.length })} description={t('kok.conn.skills.desc')}>
       <Reach need="skills" />
       <Button size="sm" variant="outline" className="w-fit" asChild><Link to="/connectors?tab=plugins"><Puzzle /> {t('kok.conn.skills.find')}</Link></Button>
@@ -311,12 +315,17 @@ function SkillsTab({ on }: { on: boolean }) {
       <div className="divide-y rounded-xl border">
         {list.map((s) => (
           <div key={s.path} className="grid gap-0.5 px-4 py-2.5">
-            <span className="flex items-center gap-2 font-mono text-[13px]">{s.name} <Badge variant="muted">{s.origin}</Badge></span>
+            <span className="flex items-center gap-2 font-mono text-[13px]">{s.name} <Badge variant="muted">{s.origin}</Badge>
+              {s.origin === 'user' && data.removable.includes(s.name) && (
+                <Button size="sm" variant="ghost" className="ml-auto" loading={remove.isPending && remove.variables === s.name} aria-label={`${t('kok.conn.remove')} ${s.name}`} onClick={() => remove.mutate(s.name)}><Trash2 /></Button>
+              )}
+            </span>
             {s.description && <span className="line-clamp-2 text-xs text-muted-foreground">{s.description}</span>}
             {s.hidden && <span className="text-xs text-destructive">{t('kok.conn.skills.claudeOnly')}</span>}
           </div>
         ))}
       </div>
     </Section>
+    </div>
   )
 }

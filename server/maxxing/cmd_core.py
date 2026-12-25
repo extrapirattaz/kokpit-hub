@@ -49,7 +49,7 @@ if mac.is_mac():                                    # macOS: a launchd agent of 
     STATUS_CMD = f"launchctl print gui/$(id -u)/{mac.LABEL}"
     LOGS_CMD = f"tail -n 50 {mac.log_path()}"
 PRODUCT_SKILLS_EXTRA = ("memory", "memory-compaction", "video-motion-design", "pdf-document", "image-edit",
-                        "seo-audit", "web-scraping", "kokpit-advisor", "kokpit-creation")   # + every skill named maxxing-*
+                        "seo-audit", "web-scraping", "kokpit-advisor", "kokpit-creation", "kokpit-extensions")   # + every skill named maxxing-*
 FM_SKILL = "frame-maxxing"         # shipped from the Frame Maxxing clone (deps.py), so it follows the pinned commit
 UPDATE_TOKEN = "github_update_token"
 STDIN_SECRETS = (UPDATE_TOKEN, "claude_oauth_token", "anthropic_api_key")

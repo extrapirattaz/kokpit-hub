@@ -5,6 +5,27 @@ What changes for you in each version of Kokpit Hub. `kokpit update` prints the l
 Kokpit Hub is a modified version of Harness Maxxing 2.3.0, whose own changes are in
 [docs/dev/CHANGELOG-harness-maxxing.md](docs/dev/CHANGELOG-harness-maxxing.md).
 
+## 1.1.0 - 2026-12-25
+
+New:
+- **Stats mode.** Settings → Features → Model stats shows, live, what your local model does: tokens per second, time to the first
+  token, tokens read, written and reused, how full its memory is, the graphics cards, and the detail of each call.
+  [Show me](#show:stats)
+- **"Download Ponytail", "find a skill for PDFs", "use Serena".** Say it in a conversation, with any harness: the model finds the
+  plugin, the skill or the MCP server, installs it and tells you what it adds. It is there from your next message, in every
+  harness, on the server and on your PC. A misspelt name is understood; when several things fit, it asks. Something made by a
+  stranger waits for your yes, and an agent working alone installs nothing.
+- **A terminal beside the conversation, on Ubuntu or on Windows.** The new Terminal button opens one on the server or on your PC,
+  whichever the harness runs on, while a model works or after. No SSH to set up.
+- **The plugins of the Claude app, in one click.** Connectors → Plugins: the import now brings those of the Claude app on your
+  Windows computer too, not only those of Claude Code.
+- **Find a skill.** Connectors → Skills searches the directory of the skills on GitHub and adds one for every harness. Those you
+  added can be removed there. [Show me](#show:skills)
+
+Better:
+- The MCP servers that come inside a plugin work in every harness, not only in Claude Code.
+- What you install while a conversation is open is there for its next message, without starting a new one.
+
 ## 1.0.0 - 2026-12-25
 
 The first version made to be installed by anyone.

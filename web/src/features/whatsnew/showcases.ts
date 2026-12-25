@@ -30,6 +30,8 @@ const SHOWCASES: Record<string, TourStep[]> = {
   browser: [{ id: 'browser', targets: ['browser-feature'], title: 'show.browser.title', body: 'show.browser.body', route: (c) => (c.pathname === '/settings/features' ? null : '/settings/features') }],
   'agent-groups': [{ id: 'agent-groups', targets: ['group-new'], title: 'show.agentGroups.title', body: 'show.agentGroups.body', route: (c) => (c.pathname === '/agents' ? null : '/agents') }],
   mailserver: [{ id: 'mailserver', targets: [], title: 'show.mailserver.title', body: 'show.mailserver.body', route: (c) => (c.pathname === '/mail/server' ? null : '/mail/server') }],
+  stats: [{ id: 'stats', targets: ['stats'], title: 'show.stats.title', body: 'show.stats.body', route: (c) => (c.pathname === '/settings/features' ? null : '/settings/features') }],
+  skills: [{ id: 'skills', targets: ['skill-find'], title: 'show.skills.title', body: 'show.skills.body', route: (c) => (c.pathname === '/connectors' && c.search.get('tab') === 'skills' ? null : '/connectors?tab=skills') }],
   apps: [{ id: 'apps', targets: ['nav-apps'], title: 'show.apps.title', body: 'show.apps.body' }],
   cpu: [{ id: 'cpu', targets: ['health'], title: 'show.cpu.title', body: 'show.cpu.body' }],
   code: [{ id: 'code', targets: [], title: 'show.code.title', body: 'show.code.body', route: (c) => (c.pathname === '/settings/features' ? null : '/settings/features') }],

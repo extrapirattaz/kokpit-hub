@@ -30,6 +30,7 @@ import { useCompact } from '@/stores/media'
 import { useFocusProject } from '@/features/desktop/focus'
 import { askModel } from './link'
 import { ContextMenu } from './ContextMenu'
+import { StatsBar } from '@/features/stats/StatsBar'
 import { clearPrepared, prepareConversation, installUrl, preparedFor, type TalkAction } from './prepared'
 
 const MODEL_KEY = 'kokpit-talk-model'
@@ -399,6 +400,7 @@ function Talk({ advisers = false }: { advisers?: boolean }) {
             </div>
           )}
           {waiting !== null && <p className="text-sm text-muted-foreground">{t('kok.talk.queued', { n: waiting })}</p>}
+          {id && !tools && <StatsBar path={`/api/kokpit/talk/${id}`} model={chosen} running={busy} since={messages.findLast((m) => m.role === 'user')?.created} />}
           <div ref={end} />
         </div>
       </div>

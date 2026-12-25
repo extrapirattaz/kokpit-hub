@@ -21,6 +21,7 @@ import { runningTasks, TasksRunning } from './Tasks'
 import type { Pending, Seed } from './store'
 import { baseName, fmtElapsed, kindOf } from './util'
 import { toolLabel } from './toolLabel'
+import { StatsBar } from '@/features/stats/StatsBar'
 
 const PAGE = 120
 /** A freshly opened thread first renders only its last rows (they fill the screen), then grows to PAGE rows by
@@ -380,6 +381,7 @@ export const Thread = React.forwardRef<ThreadHandle, {
                 <UserMessage key={`sent${i}`} text={p.text} attachments={p.attachments} source={p.source} voice={p.voice} pending />
               ))}
               {running && <RunningRow session={session!} log={log} />}
+              {session && <StatsBar path={`/api/sessions/${session.id}`} running={running} since={log.lastUserAt} />}
               {log.deleted && <p className="text-center text-xs text-muted-foreground">{t('sessions.deleted')}</p>}
             </>
           )}

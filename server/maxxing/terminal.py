@@ -131,19 +131,31 @@ def _native(harness: str, model: str, session: str, cwd: str) -> list[str]:
             *(["--", *mode["cli"]] if mode.get("cli") else [])]
 
 
+def _shell_there(device: str, folder: str) -> list[str]:
+    from . import pc_run
+    try:
+        return pc_run.shell(device, folder)
+    except (pc_run.PcError, OSError, ValueError) as e:
+        raise TermError(409, "pc_refused", str(e)) from None
+
+
 def open_term(cwd: str, cols: int = 100, rows: int = 30, native_harness: str = "", native_model: str = "",
-              native_session: str = "") -> Term:
-    """A new terminal in `cwd` (a folder under files_root). 403 term_off, 400 bad_cwd, 409 too_many."""
+              native_session: str = "", pc: str = "") -> Term:
+    """A new terminal in `cwd` (a folder under files_root; with `pc`, one of the owner's Windows computers, a folder there or
+    "" for the person's own). 403 term_off, 400 bad_cwd, 409 too_many, pc_refused."""
     if not enabled():
         raise TermError(403, "term_off", "the terminal is off: Settings -> Features -> Terminal")
-    p = Path(cwd or config.files_root()).expanduser()
+    p = Path((not pc and cwd) or config.files_root()).expanduser()
     try:
         p = p.resolve(strict=True)
     except (OSError, ValueError):                 # a NUL byte or a lone surrogate in the name
         raise TermError(400, "bad_cwd", "no such folder") from None
     if not p.is_dir() or not _inside_root(p):
         raise TermError(400, "bad_cwd", "the folder must be inside the files root")
-    native = _native(native_harness, native_model, native_session, str(p))
+    if pc:
+        native, title = _shell_there(pc, cwd), "Windows · " + (re.split(r"[\\/]", cwd.rstrip("\\/"))[-1] or "~")
+    else:
+        native, title = _native(native_harness, native_model, native_session, str(p)), f"{native_harness} · {native_model}"
     global _opening
     with _lock:                                   # the place is taken before the shell starts: opens at once
         live = [t for t in _terms.values() if t.exit is None]
@@ -151,7 +163,7 @@ def open_term(cwd: str, cols: int = 100, rows: int = 30, native_harness: str = "
             raise TermError(409, "too_many", f"{MAX_TERMS} terminals are open: close one first")
         _opening += 1
     try:
-        return _start(p, cols, rows, native, f"{native_harness} · {native_model}" if native else "")
+        return _start(p, cols, rows, native, title if native else "")
     finally:
         with _lock:
             _opening -= 1

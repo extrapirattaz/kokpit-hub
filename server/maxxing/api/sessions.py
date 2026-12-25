@@ -14,7 +14,7 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Request, Upl
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field, field_validator
 
-from .. import media, security, streamcap
+from .. import config, kokpit_stats, media, security, streamcap
 from .. import uploads as upload_limits
 from ..security import require_auth
 from ..engines import claude_costfix as costfix
@@ -339,6 +339,15 @@ class SeenIn(BaseModel):
 async def seen(sid: str, body: SeenIn | None = None):
     await _call(service.mark_seen, sid, body.seen if body else True)
     return {"ok": True}
+
+
+@router.get("/sessions/{sid}/stats")
+async def stats(sid: str):
+    """Stats mode: the calls to the local model of this session, the one being written included (kokpit_stats.py)."""
+    s = _found(await asyncio.to_thread(service.get_session, sid))
+    model = s.get("model") or config.load_config().get("default_model") or ""
+    d = await asyncio.to_thread(kokpit_stats.view, sid, str(model))
+    return {**d, "window": s.get("context_window") or d.get("window")}        # what its harness may fill, as the gauge says
 
 
 @router.get("/sessions/{sid}/turns")

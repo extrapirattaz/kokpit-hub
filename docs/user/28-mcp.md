@@ -94,4 +94,4 @@ The memory backup keeps the list of servers (values that look like secrets blank
 names: use `${KEY_NAME}` for them so a restore works as is; plain settings such as `LOG_LEVEL=debug` are kept); a restore adds back the missing ones.
 Sign-ins must be done again on a new server.
 
-From a terminal: `maxxing mcp list|add|remove` (see [CLI reference](17-cli-reference.md)).
+From a terminal: `maxxing mcp find|install|list|add|remove` (see [CLI reference](17-cli-reference.md)).

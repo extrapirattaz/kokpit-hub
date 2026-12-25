@@ -218,9 +218,11 @@ def _local(p: dict) -> dict:
         return p
     from maxxing import local_models
     if p["id"] in LOCAL_ENGINE_ENDPOINTS:
-        _, base = LOCAL_ENGINE_ENDPOINTS[p["id"]]
-        return {**p, "anthropic": base, "openai": base + "/v1"}        # (`speaks` says which of the two it answers)
-    base = local_models.ollama_url()
+        _, base = LOCAL_ENGINE_ENDPOINTS[p["id"]]                      # (`speaks` says which of the two it answers)
+    else:
+        base = local_models.ollama_url()
+    measured, _, relay = os.environ.get("KOKPIT_METER", "").partition("=")     # stats mode, a turn's process: kokpit_stats.py
+    base = relay if measured == p["id"] else base
     return {**p, "anthropic": base, "openai": base + "/v1"}
 
 

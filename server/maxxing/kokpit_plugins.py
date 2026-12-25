@@ -2,7 +2,8 @@
 
 Plugins are Claude Code's own (`claude plugin ...`, run with Harness's Claude Code folder): the same marketplaces,
 the same format (skills, commands, agents, hooks, MCP servers), installed for every Work session. The skills of the
-installed plugins are also given to the other harnesses (engines/skills.folders -> plugin_skill_dirs).
+installed plugins are also given to the other harnesses (engines/skills.folders -> plugin_skill_dirs), and so are their
+MCP servers (engines/mcp_bridge.servers -> plugin_servers).
 
 The import (Settings -> Import) reads what Claude Code and Codex, terminal and desktop, keep on a computer:
   mcp            `~/.claude.json` (every folder's servers), the desktop app's `claude_desktop_config.json`,
@@ -10,8 +11,10 @@ The import (Settings -> Import) reads what Claude Code and Codex, terminal and d
   skills         SKILL_ROOTS
   marketplaces   `~/.claude/plugins/known_marketplaces.json` (GitHub or git sources; a folder of that computer cannot be)
   plugins        `~/.claude/plugins/installed_plugins.json`
-from this server's own user, or from the PC: the files the Windows app read (op `claude`), sent by the page, one skill at
-a time. The page asks `preview`, then `add_one` for each thing. Doing it again changes nothing: what is here stays, a
+  desktop        the plugins of the Claude desktop app, which come from the person's account and not from a marketplace
+                 this server can ask: their files are copied into one of our own (DESKTOP), then installed from it
+from this server's own user, or from the PC: the files the Windows app read (op `claude`), sent by the page, one skill or
+desktop plugin at a time. The page asks `preview`, then `add_one` for each thing. Doing it again changes nothing: what is here stays, a
 skill is only replaced when it is still as the last import wrote it. A literal secret goes to the vault.
 """
 from __future__ import annotations
@@ -34,12 +37,15 @@ DEFAULT_MARKETS = {"claude-plugins-official": "anthropics/claude-plugins-officia
                    "anthropic-agent-skills": "anthropics/skills",
                    "knowledge-work-plugins": "anthropics/knowledge-work-plugins",
                    "ponytail": "DietrichGebert/ponytail"}
+ON_DEMAND = {"ruflo": "ruvnet/ruflo"}            # known by name, downloaded only when asked for: 265 MB
+DESKTOP = "claude-desktop"                       # the marketplace of the plugins copied from the desktop app
 ID_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,99}(@[A-Za-z0-9][A-Za-z0-9._-]{0,99})?\Z")
 SOURCE_RE = re.compile(r"\A(?:[A-Za-z0-9][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_.-]{1,100}|https://\S{1,400})\Z")
 SKILL_FILES_MAX, SKILL_BYTES_MAX = 4000, 60 * 1024 * 1024
 # The first folder that has a name wins. `synced`: the skills of the Claude account (one folder per account).
 SKILL_ROOTS = (".claude/skills", ".claude/skills/synced/*", ".codex/skills", ".agents/skills")
-SKIPPED = ("node_modules", "__pycache__")
+DESKTOP_ROOTS = (".config/Claude/rpm/*/*", ".claude/plugins/synced/*")          # one folder per plugin in each
+SKIPPED = (".git", "node_modules", "__pycache__")
 KEPT_BY_CLAUDE = "outside the Services"          # LICENSE.txt of Anthropic's own document skills: not to be copied out
 _defaults_once = threading.Lock()
 _defaults_done = False
@@ -55,7 +61,8 @@ def _claude(*args: str, timeout: int = CLI_TIMEOUT) -> str:
     from .engines import claude_code
     try:
         r = subprocess.run([claude_code.claude_bin(), "plugin", *args], cwd=str(config.workspace()),
-                           env=claude_code.claude_env(), capture_output=True, text=True, errors="replace",
+                           env={**claude_code.claude_env(), "CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS": str(timeout * 900)},
+                           capture_output=True, text=True, errors="replace",
                            timeout=timeout, stdin=subprocess.DEVNULL)
     except FileNotFoundError:
         raise PluginError(500, "no_claude", "Claude Code is not installed on this server") from None
@@ -110,7 +117,9 @@ def overview() -> dict:
                  | {"installed": p.get("pluginId") in have}
                  for p in d.get("available", []) if p.get("marketplaceName") not in HIDDEN_MARKETS]
     available.sort(key=lambda p: -(p.get("installCount") or 0))
-    return {"installed": installed, "available": available, "marketplaces": marketplaces(),
+    markets = marketplaces()
+    return {"installed": installed, "available": available, "marketplaces": markets,
+            "suggested": [{"name": n, "repo": r} for n, r in ON_DEMAND.items() if n not in {m.get("name") for m in markets}],
             "loading": adding.is_alive() or _defaults_once.locked()}      # the first visit: they are being downloaded
 
 
@@ -151,24 +160,34 @@ def remove_marketplace(name: str) -> dict:
     return {"ok": True}
 
 
+def installed(on: bool = False) -> dict[str, list[Path]]:
+    """{plugin: its folders} as Claude Code noted them, without starting it; `on`: only the plugins switched on."""
+    d = config.read_json(config.claude_dir() / "plugins" / "installed_plugins.json", {})
+    s = config.read_json(config.claude_dir() / "settings.json", {})
+    enabled = s.get("enabledPlugins") if isinstance(s, dict) else None
+    off = {k for k, v in enabled.items() if v is False} if on and isinstance(enabled, dict) else set()
+    plugins = d.get("plugins") if isinstance(d, dict) else None
+    return {pid: [Path(i["installPath"]) for i in found if isinstance(i, dict) and i.get("installPath")]
+            for pid, found in (plugins if isinstance(plugins, dict) else {}).items() if pid not in off and isinstance(found, list)}
+
+
 def plugin_skill_dirs(kind: str = "skills") -> list[Path]:
     """The skills folders of the installed, enabled plugins (for the harnesses that do not read Claude Code's); `kind`
     "commands": those of their commands."""
-    f = config.claude_dir() / "plugins" / "installed_plugins.json"
-    try:
-        d = json.loads(f.read_text(encoding="utf-8"))
-        s = json.loads((config.claude_dir() / "settings.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    enabled = s.get("enabledPlugins") if isinstance(s.get("enabledPlugins"), dict) else {}
-    out = []
-    for pid, installs in (d.get("plugins") or {}).items():
-        if enabled.get(pid) is False:
-            continue
-        for i in installs if isinstance(installs, list) else []:
-            p = Path(str(i.get("installPath") or "")) / kind
-            if p.is_dir():
-                out.append(p)
+    return [p / kind for roots in installed(on=True).values() for p in roots if (p / kind).is_dir()]
+
+
+def plugin_servers() -> dict[str, dict]:
+    """The MCP servers of the installed, enabled plugins, for the harnesses that do not read Claude Code's: the programs, and
+    the addresses that carry their key. (Another address waits for a sign-in, which only Claude Code can do for a plugin.)"""
+    from . import kokpit_market
+    out: dict[str, dict] = {}
+    for roots in installed(on=True).values():
+        for root in roots[:1]:
+            for name, s in kokpit_market.servers_in(root).items():
+                here = json.dumps(s).replace("${CLAUDE_PLUGIN_ROOT}", json.dumps(str(root))[1:-1])
+                if "${user_config." not in here and (s.get("command") or (s.get("url") and s.get("headers"))):
+                    out.setdefault(name, json.loads(here))
     return out
 
 
@@ -183,22 +202,36 @@ def _home_skills() -> dict[str, Path]:
     return out
 
 
-def _skill_files(folder: Path) -> list[tuple[str, Path]]:
+def _home_desktop() -> dict[str, Path]:
+    out: dict[str, Path] = {}
+    for pattern in DESKTOP_ROOTS:
+        for m in sorted(Path.home().glob(f"{pattern}/*/.claude-plugin/plugin.json")):
+            name = (config.read_json(m, None) or {}).get("name")
+            if isinstance(name, str):
+                out.setdefault(name, m.parent.parent)
+    return out
+
+
+def _skill_files(folder: Path, hidden: bool = False) -> list[tuple[str, Path]]:
+    """The files of a skill, or of a plugin with its `hidden` ones."""
     out = []
     for p in sorted(folder.rglob("*")):
         rel = p.relative_to(folder)
-        if p.is_file() and not p.is_symlink() and not any(x.startswith(".") or x in SKIPPED for x in rel.parts):
+        if p.is_file() and not p.is_symlink() and not any((x.startswith(".") and not hidden) or x in SKIPPED for x in rel.parts):
             out.append((rel.as_posix(), p))
     return out
 
 
-def _home_bundle(skill: str = "") -> dict:
-    """What this server's user has, in the shape the Windows app sends: the lists, or the files of one skill."""
+def _home_bundle(skill: str = "", desktop: str = "") -> dict:
+    """What this server's user has, in the shape the Windows app sends: the lists, or the files of one skill or plugin."""
     home = Path.home()
     files: dict[str, bytes] = {}
     if skill:
         folder = _home_skills().get(skill)
         files = {f"skills/{skill}/{rel}": p.read_bytes() for rel, p in _skill_files(folder)} if folder else {}
+    elif desktop:
+        folder = _home_desktop().get(desktop)
+        files = {f"desktop/{desktop}/{rel}": p.read_bytes() for rel, p in _skill_files(folder, hidden=True)} if folder else {}
     else:
         for rel, p in (("desktop.json", home / ".config" / "Claude" / "claude_desktop_config.json"),
                        ("codex.toml", home / ".codex" / "config.toml"),
@@ -287,8 +320,8 @@ def _plugin_items(bundle: dict) -> dict[str, dict]:
 
 
 def preview(bundle: dict | None) -> dict:
-    """What can be imported, and what is already here. `skills`: this server's (the app lists the PC's itself)."""
-    skills = [] if bundle else sorted(_home_skills())
+    """What can be imported, and what is already here. `skills`, `desktop`: this server's (the app lists the PC's itself)."""
+    skills, desktop = ([], []) if bundle else (sorted(_home_skills()), sorted(_home_desktop()))
     bundle = bundle or _home_bundle()
     from . import mcp
     try:
@@ -307,6 +340,7 @@ def preview(bundle: dict | None) -> dict:
     return {
         "mcp": [{**{k: v for k, v in i.items() if k != "config"}, "exists": n in have_mcp} for n, i in _mcp_items(bundle).items()],
         "skills": [{"name": n} for n in skills],
+        "desktop": [{"name": n} for n in desktop],
         "marketplaces": [{**i, "exists": n in have_markets} for n, i in markets.items()],
         "plugins": [{**i, "exists": pid in have_plugins,
                      "works_here": markets.get(pid.split("@")[1], {}).get("works_here", pid.split("@")[1] in have_markets)}
@@ -329,20 +363,76 @@ def _marks(files: dict[str, bytes]) -> str:
     return hashlib.sha256(json.dumps({k: hashlib.sha256(v).hexdigest() for k, v in sorted(files.items())}).encode()).hexdigest()
 
 
-def _write_skill(bundle: dict, name: str) -> str:
-    """"added", "updated", "same", "kept" (another one of that name, or changed here since) or "reserved"."""
+def _sent(bundle: dict, kind: str, name: str, needs: str) -> dict[str, bytes]:
+    """The files of one skill or plugin of a bundle, by their path in it; `needs`: the file that makes it one."""
     files: dict[str, bytes] = {}
     for rel, raw in (bundle.get("files") or {}).items():
         parts = PurePosixPath(rel).parts
-        if len(parts) < 3 or parts[0] != "skills" or parts[1] != name \
+        if len(parts) < 3 or parts[0] != kind or parts[1] != name \
                 or any(p in ("..", ".") or "\\" in p or ":" in p or "\0" in p for p in parts):
             continue
         files["/".join(parts[2:])] = base64.b64decode(raw)
-    if not ID_RE.match(name) or "@" in name or "SKILL.md" not in files:
-        raise PluginError(400, "bad_skill", "no SKILL.md in it")
+    if not ID_RE.match(name) or "@" in name or needs not in files:
+        raise PluginError(400, "bad_skill", f"no {needs} in it")
     if sum(map(len, files.values())) > SKILL_BYTES_MAX:
         raise PluginError(413, "too_big", f"more than {SKILL_BYTES_MAX // 1024 // 1024} MB")
-    if KEPT_BY_CLAUDE.encode() in files.get("LICENSE.txt", b""):
+    return files
+
+
+def _reserved(files: dict[str, bytes]) -> bool:
+    return any(KEPT_BY_CLAUDE.encode() in v for k, v in files.items() if k.rpartition("/")[2] == "LICENSE.txt")
+
+
+def _put(dest: Path, files: dict[str, bytes], have: Any = ()) -> None:
+    for rel in set(have) - set(files):
+        (dest / rel).unlink()
+    for rel, data in files.items():
+        p = dest / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        if data.startswith(b"#!"):
+            p.chmod(0o755)                                       # a script: Windows does not say it runs
+
+
+def _add_desktop(bundle: dict, name: str) -> str:
+    """A plugin of the desktop app: "added", "updated", "same", "kept" (another marketplace gave it) or "reserved"."""
+    from .kokpit_market import _known_markets
+    manifest = ".claude-plugin/plugin.json"
+    files = _sent(bundle, "desktop", name, manifest)
+    if _reserved(files):
+        return "reserved"
+    pid, have = f"{name}@{DESKTOP}", installed()
+    if any(x.partition("@")[0] == name and x != pid for x in have):
+        return "kept"
+    root = config.claude_dir() / DESKTOP
+    dest = root / "plugins" / name
+    old = {rel: p.read_bytes() for rel, p in _skill_files(dest, hidden=True)} if dest.exists() else {}
+    if pid in have and _marks(old) == _marks(files):
+        return "same"
+    _put(dest, files, old)
+    listed = []
+    for m in sorted(root.glob(f"plugins/*/{manifest}")):
+        said = config.read_json(m, None)
+        said = said if isinstance(said, dict) else {}
+        listed.append({"name": m.parent.parent.name, "source": f"./plugins/{m.parent.parent.name}",
+                       **{k: said[k] for k in ("description", "version") if isinstance(said.get(k), str)}})
+    (root / ".claude-plugin").mkdir(exist_ok=True)
+    config.write_json(root / ".claude-plugin" / "marketplace.json", {"name": DESKTOP, "owner": {"name": "Kokpit Hub"}, "plugins": listed})
+    if DESKTOP not in _known_markets():
+        _claude("marketplace", "add", str(root))
+    off = pid in have and pid not in installed(on=True)
+    if pid in have:
+        _claude("uninstall", pid)                                # the same version again would change nothing
+    install(pid)
+    if off:
+        enable(pid, False)                                       # an update turns nothing back on
+    return "updated" if pid in have else "added"
+
+
+def _write_skill(bundle: dict, name: str) -> str:
+    """"added", "updated", "same", "kept" (another one of that name, or changed here since) or "reserved"."""
+    files = _sent(bundle, "skills", name, "SKILL.md")
+    if _reserved(files):
         return "reserved"
     dest, memo = config.claude_dir() / "skills" / name, config.STATE / "imported-skills.json"
     new = _marks(files)
@@ -354,11 +444,7 @@ def _write_skill(bundle: dict, name: str) -> str:
     if have is not None and marks.get(name) not in (_marks(have), "writing"):
         return "kept"
     config.write_json(memo, {**marks, name: "writing"})            # cut short here: the next import finishes it
-    for rel in set(have or {}) - set(files):
-        (dest / rel).unlink()
-    for rel, data in files.items():
-        (dest / rel).parent.mkdir(parents=True, exist_ok=True)
-        (dest / rel).write_bytes(data)
+    _put(dest, files, have or {})
     config.write_json(memo, {**marks, name: new})
     return "updated" if have is not None else "added"
 
@@ -369,9 +455,11 @@ _one_import = threading.Lock()                       # two pages importing at on
 def add_one(bundle: dict | None, kind: str, name: str) -> str:
     """Imports one thing: what _write_skill says, or "added" / "same" for the others."""
     with _one_import:
-        bundle = bundle or _home_bundle(name if kind == "skills" else "")
+        bundle = bundle or _home_bundle(skill=name if kind == "skills" else "", desktop=name if kind == "desktop" else "")
         if kind == "skills":
             return _write_skill(bundle, name)
+        if kind == "desktop":
+            return _add_desktop(bundle, name)
         item = {"mcp": _mcp_items, "marketplaces": _market_items, "plugins": _plugin_items}.get(kind, dict)(bundle).get(name)
         if not item or item.get("works_here") is False:
             raise PluginError(404, "not_found", f"{name}: nothing to import")
@@ -405,7 +493,7 @@ def check_bundle(bundle: Any) -> dict:
         if not isinstance(rel, str) or not isinstance(raw, str):
             continue
         ok = rel in ("claude.json", "desktop.json", "codex.toml", "plugins/installed_plugins.json", "plugins/known_marketplaces.json") \
-            or (rel.startswith("skills/") and ".." not in PurePosixPath(rel).parts and not rel.startswith("skills//"))
+            or (rel.startswith(("skills/", "desktop/")) and ".." not in PurePosixPath(rel).parts and "//" not in rel)
         total += len(raw)
         if total > 2 * SKILL_BYTES_MAX or len(files) >= SKILL_FILES_MAX:
             raise PluginError(413, "too_big", "too many files to import at once")

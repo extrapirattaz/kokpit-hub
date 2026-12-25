@@ -10,6 +10,7 @@ import { cn } from '@/lib/utils'
 import { Badge, Button, Card, Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, EmptyState, Input, Skeleton, Spinner, Switch, toast } from '@/components/ui'
 import { Section } from '@/components/shell/Page'
 import { Callout } from '@/features/common'
+import { ImportEverything } from './ImportEverything'
 import { usePluginAction, usePluginContents, usePlugins, useRemoveMarketplace, type InstalledPlugin, type PluginContents } from './connectorsApi'
 
 const SHOWN_MAX = 80
@@ -31,6 +32,7 @@ export function PluginsTab({ on }: { on: boolean }) {
   return (
     <div className="grid gap-8">
       <Section title={t('kok.conn.plugins.installed', { count: data.installed.length })} description={t('kok.conn.plugins.desc')}>
+        <ImportEverything plugins />
         {data.installed.length ? (
           <div className="divide-y rounded-xl border">
             {data.installed.map((p) => <Installed key={p.id} p={p} />)}
@@ -46,6 +48,9 @@ export function PluginsTab({ on }: { on: boolean }) {
               {m.name}
               <button type="button" aria-label={t('kok.conn.remove')} onClick={() => dropMarket.mutate(m.name)} className="opacity-60 hover:opacity-100">×</button>
             </Badge>
+          ))}
+          {data.suggested?.map((m) => (
+            <Button key={m.name} size="sm" variant="outline" className="h-7" title={t('kok.plug.large')} disabled={act.isPending} onClick={() => act.mutate({ path: 'marketplaces', source: m.repo })}><Plus /> {m.name}</Button>
           ))}
         </div>
         <form className="flex max-w-lg gap-2" onSubmit={(e) => { e.preventDefault(); act.mutate({ path: 'marketplaces', source }, { onSuccess: () => setSource('') }) }}>

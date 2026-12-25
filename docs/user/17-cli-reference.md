@@ -226,10 +226,26 @@ Remotion, the Whisper models, Garage). As root.
 Scripts read keys from the environment (`os.environ["NAME"]`, `$NAME`); a script that renews a token
 (a 24-hour shop token, a webhook secret it just created) writes it back with `maxxing keys set`.
 
+## Plugins and skills
+
+| Command | Purpose |
+|---|---|
+| `maxxing plugins find WORDS` | search the marketplaces of plugins, then GitHub; a misspelt name finds the close ones |
+| `maxxing plugins show ID` | what a plugin adds, and what it runs by itself |
+| `maxxing plugins install ID` | a name (`ponytail`), `name@marketplace`, or a GitHub repository (`owner/name` or its address) |
+| `maxxing plugins list`, `maxxing plugins remove ID` | those installed; take one away |
+| `maxxing skills find WORDS` | search skills.sh, the directory of the skills on GitHub |
+| `maxxing skills install ID` | `owner/repository/skill`, or its GitHub address |
+| `maxxing skills list`, `maxxing skills remove NAME` | those installed from elsewhere; take one away |
+
+What is installed serves every harness, from the next message on. See [Skills](14-skills.md).
+
 ## MCP servers
 
 | Command | Purpose |
 |---|---|
+| `maxxing mcp find WORDS` | search the catalogue, then the official registry |
+| `maxxing mcp install ID [--set NAME=VALUE]` | add one by the id `find` gave (`serena`); one that needs a key is added in Connectors |
 | `maxxing mcp list [--json] [--no-check]` | every MCP server of Claude Code, where it applies and its state (asks Claude Code first, a few seconds) |
 | `maxxing mcp add NAME URL [--where projects/P/topics/T] [--header 'Name: value'] [--sse]` | add a server by address, for every session or one topic; secrets as `${KEY}` from the vault |
 | `maxxing mcp add NAME --command 'npx -y pkg' [--env KEY=VALUE] [--where …]` | add a local program |

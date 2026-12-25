@@ -50,11 +50,11 @@ def control_tools() -> list[dict]:
             "a temporary place, the files it makes can be downloaded, then all is deleted. work: a harness works on the "
             "computer, in a project"}
     return [
-        _tool("find_extension", "Finds, in the marketplaces, a plugin (skills come inside plugins) or an MCP server that does what the "
-              "person wants. Returns exact ids.", ("kind", "words"),
-              kind={"type": "string", "enum": ["plugin", "mcp"]}, words="What it must do, in English, a few words"),
-        _tool("prepare_install", "Shows what a plugin or an MCP server adds and runs, with the button that installs it. The person "
-              "decides.", ("kind", "id"), kind={"type": "string", "enum": ["plugin", "connector", "mcp"], "description": "As find_extension said"},
+        _tool("find_extension", "Finds a plugin, a skill or an MCP server that does what the person wants, or the one they name (they may have "
+              "dictated it: Printail is Ponytail). Returns exact ids.", ("kind", "words"),
+              kind={"type": "string", "enum": ["plugin", "skill", "mcp"]}, words="What it must do, in English, a few words"),
+        _tool("prepare_install", "Shows what a plugin, a skill or an MCP server adds and runs, with the button that installs it. The person "
+              "decides.", ("kind", "id"), kind={"type": "string", "enum": ["plugin", "skill", "connector", "mcp"], "description": "As find_extension said"},
               id="Exact id, from find_extension"),
         _tool("open_screen", "Shows a screen of Kokpit to the person. telegram, discord, whatsapp: where they connect that app; they "
               "paste its key there themselves, never here: do not ask for it.", ("screen",),
@@ -128,12 +128,12 @@ async def _control(name: str, args: dict, chat_ids: list[str]) -> tuple[str, dic
         return "The screen opens when your answer ends.", {"do": "screen", "screen": text["screen"]}
     if name == "find_extension":
         from . import kokpit_market as market
-        if text.get("kind") not in ("plugin", "mcp"):
-            raise ValueError("kind: plugin or mcp")
+        if text.get("kind") not in ("plugin", "skill", "mcp"):
+            raise ValueError("kind: plugin, skill or mcp")
         rows = await asyncio.to_thread(market.find, text["kind"], text.get("words", ""))
         return "\n".join(f"{r['kind']} | {r['id']} | {r['name']}: {r['description']}" for r in rows) or "Nothing found. Try other words.", None
     if name == "prepare_install":
-        if text.get("kind") not in ("plugin", "connector", "mcp") or not text.get("id"):
+        if text.get("kind") not in ("plugin", "skill", "connector", "mcp") or not text.get("id"):
             raise ValueError("kind and id, as find_extension gave them")
         return ("A window opens when your answer ends: it says what is added and what it runs. Nothing is installed before the "
                 "person presses the button: tell them.", {"do": "install", "kind": text["kind"], "id": text["id"][:410]})

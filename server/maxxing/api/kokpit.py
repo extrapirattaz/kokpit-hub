@@ -29,7 +29,7 @@ from .. import kokpit_chat as chat
 from .. import kokpit_graph as graph
 from .. import kokpit_machines as machines
 from .. import kokpit_news as news
-from .. import kokpit_window
+from .. import kokpit_stats, kokpit_window
 from .. import kokpit_projects as projects
 from ..security import client_key, is_https, require_auth
 
@@ -665,6 +665,13 @@ async def talk_new(request: Request):
 @router.get("/api/kokpit/talk/{cid}", dependencies=OWNER)
 async def talk_read(cid: str):
     return await _run(access.chat, OWNER_ID, cid)
+
+
+@router.get("/api/kokpit/talk/{cid}/stats", dependencies=OWNER)
+async def talk_stats(cid: str, model: str = Query("", max_length=300)):
+    """Stats mode, as GET /api/sessions/{sid}/stats."""
+    await _run(access.chat, OWNER_ID, cid)
+    return await asyncio.to_thread(kokpit_stats.view, cid, model)
 
 
 @router.delete("/api/kokpit/talk/{cid}", dependencies=OWNER)

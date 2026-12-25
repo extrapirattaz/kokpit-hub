@@ -191,6 +191,7 @@ under the answer: diff, Undo a file, commit, push, pull request); a branch and a
 | `maxxing-infra` | put a site online, create a database or a bucket on this server, add another server, "where is X / is it up" |
 | `maxxing-mail` | the user's inbox (read, sort, draft replies with `maxxing mail`), or an agent that handles a mailbox |
 | `maxxing-mcp` | add, connect or remove an MCP server (a service's tools for Claude), for every session or one topic |
+| `kokpit-extensions` | find, install or remove a plugin (Ponytail, Ruflo), a skill or an MCP server (Serena) for every harness, "download this skill", "find a skill for ..." |
 | `maxxing-theme` | a theme (other colours, a brand's look, a wallpaper behind the glass), install one from Community, a theme that looks wrong |
 | `maxxing-avatar` | a special character for the agents (a robot, an animal, a mascot... instead of the head), asked from the + of Name and look -> Special |
 | `maxxing-devices` | Claude does something on the user's computer or phone (Harness Link), adds a device, a device is offline, view only or on the wrong screen |

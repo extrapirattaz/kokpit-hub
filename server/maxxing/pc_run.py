@@ -36,6 +36,7 @@ UNSET = ["ANTHROPIC_", "CLAUDE_CODE_USE_", "CLAUDE_CODE_OAUTH_TOKEN", "CLAUDE_CO
          "OPENCODE", "XDG_", "PI_", "QWEN_", "COPILOT_", "GITHUB_COPILOT_", "DSH_", "MAXXING_"]
 # of Claude Code's launch here, what goes there
 CLAUDE_ENV = ("ANTHROPIC_", "CLAUDE_CODE_", "MCP_", "BASH_MAX_OUTPUT_LENGTH")
+POWERSHELL = "C:/Windows/System32/WindowsPowerShell/v1.0/powershell.exe"      # on every Windows, whatever the PATH
 LOST = "the connection with this computer was lost"
 ARG_MAX = 6000                               # a Windows command line is 32 767 characters in all: longer goes as a file
 
@@ -156,9 +157,10 @@ class Trip:
         self.files[rel] = self.text(data).encode()
         return f"{HOME}/{rel}"
 
-    def write(self, argv: list[str], env: dict[str, str], screen: bool = False) -> list[str]:
+    def write(self, argv: list[str], env: dict[str, str], screen: bool = False, own: bool = False) -> list[str]:
         """The command to start here (main()), its orders in a file only this user reads, removed once read. `screen`:
-        the harness opens on a terminal, joined to the one main() is started on."""
+        the harness opens on a terminal, joined to the one main() is started on. `own`: it is not a harness but the
+        person's own shell, their variables stay as they are."""
         from .devices import home as devices_home
         from .devices.render import local_token
         from .devices.runs import sock
@@ -172,8 +174,8 @@ class Trip:
         spec = {"home": self.home, "files": {k: base64.b64encode(v).decode() for k, v in self.files.items()},
                 "skills": {k: v["digest"] for k, v in self.skills.items()},
                 "argv": [*self.pc["argv"], *(self.text(a) for a in argv[i + 1:])],
-                "env": {"NO_PROXY": "127.0.0.1,localhost", **{k: self.text(v) for k, v in env.items()}},
-                "unset": UNSET, "cwd": self.pc["dir"], "ports": len(self.targets), **({"pty": [100, 30]} if screen else {})}
+                "env": {**({} if own else {"NO_PROXY": "127.0.0.1,localhost"}), **{k: self.text(v) for k, v in env.items()}},
+                "unset": [] if own else UNSET, "cwd": self.pc["dir"], "ports": len(self.targets), **({"pty": [100, 30]} if screen else {})}
         f = d / f"{os.getpid()}-{time.time_ns()}.json"
         fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
         with os.fdopen(fd, "w") as fh:
@@ -270,6 +272,17 @@ def screen(meta: dict, engine: str, model: str, cwd: str, launcher: Path, extra:
         if engines.thread_engine(meta) == engine and meta.get("csid") and meta.get("turns"):
             argv += ["--resume", str(meta["csid"]), "--fork-session"]
     return trip.write(argv, env, screen=True)
+
+
+def shell(device: str, folder: str) -> list[str]:
+    """A PowerShell there, in `folder` ("" = the person's own): the command of a terminal here (terminal.py)."""
+    from .devices import store
+    dev = store.get(device)
+    if not dev or not dev.get("confirmed") or dev.get("os") != "windows":
+        raise PcError("this is not one of your Windows computers")
+    trip = Trip({"device": device, "name": str(dev.get("name") or ""), "dir": folder or "C:/", "argv": [POWERSHELL]}, "shell", "")
+    trip.maps = []
+    return trip.write([PROGRAM, "-NoLogo", *([] if folder else ["-NoExit", "-Command", "Set-Location ~"])], {}, screen=True, own=True)
 
 
 # ---- the turn's process ------------------------------------------------------------------------------------------

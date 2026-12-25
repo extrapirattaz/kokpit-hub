@@ -75,7 +75,7 @@ impl Runner {
                     let out = match op.as_str() {
                         "open" => crate::hub::open(&arg("url")),
                         "catch" => crate::hub::catch(&arg("redirect")),
-                        _ => crate::hub::claude(&arg("skill")),
+                        _ => crate::hub::claude(&arg("skill"), &arg("plugin")),
                     };
                     send(match out {
                         Ok(v) => json!({"id": id, "kind": "reply", "ok": v}),

@@ -9,7 +9,7 @@ from typing import Any, Optional
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from .. import bus, kokpit_connectors as conn, kokpit_market as market, kokpit_plugins as plugins, skills
+from .. import bus, kokpit_connectors as conn, kokpit_extensions as ext, kokpit_market as market, kokpit_plugins as plugins, skills
 from ..security import require_auth
 
 router = APIRouter(prefix="/api/kokpit/connectors", tags=["kokpit"], dependencies=[Depends(require_auth)])
@@ -157,11 +157,31 @@ async def market_remove(name: str):
     return await _run(plugins.remove_marketplace, name)
 
 
+class RefIn(BaseModel):
+    id: str = Field(max_length=300)
+
+
+@router.get("/skills/find")
+async def skill_find(q: str = ""):
+    return {"skills": await _run(ext.find_skills, q[:80])}
+
+
+@router.post("/skills/install")
+async def skill_install(body: RefIn):
+    return await _run(ext.install_skill, body.id)
+
+
+@router.delete("/skills/{name}")
+async def skill_remove(name: str):
+    await _run(ext.remove_skill, name)
+    return {"ok": True}
+
+
 @router.get("/skills")
 async def skill_list():
     def every() -> list[dict]:                          # the installed plugins' too: the harnesses get them
         return skills.list_skills() + [s for d in plugins.plugin_skill_dirs() for s in skills._scan(d, "plugin")]
-    return {"skills": await asyncio.to_thread(every)}
+    return {"skills": await asyncio.to_thread(every), "removable": await asyncio.to_thread(ext.installed_skills)}
 
 
 # ---- import from Claude Code -----------------------------------------------------------------

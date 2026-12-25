@@ -101,12 +101,12 @@ import { QUOTE_EVENT } from '@/features/code/api'
 import { isAgentPath } from '@/features/terminal/api'
 import { NativeButton } from '@/features/terminal/NativeButton'
 import { useTermUI } from '@/features/terminal/store'
-import type { TermPlace } from '@/features/terminal/TermDrawer'
+import { TerminalButton, type TermPlace } from '@/features/terminal/TerminalButton'
 import { absTopicDir, fileQuote, findAgent, fmtCost, placeOptions, topicLabel, topicPathOf } from './util'
 import { AgentAvatarIcon } from '@/features/agents/Avatar'
 import { PermissionPicker, type PermissionPatch } from '@/features/kokpit/PermissionPicker'
 import { PlacePicker, type Place as Where } from '@/features/kokpit/PlacePicker'
-import { LOOSE, usePlace } from '@/features/kokpit/pc'
+import { LOOSE, usePcs, usePlace } from '@/features/kokpit/pc'
 import { TempBoxToggle } from '@/features/kokpit/WorkToggles'
 import { clearPrepared, preparedFor } from '@/features/kokpit/prepared'
 import { CONTENT_MIME, contentDragLeave, contentDragOver, contentDrop, useContentDrag, type Dropped } from './contentDrag'
@@ -693,6 +693,8 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
 
   const head = React.useRef<HTMLElement>(null)
   const where = usePlace(path)   // the harnesses of the computer that has the project's folder
+  const pcs = usePcs()
+  const pcFolder = (id: string) => (where.pc?.id === id && where.project?.pc?.dir) || ''
   const slim = useSlimHeader(head, variant === 'column' && !!place && place.row !== 'full')
   const actions = {
     rename: (title: string) => patch.mutate({ id: sid, title }),
@@ -949,7 +951,7 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
           <React.Suspense fallback={null}>
             <TermDrawer
               sid={sid}
-              places={termPlaces}
+              places={[...termPlaces, ...pcs.map((d) => ({ path: pcFolder(d.id), label: `Windows · ${d.name}`, pc: d.id }))]}
               nativeModel={session?.model || eng.caps?.settings?.model || undefined}
               onHide={() => {
                 toggleTerm(false)
@@ -1036,6 +1038,7 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
                   <ModelPicker only={session.on ? where.engines : null} chosen={session.model} real={session.real_model} contextTokens={session.context_tokens} onChange={actions.model} effort={session.effort || ''} onEffort={actions.effort} engine={session.engine_choice || ''} onEngine={actions.engine} lastEngine={session.engine} />
                   <CompactGauge tokens={session.context_tokens} window={session.context_window} model={session.model} realModel={session.real_model} setting={session.compact_tokens} engine={session.engine_choice || ''} />
                   {!agentRun && !isAgentPath(path) && <NativeButton sid={sid} tool={eng.id} model={session.model || eng.caps?.settings?.model || ''} cwd={termPlaces[0]?.path ?? ''} on={!!settings?.code_mode} />}
+                  {!agentRun && !isAgentPath(path) && <TerminalButton sid={sid} cwd={termPlaces[0]?.path ?? ''} os={where.os} pcs={pcs.map((d) => ({ id: d.id, name: d.name, online: d.online, dir: pcFolder(d.id) }))} there={session.on === 'pc'} on={!!settings?.code_mode} />}
                   {session.plan_mode && <PlanChip session={session} />}
                   {session.temp_box && <TempBoxToggle on folder={session.temp_box} />}
                   <PermissionPicker engine={eng.caps} path={path} value={session.permission} full={!!session.full_access} plan={!!session.plan_mode} onChange={(p) => patch.mutate({ id: sid, ...p })} />

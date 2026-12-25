@@ -6,12 +6,12 @@ export type TalkAction =
   | { do: 'screen'; screen: string }
   | { do: 'conversation'; mode: 'chat' | 'sandbox' | 'work'; model: string; harness: string; message: string; /** the topic it works in ('' = none) */ topic?: string }
   | { do: 'adviser' | 'agent'; name: string; text: string }
-  | { do: 'install'; kind: 'plugin' | 'connector' | 'mcp'; id: string }
+  | { do: 'install'; kind: 'plugin' | 'skill' | 'connector' | 'mcp'; id: string }
   | { do: 'model'; model: string; name: string; result: string; context: number; copy: boolean; vscode: boolean }
 
 /** Where the window that installs it is: it says what is added and run, the person presses the button. */
 export const installUrl = (a: Extract<TalkAction, { do: 'install' }>) =>
-  `/connectors?tab=${a.kind === 'plugin' ? 'plugins' : 'mcp'}&${a.kind === 'mcp' ? 'server' : 'add'}=${encodeURIComponent(a.id)}`
+  `/connectors?tab=${a.kind === 'plugin' ? 'plugins' : a.kind === 'skill' ? 'skills' : 'mcp'}&${a.kind === 'mcp' ? 'server' : 'add'}=${encodeURIComponent(a.id)}`
 
 type Prepared = Extract<TalkAction, { do: 'conversation' }>
 let prepared: Prepared | null = null

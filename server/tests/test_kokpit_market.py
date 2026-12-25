@@ -6,7 +6,7 @@ import json
 
 import pytest
 
-from maxxing import config, kokpit_connectors as kc, kokpit_market as market, kokpit_plugins as kp, kokpit_tools as tools, vault
+from maxxing import config, kokpit_connectors as kc, kokpit_extensions as ext, kokpit_market as market, kokpit_plugins as kp, kokpit_tools as tools, vault
 from maxxing.engines import claude_code
 
 
@@ -145,14 +145,19 @@ def test_a_server_of_the_registry_is_added_as_it_was_shown_and_its_key_stays_in_
 
 
 def test_the_adviser_finds_and_shows_but_never_installs(store, monkeypatch):
-    monkeypatch.setattr(kp, "overview", lambda: {"available": [{"pluginId": "lazy@shop", "name": "lazy", "description": "Less code"},
-                                                               {"pluginId": "b@shop", "name": "b", "description": "Nothing"}]})
+    monkeypatch.setattr(kp, "ensure_defaults", lambda: None)
+    monkeypatch.setattr(kp, "_json", lambda *a: {"available": [{"pluginId": "lazy@shop", "name": "lazy", "marketplaceName": "shop", "description": "Less code"},
+                                                               {"pluginId": "b@shop", "name": "b", "marketplaceName": "shop", "description": "Nothing"}]})
+    monkeypatch.setattr(ext, "_on_github", lambda words: [])
+    monkeypatch.setattr(ext, "find_skills", lambda words: [{"id": "o/r/pdf", "name": "pdf", "source": "o/r", "installs": 3}])
     allowed = {t["function"]["name"] for t in tools.control_tools()}
 
     def run(name, **args):
         return asyncio.run(tools.run(name, args, allowed, [], []))
     assert run("find_extension", kind="plugin", words="less code") == ("plugin | lazy@shop | lazy: Less code", None)
     assert "mcp | io.github.someone/files" in run("find_extension", kind="mcp", words="files")[0]
+    assert run("find_extension", kind="skill", words="pdf")[0] == "skill | o/r/pdf | pdf: 3 installs, by o/r"
+    assert run("prepare_install", kind="skill", id="o/r/pdf")[1] == {"do": "install", "kind": "skill", "id": "o/r/pdf"}
     said, action = run("prepare_install", kind="plugin", id="lazy@shop")
     assert action == {"do": "install", "kind": "plugin", "id": "lazy@shop"} and "Nothing is installed" in said
     assert run("open_screen", screen="discord")[1] == {"do": "screen", "screen": "discord"}

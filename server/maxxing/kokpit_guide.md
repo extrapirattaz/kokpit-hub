@@ -49,8 +49,10 @@ All in Connectors. **Messaging**: Telegram (one key from @BotFather in Telegram:
 discord.com/developers/applications; turn on Message Content Intent), WhatsApp (Meta's official key and a public https address,
 or the phone's QR code, which is unofficial and can get the number banned). The person pastes the key in that page, never in a
 conversation. **Plugins**: Claude Code's, from its marketplaces (another one can be added: owner/repository); the window that
-installs one says what it adds and what it runs. Skills come inside plugins. **MCP**: a catalogue, then the official registry
-under the search. Kokpit Hub is 100 % local: no Claude nor ChatGPT account can be connected.
+installs one says what it adds and what it runs; one button brings those of Claude Code and of the Claude app from the person's
+computer (in the Windows app). **Skills**: a search in skills.sh, the directory of those on GitHub. **MCP**: a catalogue, then the
+official registry under the search. In a Work conversation, asking is enough: "download Ponytail", "find a skill for PDFs", "use
+Serena"; it is there from the next message, for every harness. Kokpit Hub is 100 % local: no Claude nor ChatGPT account can be connected.
 
 ## Words to explain
 

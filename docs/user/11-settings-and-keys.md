@@ -145,6 +145,14 @@ with which icon is chosen in the [Apps panel](#apps-panel) (**Open the Apps pane
 | **Agents** - lasting helpers of a topic (see [Agents](agents)) | on | nothing |
 | **Git** - repositories and their graphs (see [Git](git)) | off | a `GITHUB_TOKEN` key for GitHub |
 
+### Stats mode
+
+**Settings -> Features -> Model stats** (off by default) shows, above the message box of a conversation, what the local model does
+while it does it: tokens per second, time to the first token, tokens read, written and reused, how full its memory is, and the
+graphics cards. Open it for each call: its model, its settings, why it stopped. A `~` is an estimate, until the model gives its
+exact count. Only figures are kept, never what was said. Not measured: a topic that runs on another server, the chats of your
+guests, Hermes and Infinite mode. Off, nothing is measured.
+
 Settings -> Keys offers the Git page as soon as a GitHub key is in the vault.
 
 Under **Sessions**, indented: **Maxxing mode (beta)** and the **line under the answers** (cost, tokens, duration, model: tick what

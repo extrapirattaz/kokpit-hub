@@ -6,7 +6,7 @@ import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import '@xterm/xterm/css/xterm.css'
 import { useQueryClient } from '@tanstack/react-query'
-import { ChevronDown, MessageSquareQuote, Plus, SquareTerminal, X } from 'lucide-react'
+import { ChevronDown, MessageSquareQuote, Monitor, Plus, Server, SquareTerminal, X } from 'lucide-react'
 import { Button, DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger, Sensitive, Tooltip, confirm, toast } from '@/components/ui'
 import { errorMessage, isApiError } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -14,9 +14,7 @@ import { useT } from '@/i18n'
 import { useIsMobile } from '@/stores/media'
 import { NATIVE, termApi, termKey, termSocketUrl, useTermState } from './api'
 import { useTermUI } from './store'
-
-/** `label` '' = the session's topic folder. */
-export type TermPlace = { path: string; label: string }
+import type { TermPlace } from './TerminalButton'
 
 /** Tokens of terminals just opened (the open call returns one): the view uses it instead of asking again. */
 const fresh = new Map<string, string>()
@@ -47,11 +45,11 @@ export default function TermDrawer({ sid, places, onQuote, onHide, nativeModel }
   }, [data, ui])
 
   const open = React.useCallback(
-    async (cwd: string, nativeHarness?: string) => {
+    async (cwd: string, nativeHarness?: string, pc = '') => {
       if (opening.current) return
       opening.current = true
       try {
-        const r = await termApi.open(cwd, 100, 24, nativeHarness && nativeModel ? { harness: nativeHarness, model: nativeModel } : undefined)
+        const r = await termApi.open(cwd, 100, 24, nativeHarness && nativeModel ? { harness: nativeHarness, model: nativeModel } : undefined, pc)
         fresh.set(r.id, r.token)
         ui().add(sid, r.id)
         void qc.invalidateQueries({ queryKey: termKey })
@@ -148,7 +146,8 @@ export default function TermDrawer({ sid, places, onQuote, onHide, nativeModel }
             </DropdownMenuTrigger>
             <DropdownMenuContent align="start">
               {places.map((p) => (
-                <DropdownMenuItem key={p.path} onSelect={() => void open(p.path)}>
+                <DropdownMenuItem key={`${p.pc}:${p.path}`} onSelect={() => void open(p.path, undefined, p.pc)}>
+                  {p.pc ? <Monitor /> : <Server />}
                   <Sensitive>{p.label || t('term.topicFolder')}</Sensitive>
                 </DropdownMenuItem>
               ))}

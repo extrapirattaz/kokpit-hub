@@ -960,6 +960,16 @@ ONE active engine for the whole of Harness (docs/dev/ENGINES.md); a session may 
   `${VAR}` expanded, Claude Code's OAuth tokens passed while valid), `marks()` (`<state>/engines/mcp-auth.json`:
   servers to reconnect per engine, read by `mcp.servers` -> `engine_auth`), `note(stale, label)`.
 
+## Plugins, skills and MCP servers on request; stats mode
+- `kokpit_extensions.py`: `find_plugins`, `install_plugin`, `find_skills`, `install_skill`, `remove_skill`, `install_mcp`: what `maxxing
+  plugins|skills|mcp` (`cmd_kokpit_extensions.py`, `cmd_mcp.py`), the page and the adviser call. A name that fits several things
+  installs nothing. A skill is a shallow clone (no hook, no submodule, https only) from which one folder is copied.
+  `fingerprint(cwd)` is part of what makes a warm process start again (`runner.who`): what was installed is there for the next message.
+- `spawn.INSTALLS`: the line of the shared instructions that says so to every harness (not to agents, nor in plan mode).
+- `kokpit_plugins`: the plugins of the Claude desktop app are kept in a local marketplace, `<claude dir>/claude-desktop` (`DESKTOP`).
+- `kokpit_stats.py`, `meter.py`: with `stats_mode`, `providers._local` gives the harness the address of a relay on 127.0.0.1, one
+  process per turn process, that times each call and writes `<state>/meter/<session>.json` (figures only, 0600).
+
 ## maxxing.providers  (stdlib only) - Providers
 `PROVIDERS` (data: subscriptions and key providers, the engines that use them, their compatible URLs, quota, catalogue),
 `get(id)`, `chosen_key(cfg, id)` (config `providers.<id>.key` = a vault entry name), `key_value`, `connected`,
