@@ -259,9 +259,9 @@ def test_doctor_json(env, capsys):
     code = run_cli("doctor", "--json", "--offline")
     data = json.loads(capsys.readouterr().out)
     ids = {c["id"]: c for c in data["checks"]}
-    assert code == 1 and data["ok"] is False                 # server not answering, no claude auth
+    assert code == 1 and data["ok"] is False                 # server not answering (no Claude account is needed)
     assert ids["http"]["level"] == "fail"
-    assert ids["claude_auth"]["level"] == "fail" and "setup-token" in ids["claude_auth"]["fix"]
+    assert ids["claude_auth"]["level"] == "info" and "setup-token" in ids["claude_auth"]["fix"]
     assert ids["workspace"]["level"] == "ok"
     assert ids["skills"]["level"] == "ok"
     assert ids["setup"]["level"] == "warn"
