@@ -1834,7 +1834,8 @@ class Runner:
         if not old or not new or not Path(old).is_dir():
             return
         try:
-            shutil.copytree(old, new, symlinks=True, dirs_exist_ok=True)
+            shutil.copytree(old, new, symlinks=True, dirs_exist_ok=True,     # what the continuation already has wins
+                            copy_function=lambda s, d: d if os.path.lexists(d) else shutil.copy2(s, d))
         except (OSError, shutil.Error):
             log.exception("copying the sandbox of %s failed", self.sid)
             self.note("Some files of the sandbox could not be copied to the continuation: they are still in this "

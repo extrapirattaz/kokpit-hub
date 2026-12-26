@@ -3,6 +3,7 @@ told about the writer, and the model files found on disk."""
 from __future__ import annotations
 
 import shutil
+from types import SimpleNamespace
 from pathlib import Path
 
 import pytest
@@ -337,8 +338,36 @@ def test_a_continuation_keeps_the_walls_and_the_files_of_a_sandbox(client, topic
     assert new["temp_box"] != str(box) and runner.effective_mode(new, config.load_config()) == "sandbox"
     r = runner.Runner.__new__(runner.Runner)
     r.sid = sid
+    (box / "g").write_text("old")
+    (Path(new["temp_box"]) / "g").write_text("already there")
     r._carry_box(new["id"])
     assert (Path(new["temp_box"]) / "f").read_text() == "x" and (box / "f").exists()
+    assert (Path(new["temp_box"]) / "g").read_text() == "already there"
     store.update(sid, chat_tools=True)
     with pytest.raises(service.SessionError):
         service.handoff(sid)
+
+
+def test_an_archived_conversation_waits_for_its_sandbox_before_the_trash(client, topic, mx):
+    import time
+    runner, service, store = _sessions()
+    sid = service.create_session(topic, title="x", temp_box=True)["id"]
+    box = Path(store.read(sid)["temp_box"])
+    (box / "f").write_text("x")
+    service.update_session(sid, archived=True)
+    late = time.time() + 400 * 86400
+    assert service.purge_archived(90, late) == [] and box.is_dir()
+    service.drop_box(store.read(sid))
+    assert service.purge_archived(90, late) == [sid]
+
+
+def test_a_side_question_stays_in_the_sandbox_of_its_conversation(client, topic, mx, monkeypatch):
+    runner, service, store = _sessions()
+    from maxxing.sessions import aside
+    m = store.read(service.create_session("", title="x", temp_box=True)["id"])
+    seen = []
+    monkeypatch.setattr(agent_guard, "available", lambda: {"ok": True})
+    monkeypatch.setattr(aside.engines, "driver", lambda e: SimpleNamespace(fork_ask=lambda *a, **k: seen.append(k["policy"]) or {
+        "text": "ok", "ok": True, "cost": 0, "duration_ms": 1}))
+    aside._run(m, "c", m["temp_box"], config.load_config(), "?")
+    assert seen[0].write == [m["temp_box"]] and set(agent_guard.temp_policy(m["temp_box"]).hidden) <= set(seen[0].hidden)

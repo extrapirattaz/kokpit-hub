@@ -1058,8 +1058,8 @@ def _into_box(meta: dict, files: list[str]) -> list[str]:
     box = meta.get("temp_box")
     if not box or not files:
         return files
-    inbox = Path(box) / "inbox"
-    inbox.mkdir(parents=True, exist_ok=True)     # the box itself may have expired
+    inbox = _make_box(meta["id"]) / "inbox"      # the box itself may have expired
+    inbox.mkdir(exist_ok=True)
     out = []
     for f in files:
         dest = inbox / Path(f).name
@@ -1104,6 +1104,11 @@ def box_expires(m: dict, days: int | None = None, now: float | None = None) -> f
     return max(last + days * 86400, (_box_warned(m) or now or time.time()) + BOX_WARN_S)
 
 
+def _box_full(m: dict) -> bool:
+    box = Path(str(m.get("temp_box") or ""))
+    return bool(m.get("temp_box")) and box.is_dir() and any(box.iterdir())
+
+
 def expire_boxes(now: float | None = None) -> int:
     """Nightly: the files of the sandboxes idle for `box_keep_days` go, their conversation stays (its next message
     starts in an empty folder); a notification says so BOX_WARN_S before."""
@@ -1114,8 +1119,7 @@ def expire_boxes(now: float | None = None) -> int:
         end = box_expires(m, days, now)
         if end is None or m.get("chat_tools") or m.get("state") == "running" or m.get("queue"):
             continue
-        box = Path(str(m["temp_box"]))
-        if not box.is_dir() or not any(box.iterdir()):
+        if not _box_full(m):
             continue
         if end <= now:
             drop_box(m)
@@ -1219,6 +1223,8 @@ def purge_archived(days: int | None = None, now: float | None = None) -> list[st
 
     def due(m: dict) -> bool:
         if not m.get("archived") or m.get("favorite") or m.get("worktree") or m.get("state") == "running" or m.get("queue"):
+            return False
+        if _box_full(m):                         # its files are announced first (expire_boxes), then it goes
             return False
         last = max(_num(m.get("archived_at")), _num(m.get("updated")), _num(m.get("created")))   # nan would slip past
         return bool(last) and last < cutoff

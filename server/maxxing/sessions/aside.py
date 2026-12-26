@@ -102,7 +102,8 @@ def _run(m: dict, csid: str, cwd: str, cfg: dict, question: str, first: bool = F
         if not agent_guard.available()["ok"]:
             raise SessionError(409, "sandbox_unavailable", "The sandbox of this topic is not available on this server.")
         topic = agents.topic_of(m.get("path") or "") if agent else str(m.get("path") or "")
-        walls = walls.merged(agent_guard.topic_policy(topic, cwd))
+        walls = walls.merged(agent_guard.temp_policy(m["temp_box"]) if m.get("temp_box")
+                             else agent_guard.topic_policy(topic, cwd))
     walls.allow = []                                    # its deny rules only: a question pre-allows nothing
     t0 = time.time()
     res = engines.driver(engines.thread_engine(m)).fork_ask(
