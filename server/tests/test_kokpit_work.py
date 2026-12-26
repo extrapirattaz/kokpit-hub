@@ -34,7 +34,7 @@ def test_a_temporary_environment_lives_and_goes_with_its_conversation(client, to
     f.write_bytes(b"PK")
     assert service._into_box(meta, [str(f)]) == [str(box / "inbox" / "secret.zip")]
     assert (box / "inbox" / "secret.zip").read_bytes() == b"PK"
-    service.update_session(s["id"], archived=True)
+    service.delete_session(s["id"])
     assert not box.exists()
 
 
@@ -240,7 +240,10 @@ def test_the_files_of_a_sandbox_are_downloaded_then_go_with_time(client, topic, 
     client.patch(f"/api/sessions/{sid}", json={"favorite": True})
     assert service.expire_boxes(time.time() + 99 * 86400) == 0                       # a favorite is kept
     client.patch(f"/api/sessions/{sid}", json={"favorite": False})
-    assert service.expire_boxes(time.time() + 99 * 86400) == 1 and not box.exists()
+    late = time.time() + 99 * 86400
+    assert service.expire_boxes(late) == 0 and box.is_dir()                          # never without telling first
+    assert service.expire_boxes(late + 86400) == 0 and box.is_dir()                  # and two days to answer
+    assert service.expire_boxes(late + 2 * 86400) == 1 and not box.exists()
     assert store.read(sid) is not None                                               # the conversation stays
     assert runner.Runner._cwd(config.load_config(), store.read(sid)) == str(box)     # and goes on, in an empty folder
     assert client.put("/api/settings", json={"box_keep_days": 0}).json()["box_keep_days"] == 0
@@ -268,3 +271,74 @@ def test_a_conversation_leaves_its_sandbox_with_its_files(client, topic, mx):
     assert "temp_box" not in meta and "permission_mode" not in meta and not box.exists()
     assert r["session"]["temp_box"] is None
     assert client.post(f"/api/kokpit/box/{sid}/leave", json={}).status_code == 409   # already out
+
+
+def test_using_a_sandbox_again_after_the_warning_starts_the_delay_again(client, topic, mx):
+    import time
+    runner, service, store = _sessions()
+    sid = service.create_session(topic, title="x", temp_box=True)["id"]
+    box = Path(store.read(sid)["temp_box"])
+    (box / "f").write_text("x")
+    old = time.time() - 40 * 86400                    # a sandbox of the version before, long unused
+    store.update(sid, updated=old, created=old)
+    assert service.box_expires(store.read(sid)) > time.time() + 86400
+    assert service.expire_boxes() == 0 and store.read(sid)["box_warned_at"]
+    store.update(sid, updated=time.time() + 60)
+    assert service.expire_boxes(time.time() + 3 * 86400) == 0 and box.is_dir()
+
+
+def test_archiving_keeps_the_files_of_a_sandbox(client, topic, mx):
+    runner, service, store = _sessions()
+    sid = service.create_session(topic, title="x", temp_box=True)["id"]
+    box = Path(store.read(sid)["temp_box"])
+    (box / "f").write_text("x")
+    service.update_session(sid, archived=True)
+    assert service.sweep_boxes() == 0
+    service.update_session(sid, archived=False)
+    assert (box / "f").read_text() == "x"
+
+
+def test_a_file_can_be_sent_once_the_sandbox_has_expired(client, topic, mx, tmp_path):
+    runner, service, store = _sessions()
+    meta = store.read(service.create_session(topic, title="x", temp_box=True)["id"])
+    service.drop_box(meta)
+    (tmp_path / "a.txt").write_text("x")
+    assert Path(service._into_box(meta, [str(tmp_path / "a.txt")])[0]).read_text() == "x"
+
+
+def test_leaving_a_sandbox_can_be_tried_again_after_a_failed_copy(client, topic, mx, monkeypatch):
+    runner, service, store = _sessions()
+    sid = service.create_session(topic, title="site", temp_box=True)["id"]
+    box = Path(store.read(sid)["temp_box"])
+    (box / "f").write_text("x")
+    real = service.shutil.copytree
+    def half(src, dst, **kw):
+        real(src, dst, **kw)
+        raise OSError("disk full")
+    monkeypatch.setattr(service.shutil, "copytree", half)
+    with pytest.raises(service.SessionError):
+        service.leave_box(sid)
+    assert (box / "f").exists() and not list((mx["ws"] / topic).glob("sandbox-*"))
+    monkeypatch.setattr(service.shutil, "copytree", real)
+    taken = mx["ws"] / topic / f"sandbox-site-{sid[:6]}"
+    taken.mkdir()
+    folder = Path(service.leave_box(sid)["folder"])
+    assert folder != taken and (folder / "f").read_text() == "x"
+
+
+def test_a_continuation_keeps_the_walls_and_the_files_of_a_sandbox(client, topic, mx, monkeypatch):
+    runner, service, store = _sessions()
+    sid = service.create_session(topic, title="x", temp_box=True)["id"]
+    box = Path(store.read(sid)["temp_box"])
+    (box / "f").write_text("x")
+    monkeypatch.setattr(service, "_idle_with_history", lambda sid: service.public(store.read(sid)))
+    monkeypatch.setattr(service, "_enqueue", lambda *a, **k: False)
+    new = store.read(service.handoff(sid)["id"])
+    assert new["temp_box"] != str(box) and runner.effective_mode(new, config.load_config()) == "sandbox"
+    r = runner.Runner.__new__(runner.Runner)
+    r.sid = sid
+    r._carry_box(new["id"])
+    assert (Path(new["temp_box"]) / "f").read_text() == "x" and (box / "f").exists()
+    store.update(sid, chat_tools=True)
+    with pytest.raises(service.SessionError):
+        service.handoff(sid)

@@ -8,7 +8,7 @@ Android phone. No account, no key, no counter: your conversations and your files
 
 ![The harness, the engine, the model and the permissions of a conversation](docs/assets/readme/work.webp)
 
-## Working with the 1.2 preview
+## Working with 1.2
 
 Open **Chat** to start a conversation. Keep **Sandbox** on for temporary work. Download files before the expiry shown in Chat or before deleting the conversation. To work in a project, leave the sandbox and choose whether to copy the files. A model without tools can answer directly but cannot edit files.
 
@@ -36,10 +36,10 @@ and engines you already have (or one to install), the harnesses to download.
 
 | File | For |
 |---|---|
-| `Kokpit-Hub-1.1.0-complet.exe` | Windows 10 and 11, the whole app; lets the harnesses work on this PC |
-| `Kokpit-Hub-1.1.0-complet.apk` | Android 11 and later, the whole app |
-| `Kokpit-Hub-1.1.0-membre.exe`, `-membre.apk` | the people you add to your Hub |
-| `Kokpit-Hub-1.1.0-linux.sh` | Linux |
+| `Kokpit-Hub-1.2.0-complet.exe` | Windows 10 and 11, the whole app; lets the harnesses work on this PC |
+| `Kokpit-Hub-1.2.0-complet.apk` | Android 11 and later, the whole app |
+| `Kokpit-Hub-1.2.0-membre.exe`, `-membre.apk` | the people you add to your Hub |
+| `Kokpit-Hub-1.2.0-linux.sh` | Linux |
 | `SHA256SUMS.txt` | checksums |
 
 iPhone and iPad: open the server's address in Safari, then Share → **Add to Home Screen**. The programs are not signed: Windows

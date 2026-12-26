@@ -144,7 +144,10 @@ function Talk({ id }: { id: string }) {
     try {
       await sendTalk(id, body, by, onLine, abort.signal)
     } catch (e) {
-      if ((e as Error).name !== 'AbortError') toast.error(t('kok.talk.failed'), (e as Error).message)
+      if ((e as Error).name !== 'AbortError') {
+        toast.error(t('kok.talk.failed'), (e as Error).message)
+        setText((typed) => typed || body)      // refused: the message is not lost
+      }
     } finally {
       setBusy(false)
       setWaiting(null)

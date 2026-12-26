@@ -5,9 +5,10 @@ What changes for you in each version of Kokpit Hub. `kokpit update` prints the l
 Kokpit Hub is a modified version of Harness Maxxing 2.3.0, whose own changes are in
 [docs/dev/CHANGELOG-harness-maxxing.md](docs/dev/CHANGELOG-harness-maxxing.md).
 
-## 1.2.0 - Unreleased
+## 1.2.0 - 2026-12-26
 
 - Chat now includes project work. New conversations start in a temporary sandbox. Download the files you want to keep or copy them when switching to project work.
+- The files of a sandbox go 14 days after its last message, never without a notification two days before. Archiving keeps them, deleting the conversation removes them. A continuation takes them along. Change the delay in Settings, under Trash.
 - Continue an earlier chat with an editable selection of the first request and recent messages. Nothing is sent until you review the draft.
 - Home brings machines, files and Git together. Find advisers and Mixte under Agents.
 - Debug shows model activity, failed turns and services. Review a copied report before sharing it.

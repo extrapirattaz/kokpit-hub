@@ -5,9 +5,13 @@ Private, technical counterpart of `CHANGELOG.md`. `CHANGELOG.md` is **public**: 
 `maxxing update`. This file is for us: API, data formats, migrations, internals, gotchas. It is never
 shown in the product. Newest first, same version headings as `CHANGELOG.md`.
 
-## 1.2.0 - Unreleased
+## 1.2.0 - 2026-12-26
 
 Unified chat and project navigation, temporary conversation workspaces, adviser migration and per-model scheduling. Keep legacy deep links and existing account state.
+
+- Sandboxes: `box_warned_at` in the meta (when the owner was told); `expire_boxes` removes files only `BOX_WARN_S` after it, so the
+  old sandboxes of 1.1 are announced first. `archived` no longer calls `drop_box` (only for `chat_tools`). `handoff` gives the
+  continuation a sandbox of its own (`Runner._carry_box`); `409 not_kept` for an ephemeral Chat.
 
 ## 1.1.0 - 2026-12-25
 

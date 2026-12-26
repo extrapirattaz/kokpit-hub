@@ -44,6 +44,7 @@ import json
 import math
 import os
 import queue
+import shutil
 import signal
 import subprocess
 import sys
@@ -1820,11 +1821,24 @@ class Runner:
             return
         title = (store.read(self.sid) or {}).get("title") or self.sid[:8]
         self._carry_copy(target)
+        self._carry_box(target)
         self._start_target(target, _seed(SEED_HANDOFF.format(title=title, summary=summary)))
         store.update(self.sid, archived=True)
         self.note(f"Summary handed over to session '{(store.read(target) or {}).get('title', '')}' - "
                   "this session is archived.")
 
+
+    def _carry_box(self, target: str) -> None:
+        """The files of a sandbox are copied into that of the continuation; the archived one keeps its own."""
+        old, new = ((store.read(s) or {}).get("temp_box") for s in (self.sid, target))
+        if not old or not new or not Path(old).is_dir():
+            return
+        try:
+            shutil.copytree(old, new, symlinks=True, dirs_exist_ok=True)
+        except (OSError, shutil.Error):
+            log.exception("copying the sandbox of %s failed", self.sid)
+            self.note("Some files of the sandbox could not be copied to the continuation: they are still in this "
+                      "conversation.", "warn")
 
     def _carry_copy(self, target: str) -> None:
         """The separate copy (worktrees.py) goes on with the continuation: its turns run in it, and the archived

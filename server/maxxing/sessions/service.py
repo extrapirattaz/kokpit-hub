@@ -1000,7 +1000,8 @@ def update_session(sid: str, title: str | None = None, model: str | None = None,
             m["archived"] = bool(archived)
             if archived:
                 m["archived_at"] = time.time()       # the age the nightly clean-up counts from (archive_keep_days)
-                drop_box(m)
+                if m.get("chat_tools"):              # a kept sandbox stays: archiving can be undone (expire_boxes)
+                    drop_box(m)
             else:
                 m.pop("archived_at", None)
         if notify is not None:
@@ -1009,6 +1010,7 @@ def update_session(sid: str, title: str | None = None, model: str | None = None,
             m["push"] = bool(push)
         if favorite is not None:
             m["favorite"] = bool(favorite)
+            m.pop("box_warned_at", None)             # no longer a favorite one day: told again before its files go
         if plan_mode is not None:
             m["plan_mode"] = bool(plan_mode)
             if not plan_mode:
@@ -1057,7 +1059,7 @@ def _into_box(meta: dict, files: list[str]) -> list[str]:
     if not box or not files:
         return files
     inbox = Path(box) / "inbox"
-    inbox.mkdir(exist_ok=True)
+    inbox.mkdir(parents=True, exist_ok=True)     # the box itself may have expired
     out = []
     for f in files:
         dest = inbox / Path(f).name
@@ -1086,11 +1088,20 @@ def box_keep_days(cfg: dict | None = None) -> int:
         return 14
 
 
-def box_expires(m: dict, days: int | None = None) -> float | None:
-    """When the files of this conversation's sandbox go (epoch), None = never (a favorite, the setting off)."""
+def _box_warned(m: dict) -> float:
+    """When the owner was told that the files of this sandbox go, 0 = not since it was last used."""
+    at = _num(m.get("box_warned_at"))
+    return at if at > max(_num(m.get("updated")), _num(m.get("created"))) else 0.0
+
+
+def box_expires(m: dict, days: int | None = None, now: float | None = None) -> float | None:
+    """When the files of this conversation's sandbox go (epoch), None = never (a favorite, the setting off). Never
+    before BOX_WARN_S have passed since the warning, however old the sandbox is (an upgrade, a server left off)."""
     days = box_keep_days() if days is None else days
     last = max(_num(m.get("updated")), _num(m.get("created")))
-    return last + days * 86400 if days and last and m.get("temp_box") and not m.get("favorite") else None
+    if not (days and last and m.get("temp_box")) or m.get("favorite"):
+        return None
+    return max(last + days * 86400, (_box_warned(m) or now or time.time()) + BOX_WARN_S)
 
 
 def expire_boxes(now: float | None = None) -> int:
@@ -1100,7 +1111,7 @@ def expire_boxes(now: float | None = None) -> int:
     now, days, gone = now or time.time(), box_keep_days(), 0
     for sid in store.list_ids():
         m = store.read(sid) or {}
-        end = box_expires(m, days)
+        end = box_expires(m, days, now)
         if end is None or m.get("chat_tools") or m.get("state") == "running" or m.get("queue"):
             continue
         box = Path(str(m["temp_box"]))
@@ -1109,10 +1120,11 @@ def expire_boxes(now: float | None = None) -> int:
         if end <= now:
             drop_box(m)
             gone += 1
-        elif end - now <= BOX_WARN_S:
+        elif end <= now + BOX_WARN_S and not _box_warned(m):
             feed.post(f"The files of \"{_text(m.get('title'))[:80]}\" will be deleted soon",
                       "Its sandbox has not been used for a while. Download what you want to keep, or make the "
-                      "conversation a favorite.", "warning", "sandbox", f"/sessions/{sid}", dedupe=f"box:{sid}:{int(end)}")
+                      "conversation a favorite.", "warning", "sandbox", f"/sessions/{sid}", dedupe=f"box:{sid}:{int(now)}")
+            store.update(sid, box_warned_at=now)
     return gone
 
 
@@ -1134,12 +1146,16 @@ def leave_box(sid: str, copy: bool = True) -> dict:
             raise SessionError(409, "bad_path", "The folder of this conversation does not exist")
         if copy and box.is_dir() and any(box.iterdir()):
             name = re.sub(r"[^\w -]+", "", _text(mm.get("title")))[:40].strip() or "files"
-            folder = Path(cwd) / f"sandbox-{name.replace(' ', '-')}-{sid[:6]}"
+            base = Path(cwd) / f"sandbox-{name.replace(' ', '-')}-{sid[:6]}"
+            folder, n = base, 2
+            while os.path.lexists(folder):
+                folder, n = Path(f"{base}-{n}"), n + 1
             try:
                 shutil.copytree(box, folder, symlinks=True, ignore=lambda d, names: [
                     n for n in names if os.path.islink(os.path.join(d, n))
                     or not (os.path.isdir(os.path.join(d, n)) or os.path.isfile(os.path.join(d, n)))])
             except (OSError, shutil.Error) as e:         # the sandbox stays as it is: nothing is lost
+                shutil.rmtree(folder, ignore_errors=True)
                 raise SessionError(500, "copy_failed", f"The files could not be copied: {e}") from None
             dest = str(folder)
         for k in ("temp_box", "permission_mode"):
@@ -1152,11 +1168,11 @@ def leave_box(sid: str, copy: bool = True) -> dict:
 
 
 def sweep_boxes() -> int:
-    """Nightly: the boxes of sessions gone, archived or in the trash."""
+    """Nightly: the boxes of sessions gone or in the trash, and of an archived ephemeral Chat."""
     root, gone = Path(config.workspace()) / BOXES, 0
     for box in (root.iterdir() if root.is_dir() else []):
         m = store.read(box.name) or {}
-        if not m or m.get("archived"):
+        if not m or m.get("archived") and m.get("chat_tools"):
             drop_box({"temp_box": str(box)})
             gone += 1
     return gone
@@ -1250,6 +1266,8 @@ def handoff(sid: str) -> dict:
     """New session seeded with a summary of this one (which gets archived once it is handed over)."""
     old = _idle_with_history(sid)
     meta = store.read(sid) or {}
+    if meta.get("chat_tools"):
+        raise SessionError(409, "not_kept", "This conversation is not kept: it has no continuation")
     base = re.sub(r"\s*\(cont\.(?: \d+)?\)$", "", old["title"])
     n = sum(1 for s in list_sessions(old["path"]) if s["title"].startswith(base + " (cont."))
     new = store.new_meta(old["path"], f"{base} (cont.{' %d' % (n + 1) if n else ''})",
@@ -1259,6 +1277,8 @@ def handoff(sid: str) -> dict:
                          plan_mode=bool(meta.get("plan_mode")), permission_mode=meta.get("permission_mode") or "",
                          engine=_text(meta.get("engine_choice")))
     new.update({k: meta[k] for k in ("harness", "permission", "on") if meta.get(k)})     # its harness, there, its rights
+    if meta.get("temp_box"):                 # the same walls around it; its files follow with the summary
+        new["temp_box"] = str(_make_box(new["id"]))
     if meta.get("budget_usd"):
         new["budget_usd"] = meta["budget_usd"]
     if meta.get("favorite"):                 # the continuation stays in the user's favorites
