@@ -1324,12 +1324,12 @@ def test_a_side_question_in_a_temporary_environment_reads_inside_its_walls(clien
     sid = client.post("/api/sessions", json={"path": topic, "message": "build the thing NOTOOL"}).json()["id"]
     wait_idle(client, sid, 20)
     seen = []
-    real = agent_guard.topic_policy
-    monkeypatch.setattr(agent_guard, "topic_policy", lambda p, c="": seen.append(p) or real(p, c))
+    real = agent_guard.temp_policy
+    monkeypatch.setattr(agent_guard, "temp_policy", lambda box: seen.append(box) or real(box))
     monkeypatch.setattr(agent_guard, "available", lambda fresh=False: {"ok": True, "missing": []})
     store.update(sid, permission_mode="sandbox", temp_box=str(mx["ws"] / topic))
     assert client.post(f"/api/sessions/{sid}/ask", json={"question": "where?"}).status_code == 200
-    assert seen == [topic]
+    assert seen == [str(mx["ws"] / topic)]
     argv = calls(mx)[-1]["argv"]
     assert argv[argv.index("--permission-mode") + 1] == "plan" and "sandbox" in " ".join(argv)
     monkeypatch.setattr(agent_guard, "available", lambda fresh=False: {"ok": False, "missing": ["bwrap"]})
