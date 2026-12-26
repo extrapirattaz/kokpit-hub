@@ -5,6 +5,10 @@ Private, technical counterpart of `CHANGELOG.md`. `CHANGELOG.md` is **public**: 
 `maxxing update`. This file is for us: API, data formats, migrations, internals, gotchas. It is never
 shown in the product. Newest first, same version headings as `CHANGELOG.md`.
 
+## 1.2.0 - Unreleased
+
+Unified chat and project navigation, temporary conversation workspaces, adviser migration and per-model scheduling. Keep legacy deep links and existing account state.
+
 ## 1.1.0 - 2026-12-25
 
 - **Stats mode** (`kokpit_stats.py`, `meter.py`, `features/stats/`): setting `stats_mode`; `GET /api/sessions/{sid}/stats`,
