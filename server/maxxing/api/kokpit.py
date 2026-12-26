@@ -29,7 +29,7 @@ from .. import kokpit_chat as chat
 from .. import kokpit_graph as graph
 from .. import kokpit_machines as machines
 from .. import kokpit_news as news
-from .. import kokpit_stats, kokpit_window
+from .. import kokpit_advisers, kokpit_stats, kokpit_window
 from .. import kokpit_projects as projects
 from ..security import client_key, is_https, require_auth
 
@@ -729,6 +729,15 @@ def _tools_session(sid: str, who: str = "") -> dict:
     return s
 
 
+def _box_session(sid: str) -> dict:
+    """A conversation of the owner that works in a sandbox and is kept (Chat, `temp_box`)."""
+    from ..sessions import service, store
+    m = store.read(sid) if service.get_session(sid) else None
+    if not m or not m.get("temp_box") or m.get("chat_tools"):
+        raise HTTPException(404, detail={"error": "not_found", "message": "Sandbox not found"})
+    return m
+
+
 def _tools_sweep() -> None:
     """The ephemeral Chats nobody closed (a page shut mid-chat): gone for good once idle long enough."""
     from ..sessions import service
@@ -801,10 +810,10 @@ def _box_files(box: Path) -> list[dict]:
     return [x for _, x in sorted(found, key=lambda x: -x[0])[:BOX_FILES]]
 
 
-async def _tools_file(sid: str, path: str, who: str = "") -> StreamingResponse:
+async def _tools_file(sid: str, path: str, who: str = "", kept: bool = False) -> StreamingResponse:
     """Downloads a file of the environment. Checked on the file once open: a link swapped in meanwhile leads nowhere."""
     from urllib.parse import quote
-    await asyncio.to_thread(_tools_session, sid, who)
+    await (asyncio.to_thread(_box_session, sid) if kept else asyncio.to_thread(_tools_session, sid, who))
     box = await asyncio.to_thread(_box_of, sid)
     try:
         fd = os.open(box / path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
@@ -845,6 +854,29 @@ async def talk_tools_file(sid: str, path: str):
 @router.delete("/api/kokpit/talk-tools/{sid}", dependencies=OWNER)
 async def talk_tools_close(sid: str):
     return await _tools_close(sid)
+
+
+# ---- the sandbox of a kept conversation (Chat, on by default) ------------------------------------------------
+@router.get("/api/kokpit/box/{sid}", dependencies=OWNER)
+async def box_read(sid: str):
+    from ..sessions import service
+    m = await asyncio.to_thread(_box_session, sid)
+    return {"files": await asyncio.to_thread(_box_files, Path(m["temp_box"])), "expires": service.box_expires(m)}
+
+
+@router.get("/api/kokpit/box/{sid}/files/{path:path}", dependencies=OWNER)
+async def box_file(sid: str, path: str):
+    return await _tools_file(sid, path, kept=True)
+
+
+@router.post("/api/kokpit/box/{sid}/leave", dependencies=OWNER)
+async def box_leave(sid: str, request: Request):
+    from ..sessions import service
+    body = await _body(request, 1024)
+    try:
+        return await asyncio.to_thread(service.leave_box, sid, body.get("copy") is not False)
+    except service.SessionError as e:
+        raise _tools_error(e) from None
 
 
 # a member's Work with tools (feature `tools`): the same sandbox, only theirs to read and close
@@ -905,3 +937,11 @@ async def static(name: str):
     if name not in FILES:
         raise HTTPException(404, detail={"error": "not_found", "message": name})
     return _page(name, FILES[name])
+
+
+async def startup() -> None:
+    kokpit_advisers.start()
+
+
+async def shutdown() -> None:
+    kokpit_advisers.stop()

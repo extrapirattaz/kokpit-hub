@@ -149,7 +149,7 @@ export function TeamBubbles() {
   const heads = useTeamUI((s) => s.heads)
   const vw = useViewportWidth()
   // On Sessions, the bubbles sit above the message box of the session on the right.
-  const lifted = useLocation().pathname.startsWith('/sessions')
+  const lifted = useLocation().pathname.startsWith('/chat')
   const byId = React.useMemo(() => new Map((team?.chats || []).map((c) => [c.id, c])), [team?.chats])
   // Chats that are gone (deleted, group left) leave the bubbles once the list is known.
   React.useEffect(() => {

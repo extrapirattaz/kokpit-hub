@@ -1149,6 +1149,8 @@ export type Settings = {
   memory_max_lines: number
   /** Archived sessions untouched for this many days go to the trash on the nightly pass (0 = never, default 90). */
   archive_keep_days: number
+  /** Days a sandbox keeps its files without a message (0 = always, default 14). */
+  box_keep_days?: number
   /** Parts of the line under each answer that are hidden (every browser of the installation). */
   result_line_hidden?: ResultField[]
   /** Settings -> About: hide the donation links of What's new and Feedback (every browser). */
@@ -2198,7 +2200,7 @@ export type EnginesState = { active: string; default: string; engines: Engine[];
 /** GET /api/engines/{id}/impact: what a switch to it would refuse. */
 export type EngineImpact = { engine: string; plan_sessions: number; agents: number; agents_boxed: number; modes: string[]; aside: boolean }
 /** GET /api/engines/models: the chat's list for the active engine (its own models, then the favourites). */
-export type ChatModel = { id: string; label?: string; provider: string; base: boolean; missing: string; free: boolean; context_window?: number | null; inference?: string }
+export type ChatModel = { id: string; label?: string; provider: string; base: boolean; missing: string; free: boolean; /** in its engine's memory: it answers at once */ loaded?: boolean; context_window?: number | null; inference?: string }
 export type ChatModels = { engine: string; label: string; default: string; models: ChatModel[] }
 /** GET /api/engines/{id}/catalog: every model it could run, by provider (favourites). */
 export type EngineCatalog = { engine: string; groups: { provider: string; label: string; connected: boolean | null; models: { id: string; name: string; free: boolean; inference?: string }[] }[] }

@@ -135,10 +135,11 @@ async def _call(fn: Callable[..., Any], *args: Any, **kw: Any) -> Any:
         raise HTTPException(e.status, detail={"error": e.code, "message": e.message}) from None
 
 
-async def _engine_ready(engine: str | None, on: str | None = "", path: str = "") -> None:
+async def _engine_ready(engine: str | None, on: str | None = "", path: str = "", model: str | None = "") -> None:
     """A session's own engine is only taken when it can answer now (installed, signed in or its key chosen): 409
     with what is missing, as "Switch all of Harness to ..." (api/engines.check_switch). None / "": nothing to check. On the
-    project's computer (`on`), what is installed there is what counts."""
+    project's computer (`on`), what is installed there is what counts. A local `model` chosen for the conversation is
+    the one checked: it needs no key, whatever the engine's default is."""
     if not engine:
         return
     if on == "pc":
@@ -148,9 +149,17 @@ async def _engine_ready(engine: str | None, on: str | None = "", path: str = "")
         except pc_run.PcError as e:
             raise HTTPException(409, detail={"error": "not_ready", "message": str(e)}) from None
         return
+    from .. import engines
     from . import engines as engines_api
+
+    def check() -> None:
+        cfg = config.load_config()
+        if model and engine in engines.registry() and engines.is_local(model) and engines.model_fits(engine, model):
+            cfg = {**cfg, **engines.settings_changes(cfg, engine, {"model": model})}
+        engines_api.check_switch(engine, cfg=cfg)
+
     try:
-        await asyncio.to_thread(engines_api.check_switch, engine)
+        await asyncio.to_thread(check)
     except ValueError as e:
         code, msg = e.args
         raise HTTPException(409 if code == "not_ready" else 400, detail={"error": code, "message": msg}) from None
@@ -194,7 +203,7 @@ async def create_session(body: CreateIn):
               "copy_env": body.worktree.copy_env}
         if body.worktree.remember:
             await asyncio.to_thread(_remember_copy, body.worktree)
-    await _engine_ready(body.engine, body.on, body.path)
+    await _engine_ready(body.engine, body.on, body.path, body.model)
     return await _call(service.create_session, body.path, message=body.message, title=body.title,
                        model=body.model, engine=body.engine, effort=body.effort, attachments=body.attachments, source="web",
                        plan_mode=body.plan_mode, voice_path=body.voice, client_id=body.client_id, worktree=wt,
@@ -248,7 +257,8 @@ async def get_session(sid: str):
 async def patch_session(sid: str, body: PatchIn):
     if body.engine:
         s = _found(await _call(service.get_session, sid))
-        await _engine_ready(body.engine, s.get("on") if body.on is None else body.on, body.path or s.get("path") or "")
+        await _engine_ready(body.engine, s.get("on") if body.on is None else body.on, body.path or s.get("path") or "",
+                            body.model or s.get("model"))
     return await _call(service.update_session, sid, title=body.title, model=body.model, effort=body.effort,
                        engine=body.engine, archived=body.archived, notify=body.notify, plan_mode=body.plan_mode,
                        favorite=body.favorite, path=body.path, push=body.push, full_access=body.full_access,

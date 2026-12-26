@@ -682,9 +682,12 @@ def main(argv: list[str], eng) -> int:
             sys.stderr.write(MARKER_LOST + f": {spec.fork}\n")
             return 1
     if not spec.ephemeral:
-        thread = threads.get(tid).get("thread")
+        known = threads.get(tid)
+        thread, was = known.get("thread"), known.get("cwd") or cwd
         alive = getattr(eng, "thread_alive", None)
-        if not spec.fresh and thread and alive and not spec.pc and not alive(thread):
+        # the conversation changed folder (out of its sandbox, another topic): a thread tied to the old one cannot follow
+        left = was != cwd and (getattr(eng, "THREAD_FOLDER", False) or not os.path.isdir(was))
+        if not spec.fresh and thread and not spec.pc and (left or alive and not alive(thread)):
             threads.drop(tid)                 # gone on the engine's side: Harness starts a new one and catches up
             thread = None
         if not spec.fresh and not thread:

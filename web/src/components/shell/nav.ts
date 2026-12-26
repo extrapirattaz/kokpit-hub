@@ -1,5 +1,5 @@
 // Primary navigation — single source for the sidebar, the mobile tab bar, the palette and shortcuts.
-import { Bot, Boxes, Cable, Folder, FolderKanban, FolderOpen, Gauge, GitBranch, LayoutDashboard, MessageCircle, MonitorUp, Server, Settings, Sparkles, UsersRound, Workflow, type LucideIcon } from 'lucide-react'
+import { Bot, Boxes, Bug, Cable, Folder, FolderOpen, GitBranch, LayoutDashboard, MessageCircle, MonitorUp, Server, Settings, UsersRound, Workflow, type LucideIcon } from 'lucide-react'
 import type { TKey } from '@/i18n'
 import * as React from 'react'
 import { NamedIcon } from '@/components/ui/icon'
@@ -48,44 +48,43 @@ export type NavItem = {
   setting?: FeatureSetting
   /** shown while the settings load (the page is on by default) */
   defaultOn?: boolean
-  /** sidebar block: the pages (the user may reorder them by dragging), or Settings, always last */
+  /** sidebar block: the pages (the user may reorder them by dragging), or Settings, always last; `home`, `agents`:
+   *  a tab of that page (PageTabs.tsx), out of the menu, still found by the palette and its shortcut */
   group: NavGroup
 }
 
-type NavGroup = 'main' | 'end'
+type NavGroup = 'main' | 'home' | 'agents' | 'end'
 
 /** `data-tour` id of a nav item (guided tour targets): nav-dashboard, nav-sessions… */
-export const navTourId = (n: NavItem) => `nav-${n.to === '/' ? 'dashboard' : n.to.slice(1)}`
+export const navTourId = (n: NavItem) => `nav-${n.to === '/' ? 'dashboard' : n.to === '/chat' ? 'sessions' : n.to.slice(1)}`
 
 /** Every page in its sidebar order (the palette, the shortcuts and the touch menu follow it). Optional pages are
  *  listed only when switched on (Settings -> Features). The user reorders the pages by dragging them in the sidebar
  *  (settings `sidebar_order`, see orderPages); Settings always stays last. */
 export const NAV: NavItem[] = [
   { to: '/', label: 'nav.home', icon: LayoutDashboard, key: 'd', end: true, group: 'main' },
-  { to: '/overview', label: 'nav.overview', icon: Gauge, key: 'o', group: 'main' },
   { to: '/chat', label: 'nav.chat', icon: MessageCircle, key: 'c', group: 'main' },
-  { to: '/sessions', label: 'nav.sessions', icon: FolderKanban, key: 's', group: 'main' },
-  { to: '/mixte', label: 'nav.mixte', icon: Workflow, key: 'x', group: 'main' },
   { to: '/agents', label: 'nav.agents', icon: Bot, key: 'a', group: 'main' },
-  { to: '/advisers', label: 'nav.advisers', icon: Sparkles, key: 'v', group: 'main' },
-  { to: '/people', label: 'nav.people', icon: UsersRound, key: 'p', group: 'main' },
-  { to: '/machines', label: 'nav.machines', icon: Server, key: 'm', group: 'main' },
-  { to: '/connection', label: 'nav.connection', icon: MonitorUp, key: 'h', group: 'main' },
   { to: '/local-models', label: 'nav.localModels', icon: Boxes, key: 'l', group: 'main' },
   { to: '/connectors', label: 'nav.connectors', icon: Cable, key: 'k', group: 'main' },
-  { to: '/files', label: 'nav.files', icon: FolderOpen, key: 'f', group: 'main' },
-  { to: '/git', label: 'nav.git', icon: GitBranch, key: 'b', setting: 'git_page', group: 'main' },
+  { to: '/people', label: 'nav.people', icon: UsersRound, key: 'p', group: 'main' },
+  { to: '/debug', label: 'nav.debug', icon: Bug, key: 'g', group: 'main' },
+  { to: '/machines', label: 'nav.machines', icon: Server, key: 'm', group: 'home' },
+  { to: '/files', label: 'nav.files', icon: FolderOpen, key: 'f', group: 'home' },
+  { to: '/git', label: 'nav.git', icon: GitBranch, key: 'b', setting: 'git_page', group: 'home' },
+  { to: '/connection', label: 'nav.connection', icon: MonitorUp, key: 'h', group: 'home' },
+  { to: '/mixte', label: 'nav.mixte', icon: Workflow, key: 'x', group: 'agents' },
   { to: '/settings', label: 'nav.settings', icon: Settings, key: ',', group: 'end' },
 ]
 
 /** The server, its computers and what every harness is given: the same whatever the project. */
-export const COMMON_PAGES = ['/overview', '/connection', '/machines', '/connectors']
+export const COMMON_PAGES = ['/connection', '/machines', '/connectors', '/debug']
 /** Project mode, once one is open: the pages that show that project only, then the models (what they make there is
  *  kept in it) and the common pages. */
-const PROJECT_PAGES = ['/chat', '/sessions', '/agents', '/advisers', '/files', '/local-models']
+const PROJECT_PAGES = ['/chat', '/agents', '/files', '/git', '/local-models']
 const projectNav = (project: string): NavItem[] => [
   { to: project ? `/project/${encodeURIComponent(project)}` : '/project', label: 'shell.mode.project', icon: Folder, key: 'd', group: 'main' },
-  ...NAV.filter((n) => project && PROJECT_PAGES.includes(n.to)).map((n) => (n.to === '/advisers' ? { ...n, label: 'nav.helpers' as const } : n)),
+  ...NAV.filter((n) => project && PROJECT_PAGES.includes(n.to)),
   ...NAV.filter((n) => n.group === 'end' || COMMON_PAGES.includes(n.to)),
 ]
 
@@ -144,7 +143,8 @@ function usePages(): { pages: NavItem[]; order: string[] | undefined; hidden: st
   const inProject = useInProjectMode()
   const project = useProjectMode((x) => x.active)
   const pages = (inProject ? projectNav(project) : NAV).filter((n) => !n.setting || (s ? !!s[n.setting] : !!n.defaultOn)).map((n) => (icons[n.to] ? { ...n, icon: iconComponent(icons[n.to]) } : n))
-  return { pages, order: s?.sidebar_order, hidden: (!inProject && s?.sidebar_hidden) || [], added: s?.sidebar_added || [] }
+  const current = (route: string) => route === '/sessions' ? '/chat' : route
+  return { pages, order: s?.sidebar_order?.map(current), hidden: ((!inProject && s?.sidebar_hidden) || []).map(current), added: (s?.sidebar_added || []).map(current) }
 }
 
 /** The pages shown on this install, in the user's order, Settings last (touch menu, palette, shortcuts). */
@@ -160,7 +160,13 @@ export function useNavEntries(): { pages: NavItem[]; pins: PinnedPage[]; end: Na
   const pins = usePinnedPages()
   // a page unpinned in the Apps panel leaves the bar (the panel, the palette and the shortcuts still open it);
   // Settings keeps its button in the last line, and is a row of the list too once added in the Apps panel
-  return { pages: orderPages(pages, order, added).filter((p) => !hidden.includes(p.to)), pins, end: pages.filter((n) => n.group !== 'main') }
+  return { pages: orderPages(pages, order, added).filter((p) => !hidden.includes(p.to)), pins, end: pages.filter((n) => n.group === 'end') }
+}
+
+/** The menu entry this address is a tab of ('/', '/agents'), "" for a page of its own: that entry stays lit. */
+export function tabOf(path: string): string {
+  const page = NAV.find((n) => path === n.to || path.startsWith(`${n.to}/`))
+  return page?.group === 'home' ? '/' : page?.group === 'agents' ? '/agents' : ''
 }
 
 /** The sidebar entries that carry a counter badge, in the order of Settings -> Features -> Badges. */

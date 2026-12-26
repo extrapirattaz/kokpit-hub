@@ -1344,7 +1344,8 @@ class Runner:
         lock_fd = self.driver.hold(self.note)          # released with the process (_release), even after a steer
         oom_before = _oom_kills()
         try:
-            p = subprocess.Popen(plan.argv, cwd=plan.cwd, env=plan.env, stdin=subprocess.PIPE,
+            boxed = (store.read(self.sid) or {}).get("temp_box")
+            p = subprocess.Popen([*(spawn.box_scope(plan.env) if boxed else []), *plan.argv], cwd=plan.cwd, env=plan.env, stdin=subprocess.PIPE,
                                  stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, bufsize=1,
                                  start_new_session=True)
         except (OSError, ValueError) as e:                # ValueError: a NUL in an argument (an old session's model)

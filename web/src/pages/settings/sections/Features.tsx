@@ -80,7 +80,7 @@ export function FeaturesSection() {
           </Button>
         }
       >
-        <FeaturePages core sub={{ '/sessions': sessionOptions, '/agents': agentsOptions, '/team': teamOptions }} />
+        <FeaturePages core sub={{ '/chat': sessionOptions, '/agents': agentsOptions, '/team': teamOptions }} />
       </SettingsCard>
 
       <SettingsCard title={t('features.stats')} description={t('features.statsDesc')}>

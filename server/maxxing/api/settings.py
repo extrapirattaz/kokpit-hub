@@ -20,7 +20,7 @@ from ..vault import _is_text as _utf8
 router = APIRouter(prefix="/api/settings", tags=["settings"], dependencies=[Depends(require_auth)])
 
 KEYS = ("timezone", "language", "public_url", "files_root", "presentation_default", "usage_widget", "tasks_page", "git_page", "infra_page", "team_page", "agents_page", "mail_page", "browser_feature", "devices_feature", "local_models_feature", "accounts_feature", "jarvis_feature", "screenshot_button",
-        "auto_agent", "stats_mode", "maxxing_mode", "memory_max_lines", "archive_keep_days", "cpu_priorities", "result_line_hidden", "donation_hidden", "sidebar_order", "sidebar_hidden", "sidebar_added", "apps_layout", "app_icons", "nav_badges_hidden",
+        "auto_agent", "stats_mode", "maxxing_mode", "memory_max_lines", "archive_keep_days", "box_keep_days", "cpu_priorities", "result_line_hidden", "donation_hidden", "sidebar_order", "sidebar_hidden", "sidebar_added", "apps_layout", "app_icons", "nav_badges_hidden",
         "daily_budget_usd", "daily_budget_hard", "limit_retry", "limit_retry_delay_s", "session_limit_retry", "alert_spend_factor", "alert_turn_usd", "alert_tool_errors", "plan_alert_pct", "account_auto_switch")
 RESULT_FIELDS = ("model", "duration", "cost", "tokens", "cache")   # parts of the line under each answer
 BADGE_PAGES = ("/", "/sessions", "/team", "/agents")                 # sidebar entries with a counter badge
@@ -64,6 +64,7 @@ class SettingsIn(BaseModel):
     screenshot_button: Optional[bool] = None      # Settings -> Features: the sidebar Screenshot button (PNG download)
     memory_max_lines: Optional[int] = None
     archive_keep_days: Optional[StrictInt] = None  # Settings -> Trash: archived sessions older than this go to the trash, 0 = never
+    box_keep_days: Optional[StrictInt] = None     # Settings -> Trash: the files of a sandbox idle that long go, 0 = never
     result_line_hidden: Optional[list[Literal[RESULT_FIELDS]]] = None  # type: ignore[valid-type]
     donation_hidden: Optional[bool] = None
     cpu_priorities: Optional[bool] = None         # Settings -> System: the UI first when the processor is full
@@ -108,6 +109,7 @@ def current() -> dict:
             "limit_retry_delay_s": int(crons.limit_retry_delay()),
             "memory_max_lines": memory.max_lines(),
             "archive_keep_days": _archive_keep_days(cfg),
+            "box_keep_days": _box_keep_days(cfg),
             "cpu_priorities": cfg.get("cpu_priorities", True) is not False,
             "result_line_hidden": [f for f in RESULT_FIELDS if f in hidden],
             "sidebar_order": sidebar_order(cfg.get("sidebar_order")),
@@ -128,6 +130,11 @@ def _managed() -> dict | None:
 def _archive_keep_days(cfg: dict) -> int:
     from ..sessions import service
     return service.archive_keep_days(cfg)
+
+
+def _box_keep_days(cfg: dict) -> int:
+    from ..sessions import service
+    return service.box_keep_days(cfg)
 
 
 def _list(v: object) -> list:
@@ -422,6 +429,8 @@ def put_settings(body: SettingsIn):
             raise _err("invalid_memory_max_lines", "memory_max_lines is 0 (no limit) or between 50 and 5000")
     if "archive_keep_days" in changes and not 0 <= changes["archive_keep_days"] <= 3650:
         raise _err("invalid_archive_keep_days", "archive_keep_days is 0 (never) or between 1 and 3650 days")
+    if "box_keep_days" in changes and not 0 <= changes["box_keep_days"] <= 3650:
+        raise _err("invalid_box_keep_days", "box_keep_days is 0 (never) or between 1 and 3650 days")
     if "limit_retry_delay_s" in changes and not 0 <= changes["limit_retry_delay_s"] <= 3600:
         raise _err("invalid_limit_retry_delay", "limit_retry_delay_s is between 0 and 3600 seconds")
     if "daily_budget_usd" in changes:

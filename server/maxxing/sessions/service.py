@@ -488,6 +488,8 @@ def create_session(path: str, message: str | None = None, title: str | None = No
         meta["full_access"] = True
     if permission:
         meta["permission"] = _check_permission(engines.of_session(meta, config.load_config()), permission)
+    if on and temp_box:
+        raise SessionError(400, "in_sandbox", "A sandbox runs on this server, never on a computer")
     if on:
         meta["on"] = on
     if chat_tools:
@@ -1016,6 +1018,8 @@ def update_session(sid: str, title: str | None = None, model: str | None = None,
         if permission is not None:
             m["permission"] = _check_permission(engines.of_session(m, config.load_config()), permission) if permission else ""
         if on is not None:
+            if on and m.get("temp_box"):
+                raise SessionError(409, "in_sandbox", "Turn the sandbox off before this conversation works on a computer")
             m["on"] = on
     if renamed and cur.get("worktree"):
         from .. import worktrees
@@ -1068,6 +1072,83 @@ def drop_box(m: dict) -> None:
     root = Path(config.workspace()) / BOXES
     if m.get("temp_box") and root in box.parents and not box.is_symlink():
         shutil.rmtree(box, ignore_errors=True)
+
+
+BOX_WARN_S = 2 * 86400           # the owner is told this long before the files of a sandbox go
+
+
+def box_keep_days(cfg: dict | None = None) -> int:
+    """Config `box_keep_days`: the files of a sandbox go once its conversation is idle that long; 0 = never (default 14)."""
+    v = (cfg if cfg is not None else config.load_config()).get("box_keep_days", 14)
+    try:
+        return max(0, min(ARCHIVE_KEEP_MAX, int(v)))
+    except (TypeError, ValueError):
+        return 14
+
+
+def box_expires(m: dict, days: int | None = None) -> float | None:
+    """When the files of this conversation's sandbox go (epoch), None = never (a favorite, the setting off)."""
+    days = box_keep_days() if days is None else days
+    last = max(_num(m.get("updated")), _num(m.get("created")))
+    return last + days * 86400 if days and last and m.get("temp_box") and not m.get("favorite") else None
+
+
+def expire_boxes(now: float | None = None) -> int:
+    """Nightly: the files of the sandboxes idle for `box_keep_days` go, their conversation stays (its next message
+    starts in an empty folder); a notification says so BOX_WARN_S before."""
+    from .. import feed
+    now, days, gone = now or time.time(), box_keep_days(), 0
+    for sid in store.list_ids():
+        m = store.read(sid) or {}
+        end = box_expires(m, days)
+        if end is None or m.get("chat_tools") or m.get("state") == "running" or m.get("queue"):
+            continue
+        box = Path(str(m["temp_box"]))
+        if not box.is_dir() or not any(box.iterdir()):
+            continue
+        if end <= now:
+            drop_box(m)
+            gone += 1
+        elif end - now <= BOX_WARN_S:
+            feed.post(f"The files of \"{_text(m.get('title'))[:80]}\" will be deleted soon",
+                      "Its sandbox has not been used for a while. Download what you want to keep, or make the "
+                      "conversation a favorite.", "warning", "sandbox", f"/sessions/{sid}", dedupe=f"box:{sid}:{int(end)}")
+    return gone
+
+
+def leave_box(sid: str, copy: bool = True) -> dict:
+    """The conversation leaves its sandbox and works on the computer from its next turn, in the folder of its topic.
+    `copy`: what the sandbox holds goes there first, in a new folder (nothing is overwritten; links are left out: made
+    inside the walls, they could lead to any file once outside)."""
+    m = _require(sid)
+    if not m.get("temp_box") or m.get("chat_tools"):
+        raise SessionError(409, "not_sandbox", "This conversation is not in a sandbox")
+    from .runner import Runner
+    dest = ""
+    with store.edit(sid) as mm:
+        if mm.get("state") == "running" or _waiting(mm):
+            raise SessionError(409, "busy", "Wait for the current turn to finish")
+        box = Path(str(mm["temp_box"]))
+        cwd = Runner._cwd(config.load_config(), {**mm, "temp_box": None})
+        if not cwd:
+            raise SessionError(409, "bad_path", "The folder of this conversation does not exist")
+        if copy and box.is_dir() and any(box.iterdir()):
+            name = re.sub(r"[^\w -]+", "", _text(mm.get("title")))[:40].strip() or "files"
+            folder = Path(cwd) / f"sandbox-{name.replace(' ', '-')}-{sid[:6]}"
+            try:
+                shutil.copytree(box, folder, symlinks=True, ignore=lambda d, names: [
+                    n for n in names if os.path.islink(os.path.join(d, n))
+                    or not (os.path.isdir(os.path.join(d, n)) or os.path.isfile(os.path.join(d, n)))])
+            except (OSError, shutil.Error) as e:         # the sandbox stays as it is: nothing is lost
+                raise SessionError(500, "copy_failed", f"The files could not be copied: {e}") from None
+            dest = str(folder)
+        for k in ("temp_box", "permission_mode"):
+            mm.pop(k, None)
+        threads = _threads_of(mm, sid)
+    _move_transcript(threads, box, Path(cwd))
+    drop_box({"temp_box": str(box)})
+    bus.invalidate("sessions", "workspace")
+    return {"session": get_session(sid), "folder": dest}
 
 
 def sweep_boxes() -> int:
@@ -1766,10 +1847,11 @@ def move_session(sid: str, path: str, meta: dict | None = None) -> None:
         mm["path"] = new
         # its own mode (set by a cron or an agent) came from the old topic: the new topic's mode applies, so a
         # session moved into a sandboxed topic never keeps a bypass of its own
-        mm.pop("permission_mode", None)
+        if not mm.get("temp_box"):                    # a sandbox keeps its walls, whatever topic it is listed under
+            mm.pop("permission_mode", None)
         if agents.is_agent_path(old) and isinstance(mm.get("env"), dict):   # out of an agent: no longer its turns
             mm["env"] = {k: v for k, v in mm["env"].items() if not k.startswith("MAXXING_AGENT")}
-        threads = _threads_of(mm, sid)
+        threads = [] if mm.get("temp_box") else _threads_of(mm, sid)      # its turns stay in its own folder
     _move_transcript(threads, root / old if old else root, root / new if new else root)
     bus.invalidate("sessions", "workspace")
 

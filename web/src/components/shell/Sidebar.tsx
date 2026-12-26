@@ -1,5 +1,5 @@
 import * as React from 'react'
-import { NavLink } from 'react-router'
+import { NavLink, useLocation } from 'react-router'
 import { PanelLeftClose, PanelLeftOpen, Search } from 'lucide-react'
 import { SECOND_W, SIDEBAR_W, useUI } from '@/stores/ui'
 import { sideMax } from './barWidths'
@@ -10,7 +10,7 @@ import { cn } from '@/lib/utils'
 import { useT } from '@/i18n'
 import { openPalette } from '@/commands/registry'
 import { Button, CountBadge, CountDot, KeepTooltipShape, Kbd, MOD, Tooltip, WithContextMenu } from '@/components/ui'
-import { iconBtn, navRow, navTourId, useBadgeOn, useNavEntries, useSessionBadge, type NavItem } from './nav'
+import { iconBtn, tabOf, navRow, navTourId, useBadgeOn, useNavEntries, useSessionBadge, type NavItem } from './nav'
 import { armEntryPeek, entryPeek, SecondBar, useClosedList } from './PageList'
 import { Logo } from './Logo'
 import { ResizeEdge } from './ResizeEdge'
@@ -133,12 +133,14 @@ export const Sidebar = React.memo(function Sidebar() {
 
   // the page open has a list and the second-level sidebar is closed: resting on its entry shows the list over the page
   const closedList = useClosedList()
+  const parent = tabOf(useLocation().pathname)
+  const parentRow = parent && pages.find((p) => p.to === parent || (parent === '/' && p.to.startsWith('/project')))
   const navItem = (item: NavItem, idx: number, drag?: object) => {
     const label = t(item.label)
     const list = item.to.slice(1)
     const peek = closedList === list
     // Unfolded: the counters stay mounted so they can animate out when they reach 0.
-    const showBadge = item.to === '/sessions' && (!collapsed || badge.unread > 0 || badge.running > 0)
+    const showBadge = item.to === '/chat' && (!collapsed || badge.unread > 0 || badge.running > 0)
     return (
       // folded: a tooltip, but not over the page's own list showing
       <Tooltip key={item.to} content={collapsed && !peek ? label : null} side="right">
@@ -152,9 +154,9 @@ export const Sidebar = React.memo(function Sidebar() {
           data-list-entry={peek || undefined}
           aria-label={collapsed ? label : undefined}
           style={{ '--i': idx } as React.CSSProperties}
-          className={({ isActive }) => cn('mx-boot-item', navRow(collapsed, isActive))}
+          className={({ isActive }) => cn('mx-boot-item', navRow(collapsed, isActive || item === parentRow))}
         >
-          {({ isActive }) => (
+          {({ isActive: own, isActive = own || item === parentRow }) => (
             <>
               {isActive && <ActiveMark className={activeMark(collapsed)} collapsed={collapsed} />}
               <item.icon className={cn('size-[18px] shrink-0', isActive && 'text-primary')} strokeWidth={isActive ? 2 : 1.7} />

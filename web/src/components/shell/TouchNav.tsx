@@ -20,7 +20,7 @@ export const useTouchNav = create<{ panel: Panel; setPanel: (p: Panel) => void }
 const topButton =
   'relative flex size-11 shrink-0 items-center justify-center rounded-xl text-foreground outline-none transition-colors hover:bg-accent active:bg-accent focus-visible:ring-2 focus-visible:ring-ring [&_svg]:size-[22px]'
 
-const onSessions = (path: string) => path === '/sessions' || path.startsWith('/sessions/')
+const onSessions = (path: string) => path === '/chat' || path.startsWith('/chat/')
 /** The level the ☰ opens: the list of the page open (the menu is the tab bar, TouchTabBar.tsx); null without one. */
 const levelHere = (): Panel => (onSessions(location.pathname) ? 'sessions' : pageListId() ? 'list' : null)
 const openTouchMenu = () => useTouchNav.getState().setPanel(levelHere())

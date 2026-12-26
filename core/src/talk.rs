@@ -27,6 +27,8 @@ pub const PLAN: &str = "x-kokpit-core-plan";
 
 // as kokpit_chat.py
 const SLOTS: usize = 2;
+// as kokpit_queue.py
+const PASSED_MOST: u32 = 3;
 const ROUNDS: usize = 8;
 const RECHECK: Duration = Duration::from_secs(2);
 const CONNECT: Duration = Duration::from_secs(10);
@@ -42,6 +44,11 @@ pub struct Plan {
     pub member: String,
     chat: String,
     priority: i64,
+    /// The model's server, whatever relay stands before it: one queue each.
+    #[serde(default)]
+    engine: String,
+    #[serde(default)]
+    loaded: bool,
     /// None: only gets the thread ready for this model, before the next question.
     content: Option<String>,
     title: String,
@@ -95,32 +102,79 @@ fn failure(code: &str, message: &str) -> Bytes {
 }
 
 // ---- the queue ------------------------------------------------------------------------------------
-struct Waiting {
+/// What decides whose turn it is.
+#[derive(Clone, Copy)]
+struct Asked<'a> {
+    who: &'a str,
     priority: i64,
+    engine: &'a str,
+    model: &'a str,
+    /// The engine said it has this model in memory.
+    loaded: bool,
+}
+
+struct Waiting {
     who: String,
+    priority: i64,
+    engine: String,
+    model: String,
+    loaded: bool,
+    arrival: u64,
+    passed: u32,
     go: oneshot::Sender<()>,
 }
 
+/// One queue per engine, as `kokpit_queue.Queue`: the priority the owner gave, then the model already in memory, then the
+/// person served longest ago, then arrival; nobody of the same priority is overtaken more than `PASSED_MOST` times.
 #[derive(Default)]
 struct Queue {
     busy: BTreeSet<String>,
-    writing: BTreeSet<String>,
-    waiting: Vec<Waiting>, // by priority, then arrival
+    writing: BTreeMap<String, String>, // {who: engine}
+    waiting: Vec<Waiting>,
+    last_model: BTreeMap<String, String>, // {engine: the last model started there}
+    served: BTreeMap<String, u64>,        // {person: when, as a count of turns}
+    count: u64,
+}
+
+/// "owner/<conversation>" is the owner, whichever the conversation.
+fn person(who: &str) -> &str {
+    who.split('/').next().unwrap_or(who)
 }
 
 impl Queue {
-    /// The free places go to the first ones still waiting.
-    fn serve(&mut self) {
-        while self.writing.len() < SLOTS && !self.waiting.is_empty() {
-            let first = self.waiting.remove(0);
-            if first.go.send(()).is_ok() {
-                self.writing.insert(first.who);
+    fn rank(&self, w: &Waiting) -> (i64, bool, bool, u64, u64) {
+        let hot = self.last_model.get(&w.engine).map_or(w.loaded, |m| *m == w.model);
+        (w.priority, w.passed < PASSED_MOST, !hot, self.served.get(person(&w.who)).copied().unwrap_or(0), w.arrival)
+    }
+
+    fn tick(&mut self) -> u64 {
+        self.count += 1;
+        self.count
+    }
+
+    /// The free places of this engine go to the first ones still waiting for it.
+    fn serve(&mut self, engine: &str) {
+        while self.writing.values().filter(|e| *e == engine).count() < SLOTS {
+            let line = self.waiting.iter().enumerate().filter(|(_, w)| w.engine == engine);
+            let Some(at) = line.min_by_key(|(_, w)| self.rank(w)).map(|(i, _)| i) else { return };
+            let first = self.waiting.remove(at);
+            if first.go.send(()).is_err() {
+                continue;
             }
+            for w in self.waiting.iter_mut().filter(|w| w.engine == engine && w.arrival < first.arrival) {
+                w.passed += 1;
+            }
+            let now = self.tick();
+            self.served.insert(person(&first.who).into(), now);
+            self.last_model.insert(first.engine.clone(), first.model);
+            self.writing.insert(first.who, first.engine);
         }
     }
 
     fn place(&self, who: &str) -> usize {
-        self.waiting.iter().position(|w| w.who == who).map_or(0, |i| i + 1)
+        let Some(mine) = self.waiting.iter().find(|w| w.who == who) else { return 0 };
+        let rank = self.rank(mine);
+        1 + self.waiting.iter().filter(|w| w.engine == mine.engine && self.rank(w) < rank).count()
     }
 }
 
@@ -141,6 +195,7 @@ pub struct Busy(Arc<Talk>, String);
 struct Turn {
     talk: Arc<Talk>,
     who: String,
+    engine: String,
     go: oneshot::Receiver<()>,
 }
 
@@ -155,7 +210,7 @@ impl Drop for Turn {
         self.talk.change(|q| {
             q.waiting.retain(|w| w.who != self.who);
             q.writing.remove(&self.who);
-            q.serve();
+            q.serve(&self.engine);
         });
     }
 }
@@ -170,7 +225,7 @@ impl Talk {
         let done = f(&mut q);
         let now = q.busy.iter().map(|who| {
             let what = match q.place(who) {
-                _ if q.writing.contains(who) => "writing".into(),
+                _ if q.writing.contains_key(who) => "writing".into(),
                 0 => String::new(),
                 n => format!("waiting {n}"),
             };
@@ -184,14 +239,14 @@ impl Talk {
         self.change(|q| q.busy.insert(who.into())).then(|| Busy(self.clone(), who.into()))
     }
 
-    fn enter(self: &Arc<Self>, who: &str, priority: i64) -> Turn {
+    fn enter(self: &Arc<Self>, a: Asked) -> Turn {
         let (tx, go) = oneshot::channel();
         self.change(|q| {
-            let at = q.waiting.partition_point(|w| w.priority <= priority);
-            q.waiting.insert(at, Waiting { priority, who: who.into(), go: tx });
-            q.serve();
+            let arrival = q.tick();
+            q.waiting.push(Waiting { who: a.who.into(), priority: a.priority, engine: a.engine.into(), model: a.model.into(), loaded: a.loaded, arrival, passed: 0, go: tx });
+            q.serve(a.engine);
         });
-        Turn { talk: self.clone(), who: who.into(), go }
+        Turn { talk: self.clone(), who: a.who.into(), engine: a.engine.into(), go }
     }
 
     /// The server stops: what was written so far is kept, as when the person presses Stop.
@@ -437,7 +492,7 @@ impl Answer {
 
     /// Waits for a place, telling the person where they are.
     async fn turn(&self) -> Result<Turn, End> {
-        let mut turn = self.front.talk.enter(&self.who, self.plan.priority);
+        let mut turn = self.front.talk.enter(Asked { who: &self.who, priority: self.plan.priority, engine: &self.plan.engine, model: &self.plan.model, loaded: self.plan.loaded });
         loop {
             if turn.go.try_recv().is_ok() {
                 return Ok(turn);
@@ -706,7 +761,7 @@ mod tests {
         let names = ["a", "b", "late", "kid", "dad", "mum"];
         let busy: Vec<_> = names.iter().map(|w| talk.claim(w).unwrap()).collect();
         assert!(talk.claim("kid").is_none());
-        let mut turns: Vec<_> = names.iter().zip([3, 3, 3, 5, 1, 3]).map(|(w, p)| Some(talk.enter(w, p))).collect();
+        let mut turns: Vec<_> = names.iter().zip([3, 3, 3, 5, 1, 3]).map(|(w, p)| Some(talk.enter(Asked { who: w, priority: p, engine: "gpu", model: "m", loaded: false }))).collect();
         let state = |who: &str| talk.state.borrow().get(who).cloned();
         assert_eq!(names.map(|w| state(w).unwrap()), ["writing", "writing", "waiting 2", "waiting 4", "waiting 1", "waiting 3"]);
         turns[5] = None; // mum leaves the queue
@@ -721,6 +776,42 @@ mod tests {
         talk.close().await;
         let q = talk.queue.lock().unwrap();
         assert!(q.busy.is_empty() && q.writing.is_empty() && q.waiting.is_empty());
+    }
+
+    /// Who is served, in order, one place being free at a time (the scenarios of test_kokpit_queue.py).
+    fn served(asked: &[(&str, i64, &str)]) -> Vec<String> {
+        let talk = Talk::new();
+        let enter = |(who, priority, model): (&str, i64, &str)| talk.enter(Asked { who, priority, engine: "gpu", model, loaded: false });
+        let mut now = Some(enter(("first", 3, "big")));
+        let _long = enter(("long", 3, "big"));
+        let mut turns: Vec<Turn> = asked.iter().map(|a| enter(*a)).collect();
+        let mut order = Vec::new();
+        while now.is_some() {
+            drop(now.take());
+            if let Some(at) = turns.iter_mut().position(|t| t.go.try_recv().is_ok()) {
+                let turn = turns.remove(at);
+                order.push(turn.who.clone());
+                now = Some(turn);
+            }
+        }
+        order
+    }
+
+    #[test]
+    fn everyone_in_turn_the_model_in_memory_first_and_nobody_starved() {
+        let mine = [("owner/0", 3, "big"), ("owner/1", 3, "big"), ("owner/2", 3, "big"), ("mum", 3, "big"), ("kid", 3, "big")];
+        assert_eq!(served(&mine), ["owner/0", "mum", "kid", "owner/1", "owner/2"]);
+        let small = [("dad", 3, "small"), ("p0", 3, "big"), ("p1", 3, "big"), ("p2", 3, "big"), ("p3", 3, "big"), ("p4", 3, "big")];
+        assert_eq!(served(&small), ["p0", "p1", "p2", "dad", "p3", "p4"]);
+        assert_eq!(served(&[("mum", 3, "big"), ("dad", 1, "small")]), ["dad", "mum"]);
+    }
+
+    #[test]
+    fn an_engine_does_not_wait_for_another() {
+        let talk = Talk::new();
+        let ask = |who, engine| talk.enter(Asked { who, priority: 3, engine, model: "m", loaded: false });
+        let (_a, _b, mut c, mut d) = (ask("a", "gpu"), ask("b", "gpu"), ask("c", "gpu"), ask("d", "laptop"));
+        assert!(c.go.try_recv().is_err() && d.go.try_recv().is_ok());
     }
 
     #[test]

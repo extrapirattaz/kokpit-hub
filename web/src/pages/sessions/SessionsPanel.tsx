@@ -25,7 +25,7 @@ export default function SessionsPanel() {
   // Switching sessions replaces the history entry: Back leaves the app's sessions instead of walking through them.
   const go = (search: string) => {
     useTouchNav.getState().setPanel(null)
-    navigate(`/sessions?${search}`, { replace: location.pathname === '/sessions' })
+    navigate(`/chat?${search}`, { replace: location.pathname === '/chat' })
   }
   const onOpen = (s: Pick<Session, 'id' | 'path'>) => go(`path=${encodeURIComponent(s.path)}&session=${s.id}`)
   const onNew = (path: string) => go(`path=${encodeURIComponent(path)}&new=1`)
@@ -33,7 +33,7 @@ export default function SessionsPanel() {
     <>
       <ProjectList
         query={query}
-        head={(actions) => <ListHead label={t('nav.sessions')} search={{ value: query, onChange: setQuery, placeholder: t('sessions.tree.search') }}>{actions}</ListHead>}
+        head={(actions) => <ListHead label={t('nav.chat')} search={{ value: query, onChange: setQuery, placeholder: t('sessions.tree.search') }}>{actions}</ListHead>}
         className="min-h-0 flex-1"
         onOpenSession={onOpen}
         onNewSession={onNew}

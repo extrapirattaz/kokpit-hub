@@ -2,7 +2,10 @@
 told about the writer, and the model files found on disk."""
 from __future__ import annotations
 
+import shutil
 from pathlib import Path
+
+import pytest
 
 from maxxing import agent_guard, cli, config, kokpit_memory
 from maxxing import local_models as lm
@@ -33,6 +36,35 @@ def test_a_temporary_environment_lives_and_goes_with_its_conversation(client, to
     assert (box / "inbox" / "secret.zip").read_bytes() == b"PK"
     service.update_session(s["id"], archived=True)
     assert not box.exists()
+
+
+@pytest.mark.skipif(not shutil.which("bwrap"), reason="bubblewrap")
+def test_a_sandbox_sees_its_own_folder_only(client, topic, mx):
+    """A member's sandbox runs with the same walls: neither the owner's projects nor another sandbox are readable."""
+    import test_engine_sandbox as walls
+    runner, service, store = _sessions()
+    from maxxing.engines import contract, sandbox
+    mine, other = (Path(store.read(service.create_session("", title=t, temp_box=True)["id"])["temp_box"]) for t in "ab")
+    project = mx["ws"] / topic / "plan.md"
+    for f in (mine / "f", other / "f", project, mx["ws"] / "memory.md"):
+        f.write_text("private")
+    w = sandbox.walls_of(contract.TurnSpec(session="s", cwd=str(mine), policy=agent_guard.temp_policy(str(mine))))
+    sh = "; ".join(f"grep -c private {f} 2>/dev/null || echo closed" for f in (mine / "f", other / "f", project, mx["ws"] / "memory.md"))
+    out = walls._box(w, sh + f"; echo x > {mine}/new && echo wrote", mine)
+    assert [x for x in out if x != "0"] == ["1", "closed", "closed", "closed", "wrote"], out
+    assert project.read_text() == "private" and (mine / "new").exists()
+
+
+@pytest.mark.parametrize("known, first", [(True, "OOMPolicy=continue"), (False, "MemoryMax=8G")])
+def test_the_limits_of_a_sandbox_stay_on_an_older_systemd(mx, monkeypatch, known, first):
+    _sessions()
+    from types import SimpleNamespace
+    from maxxing.sessions import spawn
+    monkeypatch.setattr(spawn.config, "user_mode", lambda: True)
+    monkeypatch.setattr(spawn.shutil, "which", lambda name: name)
+    monkeypatch.setattr(spawn.subprocess, "run", lambda cmd, **k: SimpleNamespace(returncode=0 if known or "OOMPolicy=continue" not in cmd else 1))
+    cmd = spawn.box_scope({})
+    assert cmd[cmd.index("-p") + 1] == first and "MemoryMax=8G" in cmd and cmd[-1] == "--"
 
 
 def test_boxes_of_gone_sessions_are_swept(client, topic, mx):
@@ -176,3 +208,63 @@ def test_a_member_works_with_tools_only_in_a_sandbox_of_their_own(client, mx, mo
     assert ann.delete(f"/kokpit/api/tools/{sid}").json() == {"ok": True} and store.read(sid) is None
     assert client.post("/api/kokpit/talk", json={"mode": "tools"}).status_code == 422   # never a kept chat
 
+
+
+def test_a_sandbox_keeps_its_walls_in_another_project_and_never_goes_to_a_computer(client, topic, mx):
+    runner, service, store = _sessions()
+    s = client.post("/api/sessions", json={"path": "", "temp_box": True}).json()
+    moved = client.patch(f"/api/sessions/{s['id']}", json={"path": topic}).json()
+    meta = store.read(s["id"])
+    assert moved["path"] == topic and moved["temp_box"] and meta["permission_mode"] == "sandbox"
+    assert runner.effective_mode(meta, config.load_config()) == "sandbox"
+    assert client.patch(f"/api/sessions/{s['id']}", json={"on": "pc"}).status_code == 409
+    assert client.post("/api/sessions", json={"path": topic, "temp_box": True, "on": "pc"}).status_code == 400
+
+
+def test_the_files_of_a_sandbox_are_downloaded_then_go_with_time(client, topic, mx):
+    import time
+    from maxxing import feed
+    runner, service, store = _sessions()
+    sid = client.post("/api/sessions", json={"path": topic, "title": "Budget", "temp_box": True}).json()["id"]
+    box = Path(store.read(sid)["temp_box"])
+    (box / "sheet.csv").write_text("a,b")
+    (box / "out").symlink_to("/etc")
+    r = client.get(f"/api/kokpit/box/{sid}").json()
+    assert r["files"] == [{"path": "sheet.csv", "size": 3}] and r["expires"] > time.time() + 13 * 86400
+    assert client.get(f"/api/kokpit/box/{sid}/files/sheet.csv").content == b"a,b"
+    assert client.get(f"/api/kokpit/box/{sid}/files/out/passwd").status_code == 404
+    plain = client.post("/api/sessions", json={"path": topic}).json()["id"]
+    assert client.get(f"/api/kokpit/box/{plain}").status_code == 404                  # not a sandbox
+    assert service.expire_boxes(time.time() + 13 * 86400) == 0 and box.is_dir()       # told first
+    assert any("Budget" in e["title"] for e in feed.list_events(source="sandbox")["events"])
+    client.patch(f"/api/sessions/{sid}", json={"favorite": True})
+    assert service.expire_boxes(time.time() + 99 * 86400) == 0                       # a favorite is kept
+    client.patch(f"/api/sessions/{sid}", json={"favorite": False})
+    assert service.expire_boxes(time.time() + 99 * 86400) == 1 and not box.exists()
+    assert store.read(sid) is not None                                               # the conversation stays
+    assert runner.Runner._cwd(config.load_config(), store.read(sid)) == str(box)     # and goes on, in an empty folder
+    assert client.put("/api/settings", json={"box_keep_days": 0}).json()["box_keep_days"] == 0
+    assert client.get(f"/api/kokpit/box/{sid}").json()["expires"] is None
+    assert client.put("/api/settings", json={"box_keep_days": -1}).status_code == 400
+
+
+def test_a_conversation_leaves_its_sandbox_with_its_files(client, topic, mx):
+    runner, service, store = _sessions()
+    sid = client.post("/api/sessions", json={"path": topic, "title": "My site", "temp_box": True}).json()["id"]
+    box = Path(store.read(sid)["temp_box"])
+    (box / "src").mkdir()
+    (box / "src" / "index.html").write_text("hi")
+    (box / "trap").symlink_to("/etc/passwd")
+    with store.edit(sid) as m:
+        m["state"] = "running"
+    assert client.post(f"/api/kokpit/box/{sid}/leave", json={}).status_code == 409   # a turn works in it
+    with store.edit(sid) as m:
+        m["state"] = "idle"
+    r = client.post(f"/api/kokpit/box/{sid}/leave", json={}).json()
+    folder = Path(r["folder"])
+    assert folder.parent == mx["ws"] / topic and (folder / "src" / "index.html").read_text() == "hi"
+    assert not (folder / "trap").is_symlink() and not (folder / "trap").exists()     # no link out of the walls
+    meta = store.read(sid)
+    assert "temp_box" not in meta and "permission_mode" not in meta and not box.exists()
+    assert r["session"]["temp_box"] is None
+    assert client.post(f"/api/kokpit/box/{sid}/leave", json={}).status_code == 409   # already out

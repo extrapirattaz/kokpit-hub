@@ -24,6 +24,7 @@ KEY = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,99}")
 START_S = 5.0
 SHOWN = 50                      # the last calls the page is given
 GPU_S, WINDOW_S = 2.0, 60.0
+LIVE_S = 5                      # a relay writes as it goes: older, it went away in the middle of a call
 _relays: dict[str, tuple[int, subprocess.Popen]] = {}      # {address of the model server: its relay}
 _kept: dict[str, tuple[float, object]] = {}
 _lock = threading.Lock()
@@ -124,7 +125,7 @@ def view(key: str, model: str = "") -> dict:
     kept = config.read_json(_file(key), None) if KEY.fullmatch(key) else None
     kept = kept if isinstance(kept, dict) else {}
     live = kept.get("live") or []
-    if live and time.time() - float(kept.get("at") or 0) > 5:      # the relay went away in the middle of a call
+    if live and time.time() - float(kept.get("at") or 0) > LIVE_S:
         live = []
     return {"on": True, "now": time.time(), "live": live, "calls": (kept.get("calls") or [])[-SHOWN:],
             "total": kept.get("total") or {},

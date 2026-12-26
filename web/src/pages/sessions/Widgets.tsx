@@ -180,6 +180,7 @@ export function ModelPicker({
       <span className="min-w-0 flex-1 break-words" title={m.id}>{(m.label || modelLabel(m.id)).replace(` · ${inferenceLabel(engineOf(m))}`, '')}</span>
       {real === m.id && <span className="text-[10px] text-muted-foreground">{t('sessions.model.lastUsed')}</span>}
       {m.free && <span className="text-[10px] text-success">free</span>}
+      {m.loaded && <span className="shrink-0 text-[10px] text-success">{t('sessions.model.ready')}</span>}
       {/* a favourite whose provider has no key: greyed, the reason written (no tooltip on a touch screen) */}
       {m.missing && <span className="shrink-0 text-[10px] text-warning">{t('engoff.noKey', { provider: m.provider || '?' })}</span>}
     </DropdownMenuItem>

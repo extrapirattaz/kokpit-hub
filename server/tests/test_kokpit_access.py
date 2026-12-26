@@ -277,31 +277,32 @@ def test_minutes_a_day(client, mx, monkeypatch):
 
 def test_the_queue_serves_by_priority(monkeypatch):
     import asyncio
-    from maxxing import kokpit_chat as chat
+    from maxxing import kokpit_chat as chat, kokpit_queue
 
     async def scenario():
-        monkeypatch.setattr(chat, "_free", 0)
-        monkeypatch.setattr(chat, "_queue", [])
+        line_up = kokpit_queue.Queue()
+        monkeypatch.setattr(chat, "_line_up", line_up)
+        writing = [line_up.enter(x, 3, "gpu", "m") for x in ("a", "b")]
         served: list[str] = []
 
         async def ask(mid, priority):
-            async for line in chat._turn(mid, priority, lambda: {}):
-                assert json.loads(line)["queued"] >= 1
-            served.append(mid)
+            turn = line_up.enter(mid, priority, "gpu", "m")
+            try:
+                async for line in chat._turn(turn, lambda: {}):
+                    assert json.loads(line)["queued"] >= 1
+                served.append(mid)
+            finally:
+                line_up.leave(turn)
 
         tasks = [asyncio.create_task(ask(mid, p)) for mid, p in (("late", 3), ("kid", 5), ("dad", 1), ("mum", 3))]
         await asyncio.sleep(0)
-        assert [chat.place(x) for x in ("dad", "late", "mum", "kid")] == [1, 2, 3, 4]
-        assert chat.activity("kid") == "waiting 4"
+        assert [line_up.place(x) for x in ("dad", "late", "mum", "kid")] == [1, 2, 3, 4]
+        assert chat.activity("kid") == "waiting 4" and chat.activity("a") == "writing"
         tasks[3].cancel()                                       # mum stops: she leaves the queue
         await asyncio.sleep(0)
-        for _ in range(3):
-            chat._release()
-            await asyncio.sleep(0)
+        line_up.leave(writing[0])
         await asyncio.gather(*tasks[:3])
-        assert served == ["dad", "late", "kid"] and chat._free == 0
-        chat._release()
-        assert chat._free == 1
+        assert served == ["dad", "late", "kid"] and list(line_up.writing) == ["b"] and not line_up.waiting
 
     asyncio.run(scenario())
 

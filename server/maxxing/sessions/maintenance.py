@@ -57,7 +57,7 @@ def run() -> dict:
     out["locks"] = store.prune_locks()
     try:
         out["archived_trashed"] = len(service.purge_archived())
-        out["boxes_removed"] = service.sweep_boxes()
+        out["boxes_removed"] = service.sweep_boxes() + service.expire_boxes()
     except Exception:                                   # never worth a failed maintenance pass
         log.exception("moving old archived sessions to the trash failed")
     try:                                                # Changes view photos: 30 days, or the session is gone

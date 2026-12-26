@@ -300,7 +300,7 @@ function DockExtra({ to }: { to: string }) {
   if (to === '/') return <HomeNavExtra collapsed />
   if (to === '/team') return <TeamNavExtra collapsed />
   if (to === '/agents') return <AgentsNavExtra collapsed />
-  if (to === '/sessions' && (badge.unread || badge.running))
+  if (to === '/chat' && (badge.unread || badge.running))
     return (
       <span className="absolute top-1 right-1 flex size-4 items-center justify-center">
         <CountDot tone={badge.unread ? (badge.errors ? 'error' : 'unread') : 'running'} />

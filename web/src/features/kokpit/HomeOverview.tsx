@@ -1,7 +1,7 @@
-// The top of the home page: the people, the machines, the local models and the projects at a glance, each card a link
-// to its page. Read from the same queries as the pages (nothing more is asked of the server).
+// The top of the home page: the SSH link, the people, the models and the projects at a glance, the agents, the machines,
+// what is being downloaded, then the services and shared folders of the server. Read from the same queries as the pages (nothing more is asked of the server).
 import { Link } from 'react-router'
-import { FolderKanban, MessageCircle, Server, UsersRound, type LucideIcon } from 'lucide-react'
+import { Boxes, FolderKanban, Server, UsersRound, type LucideIcon } from 'lucide-react'
 import { useT, type TFn } from '@/i18n'
 import { useEngines, useWorkspace } from '@/lib/queries'
 import { Card, StatusDot } from '@/components/ui'
@@ -11,6 +11,8 @@ import { MachineCard } from './MachinesPage'
 import { HomeAgents } from './AgentMaker'
 import { ConnectionCard } from './ConnectionCard'
 import { canLink } from './link'
+import { HomeDownloads } from './HomeDownloads'
+import { ServerPanel } from './ServerPanel'
 
 function Tile({ to, icon: Icon, title, value, detail, tone }: { to: string; icon: LucideIcon; title: string; value: string; detail: string; tone?: 'ok' | 'warn' | 'idle' }) {
   return (
@@ -59,7 +61,7 @@ function HomeMachines() {
           </Link>
         )}
       </div>
-      <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+      <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-4">
         {(data?.machines || []).map((m) => (
           <MachineCard key={m.key} m={m} harnesses={m.key === 'here' ? here : undefined} />
         ))}
@@ -82,9 +84,9 @@ export function HomeOverview() {
   const projects = (ws?.projects || []).filter((p) => !BUILT_IN.includes(p.name)).length
   return (
     <>
-      {canLink() && <ConnectionCard className="mb-6" more="/overview" />}
+      {canLink() && <ConnectionCard className="mb-6" more="/connection" />}
       <div className="mb-6 grid grid-cols-2 gap-4 max-md:gap-2 xl:grid-cols-4">
-        <Tile to="/chat" icon={MessageCircle} title={t('nav.chat')} value={String(models)} detail={t('kok.home.models', { n: models })} tone={models ? 'ok' : 'warn'} />
+        <Tile to="/local-models" icon={Boxes} title={t('nav.localModels')} value={String(models)} detail={t('kok.home.models', { n: models })} tone={models ? 'ok' : 'warn'} />
         <Tile
           to="/people"
           icon={UsersRound}
@@ -97,7 +99,7 @@ export function HomeOverview() {
         <Tile
           to="/sessions"
           icon={FolderKanban}
-          title={t('nav.sessions')}
+          title={t('kok.home.projects')}
           value={String(projects)}
           detail={kno?.connected ? t('kok.home.knoOn') : kno?.available ? t('kok.home.knoOff') : t('kok.home.knoNone')}
           tone={kno?.connected ? 'ok' : 'idle'}
@@ -105,6 +107,8 @@ export function HomeOverview() {
       </div>
       <HomeAgents />
       <HomeMachines />
+      <HomeDownloads />
+      <ServerPanel />
     </>
   )
 }

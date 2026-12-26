@@ -3,7 +3,7 @@
 import { api, seg } from '@/lib/api'
 import { handshake, type Channel, type Line, type Sealed, type Vault } from './crypto'
 
-export type Model = { id: string; name: string; erases: boolean }
+export type Model = { id: string; name: string; erases: boolean; loaded?: boolean }
 export type Overview = { models: Model[]; box: boolean; vault: Vault | null; saved: { id: string; head: Sealed }[] }
 /** What the server's system granted the process: no memory dump, no swap for it, none for its sandbox. */
 export type Held = { dump: boolean; swap: boolean; box_swap: boolean }

@@ -300,7 +300,7 @@ export default function DashboardPage() {
   )
 
   return (
-    <Page title={t('nav.dashboard')} actions={actions} width="wide">
+    <Page title={t('nav.home')} actions={actions} width="wide">
       <div className="flex items-start gap-4">
       <div className="min-w-0 flex-1">
       <HomeOverview />

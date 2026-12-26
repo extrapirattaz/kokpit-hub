@@ -8,6 +8,12 @@ Android phone. No account, no key, no counter: your conversations and your files
 
 ![The harness, the engine, the model and the permissions of a conversation](docs/assets/readme/work.webp)
 
+## Working with the 1.2 preview
+
+Open **Chat** to start a conversation. Keep **Sandbox** on for temporary work. Download files before the expiry shown in Chat or before deleting the conversation. To work in a project, leave the sandbox and choose whether to copy the files. A model without tools can answer directly but cannot edit files.
+
+Old conversation links still work. **Continue** puts selected excerpts in a new draft for review. The original conversation remains available. Find **Machines**, **Files** and **Git** on Home, and **Mixte** on Agents. Debug is available to the owner.
+
 ## Install
 
 **1. The server**: the computer with your graphics card, or any machine that is always on. In a terminal, on Linux (Ubuntu,

@@ -11,7 +11,7 @@ import { Button, Card, DropdownMenu, DropdownMenuContent, DropdownMenuTrigger, E
 import { Page, Section } from '@/components/shell/Page'
 import { AgentAvatarIcon } from '@/features/agents/Avatar'
 import { byFolder, FolderHead } from '@/features/agents/folders'
-import { AdviserTiles } from './AdvisersManager'
+import { HelperTiles } from './AdvisersManager'
 import { useProjectPage, useTalk } from './api'
 import { canSync, thisDevice } from './FolderSync'
 import { CreateItems, useOpenProject } from './ModeBar'
@@ -57,7 +57,6 @@ function AllProjects() {
 function OneProject({ name }: { name: string }) {
   const t = useT()
   const lang = useLang()
-  const open = useOpenProject()
   const ask = useProjectMode((s) => s.ask)
   const { data: page, error } = useProjectPage(name)
   const { data: talk } = useTalk()
@@ -69,7 +68,7 @@ function OneProject({ name }: { name: string }) {
   const recent = [
     ...(talk?.chats || []).filter((c) => c.project === name).map((c) => ({
       id: c.id, title: c.title === 'New conversation' ? t('kok.talk.untitled') : c.title, at: c.updated, icon: c.mode === 'advisers' ? Lightbulb : MessageCircle,
-      to: `${c.mode === 'advisers' ? '/advisers' : '/chat'}?c=${c.id}` })),
+      to: `/chat?c=${c.id}` })),
     ...(sessions || []).filter((s) => s.path.startsWith(`projects/${name}/`) && !AGENT_PATH_RE.test(s.path)).map((s) => ({
       id: s.id, title: s.title, at: s.updated, icon: FolderOpen, to: `/sessions?path=${encodeURIComponent(s.path)}&session=${s.id}` })),
   ].sort((a, b) => b.at - a.at).slice(0, SHOWN)
@@ -87,8 +86,8 @@ function OneProject({ name }: { name: string }) {
           </>
         }>
           <div className="grid grid-cols-1 gap-8">
-            <Section title={t('nav.advisers')} description={t('kok.helper.pageDesc')}>
-              <AdviserTiles project={name} onTalk={(a) => open(name, `/advisers?a=${a}`)} />
+            <Section title={t('kok.helper.title')} description={t('kok.helper.pageDesc')}>
+              <HelperTiles project={name} />
             </Section>
             <Section title={t('kok.project.folder')} description={t('kok.project.folderDesc')}>
               <Computers name={name} page={page} />

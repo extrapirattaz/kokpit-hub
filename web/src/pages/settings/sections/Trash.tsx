@@ -90,28 +90,44 @@ function Row({ it }: { it: TrashItem }) {
   )
 }
 
-const ARCHIVE_DAYS = [30, 60, 90, 180, 365, 0]
+/** A delay the owner picks: the usual ones, the one saved by hand if it is another, then never (0). */
+function KeepDays({ setting, usual, label }: { setting: 'archive_keep_days' | 'box_keep_days'; usual: number[]; label: string }) {
+  const t = useT()
+  const { data: settings } = useSettings()
+  const save = useSaveSettings()
+  const v = settings?.[setting] ?? usual[0]
+  const days = [...new Set([...usual, v, 0])].sort((a, b) => (a || 1e9) - (b || 1e9))
+  return (
+    <SettingRow label={label}>
+      <Select
+        value={String(v)}
+        onValueChange={(x) => save.mutate({ [setting]: Number(x) })}
+        options={days.map((d) => ({ value: String(d), label: d ? t('trash.archiveDays', { count: d }) : t('trash.archiveNever') }))}
+        aria-label={label}
+        className="w-40"
+        disabled={!settings}
+        data-testid={setting.replaceAll('_', '-')}
+      />
+    </SettingRow>
+  )
+}
 
 /** Settings `archive_keep_days`: archived sessions older than this go to the trash on the nightly pass (0 = never). */
 function ArchiveCard({ keepDays }: { keepDays: number }) {
   const t = useT()
-  const { data: settings } = useSettings()
-  const save = useSaveSettings()
-  const v = settings?.archive_keep_days ?? 90
-  const days = ARCHIVE_DAYS.includes(v) ? ARCHIVE_DAYS : [...ARCHIVE_DAYS.slice(0, -1), v, 0].sort((a, b) => (a || 1e9) - (b || 1e9))
   return (
     <SettingsCard title={t('trash.archiveTitle')} description={t('trash.archiveDesc', { days: keepDays })}>
-      <SettingRow label={t('trash.archiveAfter')}>
-        <Select
-          value={String(v)}
-          onValueChange={(x) => save.mutate({ archive_keep_days: Number(x) })}
-          options={days.map((d) => ({ value: String(d), label: d ? t('trash.archiveDays', { count: d }) : t('trash.archiveNever') }))}
-          aria-label={t('trash.archiveAfter')}
-          className="w-40"
-          disabled={!settings}
-          data-testid="archive-keep-days"
-        />
-      </SettingRow>
+      <KeepDays setting="archive_keep_days" usual={[30, 60, 90, 180, 365]} label={t('trash.archiveAfter')} />
+    </SettingsCard>
+  )
+}
+
+/** Settings `box_keep_days`: the files of a sandbox left without a message go on the nightly pass (0 = never). */
+function BoxCard() {
+  const t = useT()
+  return (
+    <SettingsCard title={t('trash.boxTitle')} description={t('trash.boxDesc')}>
+      <KeepDays setting="box_keep_days" usual={[7, 14, 30, 90]} label={t('trash.boxAfter')} />
     </SettingsCard>
   )
 }
@@ -165,6 +181,7 @@ export function TrashSection() {
         )}
       </SettingsCard>
       <ArchiveCard keepDays={data?.keep_days ?? 30} />
+      <BoxCard />
     </SectionStack>
   )
 }

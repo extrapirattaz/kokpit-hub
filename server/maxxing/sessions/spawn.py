@@ -318,6 +318,27 @@ def hardening_properties() -> list[str]:
 _OOM_MARKS = ("result 'oom-kill'", "OOM killer killed", "killed by the OOM killer")
 
 
+# a sandbox is for small work: what one turn of it may take of this computer
+BOX_LIMITS = ("MemoryMax=8G", "MemorySwapMax=0", "CPUQuota=800%", "TasksMax=1024")
+
+
+def box_scope(env: dict) -> list[str]:
+    """What runs a sandboxed turn's process within BOX_LIMITS: a scope of the user's own systemd (user mode; a server
+    run by root has its unit's limits). [] where there is none: the walls stay, the limits do not. A program that
+    takes too much memory is stopped alone and the harness goes on (`OOMPolicy`: systemd 253 and later)."""
+    if not config.user_mode() or not shutil.which("systemd-run"):
+        return []
+    env.setdefault("XDG_RUNTIME_DIR", os.environ.get("XDG_RUNTIME_DIR", ""))
+    for limits in (("OOMPolicy=continue", *BOX_LIMITS), BOX_LIMITS):
+        cmd = [*config.sd("systemd-run"), "--scope", "--quiet", "--collect", *(a for x in limits for a in ("-p", x)), "--"]
+        try:
+            if subprocess.run([*cmd, "true"], env=env, capture_output=True, timeout=5).returncode == 0:
+                return cmd
+        except (OSError, subprocess.SubprocessError):
+            break
+    return []
+
+
 def unit_end_reason(unit: object) -> str | None:
     """Why a turn unit ended, from the journal (the unit itself is collected): "oom" when the kernel OOM killer
     stopped it, else None. Only asked when a session is found dead while 'running' (rare)."""

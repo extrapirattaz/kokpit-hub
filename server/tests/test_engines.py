@@ -31,6 +31,14 @@ def oc(mx: dict, monkeypatch: pytest.MonkeyPatch) -> Path:
     return mx["tmp"] / "fake-opencode"
 
 
+def test_a_local_model_chosen_for_the_conversation_needs_no_provider_key(client, oc, topic):
+    new = {"path": topic, "engine": "opencode"}
+    assert client.post("/api/sessions", json=new).json()["error"] == "not_ready"      # its default model wants a key
+    r = client.post("/api/sessions", json={**new, "model": "ollama/qwen3:8b"})
+    assert r.status_code == 200 and r.json()["model"] == "ollama/qwen3:8b"
+    assert client.post("/api/sessions", json={**new, "model": "openrouter/x/y"}).status_code == 409
+
+
 def _calls(d: Path) -> list[dict]:
     try:
         return [json.loads(x) for x in (d / "calls.jsonl").read_text().splitlines()]
@@ -986,6 +994,21 @@ def test_a_lost_opencode_session_starts_again_with_the_history(client, topic, oc
     assert done["state"] == "idle", _notes(client, s["id"])
     second = _calls(oc)[1]
     assert "-s" not in second["argv"] and "FIG" in second["prompt"]
+
+
+def test_a_conversation_out_of_its_sandbox_goes_on_with_its_history(client, topic, oc, mx):
+    """OpenCode keeps a thread in the folder it was made in: gone with the sandbox, the next turn failed."""
+    _key()
+    config.update_config(engine="opencode")
+    s = client.post("/api/sessions", json={"path": topic, "message": "hello ZEBRA"}).json()
+    wait_idle(client, s["id"])
+    threads = mx["state"] / "engines" / "opencode" / "threads.json"
+    d = json.loads(threads.read_text())
+    threads.write_text(json.dumps({k: {**v, "cwd": str(mx["tmp"] / "gone")} for k, v in d.items()}))
+    client.post(f"/api/sessions/{s['id']}/messages", json={"text": "go on"})
+    assert _turns(client, s["id"], 2)["state"] == "idle"
+    said = json.dumps(_calls(oc)[-1])
+    assert "ZEBRA" in said and next(iter(d.values()))["thread"] not in said        # a new thread, told what was said
 
 
 def test_opencode_errors_say_what_opencode_said(client, topic, oc):

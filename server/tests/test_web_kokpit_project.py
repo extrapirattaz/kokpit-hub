@@ -16,11 +16,11 @@ return {
   agent: at('/agents/jeu/main/veille', true),
   tidied: at('/sessions?path=projects/jeu/topics/main&session=x', true, 'REPLACE'),
   normal: at('/sessions?path=projects/jeu/topics/main&session=x', false),
-  chat: at('/chat', true), asked: at('/chat', false, 'PUSH', { project: 'jeu' }), leave: at('/', true, 'PUSH', { project: null }),
+  unified: at('/chat?path=projects/jeu/topics/main&new=1', true), chat: at('/chat', true), asked: at('/chat', false, 'PUSH', { project: 'jeu' }), leave: at('/', true, 'PUSH', { project: null }),
 }""")
     on = lambda p: {"on": True, "active": p}
     assert out == {"page": on("monos"), "picker": on(""), "other": on("jeu"), "loose": {"on": False, "active": ""},
-                   "agent": on("jeu"), "tidied": None, "normal": None, "chat": None, "asked": on("jeu"),
+                   "agent": on("jeu"), "tidied": None, "normal": None, "unified": on("jeu"), "chat": None, "asked": on("jeu"),
                    "leave": {"on": False, "active": ""}}
 
 

@@ -10,7 +10,7 @@ export const INFINITE = '/infinite'
 function workProject(loc: Pick<Location, 'pathname' | 'search'>): string | null {
   const agent = /^\/agents\/(?!groups\/)([^/]+)\/[^/]+\/[^/]+/.exec(loc.pathname)
   if (agent) return agent[1]
-  if (loc.pathname !== '/sessions') return null
+  if (loc.pathname !== '/sessions' && loc.pathname !== '/chat') return null
   const params = new URLSearchParams(loc.search)
   const path = params.get('path')
   if (path === null || !(params.has('session') || params.has('new'))) return null

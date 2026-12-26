@@ -92,7 +92,7 @@ export function showSystemNotification(title: string, body: string, onClick?: ()
 }
 
 /** A conversation open in a column of the sessions page (its address is /sessions, not the conversation's own). */
-export const onScreen = (id: string) => location.pathname.startsWith('/sessions') && useSessionsUI.getState().cols.some((c) => c.kind === 'session' && c.id === id)
+export const onScreen = (id: string) => location.pathname.startsWith('/chat') && useSessionsUI.getState().cols.some((c) => c.kind === 'session' && c.id === id)
 
 export function useDoneNotifier() {
   const t = useT()
@@ -116,11 +116,11 @@ export function useDoneNotifier() {
     const away = document.hidden || !document.hasFocus()
     let rang = false
     for (const s of finished) {
-      const open = () => navigate(`/sessions?path=${encodeURIComponent(s.path)}&session=${s.id}`)
+      const open = () => navigate(`/chat?path=${encodeURIComponent(s.path)}&session=${s.id}`)
       const title = s.state === 'error' ? t('notify.failedTitle') : t('notify.doneTitle')
       const body = `${s.title}${s.last_text ? ` - ${s.last_text.slice(0, 120)}` : ''}`
       if (away) {
-        if (!showSystemNotification(title, body, open, `mx-session-${s.id}`, `/sessions?path=${encodeURIComponent(s.path)}&session=${s.id}`)) toast.action(title, s.title, { label: t('notify.open'), onClick: open })
+        if (!showSystemNotification(title, body, open, `mx-session-${s.id}`, `/chat?path=${encodeURIComponent(s.path)}&session=${s.id}`)) toast.action(title, s.title, { label: t('notify.open'), onClick: open })
         rang = true
       } else if (!onScreen(s.id)) {
         toast.action(title, s.title, { label: t('notify.open'), onClick: open })

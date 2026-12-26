@@ -22,7 +22,7 @@ export function addressIn(path: string, project: string, folder?: string | null)
   const [pathname, query = ''] = path.split('#')[0].split('?')
   const q = new URLSearchParams(query)
   const app = appOf(path)
-  if (app === '/sessions') return '/sessions'
+  if (app === '/sessions' || app === '/chat') return app
   if (app === '/tasks' && q.has('project')) {
     q.delete('project')
     const s = q.toString()

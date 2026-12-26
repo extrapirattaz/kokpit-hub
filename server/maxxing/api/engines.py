@@ -30,10 +30,11 @@ import threading
 import time
 from typing import Optional
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
-from .. import bus, config, engines, fallback, harness_update, providers
+from .. import bus, config, engines, fallback, harness_update, local_models, providers
 from ..engines import accounts
 from ..security import no_cloud, require_auth
 
@@ -277,7 +278,24 @@ async def get_chat_models(engine: Optional[str] = None):
     eid = engine or engines.active(config.load_config())
     if eid not in engines.CAPS:
         raise HTTPException(404, detail={"error": "bad_engine", "message": "Unknown engine"})
-    return await asyncio.to_thread(chat_models, eid)
+    out, ready = await asyncio.gather(asyncio.to_thread(chat_models, eid), _in_memory())
+    for m in out["models"]:                       # `<provider>/<id>`: the router's own ids hold a slash too
+        m["loaded"] = m["id"] in ready or m["id"].partition("/")[2] in ready
+    return out
+
+
+READY_WAIT_S = 1.5
+
+
+async def _in_memory() -> set[str]:
+    """Kokpit: the local models their engine has loaded, that answer at once. A slow scan is not waited for."""
+    if not local_models.enabled():
+        return set()
+    try:
+        found = await asyncio.wait_for(local_models.discover(), READY_WAIT_S)
+    except (asyncio.TimeoutError, httpx.HTTPError):
+        return set()
+    return {m["id"] for m in found["models"] if m.get("loaded")}
 
 
 def catalog(eid: str) -> dict:

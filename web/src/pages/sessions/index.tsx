@@ -62,7 +62,7 @@ function RedirectToSession() {
   const [params] = useSearchParams()
   // ?browser=1 (the link of a browser request): the live view opens with the session
   const browser = params.get('browser') === '1' ? '&browser=1' : ''
-  return <Navigate to={`/sessions?session=${encodeURIComponent(id || '')}${browser}`} replace />
+  return <Navigate to={`/chat?session=${encodeURIComponent(id || '')}${browser}`} replace />
 }
 
 /* ---------------------------------------------------------------- main view */
@@ -92,7 +92,12 @@ function Workspace() {
   // the open sessions are the same on the user's other devices
   useOpenSync(mobile)
 
-  const focusedCol = cols.find((c) => c.key === focused) || null
+  // On a phone an explicit new-chat link takes precedence over the shared active tab.
+  // Once sent, the column changes kind and the normal session URL takes over.
+  const requestedDraft = mobile && params.get('new') === '1' && !params.get('session')
+    ? cols.find((c) => c.kind === 'new' && c.path === (params.get('path') ?? ''))
+    : undefined
+  const focusedCol = requestedDraft ?? cols.find((c) => c.key === focused) ?? null
   const focusedId = focusedCol?.kind === 'session' ? focusedCol.id : null
   const { data: focusedSession } = useSessionSeeded(focusedId)
   const paramPath = params.get('path')
@@ -140,7 +145,7 @@ function Workspace() {
   React.useEffect(() => {
     const st = useSessionsUI.getState()
     const sid = params.get('session')
-    const path = params.get('path')
+    const path = params.get('path') ?? (params.get('new') === '1' ? '' : null)
     if (sid && parseAgentPath(path)) return // redirected above
     for (const id of (params.get('open') || '').split(',').filter(Boolean)) st.openSession(id, { focus: false })
     if (sid) {
@@ -205,7 +210,7 @@ function Workspace() {
     const c = st.cols.find((x) => x.key === st.focused)
     if (c?.kind === 'session' && params.get('session') && params.get('session') !== c.id) {
       const p = sessions?.find((x) => x.id === c.id)?.path
-      navigate(`/sessions?${p !== undefined ? `path=${encodeURIComponent(p)}&` : ''}session=${c.id}`, { replace: true })
+      navigate(`/chat?${p !== undefined ? `path=${encodeURIComponent(p)}&` : ''}session=${c.id}`, { replace: true })
     }
   }, [focused]) // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -227,7 +232,7 @@ function Workspace() {
     const want = params.get('path') || (focusProject && `projects/${focusProject}`)
     const within = (p: string) => !want || p === want || p.startsWith(`${want}/`)
     if (f?.kind === 'new' && within(f.path)) {
-      navigate(`/sessions?path=${encodeURIComponent(f.path)}&new=1${keep}`, { replace: true })
+      navigate(`/chat?path=${encodeURIComponent(f.path)}&new=1${keep}`, { replace: true })
       return
     }
     const pick = (s: Session | undefined | false) => (s && within(s.path) ? s : undefined)
@@ -237,14 +242,22 @@ function Workspace() {
       pick(shared?.front ? sessions.find((s) => s.id === shared.front) : undefined) ||
       recent.find((s) => within(s.path)) ||
       (focusProject ? undefined : recent[0])
-    if (last) navigate(`/sessions?path=${encodeURIComponent(last.path)}&session=${last.id}${keep}`, { replace: true })
-    else if (focusProject) navigate(`/sessions?path=${encodeURIComponent(topicOf(focusProject))}&new=1`, { replace: true })
+    if (last) navigate(`/chat?path=${encodeURIComponent(last.path)}&session=${last.id}${keep}`, { replace: true })
+    else navigate(`/chat?path=${focusProject ? encodeURIComponent(topicOf(focusProject)) : ''}&new=1`, { replace: true })
   }, [mobile, location.search, !!sessions, sharedPending]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // A computer: Chat opens ready to write. Only on arrival: closing the last conversation leaves the page empty.
+  const arrived = React.useRef(false)
+  React.useEffect(() => {
+    if (mobile || arrived.current || !sessions || sharedPending) return
+    arrived.current = true
+    if (!asked && !useSessionsUI.getState().cols.length) useSessionsUI.getState().openNew(focusProject ? topicOf(focusProject) : '')
+  }, [mobile, !!sessions, sharedPending]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const openSession = React.useCallback(
     (s: Pick<Session, 'id' | 'path'>) => {
       if (mobile) {
-        navigate(`/sessions?path=${encodeURIComponent(s.path)}&session=${s.id}`, { state: { mxPushed: true } })
+        navigate(`/chat?path=${encodeURIComponent(s.path)}&session=${s.id}`, { state: { mxPushed: true } })
         return
       }
       const key = useSessionsUI.getState().openSession(s.id)
@@ -258,7 +271,7 @@ function Workspace() {
   const newSession = React.useCallback(
     (path: string) => {
       if (mobile) {
-        navigate(`/sessions?path=${encodeURIComponent(path)}&new=1`, { state: { mxPushed: true } })
+        navigate(`/chat?path=${encodeURIComponent(path)}&new=1`, { state: { mxPushed: true } })
         return
       }
       const key = useSessionsUI.getState().openNew(path)
@@ -276,7 +289,7 @@ function Workspace() {
       if (mobile) {
         const path = c.kind === 'new' ? c.path : sessions?.find((s) => s.id === c.id)?.path
         const q = path !== undefined ? `path=${encodeURIComponent(path)}&` : ''
-        const url = c.kind === 'new' ? `/sessions?${q}new=1` : `/sessions?${q}session=${c.id}`
+        const url = c.kind === 'new' ? `/chat?${q}new=1` : `/chat?${q}session=${c.id}`
         navigate(url, { replace: true })
         return
       }
@@ -304,7 +317,7 @@ function Workspace() {
     const f = cols.find((c) => c.key === focused)
     if (f) return pickTab(f)
     const other = sessions?.filter((s) => s.id !== id).sort((a, b) => b.updated - a.updated)[0]
-    navigate(other ? `/sessions?path=${encodeURIComponent(other.path)}&session=${other.id}` : '/sessions', { replace: true })
+    navigate(other ? `/chat?path=${encodeURIComponent(other.path)}&session=${other.id}` : '/chat', { replace: true })
   }, [cols]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Maxxing mode (beta, Settings -> Features): a finished session comes to the front (first, big column; full screen
@@ -317,7 +330,7 @@ function Workspace() {
   const showMaxxing = React.useCallback(
     (s: Session) => {
       if (mobile) {
-        navigate(`/sessions?path=${encodeURIComponent(s.path)}&session=${s.id}`, { state: { mxPushed: true } })
+        navigate(`/chat?path=${encodeURIComponent(s.path)}&session=${s.id}`, { state: { mxPushed: true } })
         requestAnimationFrame(() => requestAnimationFrame(() => enter(document.querySelector('[data-touch-layer] > *'))))
       } else promoteColumn(s.id, strip.current)
     },
@@ -333,12 +346,12 @@ function Workspace() {
     const shared = params.get('shared')
     if (!shared || defaultTopic === null) return
     void takeShare(shared).then((s) => {
-      if (!s) return navigate('/sessions', { replace: true })    // read already (a reload): only the address is tidied
+      if (!s) return navigate('/chat', { replace: true })    // read already (a reload): only the address is tidied
       if (s.text) prefillDraft(`new:${defaultTopic}`, s.text)
       giveFiles(`new:${defaultTopic}`, s.files)
-      if (mobile) navigate(`/sessions?path=${encodeURIComponent(defaultTopic)}&new=1`, { replace: true })
+      if (mobile) navigate(`/chat?path=${encodeURIComponent(defaultTopic)}&new=1`, { replace: true })
       else {
-        navigate('/sessions', { replace: true })
+        navigate('/chat', { replace: true })
         newSession(defaultTopic)
       }
     })
@@ -738,8 +751,8 @@ function Workspace() {
     <div className="flex min-h-0 flex-1 flex-col">
       {maxxingEnabled && <MaxxingDriver sessions={sessions} show={showMaxxing} />}
       {/* Touch layout: the session layer has its own header (☰, ⋯, ⊞); nothing while the session to show is picked. */}
-      {mobile && !mobileOpen && !touchPicking && <PageHeader title={t('nav.sessions')} actions={actions} />}
-      {!mobile && <DocumentTitle title={t('nav.sessions')} />}
+      {mobile && !mobileOpen && !touchPicking && <PageHeader title={t('nav.chat')} actions={actions} />}
+      {!mobile && <DocumentTitle title={t('nav.chat')} />}
       <div className="flex min-h-0 flex-1">
         {mobile && !mobileOpen && !touchPicking && (
           <div className="flex min-h-0 flex-1 flex-col">
@@ -760,7 +773,7 @@ function Workspace() {
           </div>
         )}
         {!mobile && (
-          <PageList id="sessions" label={t('nav.sessions')} search={{ value: listQuery, onChange: setListQuery, placeholder: t('sessions.tree.search') }}>
+          <PageList id="sessions" label={t('nav.chat')} search={{ value: listQuery, onChange: setListQuery, placeholder: t('sessions.tree.search') }}>
             {/* the agents listed under their topic show their Office card on hover */}
             <AgentHover className="min-h-0 flex-1">
               <ProjectList className="min-h-0 flex-1" query={listQuery} onOpenSession={openSession} onNewSession={newSession} activePath={currentTopic ?? null} focusedId={focusedId} />
@@ -948,7 +961,7 @@ function MobileOverlay({ col, sessions, onPick }: { col: Col; sessions: Session[
     () => ({
       sessions,
       onPick,
-      onNew: () => path !== undefined && navigate(`/sessions?path=${encodeURIComponent(path)}&new=1`, { state: { mxPushed: true } }),
+      onNew: () => path !== undefined && navigate(`/chat?path=${encodeURIComponent(path)}&new=1`, { state: { mxPushed: true } }),
       openList: (from: HTMLElement) => {
         const r = from.getBoundingClientRect()
         listFrom.current = { getBoundingClientRect: () => r }

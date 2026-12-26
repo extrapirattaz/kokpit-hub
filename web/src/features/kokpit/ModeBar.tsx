@@ -44,7 +44,7 @@ export function CreateItems({ project }: { project: string }) {
   const open = useOpenProject()
   const topicOf = useTopicOf()
   const ask = useProjectMode((s) => s.ask)
-  const work = `/sessions?path=${encodeURIComponent(topicOf(project))}&new=1`
+  const work = `/chat?path=${encodeURIComponent(topicOf(project))}&new=1`
   const workWindow = () => {
     if (window.__KOKPIT_DEVICE__?.windows) return askApp({ op: 'window', id: newId(), path: work })
     // a blocked popup, or a Windows app older than 0.16: the conversation opens in this window
@@ -52,11 +52,8 @@ export function CreateItems({ project }: { project: string }) {
   }
   return (
     <>
-      <DropdownMenuItem onSelect={() => open(project, '/chat')}>
-        <MessageCircle /> {t('shell.mode.newChat')}
-      </DropdownMenuItem>
       <DropdownMenuItem onSelect={() => open(project, work)}>
-        <FolderKanban /> {t('shell.mode.newWork')}
+        <MessageCircle /> {t('shell.mode.newChat')}
       </DropdownMenuItem>
       <DropdownMenuItem onSelect={workWindow}>
         <AppWindow /> {t('shell.mode.newWindow')}
@@ -65,10 +62,10 @@ export function CreateItems({ project }: { project: string }) {
         <Bot /> {t('shell.mode.newAgent')}
       </DropdownMenuItem>
       <DropdownMenuSeparator />
-      <DropdownMenuItem onSelect={() => open(project, '/advisers?a=idea')}>
+      <DropdownMenuItem onSelect={() => open(project, `/project/${encodeURIComponent(project)}?agent=idea`)}>
         <Lightbulb /> {t('shell.mode.idea')}
       </DropdownMenuItem>
-      <DropdownMenuItem onSelect={() => open(project, '/advisers?a=project')}>
+      <DropdownMenuItem onSelect={() => open(project, `/project/${encodeURIComponent(project)}?agent=project`)}>
         <CircleHelp /> {t('shell.mode.question')}
       </DropdownMenuItem>
     </>

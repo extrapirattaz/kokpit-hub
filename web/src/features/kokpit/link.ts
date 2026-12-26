@@ -3,10 +3,9 @@
 import { useSyncExternalStore } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { TFn } from '@/i18n'
-import { confirm, toast } from '@/components/ui'
+import { toast } from '@/components/ui'
 import { api, errorMessage } from '@/lib/api'
 import { call } from './appBridge'
-import type { TalkAction } from './prepared'
 
 export type Port = { name: string; here: number; there: number; open: boolean; ours: boolean }
 export type LinkState = {
@@ -70,15 +69,3 @@ export const vscodeKey = ['kokpit', 'vscode'] as const
 export const makeModel = (b: { model: string; context: number; name?: string; vscode: boolean }) =>
   api.post<{ result: string; context: number }>('/api/kokpit/models', b).then(async (r) => (await applyVscode(), r))
 export const thousands = (tokens: number) => Math.floor(tokens / 1024)
-
-/** A model an adviser prepared: made once the owner says yes. */
-export async function askModel(a: Extract<TalkAction, { do: 'model' }>, t: TFn) {
-  const what = t(a.copy ? 'kok.make.copy' : 'kok.make.use', { result: a.result, n: thousands(a.context) })
-  if (!(await confirm({ title: t('kok.make.title', { model: a.model }), description: a.vscode ? `${what} ${t('kok.make.vscode')}` : what, confirmText: t('kok.make.go') }))) return
-  try {
-    const r = await makeModel({ model: a.model, context: a.context, name: a.name, vscode: a.vscode })
-    toast.success(t('kok.make.done', { result: r.result }))
-  } catch (e) {
-    toast.error(t('kok.make.failed'), errorMessage(e))
-  }
-}

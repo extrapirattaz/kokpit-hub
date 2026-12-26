@@ -2,6 +2,7 @@
 // nickname, a priority in the queue, allowed hours, minutes and tokens a day, the features and the models allowed,
 // and their devices. Everything stays on this server (kokpit.db).
 import * as React from 'react'
+import { AdvisersManager } from './AdvisersManager'
 import { KeyRound, Pause, Play, Plus, ShieldCheck, Smartphone, Trash2, UsersRound } from 'lucide-react'
 import { useLang, useT, type TKey } from '@/i18n'
 import { Badge, Button, Card, Checkbox, EmptyState, Input, Select, Skeleton, confirm } from '@/components/ui'
@@ -75,6 +76,7 @@ export default function PeoplePage() {
           {data.members.length === 0 && <EmptyState icon={UsersRound} title={t('kok.people.none')} description={t('kok.people.noneDesc')} />}
         </div>
       )}
+      <div className="mt-8"><AdvisersManager /></div>
     </Page>
   )
 }

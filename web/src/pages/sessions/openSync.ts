@@ -156,7 +156,8 @@ function pull(s: Shared, opened: string[] = []) {
 function view(s: Shared, here: string | null) {
   const st = useSessionsUI.getState()
   const before = sync.mine === undefined ? sync.start : sync.mine
-  if (s.front && here === before && s.front !== frontId()) {
+  const writing = st.cols.some((x) => x.key === st.focused && !isSession(x))     // a new conversation asked here stays in front
+  if (s.front && here === before && s.front !== frontId() && !writing) {
     const c = st.cols.find((x) => isSession(x) && x.id === s.front)
     if (c) st.focus(c.key)
   }

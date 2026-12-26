@@ -36,7 +36,7 @@ export function ConnectionCard({ className, more }: { className?: string; /** Th
             <Button onClick={() => act.mutate({ do: 'connect' })} data-testid="kok-link-on"><Plug /> {t('kok.link.connect')}</Button>
           ))}
           {link.to && <Button variant="outline" onClick={() => act.mutate({ do: 'terminal' })}><SquareTerminal /> {t('kok.link.terminal')}</Button>}
-          {more && <Button variant="ghost" asChild><Link to={link.to ? more : '/connection'}>{t(more === '/overview' && link.to ? 'kok.link.more' : 'kok.link.details')}</Link></Button>}
+          {more && <Button variant="ghost" asChild><Link to={more}>{t('kok.link.details')}</Link></Button>}
         </div>
       </div>
       {!link.since && link.error && <p className="text-sm break-words text-destructive">{link.error}</p>}

@@ -1,7 +1,8 @@
 // Projects and conversations the Auto IA way: "New conversation" opens one, at once; a project is a name with its
 // conversations under it; its page offers to clarify it, to try an idea or to read its sources.
 import * as React from 'react'
-import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Ellipsis, FileText, Folder, Lightbulb, Link2, MessageSquarePlus, Pencil, Plus, Sparkles } from 'lucide-react'
+import { Link } from 'react-router'
+import { Archive, ArchiveRestore, ChevronDown, ChevronRight, Ellipsis, FileText, Folder, Lightbulb, Link2, MessageSquarePlus, MessagesSquare, Pencil, Plus, Sparkles } from 'lucide-react'
 import { useT } from '@/i18n'
 import { cn } from '@/lib/utils'
 import { appendDraft } from '@/lib/drafts'
@@ -11,6 +12,7 @@ import { Button, Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle,
 import { LinkProjectDialog, NewProjectDialog } from './ProjectDialog'
 import { HARNESS_KEY } from './prepared'
 import { useFocusProject } from '@/features/desktop/focus'
+import { useTalk } from './api'
 
 const SHOWN = 8
 const CLOSED_KEY = 'kokpit-closed-projects'
@@ -40,6 +42,8 @@ export function ProjectList({
   const { data: ws } = useWorkspace()
   const { data: sessions } = useSessions(undefined, false)
   const focus = useFocusProject()          // Project mode: this project only
+  // the chats from before Chat and Work became one page: the newest one opens, with the list of the others beside it
+  const earlier = (useTalk().data?.chats || []).filter((c) => (c.project || '') === (focus || '')).sort((a, b) => b.updated - a.updated)[0]
   const [showArchived, setShowArchived] = React.useState(false)
   const { data: archived } = useSessions(undefined, true, showArchived)
   const [closed, setClosed] = React.useState<string[]>(() => JSON.parse(localStorage.getItem(CLOSED_KEY) || '[]'))
@@ -166,6 +170,11 @@ export function ProjectList({
           <Archive /> {t('sessions.list.archivedList')}
         </Button>
         {showArchived && <ul>{(archived || []).filter((s) => !s.path.startsWith('agents/') && (!focus || projectOf(s.path) === focus)).map((s) => row(s, true))}</ul>}
+        {earlier && (
+          <Button variant="ghost" size="sm" className="text-muted-foreground" asChild>
+            <Link to={`/chat?c=${encodeURIComponent(earlier.id)}`} data-testid="earlier-chats"><MessagesSquare /> {t('kok.talk.earlier')}</Link>
+          </Button>
+        )}
       </div>
       {creating && <NewProjectDialog onClose={() => setCreating(false)} onCreated={onNewSession} />}
       {linking && <LinkProjectDialog project={linking} onClose={() => setLinking(null)} />}

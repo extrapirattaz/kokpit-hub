@@ -86,6 +86,8 @@ function useMaker(project?: string | null) {
   return {
     topics,
     brains,
+    /** already in memory */
+    ready: new Set((chatModels?.models || []).filter((m) => m.loaded).map((m) => m.id)),
     home: (topics.find((x) => x.value === 'projects/general/topics/inbox') || topics[0])?.value || '',
     brain: AGENT_BRAINS.find((b) => brains.includes(b)) || brains[0] || '',
     busy: create.isPending || saveSettings.isPending || newProject.isPending || newTopic.isPending,
@@ -101,8 +103,8 @@ function useMaker(project?: string | null) {
   }
 }
 
-/** One click makes an adviser an agent of this project (its role, its face), in the sub-folder of the advisers, and opens
- *  it; already made, it opens it. */
+/** One click makes a helper an agent of this project (its role, its face) and opens it; already made, it opens it.
+ *  `go` is undefined until the agents and the project are known. */
 export function useAdviserAgent(project?: string | null) {
   const t = useT()
   const navigate = useNavigate()
@@ -111,14 +113,14 @@ export function useAdviserAgent(project?: string | null) {
   const { data: agents } = useAgents()
   const [making, setMaking] = React.useState('')
   const go = async (a: AdviserFace) => {
-    if (making || !maker.home) return
+    if (making) return
     const display = nameOf(a)
     const name = slugify(display).slice(0, 48) || a.id
     const there = agents?.agents.find((x) => x.name === name && `projects/${x.project}/topics/${x.topic}` === maker.home)
     if (there) return void navigate(agentRoute(there))
     setMaking(a.id)
     try {
-      const made = await maker.make({ where: maker.home, name, display, avatar: a.avatar, brain: maker.brain, access: FREE, role: a.role, folder: t('kok.advisers.folder') })
+      const made = await maker.make({ where: maker.home, name, display, avatar: a.avatar, brain: maker.brain, access: FREE, role: a.role })
       toast.success(t('kok.advisers.made', { name: display }), t('kok.advisers.madeDesc'))
       void navigate(agentRoute(made))
     } catch (e) {
@@ -127,7 +129,7 @@ export function useAdviserAgent(project?: string | null) {
       setMaking('')
     }
   }
-  return { go, making }
+  return { go: maker.home && agents ? go : undefined, making }
 }
 
 /** `initial`: what an adviser, or its card, already knows of the agent. */
@@ -138,7 +140,7 @@ export function AgentMaker({ open, onOpenChange, initial, project }: { open: boo
   const { data: kno } = useKno()
   const { data: settings } = useSettings()
   const run = useRunAgent()
-  const { topics, brains, home, brain: best, make, busy: making } = useMaker(project)
+  const { topics, brains, ready, home, brain: best, make, busy: making } = useMaker(project)
   const devices = (machines?.machines || []).filter((m) => m.kind === 'device')
   const [display, setDisplay] = React.useState('')
   const [avatar, setAvatar] = React.useState<AgentAvatar>(() => randomAvatar())
@@ -197,7 +199,7 @@ export function AgentMaker({ open, onOpenChange, initial, project }: { open: boo
             </div>
             <div className="grid items-start gap-3 sm:grid-cols-2">
               <FormField label={t('kok.agents.brain')} hint={t('kok.agents.brainHint')}>
-                <Select value={brain || undefined} onValueChange={setBrain} placeholder={t('kok.agents.noBrain')} options={brains.map((m) => ({ value: m, label: m }))} disabled={!brains.length} aria-label={t('kok.agents.brain')} />
+                <Select value={brain || undefined} onValueChange={setBrain} placeholder={t('kok.agents.noBrain')} options={brains.map((m) => ({ value: m, label: ready.has(m) ? `${m} · ${t('sessions.model.ready')}` : m }))} disabled={!brains.length} aria-label={t('kok.agents.brain')} />
               </FormField>
               <FormField label={t('kok.agents.where')}>
                 <Select value={where || undefined} onValueChange={setWhere} options={topics} aria-label={t('kok.agents.where')} />
@@ -262,7 +264,7 @@ export function HomeAgents() {
           {t('kok.agents.empty')}
         </Card>
       ) : (
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
+        <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,17rem),1fr))] gap-4">
           {list.map((a) => (
             <AgentTile key={a.path} a={a} lang={lang} />
           ))}
@@ -278,7 +280,7 @@ function AgentTile({ a, lang }: { a: Agent; lang: string }) {
   const st = statusOf(a, t, lang)
   const skills = a.skills?.length || 0
   return (
-    <Link to={agentRoute(a)} className="rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" data-testid="kok-agent-tile">
+    <Link to={agentRoute(a)} className="min-w-0 rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none" data-testid="kok-agent-tile">
       <Card className="grid h-full gap-2 p-4 transition-colors hover:bg-fill-1">
         <span className="flex items-center gap-2.5">
           <AgentAvatarIcon avatar={a.avatar} size={32} />

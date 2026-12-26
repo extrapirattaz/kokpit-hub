@@ -60,6 +60,7 @@ FORWARDED_ENV = ("MAXXING_OPENCODE_BIN", "FAKE_OPENCODE_DIR")   # what the runne
 PIN = "2.6.7"                       # the OpenCode version Harness was tested with (bump: docs/dev/ENGINES.md)
 NPM_SCOPE = "@opencode"
 ADAPTER_VERSION = "2"
+THREAD_FOLDER = True                # a thread works in the folder it was made in, whatever the process is given
 COST_KIND = "reported"              # OpenCode says the dollars of each step
 DEFAULT_MODEL = "openrouter/openrouter/free"   # Kokpit: every turn gets a local model anyway (engines.local_only)
 WINDOW = 128_000                    # context window reported when OpenCode does not say (most models: more)

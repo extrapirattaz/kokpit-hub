@@ -74,7 +74,7 @@ export const useDesktop = create<State>()(
           if (space === s.space) return s
           return { space, wins: s.wins.map((w) => { const path = addressIn(w.path, space, folder); return path === w.path ? w : { ...w, path } }) }
         }),
-      rest: () => set((s) => (s.wins.some((w) => w.id === '/sessions' && w.path !== '/sessions') ? { wins: s.wins.map((w) => (w.id === '/sessions' ? { ...w, path: '/sessions' } : w)) } : s)),
+      rest: () => set((s) => (s.wins.some((w) => w.id === '/chat' && w.path !== '/chat') ? { wins: s.wins.map((w) => (w.id === '/chat' ? { ...w, path: '/chat' } : w)) } : s)),
       open: (path, area = { w: window.innerWidth, h: window.innerHeight - 40 }) => {
         if (!safePath(path)) return
         const id = appOf(path)
@@ -113,7 +113,8 @@ export const useDesktop = create<State>()(
         const num = (n: unknown, d: number) => (typeof n === 'number' && Number.isFinite(n) ? n : d)
         const read = (from: { wins?: unknown; order?: unknown } | undefined) => {
           const wins: Win[] = []
-          for (const w of (Array.isArray(from?.wins) ? from.wins : []) as Win[]) {
+          for (const saved of (Array.isArray(from?.wins) ? from.wins : []) as Win[]) {
+            const w = saved?.id === '/sessions' ? { ...saved, id: '/chat', path: '/chat' } : saved
             if (!w || !safePath(w.path) || appOf(w.path) !== w.id || wins.some((x) => x.id === w.id)) continue
             wins.push({ id: w.id, path: w.path, x: num(w.x, 40), y: num(w.y, 40), w: Math.max(MIN_W, num(w.w, 900)), h: Math.max(MIN_H, num(w.h, 600)), max: w.max === true, snap: w.snap === 'left' || w.snap === 'right' ? w.snap : null, back: w.back && typeof w.back === 'object' ? { x: num(w.back.x, 40), y: num(w.back.y, 40), w: Math.max(MIN_W, num(w.back.w, 900)), h: Math.max(MIN_H, num(w.back.h, 600)) } : null, min: w.min === true })
           }
@@ -125,7 +126,7 @@ export const useDesktop = create<State>()(
         // a Sessions window starts without the session it named when the app was left (`rest`); the address of
         // the browser, when it names one, comes right after (Desktop.tsx)
         const { wins, order } = read(p)
-        return { ...current, wins: wins.map((w) => (w.id === '/sessions' ? { ...w, path: '/sessions' } : w)), order, space: typeof p.space === 'string' ? p.space : '' }
+        return { ...current, wins: wins.map((w) => (w.id === '/chat' ? { ...w, path: '/chat' } : w)), order, space: typeof p.space === 'string' ? p.space : '' }
       },
     },
   ),

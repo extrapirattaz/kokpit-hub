@@ -188,7 +188,7 @@ async def models() -> list[dict]:
     from . import local_models as lm
     here = [m for m in await chat.text_models() if m["machine"] == "here" and not m["added"]]
     known = {m["id"]: m for m in (await lm.discover())["models"]}
-    out = [{"id": m["id"], "name": m["name"], "erases": engine_of(known[m["id"]]) in ("ollama", "sglang", "vllm")}
+    out = [{"id": m["id"], "name": m["name"], "loaded": m["loaded"], "erases": engine_of(known[m["id"]]) in ("ollama", "sglang", "vllm")}
            for m in chat.one_per_model(here) if m["id"] in known]
     return sorted(out, key=lambda m: not m["erases"])
 

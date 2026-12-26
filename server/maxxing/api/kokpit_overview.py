@@ -1,15 +1,18 @@
-"""The overview (kokpit_services.py) and the models made for VS Code (kokpit_models.py): the owner only."""
+"""The services of the home page (kokpit_services.py), the Debug page (kokpit_debug.py) and the models made for VS Code
+(kokpit_models.py): the owner only."""
 from __future__ import annotations
 
 import asyncio
 import subprocess
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from .. import kokpit_chat as chat
+from .. import kokpit_debug as debug
 from .. import kokpit_models as models
 from .. import kokpit_services as services
+from .. import logsearch
 from ..security import require_auth
 
 router = APIRouter(prefix="/api/kokpit", dependencies=[Depends(require_auth)])
@@ -50,6 +53,14 @@ async def journal(key: str):
         raise _refused(404, "not_found", "Unknown service") from None
     except (OSError, subprocess.SubprocessError) as e:
         raise _refused(502, "failed", str(e)[:300]) from None
+
+
+@router.get("/debug")
+async def debug_view(since: str = "24h", level: str = "warning", q: str = Query("", max_length=logsearch.Q_MAX)):
+    try:
+        return await asyncio.to_thread(debug.overview, since, level, q)
+    except ValueError:
+        raise _refused(400, "invalid", "Unknown period or level") from None
 
 
 async def _run(fn, *args):

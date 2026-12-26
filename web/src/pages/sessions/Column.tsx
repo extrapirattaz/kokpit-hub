@@ -108,7 +108,10 @@ import { PermissionPicker, type PermissionPatch } from '@/features/kokpit/Permis
 import { PlacePicker, type Place as Where } from '@/features/kokpit/PlacePicker'
 import { LOOSE, usePcs, usePlace } from '@/features/kokpit/pc'
 import { TempBoxToggle } from '@/features/kokpit/WorkToggles'
-import { clearPrepared, preparedFor } from '@/features/kokpit/prepared'
+import { BoxBar } from '@/features/kokpit/BoxBar'
+import { useTalk } from '@/features/kokpit/api'
+import { answerDirectly } from '@/features/kokpit/direct'
+import { BUILT_IN } from '@/features/kokpit/ProjectList'
 import { CONTENT_MIME, contentDragLeave, contentDragOver, contentDrop, useContentDrag, type Dropped } from './contentDrag'
 
 export type ColumnVariant = 'column' | 'solo' | 'mobile'
@@ -562,7 +565,7 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
   const onFork = React.useCallback(
     (seed: Seed) => {
       seedComposer(`new:${path}`, seed)
-      navigate(`/sessions?path=${encodeURIComponent(path)}&new=1`, { state: { mxPushed: true } })
+      navigate(`/chat?path=${encodeURIComponent(path)}&new=1`, { state: { mxPushed: true } })
     },
     [path, navigate],
   )
@@ -686,7 +689,7 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
     return out
   }, [session?.code_repos, dir])
   const detach = () => {
-    const w = window.open(`/sessions/solo/${sid}`, `mx-solo-${sid}`, 'popup,width=560,height=860')
+    const w = window.open(`/chat/solo/${sid}`, `mx-solo-${sid}`, 'popup,width=560,height=860')
     if (w) close(col.key)
     else toast.error(t('sessions.popupBlocked'))
   }
@@ -785,7 +788,7 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
     planOff: planOk ? undefined : notWith,
     onCompact: () => idleWithTurns() && actions.compact(),
     onHandoff: () => idleWithTurns() && void actions.handoff(),
-    onNew: path ? () => navigate(`/sessions?path=${encodeURIComponent(path)}&new=1`, { state: { mxPushed: true } }) : undefined,
+    onNew: path ? () => navigate(`/chat?path=${encodeURIComponent(path)}&new=1`, { state: { mxPushed: true } }) : undefined,
     onRename: actions.rename,
     onTerminal: termOn ? () => toggleTerm(true) : undefined,
   })
@@ -964,6 +967,7 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
             />
           </React.Suspense>
         )}
+        {!notFound && session?.temp_box && <BoxBar session={session} />}
         {!notFound && session?.worktree && (
           <CopyBar
             session={session}
@@ -1034,14 +1038,14 @@ export function SessionColumn({ col, sid, variant, index, count, place, agentRun
             toolbar={
               session ? (
                 <>
-                  {!agentRun && <PlacePicker path={path} on={session.on || ''} onChange={(on, engines) => patch.mutate({ id: sid, on, ...(on && !path ? { path: LOOSE } : {}), ...(on && engines.length && !engines.includes(eng.id) ? { engine: engines[0] } : {}) })} />}
+                  {!agentRun && !session.temp_box && <PlacePicker path={path} on={session.on || ''} onChange={(on, engines) => patch.mutate({ id: sid, on, ...(on && !path ? { path: LOOSE } : {}), ...(on && engines.length && !engines.includes(eng.id) ? { engine: engines[0] } : {}) })} />}
                   <ModelPicker only={session.on ? where.engines : null} chosen={session.model} real={session.real_model} contextTokens={session.context_tokens} onChange={actions.model} effort={session.effort || ''} onEffort={actions.effort} engine={session.engine_choice || ''} onEngine={actions.engine} lastEngine={session.engine} />
                   <CompactGauge tokens={session.context_tokens} window={session.context_window} model={session.model} realModel={session.real_model} setting={session.compact_tokens} engine={session.engine_choice || ''} />
                   {!agentRun && !isAgentPath(path) && <NativeButton sid={sid} tool={eng.id} model={session.model || eng.caps?.settings?.model || ''} cwd={termPlaces[0]?.path ?? ''} on={!!settings?.code_mode} />}
                   {!agentRun && !isAgentPath(path) && <TerminalButton sid={sid} cwd={termPlaces[0]?.path ?? ''} os={where.os} pcs={pcs.map((d) => ({ id: d.id, name: d.name, online: d.online, dir: pcFolder(d.id) }))} there={session.on === 'pc'} on={!!settings?.code_mode} />}
                   {session.plan_mode && <PlanChip session={session} />}
                   {session.temp_box && <TempBoxToggle on folder={session.temp_box} />}
-                  <PermissionPicker engine={eng.caps} path={path} value={session.permission} full={!!session.full_access} plan={!!session.plan_mode} onChange={(p) => patch.mutate({ id: sid, ...p })} />
+                  {!session.temp_box && <PermissionPicker engine={eng.caps} path={path} value={session.permission} full={!!session.full_access} plan={!!session.plan_mode} onChange={(p) => patch.mutate({ id: sid, ...p })} />}
                   <VoiceCall sid={sid} running={running} queueCount={session.queue || 0} onSend={(text, atts, call) => onSend(text, atts, undefined, undefined, call)} onStop={onStop} />
                 </>
               ) : (
@@ -1378,8 +1382,7 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
   const send = useSendMessage()
   const title = ''                                  // named from the first message
   const harness = useHarness()
-  const [model, setModel] = React.useState(() => preparedFor('work')?.model || '')      // picked by an adviser
-  React.useEffect(clearPrepared, [])
+  const [model, setModel] = React.useState('')
   const [effort, setEffort] = React.useState<Effort | ''>('')
   const [planMode, setPlanMode] = React.useState(false)
   const [perm, setPerm] = React.useState<PermissionPatch>({})
@@ -1395,6 +1398,12 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
   const eng = useSessionEngine(engine)
   const planOk = !eng.caps || eng.caps.plan_mode
   const newCommands = useSlashCommands(col.path, { model, onModel: setModel, effort, onEffort: setEffort, engine, plan: planMode, onPlan: planOk ? () => setPlanMode((p) => !p) : undefined, planOff: planOk ? undefined : t('engoff.notWith', { engine: eng.caps?.label || eng.id }), copy: copy.want, onCopy: copy.available ? () => copy.toggle(!copy.want) : undefined })
+  // the sandbox: on for a conversation of its own, off in a project (its folder is what it works on), until chosen here
+  const navigate = useNavigate()
+  const canBox = useTalk().data?.tools !== false
+  const [boxed, setBoxed] = React.useState<{ path: string; on: boolean }>()
+  const inProject = !!col.path && !BUILT_IN.includes(/^projects\/([^/]+)/.exec(col.path)?.[1] || '')
+  const box = canBox && !on && !copy.want && (boxed?.path === col.path ? boxed.on : !inProject)
   const composer = React.useRef<ComposerHandle>(null)
   const drop = useFileDrop(col.key, null, composer)
   const mask = useMask()
@@ -1427,7 +1436,7 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
     }
     if (copy.failed) toast.info(t('copy.detectFailed'))
     try {
-      const s = await create.mutateAsync({ path: col.path || (on ? LOOSE : ''), title: title.trim() || undefined, model: model || undefined, effort: (effort && eng.caps?.effort.includes(effort) && effort) || undefined, plan_mode: (planOk && planMode) || undefined, worktree: on ? undefined : copy.value, harness: there || harness.pick, on: on || undefined, full_access: perm.full_access || undefined, permission: perm.permission || undefined, ...body })
+      const s = await create.mutateAsync({ path: col.path || (on ? LOOSE : ''), title: title.trim() || undefined, model: model || undefined, effort: (effort && eng.caps?.effort.includes(effort) && effort) || undefined, plan_mode: (planOk && planMode) || undefined, worktree: on || box ? undefined : copy.value, harness: there || harness.pick, on: on || undefined, ...(box ? { temp_box: true } : { full_access: perm.full_access || undefined, permission: perm.permission || undefined }), ...body })
       made.current = s.id
       const task = takeTask(`new:${col.path}`, body.message || '')
       if (task) void api.post(`/api/tasks/${seg(task)}/session`, { session: s.id }).catch(() => undefined)   // the task follows this session
@@ -1447,6 +1456,10 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
   }
   const onSend = async (text: string, attachments: string[], clientId?: string) => {
     if (made.current) return toMade(made.current, text, attachments, { client_id: clientId })
+    if (box && !attachments.length) {              // a model that cannot use tools is lost in a harness: it answers by itself
+      const chat = await answerDirectly(model || eng.caps?.settings?.model || '')
+      if (chat) return void navigate(`/chat?c=${chat.id}`, { state: { say: text, model: chat.model } }), true
+    }
     return start({ message: text, client_id: clientId, attachments }, { text, attachments, queued: false })
   }
   const onSendVoice = async (file: File) => {
@@ -1551,10 +1564,11 @@ export function NewSessionColumn({ col, variant, index, count, place }: { col: E
           placeholder={planMode ? t('plan.placeholder') : t('sessions.new.placeholder')}
           toolbar={
             <>
-              <PlacePicker path={col.path} on={on} onChange={setOn} />
+              <TempBoxToggle on={box} disabled={!canBox} onChange={(v) => (setBoxed({ path: col.path, on: v }), v && on && setOn(''))} />
+              {!box && <PlacePicker path={col.path} on={on} onChange={setOn} />}
               <ModelPicker chosen={model} onChange={setModel} effort={effort} onEffort={setEffort} engine={engine} onEngine={(e) => { harness.set(e); setPerm({}) }} only={on ? where.engines : null} />
               <CompactGauge tokens={null} model={model} engine={engine} />
-              <PermissionPicker engine={eng.caps} path={col.path} value={perm.permission} full={!!perm.full_access} plan={planMode} onChange={(p) => { setPerm(p); setPlanMode(!!p.plan_mode) }} />
+              {!box && <PermissionPicker engine={eng.caps} path={col.path} value={perm.permission} full={!!perm.full_access} plan={planMode} onChange={(p) => { setPerm(p); setPlanMode(!!p.plan_mode) }} />}
               {/* plan mode (`/plan`) shows once on, as in a session: a click turns it off */}
               {planOk && planMode && (
                 <Tooltip content={t('plan.chipTip')}>

@@ -637,13 +637,20 @@ def topic_policy(path: str, cwd: str = "") -> Policy:
 
 def temp_policy(box: str) -> Policy:
     """A Work conversation in a temporary environment (sessions.service, `temp_box`): every right inside its own
-    folder, which goes away with the conversation; nothing written anywhere else, the server's secrets and the home
-    folder unseen (as a topic's sandbox), any site reachable. Nothing is retried outside."""
-    secrets = secret_paths()
+    folder, which goes away with the conversation; nothing written anywhere else, the server's secrets, the home
+    folder (as a topic's sandbox) and the rest of the workspace unseen: a member's sandbox reads neither the owner's
+    projects nor another sandbox. Any site reachable. Nothing is retried outside."""
+    # entry by entry: a denied folder with an open one inside breaks the mounts of Claude Code's own sandbox (home_wall)
+    # shortcut: listed when the turn starts, what is created during it is seen; hide the folder itself if turns get long
+    ws, own = config.workspace(), Path(box)
+    others = [str(p) for d in (ws, own.parent) if d.is_dir() for p in sorted(d.iterdir()) if p not in (own, own.parent)]
+    secrets = [p for p in secret_paths() if not Path(p).is_relative_to(ws)] + others
     return Policy(
         walled=True, retry_outside=False, auto_shell=True, outside=[],
         hidden=secrets + [p for p in home_wall() if p not in secrets], read=read_back(), write=[box], read_only=[],
         deny=_deny_secrets(secrets), allow=[rules.fetch("*"), "web_search"])
+
+
 def _below_owned(ws: Path, folder: Path) -> list[str]:
     """For a session of the workspace or of a project (not a topic): the existing paths below its folder that are
     the owner's - the server's engines and extensions, the settings of each level, each topic's TOPIC_OWNED."""

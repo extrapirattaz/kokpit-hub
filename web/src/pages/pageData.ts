@@ -62,6 +62,7 @@ export function prefetchPageData(qc: QueryClient, pathname: string, search = '')
     case '':
       queries.push(dashboardQuery(), feedQuery(null, false, 30))
       break
+    case 'chat':
     case 'sessions': {
       // The tree (its archived folds load their list when opened), the columns' header data, and the open sessions
       // with their thread.

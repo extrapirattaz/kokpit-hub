@@ -138,7 +138,7 @@ def test_the_apps_panel_on_touch_opens_the_search_and_never_the_keyboard():
 def test_the_touch_tab_bar_is_the_menu():
     shell = WEB / "components" / "shell"
     bar = (shell / "TouchTabBar.tsx").read_text()
-    for tab in ("tab-home", "tab-chat", "tab-sessions", "tab-people"):
+    for tab in ("tab-home", "tab-sessions", "tab-agents", "tab-people"):
         assert f"testid: '{tab}'" in bar, tab
     assert 'testid="tab-menu"' in bar
     assert 'data-testid="touch-tabbar"' in bar and "data-shell={shell || undefined}" in bar

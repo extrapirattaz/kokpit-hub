@@ -52,7 +52,7 @@ export function FullAccessToggle({ on, onChange }: { on: boolean; onChange: (on:
 }
 
 /** Before the first message: a switch. Afterwards (`folder` set): a badge saying where the conversation works. */
-export function TempBoxToggle({ on, onChange, folder }: { on: boolean; onChange?: (on: boolean) => void; folder?: string | null }) {
+export function TempBoxToggle({ on, onChange, folder, disabled }: { on: boolean; onChange?: (on: boolean) => void; folder?: string | null; /** this server cannot run a sandbox */ disabled?: boolean }) {
   const t = useT()
   if (folder)
     return (
@@ -63,11 +63,12 @@ export function TempBoxToggle({ on, onChange, folder }: { on: boolean; onChange?
       </Tooltip>
     )
   return (
-    <Tooltip content={t(on ? 'work.box.tip' : 'work.box.offTip')}>
+    <Tooltip content={t(disabled ? 'kok.talk.toolsOff' : on ? 'work.box.tip' : 'work.box.offTip')}>
       <button
         type="button"
         aria-pressed={on}
-        onClick={() => onChange?.(!on)}
+        aria-disabled={disabled}
+        onClick={() => !disabled && onChange?.(!on)}
         data-testid="temp-box"
         className={cn(chip, 'border', on ? 'border-primary/40 bg-primary/12 text-primary hover:bg-primary/20' : 'text-foreground hover:bg-accent')}
       >

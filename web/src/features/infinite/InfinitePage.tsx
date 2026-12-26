@@ -328,7 +328,7 @@ function Conversation({ start, info, unsaved, onSave, onList }: { start: Open; i
               </button>
             </Tooltip>
             <Select disabled={busy} value={chosen?.id || ''} onValueChange={setModel} aria-label={t('infinite.model')} placeholder={t('infinite.model')}
-              className="h-8 min-w-40 flex-1 max-md:min-w-0 md:w-56 md:flex-none" options={info.models.map((m) => ({ value: m.id, label: m.name || m.id }))} />
+              className="h-8 min-w-40 flex-1 max-md:min-w-0 md:w-56 md:flex-none" options={info.models.map((m) => ({ value: m.id, label: m.loaded ? `${m.name || m.id} · ${t('sessions.model.ready')}` : m.name || m.id }))} />
             <div className="ml-auto">
               {busy ? (
                 <Button size="icon" variant="outline" aria-label={t('infinite.stop')} onClick={() => stop.current?.abort()}><Square /></Button>

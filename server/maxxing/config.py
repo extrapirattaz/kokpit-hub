@@ -124,6 +124,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "infra_refresh_min": 15,           # Infra: background refresh period (minutes) while the page is on
     "result_line_hidden": ["cost"],    # Sessions: parts of the line under each answer that are hidden; local models cost nothing
     "donation_hidden": False,
+    "kokpit_advisers_moved": False,    # the advisers became agents, once (kokpit_advisers.py)
     "stats_mode": False,               # Settings -> Features: live figures of the local models (kokpit_stats.py)
     "screenshot_button": False,        # Settings -> Features: the sidebar button that downloads a PNG of a part of the page          # Settings -> About: hide the donation links shown elsewhere in the app
     "mail_page": False,                # Settings -> Features: the E-mail page (IMAP/SMTP mailboxes)
@@ -181,6 +182,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # Settings -> Trash: archived sessions untouched for this many days go to the trash on the nightly pass
     # (sessions/maintenance.py; favorites, running ones and separate copies stay); 0 = never.
     "archive_keep_days": 90,
+    "box_keep_days": 14,                   # the files of an idle sandbox (sessions/service.expire_boxes); 0 = never
     # true = programs a scheduled job leaves running in the background outlive it (KillMode=process), as before
     # 2.0.0a70; `maxxing init` writes true on installs that existed before (no silent change), new ones end them.
     "cron_keep_background": False,

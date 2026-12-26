@@ -24,7 +24,7 @@ const NEEDS: Partial<Record<PageSetting, { text: TKey; to?: string; link?: TKey 
 /** The pages that cannot be switched off. */
 const CORE_DESC: Record<string, TKey> = {
   '/': 'features.page.dashboard',
-  '/sessions': 'features.page.sessions',
+  '/chat': 'features.page.sessions',
   '/files': 'features.page.files',
 }
 
@@ -56,7 +56,7 @@ export function FeaturePages({ compact, core, sub }: { compact?: boolean; core?:
   const save = useSaveSettings()
   if (!s) return <Skeleton className="h-72" />
   const pages = orderNav(NAV, s.sidebar_order).filter(
-    (n) => n.group === 'main' && !(n.setting && OWN_CARD.includes(n.setting)) && (n.setting || (core && CORE_DESC[n.to])) && !(s.managed && n.setting === 'accounts_feature'),
+    (n) => (n.group === 'main' || n.setting) && !(n.setting && OWN_CARD.includes(n.setting)) && (n.setting || (core && CORE_DESC[n.to])) && !(s.managed && n.setting === 'accounts_feature'),
   )
   return (
     <ul className="divide-y">

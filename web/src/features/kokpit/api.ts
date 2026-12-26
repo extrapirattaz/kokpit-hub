@@ -4,7 +4,6 @@ import type { AgentAvatar } from '@/lib/types'
 import { useQuery } from '@tanstack/react-query'
 import { api, seg } from '@/lib/api'
 import { useMut } from '@/lib/queries/util'
-import type { TalkAction } from './prepared'
 
 export type Device = { id: string; name: string; seen: number }
 export type Member = {
@@ -181,10 +180,6 @@ export function useTalkChat(id: string | null) {
   return useQuery({ queryKey: [...keys.talk, id], queryFn: () => api.get<Chat>(`/api/kokpit/talk/${seg(id!)}`), enabled: !!id })
 }
 
-export function useNewTalk() {
-  return useMut((v: { mode: string; adviser?: string; project?: string }) => api.post<ChatSummary>('/api/kokpit/talk', v), { invalidate: [keys.talk] })
-}
-
 export function useHideTalk() {
   return useMut((id: string) => api.del(`/api/kokpit/talk/${seg(id)}`), { invalidate: [keys.talk] })
 }
@@ -199,26 +194,15 @@ export type TalkLine = {
   /** What it looks up, with its arguments (JSON). */
   tool?: string
   about?: string
-  action?: TalkAction
   done?: boolean
   error?: string
   message?: string
 }
 export type BoxFile = { path: string; size: number }
 
-/** Chat with tools and Internet: a sandbox on the server, removed (conversation included) once closed. */
-export const toolsChat = {
-  send: (text: string, sid: string, box?: { model: string; harness: string } | null) => api.post<{ sid: string }>('/api/kokpit/talk-tools', { text, sid, ...box }),
-  read: (sid: string) => api.get<{ state: string; answer: string; error: string | null; files?: BoxFile[] }>(`/api/kokpit/talk-tools/${seg(sid)}`),
-  fileUrl: (sid: string, path: string) => `/api/kokpit/talk-tools/${seg(sid)}/files/${path.split('/').map(encodeURIComponent).join('/')}`,
-  // keepalive: still sent when the page is being closed
-  close: (sid: string) =>
-    fetch(`/api/kokpit/talk-tools/${seg(sid)}`, { method: 'DELETE', headers: { 'X-Maxxing': '1' }, credentials: 'same-origin', keepalive: true }).catch(() => undefined),
-}
-
-/** Sends one message and reads the answer as it is written (JSON lines: TalkLine). `control`: an adviser may prepare screens. */
-export const sendTalk = (id: string, text: string, model: string, onLine: (line: TalkLine) => void, signal: AbortSignal, control = false) =>
-  talkLines(`/api/kokpit/talk/${seg(id)}/messages`, { text, model, control }, onLine, signal)
+/** Sends one message and reads the answer as it is written (JSON lines: TalkLine). */
+export const sendTalk = (id: string, text: string, model: string, onLine: (line: TalkLine) => void, signal: AbortSignal) =>
+  talkLines(`/api/kokpit/talk/${seg(id)}/messages`, { text, model }, onLine, signal)
 
 /** A model was picked in a conversation: it reads a long one again now, not at the next question. */
 export const prepareTalk = (id: string, model: string, onLine: (line: TalkLine) => void, signal: AbortSignal) =>

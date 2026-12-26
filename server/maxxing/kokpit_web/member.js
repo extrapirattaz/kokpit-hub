@@ -35,6 +35,7 @@ const T = {
   search_conversation: ["Searching the conversation:", "Cherche dans la conversation :"],
   read_conversation: ["Reading the conversation again", "Relit la conversation"],
   files: ["Files to download before you leave:", "Fichiers à télécharger avant de partir :"],
+  ready: ["already loaded, faster", "déjà chargé, plus rapide"],
 };
 const CS = {
   pairHelp: "Požádej správce serveru o párovací kód.", code: "Párovací kód", deviceName: "Název zařízení",
@@ -56,6 +57,7 @@ const CS = {
   converting: "Převádím konverzaci: model ji celou znovu čte. U dlouhé to může trvat několik minut; nic se neztratí.",
   web_search: "Hledám na internetu:", open_page: "Čtu stránku:", search_conversation: "Hledám v konverzaci:",
   read_conversation: "Znovu čtu konverzaci", files: "Soubory ke stažení, než odejdeš:",
+  ready: "již načteno, rychlejší",
 };
 const t = (k) => (LANG === "cs" && CS[k]) || (T[k] || [k, k])[LANG === "fr" ? 1 : 0];
 const $ = (id) => document.getElementById(id);
@@ -171,7 +173,7 @@ async function refreshMe() {
   })));
   [...$("tabs").children].forEach((b, i) => { b.dataset.mode = me.features[i]; });
   const chosen = $("model").value || localStorage.getItem("kokpit-model");
-  $("model").replaceChildren(...me.models.map((m) => el("option", { value: m.id, textContent: m.name || m.id })));
+  $("model").replaceChildren(...me.models.map((m) => el("option", { value: m.id, textContent: (m.name || m.id) + (m.loaded ? " · " + t("ready") : "") })));
   if (me.models.some((m) => m.id === chosen)) $("model").value = chosen;
   $("adviser").replaceChildren(...me.advisers.map((a) => el("option", { value: a.id, textContent: T[a.id] ? t(a.id) : a.name })));     // an adviser an administrator wrote keeps its name
 }
