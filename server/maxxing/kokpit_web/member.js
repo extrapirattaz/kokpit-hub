@@ -239,7 +239,7 @@ async function sendTools(text) {
     if (e.status === 404) state.box = "";      // closed since, on another device: the next message opens another
     throw e;
   }
-  $("text").value = ""; $("text").style.height = "";
+  if ($("text").value.trim() === text) { $("text").value = ""; $("text").style.height = ""; }   // else: the next message, being typed
   if (state.abort?.signal.aborted) { state.box = r.sid; closeBox(); return; }
   state.box = r.sid;
   state.follow = null;
