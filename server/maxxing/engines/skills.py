@@ -71,6 +71,12 @@ def scan(dirs: list[Path]) -> dict[str, dict]:
     return out
 
 
+def listed(spec, cwd: str, *dirs) -> str:
+    """The catalogue for a turn: none for a short internal call, nor in a member's sandbox (the skills are the
+    owner's)."""
+    return "" if spec.ephemeral or spec.guest else catalogue(cwd, *dirs)
+
+
 def catalogue(cwd: str, dirs: list[Path] | None = None) -> str:
     """The text added to the engine's instructions ("" = no skill). `dirs`: only these folders, for an engine that
     reads the other ones itself. Every skill is named; what they are for is cut to the same length for all when the list

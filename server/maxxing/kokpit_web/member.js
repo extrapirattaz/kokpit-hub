@@ -66,7 +66,7 @@ const el = (tag, props = {}, ...kids) => {
   n.append(...kids);
   return n;
 };
-const state = { me: null, mode: "", chat: null, abort: null, box: "" };   // box: the open sandbox (tools)
+const state = { me: null, mode: "", chat: null, abort: null, box: "", follow: null };   // box: the open sandbox (tools); follow: the answer it may still add to
 const TOOLS_POLL_MS = 2000;
 // leaving the sandbox (new conversation, other tab, page closed): it is deleted with all it holds
 function closeBox() {
@@ -232,24 +232,52 @@ async function documents() {
 
 // Work with tools: one message at a time in the member's sandbox; the answer is read when its turn ends
 async function sendTools(text) {
-  const box = state.box;
-  bubble("user", text);
+  const mine = bubble("user", text), node = bubble("assistant", t("working"));
+  let r;
+  try { r = await api("POST", "tools", { text, sid: state.box }); } catch (e) {   // refused: the words are still in their field
+    mine.remove(); node.remove();
+    if (e.status === 404) state.box = "";      // closed since, on another device: the next message opens another
+    throw e;
+  }
   $("text").value = ""; $("text").style.height = "";
-  const node = bubble("assistant", t("working"));
-  const r = await api("POST", "tools", { text, sid: box });
   if (state.abort?.signal.aborted) { state.box = r.sid; closeBox(); return; }
   state.box = r.sid;
+  state.follow = null;
   for (;;) {
     await new Promise((ok) => setTimeout(ok, TOOLS_POLL_MS));
     if (state.abort?.signal.aborted || state.box !== r.sid) { if (state.box === r.sid) closeBox(); node.textContent = ""; return; }
     const got = await api("GET", "tools/" + r.sid);
-    if (got.state === "running") continue;
-    rich(node, got.answer || got.error || "");
-    if (got.files && got.files.length) node.append(el("div", { className: "muted", textContent: t("files") }),
-      ...got.files.map((f) => el("div", {}, el("a", { textContent: f.path, download: "",
-        href: `/kokpit/api/tools/${r.sid}/files/${f.path.split("/").map(encodeURIComponent).join("/")}` }))));
+    if (!got.given) continue;
+    showTools(node, r.sid, got);
     node.scrollIntoView({ block: "end" });
+    if (got.state === "running") followTools(node, r.sid, got.answer);
     return;
+  }
+}
+
+function showTools(node, sid, got) {
+  rich(node, got.answer || got.error || "");
+  if (got.files && got.files.length) node.append(el("div", { className: "muted", textContent: t("files") }),
+    ...got.files.map((f) => el("div", {}, el("a", { textContent: f.path, download: "",
+      href: `/kokpit/api/tools/${sid}/files/${f.path.split("/").map(encodeURIComponent).join("/")}` }))));
+}
+
+// the answer is given and a command still runs in the background: what is said when it ends, until the next message
+async function followTools(node, sid, said) {
+  state.follow = node;
+  for (;;) {
+    await new Promise((ok) => setTimeout(ok, TOOLS_POLL_MS));
+    if (state.follow !== node || state.box !== sid) return;
+    if (state.abort) continue;                 // a message leaves: it may still be refused
+    const got = await api("GET", "tools/" + sid).catch(() => null);
+    if (!got || state.follow !== node || state.box !== sid) return;
+    if (state.abort) continue;
+    if (got.given && got.answer !== said) {    // under what was said first
+      said = got.answer;
+      node = state.follow = bubble("assistant", "");
+    }
+    if (got.given) showTools(node, sid, got);
+    if (got.state !== "running") return;
   }
 }
 

@@ -23,6 +23,17 @@ def _catalogue(mx) -> str:
     return f.as_uri()
 
 
+def test_a_local_model_asks_nobody_for_its_price(mx, monkeypatch):
+    monkeypatch.setattr(pricelist, "table", lambda: pytest.fail("asked"))
+    assert pricelist.cost_of("ollama/qwen3:8b", USAGE) == 0.0
+    from maxxing.engines import codex, copilot
+    monkeypatch.setattr(codex, "prices", lambda: pytest.fail("asked"))
+    for harness in (codex, copilot):                                         # they have a price list of their own
+        assert harness.Driver().estimate_cost("ollama/qwen3:8b", USAGE) == harness.cost_of("ollama/qwen3:8b", USAGE) == 0.0
+    monkeypatch.setattr(codex, "subscription_signed_in", lambda: False)
+    assert not codex.Driver().can_price("ollama/qwen3:8b")
+
+
 def test_a_router_without_a_fixed_price_costs_nothing_in_the_list_prices(mx, monkeypatch):
     monkeypatch.setattr(pricelist, "URL", _catalogue(mx))
     monkeypatch.setattr(pricelist, "_mem", {"at": 0.0, "models": None, "failed": 0.0})

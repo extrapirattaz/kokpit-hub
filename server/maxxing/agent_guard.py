@@ -259,7 +259,8 @@ def _other_homes() -> list[Path]:
 # logins and histories in the home folder (the sandbox hides the whole home anyway: these also hold for Read/Edit)
 HOME_SECRETS = (".bash_history", ".zsh_history", ".python_history", ".psql_history", ".mysql_history", ".lesshst",
                 ".viminfo", ".npmrc", ".pypirc", ".pgpass", ".my.cnf", ".gnupg", ".kube", ".cloudflared", ".wrangler",
-                ".terraform.d", ".azure", ".oci", ".gcloud", ".vault-token")
+                ".cargo/credentials.toml", ".cargo/credentials", ".terraform.d", ".azure", ".oci", ".gcloud",
+                ".vault-token")
 # the server's own secrets outside the home folder (only those that exist: the sandbox would mount the others):
 # password hashes, SSH host keys, TLS keys and certificates, the web server's data, databases, logs (the other users'
 # home folders: `_other_homes`)
@@ -275,6 +276,8 @@ READ_BACK = ("claude", "uv/python", "uv/tools", "pnpm", "fnm", "mise/installs")
 HOME_BACK = (".gitconfig", ".local/bin", ".local/lib", ".nvm", ".bun", ".cargo", ".rustup", ".deno", ".pyenv", "go",
              ".npm", ".cache/uv", ".cache/pip", ".cache/ms-playwright", ".cache/pnpm", ".cache/yarn", ".cache/deno",
              ".cache/go-build")
+# of a member's sandbox, which sees nothing else of the home folder: programs only, never a cache or a script
+GUEST_BACK = (".nvm/versions", ".bun/bin", ".cargo/bin", ".rustup/toolchains", ".deno/bin", ".pyenv/versions")
 CLAUDE_BACK = ("skills", "shell-snapshots", "session-env", ".cc-writes")   # in Claude Code's folder
 # the shell's own settings (bash reads them in every command: denied, each one starts with "Permission denied"),
 # unless one sets something that looks like a secret (`export API_TOKEN=...`: those belong in the Keys vault)
@@ -363,19 +366,26 @@ def _home_kept() -> set[Path]:
             pass
     for d in {config.claude_dir(), home / ".claude"}:
         kept |= {d / n for n in CLAUDE_BACK}
-    for t in TOOLS:
-        w = shutil.which(t)
-        p = Path(w).resolve() if w else None
-        if not p or h not in p.parents:
-            continue
-        root = p.parent.parent if p.parent.name == "bin" else p.parent    # ~/.nvm/versions/node/v22, ~/.hermes/node
-        kept.add(root if root not in (h, h / ".local") else p.parent)
+    kept |= {root or p.parent for p, root in _home_tools(h)}
     out = set()
     for k in kept:
         try:
             out.add(k.resolve())
         except (OSError, RuntimeError):             # a link in a loop: not kept
             pass
+    return out
+
+
+def _home_tools(h: Path) -> list[tuple[Path, Path | None]]:
+    """(program, its install folder) of the TOOLS that live in the home folder `h`; None: it lies among others."""
+    out = []
+    for t in TOOLS:
+        w = shutil.which(t)
+        p = Path(w).resolve() if w else None
+        if not p or h not in p.parents:
+            continue
+        root = p.parent.parent if p.parent.name == "bin" else p.parent    # ~/.nvm/versions/node/v22, ~/.hermes/node
+        out.append((p, root if root not in (h, h / ".local") else None))
     return out
 
 
@@ -635,19 +645,82 @@ def topic_policy(path: str, cwd: str = "") -> Policy:
         + [rules.edit(m) for m in memory])
 
 
-def temp_policy(box: str) -> Policy:
+DISKS = ("/mnt", "/media", "/srv")
+
+
+def _around(folder: Path, kept: list[Path]) -> list[Path]:
+    """What a folder holds, but `kept`: a folder one of them is in is opened, its other entries listed."""
+    out = []
+    try:
+        entries = sorted(folder.iterdir())
+    except OSError:
+        return []
+    for p in entries:
+        try:
+            real = p.resolve()
+        except (OSError, RuntimeError):                      # a loop of links
+            continue
+        if any(real in k.parents for k in kept):
+            out += [] if p.is_symlink() else _around(p, kept)
+        elif real not in kept:
+            out.append(p)
+    return out
+
+
+def _owner_only() -> list[str]:
+    """What a member's sandbox does not see besides: the owner's skills, git identity, and disks (a NAS, a USB key), but
+    for the folders Kokpit itself works in there and the file WSL keeps its name server in."""
+    kept = [Path(p).resolve() for p in (config.workspace(), _home(), config.claude_dir(), config.CODE, "/etc/resolv.conf")]
+    out = [config.claude_dir() / "skills", _home() / ".claude" / "skills", _home() / ".gitconfig",
+           *(p for d in DISKS for p in _around(Path(d), kept))]
+    return list(dict.fromkeys(str(p) for p in out if os.path.lexists(p)))
+
+
+def _guest_walls(named: list[str]) -> tuple[list[str], list[str]]:
+    """(hidden, shown) of the commands of a member's sandbox: the home folder, the workspace, the server's state and the
+    temporary folders as a whole, whatever is in them now or later, then the programs of the home folder. `named`: what is
+    hidden elsewhere."""
+    h = _home().resolve()
+    whole = [p.resolve() for p in (_home(), config.workspace(), config.STATE, config.claude_dir(), Path("/tmp"), Path("/var/tmp"))
+             if p.is_dir()]
+    whole = [p for p in whole if p != Path("/")]                 # (a service account without a home folder)
+    hidden = whole + [p for p in map(Path, named) if not any(p == w or w in p.parents or w in p.resolve().parents for w in whole)]
+    outer = [p for p in hidden if not any(o in p.parents for o in hidden)]
+    shown = [str(p) for p in (_home() / b for b in GUEST_BACK) if p.exists()] + read_back()
+    return list(dict.fromkeys(map(str, outer))), list(dict.fromkeys(shown + [str(root or p) for p, root in _home_tools(h)]))
+
+
+def guest_path(path: str) -> str:
+    """`path`, then the folders of the programs that ~/.local/bin only links to (uv's, a Node.js): the commands of a member see
+    them, not that folder."""
+    links = [p for p in sorted((_home() / ".local" / "bin").glob("*")) if p.is_symlink()]
+    shown = [os.path.realpath(p) for p in _guest_walls([])[1]]
+    there = [os.path.dirname(os.path.normpath(os.path.join(os.path.realpath(p.parent), os.readlink(p)))) for p in links]
+    return ":".join(dict.fromkeys([*path.split(":"), *(d for d in there if any(f"{os.path.realpath(d)}/".startswith(f"{s}/") for s in shown))]))
+
+
+def temp_policy(box: str, guest: bool = False) -> Policy:
     """A Work conversation in a temporary environment (sessions.service, `temp_box`): every right inside its own
     folder, which goes away with the conversation; nothing written anywhere else, the server's secrets, the home
     folder (as a topic's sandbox) and the rest of the workspace unseen: a member's sandbox reads neither the owner's
-    projects nor another sandbox. Any site reachable. Nothing is retried outside."""
+    projects nor another sandbox. Any site reachable. Nothing is retried outside. `guest`: a member's, whose commands
+    see nothing of the home folder but its programs (`_guest_walls`), where the file tools are kept off it too (they run
+    outside the walls in Claude Code), and only public sites are reached: neither the services of this server nor the
+    home network (engines/sandbox.py, Proxy)."""
     # entry by entry: a denied folder with an open one inside breaks the mounts of Claude Code's own sandbox (home_wall)
     # shortcut: listed when the turn starts, what is created during it is seen; hide the folder itself if turns get long
-    ws, own = config.workspace(), Path(box)
-    others = [str(p) for d in (ws, own.parent) if d.is_dir() for p in sorted(d.iterdir()) if p not in (own, own.parent)]
+    ws, own = config.workspace(), Path(box).resolve()
+    others = [str(p) for d in (ws.resolve(), own.parent) if d.is_dir() for p in sorted(d.iterdir())
+              if os.path.realpath(p) not in (str(own), str(own.parent))]
     secrets = [p for p in secret_paths() if not Path(p).is_relative_to(ws)] + others
+    if guest:
+        secrets = list(dict.fromkeys(secrets + home_wall() + _owner_only()))
+        hidden, read = _guest_walls(secrets)
+    else:
+        hidden, read = secrets + [p for p in home_wall() if p not in secrets], read_back()
     return Policy(
-        walled=True, retry_outside=False, auto_shell=True, outside=[],
-        hidden=secrets + [p for p in home_wall() if p not in secrets], read=read_back(), write=[box], read_only=[],
+        walled=True, retry_outside=False, auto_shell=True, outside=[], network=["*"] if guest else None,
+        hidden=hidden, read=read, write=[str(own)], read_only=[],
         deny=_deny_secrets(secrets), allow=[rules.fetch("*"), "web_search"])
 
 

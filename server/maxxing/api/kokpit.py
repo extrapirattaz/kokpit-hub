@@ -10,10 +10,14 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
+import sqlite3
 import stat
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Literal
 
@@ -33,6 +37,7 @@ from .. import kokpit_advisers, kokpit_stats, kokpit_window
 from .. import kokpit_projects as projects
 from ..security import client_key, is_https, require_auth
 
+log = logging.getLogger("maxxing.kokpit")
 router = APIRouter()
 OWNER = [Depends(require_auth)]
 COOKIE = "kk_device"
@@ -242,12 +247,19 @@ async def owner_remove_adviser(aid: str):
 
 @router.patch("/api/kokpit/members/{mid}", dependencies=OWNER)
 async def owner_update(mid: str, request: Request):
-    return await _run(access.update_member, mid, await _body(request, 64 * 1024))
+    member = await _run(access.update_member, mid, await _body(request, 64 * 1024))
+    await asyncio.to_thread(_tools_end, mid)
+    return member
 
 
 @router.delete("/api/kokpit/members/{mid}", dependencies=OWNER)
 async def owner_remove(mid: str):
-    await _run(access.remove_member, mid)
+    try:
+        await _run(access.remove_member, mid)
+    except sqlite3.OperationalError:            # a disk their sandbox filled: its files first
+        await asyncio.to_thread(_tools_end, mid, gone=True)
+        await _run(access.remove_member, mid)
+    await asyncio.to_thread(_tools_end, mid, gone=True)
     return {"ok": True}
 
 
@@ -265,6 +277,7 @@ async def owner_revoke(did: str):
 @router.put("/api/kokpit/pause", dependencies=OWNER)
 async def owner_pause(request: Request):
     await _run(access.set_paused_all, (await _body(request, 4096)).get("paused") is True)
+    await asyncio.to_thread(_tools_end)
     return {"ok": True}
 
 
@@ -738,16 +751,84 @@ def _box_session(sid: str) -> dict:
     return m
 
 
+def _tools_drop(sid: str) -> None:
+    """One of them goes for good; what stops it is no reason to keep the next ones."""
+    from ..sessions import service
+    try:
+        service.delete_session(sid, forever=True)
+    except service.SessionError:                 # gone meanwhile: nothing left to do
+        pass
+    except Exception:  # noqa: BLE001
+        log.exception("the sandbox %s could not be deleted", sid)
+
+
 def _tools_sweep() -> None:
     """The ephemeral Chats nobody closed (a page shut mid-chat): gone for good once idle long enough."""
     from ..sessions import service
     now = time.time()
-    for s in service.list_sessions():
-        if s.get("chat_tools") and s.get("state") != "running" and now - float(s.get("updated") or 0) > TOOLS_STALE_S:
+    for s in service.list_sessions(tools=True):
+        if s.get("chat_tools") and now - float(s.get("updated") or 0) > TOOLS_STALE_S and (s.get("state") != "running" or _given(s)):
+            _tools_drop(s["id"])
+
+
+MEMBER_BOXES = 3                   # sandboxes a member keeps open (a tablet, a phone, a computer)
+_member_sending: dict[str, threading.Lock] = {}
+
+
+def _member_boxes(who: str = "") -> list[tuple[dict, str]]:
+    """(session, member) of the open sandboxes of `who`, "" = of every member, the least recent first."""
+    from ..sessions import service, store
+    found = [(s, str((store.read(s["id"]) or {}).get("chat_member") or "")) for s in service.list_sessions(tools=True) if s.get("chat_tools")]
+    return sorted((x for x in found if x[1] and who in ("", x[1])), key=lambda x: float(x[0].get("updated") or 0))
+
+
+def _at_work(s: dict) -> bool:
+    """A turn runs or waits. One that could not be started leaves its message in the queue (service._spawn): nothing runs."""
+    return s.get("state") == "running" or bool(s.get("queue")) and s.get("state") != "error"
+
+
+def _given(s: dict) -> bool:
+    """The last message of this session has its answer: only commands it left in the background still run (a web server never
+    ends), and no model is writing."""
+    from .. import kokpit_stats
+    from ..sessions import service
+    return not s.get("queue") and service.answered(s["id"], float(s.get("updated") or 0)) and not kokpit_stats.asking(s["id"])
+
+
+def _member_room(who: str, sid: str) -> None:
+    """One answer at a time for a member, MEMBER_BOXES sandboxes: opening one more (`sid` "") closes the least recent. What an
+    answer left running is stopped when they write elsewhere; in that same sandbox it goes on, unless the walls changed
+    meanwhile (somebody opened another sandbox: the runner starts the engine again)."""
+    from ..sessions import service
+    mine = [s for s, _ in _member_boxes(who)]
+    left = [s for s in mine if _at_work(s)]
+    if not all(map(_given, left)):
+        raise service.SessionError(409, "busy", "Wait for the end of the answer being written")
+    for s in left:
+        if s["id"] != sid:
+            service.stop(s["id"])
+    for s in mine[:max(len(mine) - MEMBER_BOXES + 1, 0)] if not sid else []:
+        _tools_drop(s["id"])
+
+
+def _tools_end(mid: str = "", gone: bool = False) -> None:
+    """After a change of the owner: the Work of the members (`mid`: this one) who may not go on stops now; it is deleted
+    with the member (`gone`)."""
+    from ..sessions import service
+
+    def end(found: tuple[dict, str]) -> None:
+        s, who = found
+        if gone:
+            _tools_drop(s["id"])
+        elif s.get("state") == "running" and access.stopped(who):
             try:
-                service.delete_session(s["id"], forever=True)
-            except service.SessionError:         # gone meanwhile: nothing left to do
-                pass
+                service.stop(s["id"])
+            except Exception:  # noqa: BLE001 - the others still stop
+                log.exception("the sandbox %s could not be stopped", s["id"])
+    with _member_sending.setdefault(mid, threading.Lock()):  # a message on its way opens its sandbox before, or not at all
+        if found := _member_boxes(mid):
+            with ThreadPoolExecutor(len(found)) as pool:     # together: each can take 10 s, and the owner waits
+                list(pool.map(end, found))
 
 
 async def _tools_send(request: Request, who: str = "") -> dict:
@@ -764,26 +845,43 @@ async def _tools_send(request: Request, who: str = "") -> dict:
     try:
         if sid:
             await asyncio.to_thread(_tools_session, sid, who)
-            await asyncio.to_thread(service.send_message, sid, text, [], "web")
-            return {"sid": sid}
-        await asyncio.to_thread(_tools_sweep)
+        else:
+            await asyncio.to_thread(_tools_sweep)
         chosen = {} if who else {k: body[k] for k in ("model", "harness") if isinstance(body.get(k), str) and body[k]}
-        s = await asyncio.to_thread(lambda: service.create_session(
-            "", message=text, title=" ".join(text.split())[:60], source="web", push=False, temp_box=True,
-            chat_tools=True, chat_member=who, **chosen))
-        return {"sid": s["id"]}
+
+        def send() -> str:
+            lock = _member_sending.setdefault(who, threading.Lock()) if who else None
+            if lock and not lock.acquire(blocking=False):           # refused, never waited for: a thread of the server each
+                raise service.SessionError(409, "busy", "Wait for the end of the answer being written")
+            try:
+                if who:
+                    if why := access.stopped(who):                  # removed or paused since it was let in
+                        raise service.SessionError(403, "paused", why)
+                    _member_room(who, sid)
+                if sid:
+                    service.send_message(sid, text, [], "web")
+                    return sid
+                return service.create_session("", message=text, title=" ".join(text.split())[:60], source="web", push=False,
+                                              temp_box=True, chat_tools=True, chat_member=who, **chosen)["id"]
+            finally:
+                if lock:
+                    lock.release()
+        return {"sid": await asyncio.to_thread(send)}
     except service.SessionError as e:
         raise _tools_error(e) from None
 
 
 async def _tools_read(sid: str, who: str = "") -> dict:
-    """{state, answer, files}: the answer of the last turn once it ended ("" while it runs), and what it made."""
+    """{state, given, answer, files}: the answer of the last turn once it is `given` (commands left in the background may still
+    run), and what it made."""
     from ..sessions import service
     s = await asyncio.to_thread(_tools_session, sid, who)
-    running = s.get("state") == "running" or bool(s.get("queue"))
-    answer = "" if running else (await asyncio.to_thread(service.ended_turn_text, sid) or s.get("last_text") or "")
-    files = [] if running else await asyncio.to_thread(_box_files, await asyncio.to_thread(_box_of, sid))
-    return {"state": "running" if running else s.get("state") or "idle", "answer": answer,
+    running = _at_work(s)
+    given = not running or await asyncio.to_thread(_given, s)
+    answer = (await asyncio.to_thread(lambda: service.ended_turn_text(sid, service.last_asked(sid)))
+              or (not running and s.get("last_text")) or "") if given else ""
+    files = [] if not given else await asyncio.to_thread(_box_files, await asyncio.to_thread(_box_of, sid))
+    return {"state": "running" if running else s.get("state") or "idle", "given": given, "answer": answer,
             "error": s.get("error"), "files": files}
 
 
@@ -803,9 +901,12 @@ def _box_files(box: Path) -> list[dict]:
         dirs[:] = [d for d in dirs if d not in BOX_SKIPPED and not d.startswith(".")]
         for name in names:
             f = Path(folder) / name
-            if name.startswith(".") or f.is_symlink() or not f.is_file():
+            try:
+                st = f.lstat()
+            except OSError:                                 # a command still running has just removed it
                 continue
-            st = f.stat()
+            if name.startswith(".") or not stat.S_ISREG(st.st_mode):
+                continue
             found.append((st.st_mtime, {"path": f.relative_to(box).as_posix(), "size": st.st_size}))
     return [x for _, x in sorted(found, key=lambda x: -x[0])[:BOX_FILES]]
 
@@ -883,6 +984,7 @@ async def box_leave(sid: str, request: Request):
 @router.post("/kokpit/api/tools")
 async def member_tools_send(request: Request, member: dict = Depends(_member)):
     await _run(access.check, member, "tools")
+    await _run(access.tokens_left, member)
     return await _tools_send(request, member["id"])
 
 
@@ -899,7 +1001,9 @@ async def member_tools_file(sid: str, path: str, member: dict = Depends(_member)
 
 
 @router.delete("/kokpit/api/tools/{sid}")
-async def member_tools_close(sid: str, member: dict = Depends(_member)):
+async def member_tools_close(sid: str, request: Request):
+    _csrf(request)
+    member = await _run(access.member_of, request.cookies.get(COOKIE), True)
     return await _tools_close(sid, member["id"])
 
 

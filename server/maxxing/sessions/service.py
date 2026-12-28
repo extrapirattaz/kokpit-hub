@@ -6,6 +6,7 @@ Blocking functions (file I/O, waiting for a runner) are plain functions: call th
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import fcntl
 import inspect
 import json
@@ -21,6 +22,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .. import bus, claude_models, config, engines, voice, workspace
+from ..engines import claude_code
 from . import clip, journal, limitretry, normalize, opened, spawn, store, titles, voicejobs, wake
 from .runner import SUMMARY_PROMPT  # noqa: F401  (also used by the runner's automatic compaction)
 
@@ -314,7 +316,9 @@ def _require(sid: str) -> dict:
 
 
 # ---- queries -------------------------------------------------------------------------------
-def list_sessions(path: str | None = None, archived: bool | None = None) -> list[dict]:
+def list_sessions(path: str | None = None, archived: bool | None = None, tools: bool = False) -> list[dict]:
+    """The conversations, latest first. `tools`: the ephemeral Chats with tools too (`chat_tools`, a member's or the owner's):
+    nobody else reads them, Jarvis, the messaging apps and the agents included."""
     from ..browser import exits
     out = []
     ids = store.list_ids()
@@ -322,7 +326,7 @@ def list_sessions(path: str | None = None, archived: bool | None = None) -> list
     store.forget_cached(set(ids))
     for sid in ids:
         m = store.read_cached(sid)
-        if m is None or (path is not None and (m.get("path") or "") != path):
+        if m is None or (path is not None and (m.get("path") or "") != path) or (m.get("chat_tools") and not tools):
             continue
         if archived is not None and bool(m.get("archived")) != archived:
             continue
@@ -399,6 +403,8 @@ def _enqueue(sid: str, item: dict, *, reset_cron: bool = False) -> bool:
     """Append to the queue and start a runner if none is alive. Returns True when queued behind
     a running turn (or behind a hand-off summary that is coming)."""
     with store.edit(sid) as m:
+        if m.get("closing"):                  # (delete_session)
+            raise SessionError(404, "not_found", "Session not found")
         if not limitretry.cancel(m, item):    # the owner wrote before the usage limit reset: no automatic restart
             return True                       # (the retry itself, cancelled while it was being sent: not queued)
         m.setdefault("queue", []).append(item)
@@ -762,6 +768,8 @@ def stop(sid: str) -> None:
         q = [x for x in m.get("queue") or [] if isinstance(x, dict)] if isinstance(m.get("queue"), list) else []
         dropped = [x for x in q if not x.get("held")]
         m["queue"] = [x for x in q if x.get("held")]
+        if m.get("state") == "running" and m.get("warm_until") and not m["queue"]:
+            m["state"] = "idle"                # the process kept from the last turn had not taken the message: nothing runs
         turns0, running = int(_num(m.get("turns"))), m.get("state") == "running"
     _drop_voice_jobs(sid, *dropped)
     if not running:
@@ -1048,7 +1056,7 @@ BOXES = ".kokpit-boxes"          # under the workspace: the files page lists the
 
 
 def _make_box(sid: str) -> Path:
-    box = Path(config.workspace()) / BOXES / sid
+    box = Path(config.workspace()).resolve() / BOXES / sid       # the path its commands see, were the workspace a link
     box.mkdir(parents=True, mode=0o700, exist_ok=True)
     return box
 
@@ -1059,21 +1067,32 @@ def _into_box(meta: dict, files: list[str]) -> list[str]:
     if not box or not files:
         return files
     inbox = _make_box(meta["id"]) / "inbox"      # the box itself may have expired
+    if inbox.is_symlink():                       # made inside the walls: outside, a link could lead to any file
+        inbox.unlink()
     inbox.mkdir(exist_ok=True)
-    out = []
-    for f in files:
-        dest = inbox / Path(f).name
-        shutil.copyfile(f, dest)
-        out.append(str(dest))
+    folder, out = os.open(inbox, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW), []
+    try:
+        for f in files:
+            name = Path(f).name
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(name, dir_fd=folder)
+            with open(f, "rb") as src, os.fdopen(os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=folder), "wb") as dest:
+                shutil.copyfileobj(src, dest)
+            out.append(str(inbox / name))
+    finally:
+        os.close(folder)
     return out
 
 
 def drop_box(m: dict) -> None:
     """The temporary environment of a session goes, with everything in it (only a folder under BOXES)."""
     box = Path(str(m.get("temp_box") or ""))
-    root = Path(config.workspace()) / BOXES
-    if m.get("temp_box") and root in box.parents and not box.is_symlink():
-        shutil.rmtree(box, ignore_errors=True)
+    root = (Path(config.workspace()) / BOXES).resolve()
+    if m.get("temp_box") and root in box.resolve().parents and not box.is_symlink():
+        config.remove_tree(box)
+        for home in (config.STATE / "engines").glob(f"*/guests/{box.name}"):      # engines: helper.own_home, claude_code.own_folders
+            config.remove_tree(home)
+        claude_code.forget_folders(box.name)
 
 
 BOX_WARN_S = 2 * 86400           # the owner is told this long before the files of a sandbox go
@@ -1178,7 +1197,8 @@ def sweep_boxes() -> int:
         m = store.read(box.name) or {}
         if not m or m.get("archived") and m.get("chat_tools"):
             drop_box({"temp_box": str(box)})
-            gone += 1
+            gone += not box.exists()
+    claude_code.sweep_folders(store.list_ids())
     return gone
 
 
@@ -1186,9 +1206,27 @@ def delete_session(sid: str, *, forever: bool = False, only_if=None) -> None:
     """Moves the session to the trash (Settings -> Trash restores it); `forever`: nothing kept (an ephemeral Chat).
     `only_if`: see trash.trash_session."""
     m = _require(sid)
+    if forever:                                      # a message sent while its files go would be answered for nobody
+        try:
+            try:
+                m = store.update(sid, closing=True, queue=[])
+            except OSError:                          # a disk it filled: its files first, then there is room to write
+                drop_box(m)
+                m = store.update(sid, closing=True, queue=[])
+        except KeyError:
+            raise SessionError(404, "not_found", "Session not found") from None
     if m.get("state") == "running":                  # the turn first: its folder goes once nothing runs in it
         stop(sid)
-    drop_box(m)
+    drop_box(m)                                      # first: on a disk a member filled, nothing else can be written
+    if m.get("chat_member"):                         # what a turn that had to be killed asked its model for
+        from .. import kokpit_access
+        try:
+            kokpit_access.add_turn(store.read(sid) or m)
+        except Exception:  # noqa: BLE001 - never what keeps their files here
+            log.exception("the last tokens of session %s could not be counted", sid)
+    claude_code.forget_folders(sid)
+    if forever and m.get("temp_box"):                # nothing kept: Claude Code's own copy of the conversation neither
+        claude_code.forget_transcripts(m["temp_box"])
     if m.get("worktree"):
         from .. import worktrees
         worktrees.on_delete(m)
@@ -1750,6 +1788,40 @@ def last_result(sid: str) -> dict | None:
         if ev["type"] == "user" and not ev.get("injected"):
             return None
     return None
+
+
+def last_asked(sid: str) -> float | None:
+    """When the last message somebody wrote was sent: a long conversation is summarized after its answer, by a turn of ours."""
+    for n in TURN_READ:
+        for ev in reversed(_tail_events(sid, nbytes=n)):
+            if ev["type"] == "user" and not ev.get("injected") and not ev.get("kind"):
+                return ev.get("at")
+    return None
+
+
+WOKEN_S = 5.0                                 # a turn follows an `auto` result at once, when a message waits for its own
+
+
+def answered(sid: str, since: float) -> bool:
+    """The message sent at `since` has its answer, and the engine did not start again after it: a command that ends in the
+    background wakes it, for a turn whose result is `auto`. A message sent at that moment may be answered by that very turn."""
+    over = False
+    for line in reversed(read_raw(sid, max(0, store.log_size(sid) - TURN_READ[0]), TURN_READ[0] + 1)[0]):
+        if '"result"' not in line and '"init"' not in line:
+            continue
+        try:
+            ev = json.loads(line)
+        except ValueError:                    # (the first one, cut)
+            continue
+        at = _num(ev.get("at")) or 0
+        if ev.get("type") == "result" and not ev.get("auto"):
+            return at >= since
+        if ev.get("type") == "result" and not over and since <= at < time.time() - WOKEN_S:
+            return True
+        if ev.get("type") == "init" and not over:
+            return False
+        over = over or ev.get("type") == "result"
+    return False
 
 
 # ---- search --------------------------------------------------------------------------------

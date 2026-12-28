@@ -86,8 +86,8 @@ def places_on(ch: Channel, st: dict | None = None) -> bool:
 
 
 def is_human(s: dict) -> bool:
-    """Sessions that get a place: not started by a scheduled job (telegram.gateway.is_human)."""
-    return s.get("source") != "cron" and not s.get("cron")
+    """Sessions that get a place: not started by a scheduled job, nor an ephemeral Chat (telegram.gateway.is_human)."""
+    return s.get("source") != "cron" and not s.get("cron") and not s.get("chat_tools")
 
 
 def is_jarvis(s: dict) -> bool:

@@ -188,7 +188,7 @@ def config_for(run: "helper.Run") -> dict:
     eph = spec.ephemeral
     instructions = [] if eph else helper.imported_files(cwd, spec.policy)
     servers = helper.servers_of(run)
-    extra = "\n\n".join(x for x in (spec.instructions, spec.system, "" if eph else skills.catalogue(cwd),
+    extra = "\n\n".join(x for x in (spec.instructions, spec.system, skills.listed(spec, cwd),
                                      "" if eph else mcp_bridge.note(run.stale, LABEL)) if x)
     if extra:
         d = home() / "prompts"

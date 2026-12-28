@@ -129,7 +129,7 @@ def setup(run: "helper.Run") -> dict[str, str]:
         from maxxing.engines import mcp_bridge, skills
         from maxxing.kokpit_plugins import plugin_skill_dirs
         helper.servers_of(run)
-        own.append(skills.catalogue(run.cwd, plugin_skill_dirs()))       # Claude Code's plugins: not read by the CLI
+        own.append(skills.listed(run.spec, run.cwd, plugin_skill_dirs()))       # Claude Code's plugins: not read by the CLI
         own.append(mcp_bridge.note(run.stale, LABEL))
     (cfg / "copilot-instructions.md").write_text("\n\n".join(x.strip() for x in own if x and x.strip()))
     env.update(COPILOT_HOME=str(cfg), COPILOT_CACHE_HOME=str(cache), COPILOT_OFFLINE="true",
@@ -164,6 +164,11 @@ def cleanup(run: "helper.Run") -> None:
 def priced(model: str) -> str:
     """The catalogue's id of a model (`openrouter/<id>` -> `<id>`)."""
     return model[len("openrouter/"):] if model.startswith("openrouter/") else model
+
+
+def cost_of(model: str, usage: dict) -> float:
+    """At list prices; a local model has none, and nothing is asked outside for it."""
+    return 0.0 if providers.is_local_provider(model.partition("/")[0]) else pricelist.cost(priced(model), usage)
 
 
 class Turn(acp.Turn):
@@ -251,7 +256,7 @@ class Turn(acp.Turn):
                                       u.get("cachedWriteTokens")))
 
     def price(self) -> float | None:
-        return pricelist.cost(priced(self.model), self.usage)
+        return cost_of(self.model, self.usage)
 
 
 class Driver(helper.HelperEngine):
@@ -259,7 +264,7 @@ class Driver(helper.HelperEngine):
     id, label = ID, LABEL
 
     def estimate_cost(self, model: str, usage: dict) -> float:
-        return pricelist.cost(priced(model), usage)
+        return cost_of(model, usage)
 
 
 helper.fill(globals())

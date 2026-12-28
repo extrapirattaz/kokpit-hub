@@ -261,7 +261,9 @@ def command(engine: str) -> list[str]:
     explicit = os.environ.get(f"MAXXING_ENGINE_{engine.upper().replace('-', '_')}_CMD")   # tests: a fake helper
     if explicit:
         return explicit.split()
-    return [sys.executable, "-m", "maxxing.engines", engine]      # engines/__main__.py: the module's `main`
+    # engines/__main__.py: the module's `main`. -P: it starts in the folder of the turn, before the walls, and a turn may
+    # have left a json.py or a maxxing/ there
+    return [sys.executable, "-P", "-m", "maxxing.engines", engine]
 
 
 _PROVIDER = re.compile(r"^[A-Za-z0-9._-]+/")      # `provider/model` (a Bedrock ARN has a ':' before its '/')

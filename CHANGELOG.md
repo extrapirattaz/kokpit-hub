@@ -5,6 +5,35 @@ What changes for you in each version of Kokpit Hub. `kokpit update` prints the l
 Kokpit Hub is a modified version of Harness Maxxing 2.3.0, whose own changes are in
 [docs/dev/CHANGELOG-harness-maxxing.md](docs/dev/CHANGELOG-harness-maxxing.md).
 
+## 1.2.1 - 2026-12-28
+
+- **Security: a Sandbox could get out of its walls.** This concerns everybody who uses a Sandbox or an agent with limits. With
+  Codex, OpenCode and every harness but Claude Code, a file left in the folder by one message could be run outside the walls by the
+  next one. With Claude Code, the Sandbox could write to your other open conversations, which acted on it with your rights, and could
+  read and change what the background commands of those conversations print. A file you attached could also be copied through a link
+  made inside. All four are closed.
+- **Security: what is yours stays yours in someone else's Sandbox.** This concerns you if you switched on "Work with tools" for a
+  person (it is off by default). Their Sandbox could use your MCP servers, KNO included, and your paired devices. It also read your
+  workspace memory, your skills and, with a local model, your name, e-mail and phone number. It gets none of this any more. Of your
+  home folder, its commands now see the installed programs only, and a message that names a file (`@file`) no longer reads it.
+- With Codex, OpenCode and the other agents that share one folder per agent, a command of that Sandbox could also read the other
+  conversations of the same agent, yours included. Each of these Sandboxes now has a folder of its own.
+- Their Sandbox reaches public websites and the one model it was given, nothing else: neither the other services of your server
+  (Ollama and its model list, for instance) nor the devices of your home network, public IPv6 addresses included. It no longer sees
+  your other disks either (`/mnt`, `/media`, `/srv`).
+- Their conversations no longer reach your search, Jarvis, your messaging apps, nor the nightly review that writes your memory. If
+  the option was on, look through your memory for lines you do not recognise.
+- What their Sandbox asks the model for counts in their tokens of the day, also when they close it before the end.
+- Pausing a person, taking "Work with tools" away or removing them now stops the answer being written, and nothing they left waiting
+  runs. A person gets one answer at a time and three open Sandboxes at most; the oldest one closes when they open a fourth.
+- Closing such a Sandbox also deletes the copy of the conversation that Claude Code kept. It stayed in your Claude Code folder until now.
+  Files a command made read-only are deleted too, and a person can close their Sandbox at any hour.
+- Their answer shows as soon as it is written, even when a command still runs in the background, and they can write again at once.
+  A message that is refused stays in its field.
+- With Claude Code, their Sandbox reads a public page with a command (curl) instead of Claude Code's own web tool, which could open
+  a page of your home network.
+- A local model no longer makes Kokpit ask openrouter.ai for its price.
+
 ## 1.2.0 - 2026-12-26
 
 - Chat now includes project work. New conversations start in a temporary sandbox. Download the files you want to keep or copy them when switching to project work.

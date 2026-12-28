@@ -193,7 +193,10 @@ def name(model: str) -> str:
 def price_of(model: str) -> dict:
     """{prompt, completion, cache_read, cache_write} of a Harness model (`provider/model`), {} when unknown: a vendor's own API
     at its own prices, anything else at the catalogue's."""
+    from maxxing import providers
     pid, _, rest = model.partition("/")
+    if providers.is_local_provider(pid):                  # it has none: nothing is asked outside for it
+        return {}
     if rest and pid in _direct_ids():
         return (direct().get(pid) or {}).get(rest) or {}
     return table().get(rest if pid == "openrouter" and rest else model) or {}

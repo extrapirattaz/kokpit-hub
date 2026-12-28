@@ -573,7 +573,8 @@ def learn(path: str, model: str = "haiku") -> dict:
     from .sessions import store
     from .sessions.service import _num as num
     path = path.strip("/")
-    metas = [m for m in (store.read(i) for i in store.list_ids()) if m and str(m.get("path") or "").strip("/") == path]
+    metas = [m for m in (store.read(i) for i in store.list_ids())
+             if m and str(m.get("path") or "").strip("/") == path and not m.get("chat_member")]
     metas.sort(key=lambda m: num(m.get("created")))
     blocks = [f"=== SESSION {n} ({time.strftime('%Y-%m-%d', time.localtime(num(m.get('created'))))}) ===\n"
               + transcript(m["id"], actions=True)[:LEARN_CHARS] for n, m in enumerate(metas[-LEARN_SESSIONS:], 1)]
@@ -768,7 +769,7 @@ def _learnable() -> list[tuple[str, float]]:
 
 def _reviewable() -> list[tuple[str, int, str]]:
     """(session id, its turns, its folder) for the owner's sessions to read today: enough new turns since their last
-    read, quiet now. Agent runs (read after each run) and scheduled jobs are not the owner's."""
+    read, quiet now. Agent runs (read after each run), scheduled jobs and a member's sandbox are not the owner's."""
     from . import agents
     from .sessions import store
     from .sessions.service import _num as num
@@ -778,7 +779,7 @@ def _reviewable() -> list[tuple[str, int, str]]:
         turns, at, path = int(num(m.get("turns"))), num(m.get("updated")), str(m.get("path") or "")
         if turns - int(seen.get(i) or 0) >= REVIEW_TURNS and now - REVIEW_DAYS * 86400 <= at <= now - REVIEW_IDLE_S \
                 and m.get("state") != "running" and m.get("source") not in ("agent", "cron") and not m.get("cron") \
-                and not agents.is_agent_path(path):
+                and not m.get("chat_member") and not agents.is_agent_path(path):
             out.append((at, i, turns, path))
     return [(i, turns, path) for _, i, turns, path in sorted(out, reverse=True)[:REVIEW_SESSIONS]]
 

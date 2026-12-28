@@ -292,7 +292,7 @@ def instructions(run: Run) -> str:
                 parts.append(f"<!-- {f} -->\n" + text)
     parts += [x for x in (spec.instructions, spec.system) if x]
     if not spec.ephemeral:
-        parts.append(skills.catalogue(cwd))
+        parts.append(skills.listed(spec, cwd))
         servers_of(run)
         parts.append(mcp_bridge.note(run.stale, run.eng.LABEL))
     return "\n\n".join(p.strip() for p in parts if p and p.strip())
@@ -674,6 +674,7 @@ def main(argv: list[str], eng) -> int:
     if not b:
         return fail(f"{eng.LABEL} is not installed: Settings -> Engine -> {eng.LABEL} -> Install "
                     f"(or `maxxing engines install {eng.ID}`).")
+    programs = own_home(eng, spec.session or tid) if spec.guest else []
     threads = Threads(eng.home() / "threads.json")
     thread = None
     if spec.ephemeral and spec.fork:          # a side question: the engine's thread of that Harness thread, copied
@@ -700,6 +701,8 @@ def main(argv: list[str], eng) -> int:
     run.box, err = sandbox.prepare(spec)
     if err:
         return fail(err)
+    if run.box.walls is not None:
+        run.box.walls["allow_read"] += programs
     relay = sandbox.make_relay(run.box, cwd)  # before its config: its MCP servers are pointed at it
     if spec.pc:
         run.trip = pc_run.Trip(spec.pc, eng.ID if hasattr(eng, "there") else f"{eng.ID}-{safe_name(tid)}", cwd)
@@ -881,7 +884,7 @@ def version_of(binary: str | None, env: dict[str, str] | None = None) -> str | N
     if key and key in _versions:
         return _versions[key]
     try:
-        out = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=30,
+        out = subprocess.run([binary, "--version"], capture_output=True, text=True, timeout=30, cwd="/",     # (not the turn's folder)
                              env=env or spawn.base_env()).stdout.strip()
     except (OSError, subprocess.SubprocessError):
         return None
@@ -892,6 +895,27 @@ def version_of(binary: str | None, env: dict[str, str] | None = None) -> str | N
             _versions.clear()
         _versions[key] = got
     return got
+
+
+PROGRAMS = ("npm", "node", "venv", "bin")          # of an engine's home: what is installed, nothing of a conversation
+
+
+def own_home(eng, session: str) -> list[str]:
+    """A member's sandbox: from here on, this process's engine lives in a home of its own (<state>/engines/<id>/guests/
+    <session>, removed with the conversation: sessions.service.drop_box). The shared one, which the walls let in, holds
+    every other conversation. -> the shared folders of its program, linked there.
+    shortcut: what a harness unpacks for itself (Copilot, 330 MB in cache/) is unpacked again for each of these
+    conversations; share it read only if members use that harness."""
+    shared = eng.home()
+    own = shared / "guests" / safe_name(session)
+    own.mkdir(parents=True, exist_ok=True, mode=0o700)
+    found = [shared / n for n in PROGRAMS if (shared / n).exists()]
+    for p in found:
+        if not (own / p.name).is_symlink():
+            (own / p.name).symlink_to(p)
+    eng.home = lambda: own
+    # an updated one is a link to where it was built (harness_update._use), and a virtualenv names that place
+    return [str(p) for p in found] + [str(p.resolve()) for p in found if p.is_symlink()]
 
 
 def thread_home(run: Run) -> Path:

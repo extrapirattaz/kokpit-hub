@@ -365,6 +365,8 @@ class TurnSpec:
     pc: dict = field(default_factory=dict)               # the harness runs on a computer of the owner (pc_run.py): {device,
     #                                      name, dir, argv, env: names of the variables it gets}; {} = on this server
     agent: bool = False                  # an agent's turn (its model may only use a key chosen for its provider)
+    guest: bool = False                  # a member's sandbox: nothing of the owner's folders reaches the model (skills,
+    #                                      CLAUDE.md, memory, settings, hooks, plugins)
 
     def to_json(self) -> dict:
         return asdict(self)

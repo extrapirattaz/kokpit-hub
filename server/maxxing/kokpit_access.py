@@ -424,8 +424,40 @@ def pair(code: str, device_name: str) -> str:
     return token
 
 
-def member_of(token: str | None) -> dict:
-    """The member behind a device token; refused when unknown, removed or paused."""
+def _let_in(c: sqlite3.Connection, row: sqlite3.Row, now: int) -> bool:
+    """Refused when paused, outside the allowed hours or out of time. -> this minute already counts in their day."""
+    if row["paused"] or _paused_all(c):
+        raise Refused(403, "paused", "The owner paused access")
+    if not in_hours(row["hours"], _clock(now)):
+        raise Refused(403, "outside_hours", f"Allowed hours: {row['hours']}")
+    # time of use: each minute with the page open or an answer running counts once
+    counted = c.execute("SELECT 1 FROM minutes WHERE member=? AND day=? AND minute=?",
+                        (row["id"], today(), now // 60)).fetchone()
+    if not counted and row["daily_minutes"] and _minutes(c, row["id"]) >= row["daily_minutes"]:
+        raise Refused(429, "time_limit", "Today's time is used up")
+    return bool(counted)
+
+
+def stopped(mid: str) -> str:
+    """Why the Work of a member may not go on now, "" = it may. Asked again before each turn (sessions/runner.py): a
+    message may have waited since it was let in, while the owner paused them or their tokens ran out."""
+    try:
+        with db() as c:
+            row = _require(c, mid)
+            _let_in(c, row, int(time.time()))
+            m = {**_member(row), "used_today": _used(c, mid)}
+        check(m, "tools")
+        tokens_left(m)
+    except Refused as e:
+        return e.message
+    except (sqlite3.Error, OSError) as e:                       # it cannot be known: no
+        return f"The rights of this person could not be read: {e}"
+    return ""
+
+
+def member_of(token: str | None, leaving: bool = False) -> dict:
+    """The member behind a device token; refused when unknown, removed or paused. `leaving`: only to close what is theirs,
+    which a pause or the end of their hours never prevents."""
     if not token:
         raise Refused(401, "auth_required", "Pair this device first")
     now = int(time.time())
@@ -436,17 +468,8 @@ def member_of(token: str | None) -> dict:
         row = _require(c, d["member"])
         if now - d["seen"] > SEEN_EVERY:
             c.execute("UPDATE devices SET seen=? WHERE id=?", (now, d["id"]))
-        if row["paused"] or _paused_all(c):
-            raise Refused(403, "paused", "The owner paused access")
-        if not in_hours(row["hours"], _clock(now)):
-            raise Refused(403, "outside_hours", f"Allowed hours: {row['hours']}")
-        # time of use: each minute with the page open or an answer running counts once
-        minute, day = now // 60, today()
-        counted = c.execute("SELECT 1 FROM minutes WHERE member=? AND day=? AND minute=?",
-                            (row["id"], day, minute)).fetchone()
-        if not counted and row["daily_minutes"] and _minutes(c, row["id"]) >= row["daily_minutes"]:
-            raise Refused(429, "time_limit", "Today's time is used up")
-        c.execute("INSERT OR IGNORE INTO minutes(member, day, minute) VALUES(?,?,?)", (row["id"], day, minute))
+        if not leaving and not _let_in(c, row, now):
+            c.execute("INSERT OR IGNORE INTO minutes(member, day, minute) VALUES(?,?,?)", (row["id"], today(), now // 60))
         m = _member(row)
         m["used_today"] = _used(c, m["id"])
         m["minutes_today"] = _minutes(c, m["id"])
@@ -485,6 +508,14 @@ def add_usage(mid: str, tokens: int) -> None:
         c.execute("INSERT INTO usage(member, day, tokens) VALUES(?,?,?) "
                   "ON CONFLICT(member, day) DO UPDATE SET tokens=tokens+excluded.tokens",
                   (mid, today(), max(int(tokens), 0)))
+
+
+def add_turn(meta: dict) -> int:
+    """What the sandbox of a member asked its model for since it was last counted (meta `metered`) goes in their day. -> all
+    of it so far."""
+    spent = kokpit_stats.spent(meta["id"])
+    add_usage(meta["chat_member"], spent - int(meta.get("metered") or 0))
+    return spent
 
 
 # ---- conversations: every query is filtered by member -------------------------------------------

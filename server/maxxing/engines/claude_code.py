@@ -344,6 +344,98 @@ def turn_settings(policy: C.Policy, cfg: dict) -> dict:
     return s
 
 
+# a member's sandbox: the owner's settings, hooks, plugins, skills, commands, CLAUDE.md and memory are not read
+# (Claude Code itself runs outside the walls: only its commands are inside; its folder is the conversation's own,
+# `own_folders`). Its tools are named one by one: WebFetch would
+# reach the home network, and whatever a later version adds is left out
+GUEST_ARGS = ["--setting-sources", "", "--disable-slash-commands", "--tools", "Bash,Read,Write,Edit,Glob,Grep,NotebookEdit,TodoWrite"]
+GUEST_NOTE = "You have no tool for the web: read a public page with a command (curl)."
+# an `@file` in a message is read by Claude Code itself, outside the walls and without asking: whatever no rule names
+GUEST_ENV = {f"CLAUDE_CODE_DISABLE_{x}": "1" for x in ("CLAUDE_MDS", "AUTO_MEMORY", "FILE_MENTIONS", "ATTACHMENTS")}
+
+
+SHARED_TMP = ("claude", "claude-host", "cc-daemon")     # /tmp/<name>-<uid>: one for all the conversations of this user
+GUEST_SHOWN = ("shell-snapshots", "session-env")        # what the commands read of Claude Code's folder
+
+
+def _short(text: str, n: int) -> str:
+    import hashlib
+    return hashlib.sha256(text.encode()).hexdigest()[:n]
+
+
+def own_tmp(session: str):
+    """The temporary folder of a walled conversation: /tmp/kk<this Kokpit>/<conversation>, 24 characters. Past 32, Claude Code
+    2.1.356 goes back to the folder all its conversations share without a word (its sockets would not fit)."""
+    from pathlib import Path
+    from maxxing import config
+    return Path("/tmp") / f"kk{_short(str(config.STATE), 6)}" / _short(session, 10)
+
+
+def _private(d) -> None:
+    """`d`, made here or already ours, closed to the others: /tmp is everyone's."""
+    import stat
+    d.mkdir(mode=0o700, exist_ok=True)
+    st = d.lstat()
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != _os.getuid():
+        raise PermissionError(f"{d} belongs to someone else")
+    if st.st_mode & 0o077:
+        d.chmod(0o700)
+
+
+def own_folders(spec: C.TurnSpec, env: dict, files: dict) -> None:
+    """The folders of its own that Claude Code gets for a turn with walls (`files`: its sandbox's file rules). Its usual
+    temporary folder holds what the commands of every conversation print, and the walls let it be written: a sandbox
+    would read the others there, and write what their model reads next. A member's conversation also has its own
+    Claude Code folder: nothing of the owner's is in it, and it goes with the conversation (sessions.service.drop_box)."""
+    import shutil
+    from pathlib import Path
+    from maxxing import config
+    from maxxing.engines import helper
+    name = spec.session or spec.thread
+    tmp = own_tmp(name)
+    _private(tmp.parent)
+    _private(tmp)
+    shared = [Path("/tmp") / f"{n}-{_os.getuid()}" for n in SHARED_TMP]
+    try:
+        shared[0].mkdir(mode=0o700, exist_ok=True)          # hidden only if it is there before the walls are
+    except OSError:
+        pass
+    env.update(CLAUDE_CODE_TMPDIR=str(tmp), TMPDIR=str(tmp))        # (the second one: where it goes when the first does not suit it)
+    files["denyRead"] = list(dict.fromkeys([*files["denyRead"], str(tmp.parent), *(str(p) for p in shared if p.is_dir())]))
+    files["allowRead"] = [*files["allowRead"], str(tmp)]
+    if spec.guest:
+        home = config.state_dir("engines") / ID / "guests" / helper.safe_name(name)
+        for d in GUEST_SHOWN:
+            (home / d).mkdir(mode=0o700, parents=True, exist_ok=True)
+        env.update(GUEST_ENV, CLAUDE_CONFIG_DIR=str(home))
+        before, kept = (d / "projects" / project_slug(_os.path.realpath(spec.cwd)) for d in (config.claude_dir(), home))
+        if before.is_dir() and not kept.exists():           # begun with Kokpit 1.2.0, in the owner's folder: goes on here
+            kept.parent.mkdir(mode=0o700, exist_ok=True)
+            shutil.move(before, kept)
+        files["allowRead"] += [str(home / d) for d in GUEST_SHOWN]
+
+
+def forget_folders(session: str) -> None:
+    """The temporary folder of a conversation that is gone."""
+    from maxxing import config
+    config.remove_tree(own_tmp(session))
+
+
+def sweep_folders(sessions: list[str]) -> None:
+    """Those of the conversations that are none of `sessions` (removed another way: the trash)."""
+    from maxxing import config
+    root, kept = own_tmp("").parent, {own_tmp(s).name for s in sessions}
+    for tmp in (root.iterdir() if root.is_dir() and not root.is_symlink() else []):
+        if tmp.name not in kept:
+            config.remove_tree(tmp)
+
+
+def forget_transcripts(cwd) -> None:
+    """What Claude Code kept of the conversations of a folder that was only theirs (it names it by its real path)."""
+    from maxxing import config
+    config.remove_tree(config.claude_dir() / "projects" / project_slug(_os.path.realpath(cwd)))
+
+
 def settings_args(settings: dict) -> list[str]:
     """`--settings` for a turn of Claude Code (policy_settings). One flag only."""
     text = _json.dumps(settings, separators=(",", ":"))
@@ -777,6 +869,9 @@ def native_rules(rule: str) -> list[str]:
 # Harness runs every schedule (crons.py, `maxxing cron` / `maxxing agents cron`): Claude Code's own fire only while
 # its process lives and expire after 7 days, so a turn never gets them (a daily agent made one that would stop)
 OWN_SCHEDULERS = ("CronCreate", "CronDelete", "CronList", "ScheduleWakeup", "RemoteTrigger")
+# They reach the other Claude Code conversations open on this computer, which act on what they are told with their own rights:
+# not from inside walls
+OWN_PEERS = ("ListAgents", "SendMessage")
 
 
 def _native_all(rules_: list[str]) -> list[str]:
@@ -1139,10 +1234,18 @@ class Driver(C.Engine):
         from maxxing import config, engines, providers
         cfg = config.load_config()
         b = [*engines.command(self.id), "-p", "--output-format", "stream-json", "--verbose"]
-        b += permission_args(spec.mode, spec.native)[0] + settings_args(turn_settings(spec.policy, cfg))
+        settings = turn_settings(spec.policy, cfg)
+        if spec.guest:                                   # both of its proxies: ours, which opens public sites only
+            from maxxing.engines import sandbox
+            port = sandbox.public_proxy()
+            settings["sandbox"]["network"].update(httpProxyPort=port, socksProxyPort=port)
+        env = self._env(spec.model, spec.env, spec.mode, spec.keys, spec.path, spec.agent)
+        if spec.policy.walled:
+            own_folders(spec, env, settings["sandbox"]["filesystem"])
+        b += permission_args(spec.mode, spec.native)[0] + settings_args(settings)
         # one flag only: Claude Code keeps the last of several
         b += ["--append-system-prompt", "\n\n".join(
-            x for x in ("" if cfg.get("background_agents") else FOREGROUND_AGENTS, spec.system) if x)]
+            x for x in ("" if cfg.get("background_agents") else FOREGROUND_AGENTS, spec.system, GUEST_NOTE if spec.guest else "") if x)]
         if spec.subagents:
             b += ["--agents", _json.dumps(spec.subagents, separators=(",", ":"), ensure_ascii=False)]
         b += ["--model", providers.cli_model(self.id, spec.model)] if spec.model else []
@@ -1150,18 +1253,19 @@ class Driver(C.Engine):
         if spec.tools_free:
             b += ["--allowedTools", ",".join(_native_all(spec.tools_free))]
         off = _native_all(spec.tools_off)
-        b += ["--disallowedTools", ",".join(off + [t for t in OWN_SCHEDULERS if t not in off])]
+        never = OWN_SCHEDULERS + (OWN_PEERS if spec.policy.walled else ())
+        b += ["--disallowedTools", ",".join(off + [t for t in never if t not in off])]
         if spec.budget_usd is not None:                  # Claude Code stops the turn itself once it is spent
             b += ["--max-budget-usd", _usd(spec.budget_usd)]
         for d in spec.add_dirs:
             b += ["--add-dir", d]
         b += ["--strict-mcp-config"] if spec.mcp_strict else []
+        b += GUEST_ARGS if spec.guest else []
         for f in spec.mcp_configs:
             b += ["--mcp-config", f]
         b += ["--permission-prompt-tool", spec.approval_tool] if spec.approval_tool else []
         b += ["--input-format", "stream-json"] if spec.stream else []
         b += ["--session-id", spec.thread] if spec.fresh else ["--resume", spec.thread]
-        env = self._env(spec.model, spec.env, spec.mode, spec.keys, spec.path, spec.agent)
         env.update({k: str(v) for k, v in spec.env.items() if k.startswith("MAXXING_")})
         window = compact_window_env(spec.compact_window)
         if window:

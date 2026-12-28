@@ -1,6 +1,11 @@
 """Stats mode: a relay between a harness (or a chat) and its local model server that times what goes through it.
 
-    python -I /path/to/maxxing/meter.py BASE DIR        prints the port it listens on, on 127.0.0.1
+    python -I /path/to/maxxing/meter.py BASE DIR [MODEL KEY]    prints the port it listens on, on 127.0.0.1
+
+With MODEL and KEY (a member's sandbox), it is also a gate: this model may be asked for words and described, and nothing else of the
+server (no model removed, downloaded or changed, no other one used or named, no address opened by the server itself), under this KEY only.
+What goes through is written again from what was understood, never copied: headers, path, model. It listens on a unix socket too ("PORT PATH"
+printed), which the walls of the sandbox let in.
 
 STDLIB ONLY, runs as a script (kokpit_stats.py starts it). Started only while `stats_mode` is on: by the turn runner for
 its session, and once by the server for the chats. An address is `http://127.0.0.1:PORT/KEY/<path of the model server>`;
@@ -21,13 +26,17 @@ import asyncio
 import json
 import os
 import re
+import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 from urllib.parse import urlsplit
 
 KEY_RE = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9_-]{0,99}\Z")
 ROUTES = ("/chat/completions", "/messages", "/responses", "/completions", "/api/chat", "/api/generate")
+# through a gate (the last one: the context window of a model of Ollama)
+ASKED = ("/v1/chat/completions", "/v1/messages", "/v1/messages/count_tokens", "/v1/responses", "/v1/completions", "/api/show")
 CALLS_MAX, KEYS_MAX = 200, 50
 HEAD_MAX, LINE_MAX = 256 * 1024, 4 * 1024 * 1024
 WRITE_S, ORPHAN_S = 0.5, 2.0
@@ -35,6 +44,11 @@ BODY_MAX = 512 * 1024 * 1024
 HOP = {"connection", "keep-alive", "proxy-connection", "accept-encoding", "host", "transfer-encoding", "content-length", "expect"}
 SUMS = ("in", "out", "cached", "reasoning", "ttft_ms", "gen_ms", "ms")
 CRLF = "\r\n"
+GATE_HEADERS = ("accept", "authorization", "x-api-key", "anthropic-version", "anthropic-beta")
+PICTURES = ("url", "image_url", "data")
+# never sent on by a gate: another model or adapter of the owner, a server to ask, an answer too long to be counted
+UNHEARD = {"model", "name", "models", "fallbacks", "draft_model", "adapters", "lora", "lora_path", "mcp_servers", "logprobs", "top_logprobs",
+           "n_probs"}
 
 
 def _num(v: object) -> int:
@@ -110,7 +124,7 @@ class Call:
             asked = {}
         heat = asked.get("temperature")
         self.ratio, self.t0, self.first, self.last, self.chunks = ratio, time.monotonic(), 0.0, 0.0, 0
-        self.held, self.mode = bytearray(), ""
+        self.held, self.mode, self.unread = bytearray(), "", 0
         self.row = {"at": time.time(), "end": None, "route": route.rsplit("/v1", 1)[-1][:40], "model": str(asked.get("model") or "")[:200],
                     "status": 0, "ttft_ms": None, "gen_ms": 0, "ms": 0, "in": 0, "out": 0, "cached": 0, "reasoning": 0, "exact": False,
                     "chars": 0, "messages": len(_list(asked.get("messages") or asked.get("input"))), "tools": len(_list(asked.get("tools"))),
@@ -123,6 +137,7 @@ class Call:
 
     def feed(self, data: bytes) -> None:
         if self.mode == "skip":
+            self.unread += len(data)
             return
         self.held += data
         if self.mode == "lines" and b"\n" in data:
@@ -131,6 +146,7 @@ class Call:
             for raw in whole:
                 self._event(raw)
         if len(self.held) > LINE_MAX:                                # an image, a line without end: not counted
+            self.unread = len(self.held)
             self.held.clear()
             self.mode = "skip"
 
@@ -195,7 +211,7 @@ class Book:
         self.total = {k: _num(_dict(old.get("total")).get(k)) for k in ("calls", *SUMS)}
 
     def end(self, call: Call) -> None:
-        row = call.done()
+        row = call.row
         self.live.remove(call)
         self.calls = [*self.calls, row][-CALLS_MAX:]
         self.total = {"calls": self.total["calls"] + 1, **{k: self.total[k] + (row[k] or 0) for k in SUMS}}
@@ -247,6 +263,8 @@ Headers = list[tuple[str, str]]
 
 async def _head(reader: asyncio.StreamReader) -> tuple[str, Headers]:
     first, *lines = (await reader.readuntil(b"\r\n\r\n"))[:-4].decode("latin-1").split(CRLF)
+    if any(c in x for x in (first, *lines) for c in "\r\n\0"):          # read as another request further on
+        raise ValueError("a broken header")
     return first, [(k.strip(), v.strip()) for k, _, v in (x.partition(":") for x in lines)]
 
 
@@ -274,14 +292,42 @@ async def _body(reader: asyncio.StreamReader, headers: Headers) -> bytes:
     return b"".join(out)
 
 
+def _opens(v: object, key: str = "") -> bool:
+    """A picture or a file given by its address: the model server would fetch it itself, from the owner's network. Whatever the
+    case of its name (a server in Go reads them all) and what is around it calls itself; only the arguments of a tool are words."""
+    if isinstance(v, str):
+        return bool(v) and key.lower().endswith("url") and not v.lower().startswith("data:")
+    if isinstance(v, list):
+        return any(_opens(x, key) for x in v)
+    return isinstance(v, dict) and any(_opens(x, k) for k, x in v.items() if not (k == "input" and v.get("type") == "tool_use"))
+
+
+def _about(body: bytes) -> int:
+    """The tokens of a request the server said nothing of: four bytes each, a picture for a thousand at most (where a server
+    looks at one: in the arguments of a tool, the same characters are words). All of it: what the server had kept is not known."""
+    def size(v: object, key: str = "", words: bool = False) -> int:
+        if isinstance(v, str):
+            n = len(v.encode("utf-8", "replace")) // 4 + 1
+            return min(n, 1000) if key in PICTURES and not words else n
+        if isinstance(v, list):
+            return sum(size(x, key, words) for x in v)
+        if not isinstance(v, dict):
+            return 1
+        return sum(size(k) + size(x, k, words or k == "tools" or v.get("type") == "tool_use") for k, x in v.items())
+    try:
+        return size(json.loads(body))
+    except (ValueError, RecursionError):
+        return len(body) // 4
+
+
 async def _until_gone(reader: asyncio.StreamReader) -> None:
     while await reader.read(65536):
         pass
 
 
 class Meter:
-    def __init__(self, base: str, folder: Path) -> None:
-        at = urlsplit(base)
+    def __init__(self, base: str, folder: Path, only: str = "", key: str = "", window: str = "") -> None:
+        at, self.only, self.key, self.window = urlsplit(base), only, key, window
         self.host, self.port, self.prefix, self.folder = at.hostname or "127.0.0.1", at.port or 80, at.path.rstrip("/"), folder
         self.books: dict[str, Book] = {}
         self.ratio: dict[str, float] = {}
@@ -315,20 +361,60 @@ class Meter:
         body = await _body(reader, headers)
         route = f"{self.prefix}/{path}"
         where = urlsplit(route).path
+        if self.only:
+            if key == self.key and method == "GET" and where == f"{self.prefix}/v1/models":
+                window = {"max_model_len": int(self.window)} if self.window else {}       # (providers.served_window)
+                said = json.dumps({"object": "list", "data": [{"id": self.only, "object": "model", **window}]}).encode()
+                writer.write(b"HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\nConnection: close\r\n\r\n%s"
+                             % (len(said), said))
+                return await writer.drain()
+            body = self.asked(where, body) if key == self.key and method == "POST" else b""
+            if not body:
+                writer.write(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                return await writer.drain()
+            route = where
+            headers = [("Content-Type", "application/json"), *((k, v) for k, v in headers if k.lower() in GATE_HEADERS)]
         if method != "POST" or not where.endswith(ROUTES):
             return await self._pass(reader, writer, method, route, headers, body, None)
         book, call = self.book(key), Call(where, body, self.ratio)
         book.live.append(call)
+        if self.only:                                                # seen at once, and read as soon as the turn ends
+            book.write()                                             # (kokpit_stats.spent)
         try:
             await self._pass(reader, writer, method, route, headers, body, call)
         finally:
+            row = call.done()
+            if self.only and row["status"] in (0, 200):              # cut, or a server that says nothing
+                row["in"], row["out"] = row["in"] or _about(body), max(row["out"], call.unread // 4)
             book.end(call)
+            if self.only:
+                book.write()
+
+    def asked(self, where: str, body: bytes) -> bytes:
+        """The request as it goes on through a gate, b"" = refused. Its model is the gate's, whatever the request says and
+        however it writes it (Ollama reads `Model` as `model`)."""
+        at = where.removeprefix(self.prefix)
+        try:
+            d = json.loads(body)
+            if at not in ASKED or not isinstance(d, dict) or d.get("model") != self.only:
+                return b""
+            tools = [t for k, v in d.items() if k.lower() == "tools" for t in _list(v) if isinstance(t, dict)]
+            if any(k.lower() == "server_url" for t in tools for k in t) or any(_opens(v, k) for k, v in d.items() if k.lower() != "tools"):
+                return b""
+            d = {**{k: v for k, v in d.items() if k.lower() not in UNHEARD}, "model": self.only}
+            if at.endswith("/completions") and d.get("stream"):      # else its tokens are not said
+                d["stream_options"] = {**_dict(d.get("stream_options")), "include_usage": True}
+            return json.dumps(d).encode()
+        except (ValueError, RecursionError):
+            return b""
 
     async def _pass(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, method: str, route: str, headers: Headers,
                     body: bytes, call: Call | None) -> None:
         try:
             up, to = await asyncio.open_connection(self.host, self.port, limit=HEAD_MAX)
         except OSError:                                              # as if the server had been asked: it does not answer
+            if call:
+                call.row["status"] = 502
             writer.write(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
             return await writer.drain()
         host = f"[{self.host}]" if ":" in self.host else self.host
@@ -381,14 +467,21 @@ class Meter:
                     return
 
 
-async def main(base: str, folder: str) -> None:
+async def main(base: str, folder: str, only: str = "", key: str = "", window: str = "") -> None:
     parent = os.getppid()
-    meter = Meter(base, Path(folder))
+    meter = Meter(base, Path(folder), only, key, window)
     server = await asyncio.start_server(meter.serve, "127.0.0.1", 0, limit=HEAD_MAX)
-    print(server.sockets[0].getsockname()[1], flush=True)
-    async with server:
-        await meter.keep(parent)
+    door = tempfile.mkdtemp(prefix="mx-mtr-") if only else ""
+    try:
+        if door:
+            await asyncio.start_unix_server(meter.serve, f"{door}/s", limit=HEAD_MAX)
+        print(server.sockets[0].getsockname()[1], door and f"{door}/s", flush=True)
+        async with server:
+            await meter.keep(parent)
+    finally:
+        if door:
+            shutil.rmtree(door, ignore_errors=True)
 
 
 if __name__ == "__main__":
-    asyncio.run(main(sys.argv[1], sys.argv[2]))
+    asyncio.run(main(*sys.argv[1:6]))

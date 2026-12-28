@@ -59,6 +59,8 @@ HARMLESS = ("subagent", "todo", "skill", "plan", "ask_user", "other")    # nothi
 PROXY_PORT = 3128
 PROXY_PORTS = {"CONNECT": {443}, "HTTP": {80}}   # what the proxy opens: HTTPS tunnels and plain HTTP, nothing else
 DENIED_MAX = 200                                 # host names kept for the error message
+_REQUEST = re.compile(rb"[A-Z]+ http://", re.I)      # of a client to its proxy; anything else is what it still uploads
+_INTERIM = re.compile(rb"\A(?:HTTP/1\.1 1\d\d.*?\r\n\r\n)+", re.S)
 HELLO_TIMEOUT = 30                               # seconds a client of the proxy or the relay has to send its request
 
 # Where a write outlives the turn and runs outside the sandbox (persistence): read only in EVERY walled sandbox, even
@@ -216,27 +218,55 @@ def host_allowed(host: str, domains: list[str]) -> bool:
     return False
 
 
-def _local_ip(addr: str) -> bool:
+def _local_ip(addr: str, public: bool = False) -> bool:
     """An address of the server itself (loopback, link-local, unspecified): the proxy runs in the server's network,
-    where it would open the services kept there."""
+    where it would open the services kept there. `public`: of the home network too."""
     import ipaddress
     try:
         ip = ipaddress.ip_address(addr.split("%", 1)[0])
     except ValueError:
         return False
     ip = getattr(ip, "ipv4_mapped", None) or ip
-    return ip.is_loopback or ip.is_link_local or ip.is_unspecified
+    if ip.version == 6 and ip in ipaddress.ip_network("64:ff9b::/96"):       # an IPv4 address written for a network in IPv6
+        ip = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+    return ip.is_loopback or ip.is_link_local or ip.is_unspecified or public and (
+        not ip.is_global or ip.is_multicast or getattr(ip, "is_site_local", False) or any(ip in n for n in _own_nets() if n.version == ip.version))
+
+
+HOME_V6 = 56                        # the part of an IPv6 address a home is given: its other networks begin the same
+
+
+def _own_nets(proc: str = "/proc/net") -> list:
+    """The networks this server is on, its own addresses included: at home, the machines there have public IPv6 addresses."""
+    import ipaddress
+    out = []
+
+    def read(name: str) -> list[list[str]]:
+        try:
+            with open(f"{proc}/{name}", encoding="ascii") as f:
+                return [line.split() for line in f]
+        except (OSError, ValueError):
+            return []
+    for x in read("if_inet6"):                               # address, interface, prefix length (hexadecimal), ...
+        out.append(ipaddress.IPv6Network((int(x[0], 16), min(int(x[2], 16), HOME_V6)), strict=False))
+    for x in read("route")[1:]:                              # interface, network, gateway, ..., mask: bytes in reverse
+        net, gate, mask = (int.from_bytes(bytes.fromhex(x[i])[::-1], "big") for i in (1, 2, 7))
+        if mask and not gate:
+            out.append(ipaddress.IPv4Network((net, mask.bit_count()), strict=False))
+    lines = read("fib_trie")                                 # an address alone on its line, then `/32 host LOCAL`
+    return out + [ipaddress.IPv4Network(a[1]) for a, b in zip(lines, lines[1:]) if a[0] == "|--" and b[:3] == ["/32", "host", "LOCAL"]]
 
 
 class Proxy:
-    """A CONNECT (and plain HTTP) proxy on a unix socket that lets only allowed host names through."""
+    """A CONNECT (and plain HTTP) proxy on a unix socket (`tcp`: on a port of the loopback) that lets only allowed host
+    names through. A host allowed by `*` alone is a public site: never a machine of the home network."""
 
-    def __init__(self, domains: list[str]):
-        self.domains = domains
+    def __init__(self, domains: list[str], tcp: bool = False):
+        self.domains, self.named = domains, [d for d in domains if d != "*"]
         self.dir = tempfile.mkdtemp(prefix="mx-sbx-")
         self.path = os.path.join(self.dir, "proxy.sock")
-        self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.bind(self.path)
+        self.sock = socket.socket(socket.AF_INET if tcp else socket.AF_UNIX, socket.SOCK_STREAM)
+        self.sock.bind(("127.0.0.1", 0) if tcp else self.path)
         self.sock.listen(64)
         self.denied: list[str] = []
         threading.Thread(target=self._serve, daemon=True).start()
@@ -278,7 +308,10 @@ class Proxy:
             else:                                           # http://host[:port]/path
                 hp = target.split("://", 1)[-1].split("/", 1)[0]
                 host, _, port = hp.rpartition(":") if ":" in hp.lstrip("[").split("]")[-1] else (hp, "", "80")
-                rest, ports = head, PROXY_PORTS["HTTP"]
+                # one request for each connection: the next one may be for another site
+                top, _, more = head.partition(b"\r\n\r\n")
+                kept = [x for x in top.split(b"\r\n") if x.split(b":")[0].strip().lower() not in (b"connection", b"proxy-connection", b"keep-alive")]
+                rest, ports = b"\r\n".join([*kept, b"Connection: close", b"", more]), PROXY_PORTS["HTTP"]
             host = host.strip("[]")
             if not host_allowed(host, self.domains) or not port.isdigit() or int(port) not in ports:
                 if len(self.denied) < DENIED_MAX and host not in self.denied:
@@ -288,13 +321,14 @@ class Proxy:
             # resolved once and checked BEFORE connecting (nothing reaches the server's own services, and a name that
             # changes its address between a check and the connection gains nothing): then that very address
             addrs = [a[4][0] for a in socket.getaddrinfo(host, int(port), type=socket.SOCK_STREAM)]
-            if not addrs or any(_local_ip(a) for a in addrs):
+            public = not host_allowed(host, self.named)
+            if not addrs or any(_local_ip(a, public) for a in addrs):
                 if len(self.denied) < DENIED_MAX and host not in self.denied:
                     self.denied.append(host)
                 c.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
                 return
             up = socket.create_connection((addrs[0], int(port)), timeout=30)
-            if _local_ip(up.getpeername()[0]):              # an allowed name that leads to the server itself
+            if _local_ip(up.getpeername()[0], public):              # an allowed name that leads to the server itself
                 up.close()
                 if len(self.denied) < DENIED_MAX and host not in self.denied:
                     self.denied.append(host)
@@ -305,15 +339,18 @@ class Proxy:
                 up.sendall(rest)
             else:
                 c.sendall(b"HTTP/1.1 200 Connection established\r\n\r\n")
-            socks = [c, up]
+            socks, answered = [c, up], False
             while True:
                 r, _, _ = select.select(socks, [], [], 300)
                 if not r:
                     break
                 for s in r:
                     data = s.recv(65536)
-                    if not data:
+                    if not data or answered and s is c and _REQUEST.match(data):    # another one, and the site did not close
                         return
+                    if rest and s is up and not answered:   # its answer has begun, past a `100 Continue`
+                        final = _INTERIM.sub(b"", data)
+                        answered = bool(final) and not final.startswith(b"HTTP/1.1 1")
                     (up if s is c else c).sendall(data)
         except (OSError, ValueError):
             pass
@@ -951,7 +988,10 @@ def make_relay(box: Box, cwd: str) -> CliRelay | None:
 
 def _hide(hidden: list[str]) -> list[str]:
     out: list[str] = []
-    for p in hidden:
+    real = {p: os.path.realpath(p) for p in hidden}          # (a link leads anywhere: only what is really under another
+    for p in hidden:                                         # goes with it, naming it would show that it exists)
+        if any(real[p].startswith(real[o].rstrip("/") + "/") for o in hidden):
+            continue
         if os.path.islink(p):                                # bwrap cannot mount over a link: hide what it points to
             p = os.path.realpath(p)
             if not os.path.exists(p):                        # a broken link: nothing behind it to read
@@ -1045,6 +1085,11 @@ def wrap(argv: list[str], cwd: str, env: dict[str, str], w: dict, own: list[str]
             env[k] = url
         env["NO_PROXY"] = env["no_proxy"] = "localhost,127.0.0.1"
         links.append((PROXY_PORT, proxy.path))
+        from maxxing import kokpit_stats
+        port, door = kokpit_stats.door()                     # a member's: its one local model, through its gate
+        if door:
+            b += ["--ro-bind", os.path.dirname(door), os.path.dirname(door)]
+            links.append((port, door))
     if relay is None:                                        # its `maxxing` commands run outside, as in Claude Code
         relay = _own_relay(turn_env, cwd, py, w, closers)
     if relay is not None:
@@ -1276,3 +1321,38 @@ def prepare(spec) -> tuple[Box, str]:
         return box, (f"The sandbox cannot run on this processor ({m}): its filter of local sockets is written for "
                      "x86-64 and ARM64 only, and Kokpit never runs a walled turn without it.")
     return box, ""
+
+
+PUBLIC_PROXY = "KOKPIT_PUBLIC_PROXY"         # its port, kept across kokpit-core (kokpit_turn.py)
+
+
+def public_proxy() -> int:
+    """The port of a proxy to the public sites only, for the sandbox Claude Code makes itself in a member's turn: its own
+    lets a command reach the server's services and the home network once every site is allowed (seen with 2.1.356). A
+    program of its own: the runner's process may be replaced while Claude Code works. It ends with the runner."""
+    import subprocess
+    import sys
+    from maxxing import config
+    port = os.environ.get(PUBLIC_PROXY, "")
+    if port.isdigit():
+        try:
+            socket.create_connection(("127.0.0.1", int(port)), timeout=1).close()
+            return int(port)
+        except OSError:
+            pass
+    p = subprocess.Popen([sys.executable, "-m", "maxxing.engines.sandbox"], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                         stderr=subprocess.DEVNULL, env={**os.environ, "PYTHONPATH": str(config.CODE / "server")})
+    with p.stdout:
+        said = p.stdout.readline(16).decode("ascii", "replace").strip()
+    if not said.isdigit():
+        raise RuntimeError("The network of the sandbox could not be limited")
+    os.environ[PUBLIC_PROXY] = said
+    return int(said)
+
+
+if __name__ == "__main__":
+    _parent, _proxy = os.getppid(), Proxy(["*"], tcp=True)
+    print(_proxy.sock.getsockname()[1], flush=True)
+    while os.getppid() == _parent:
+        time.sleep(2)
+    _proxy.close()

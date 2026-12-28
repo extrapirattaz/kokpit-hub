@@ -232,7 +232,7 @@ def _index_sessions(con: sqlite3.Connection) -> None:
         _seen.pop(key, None)
         m = store.read(sid)
         size = stamp[1][2] if stamp[1] else -1
-        if m is None or size < 0:                            # unreadable / no log: drop its rows
+        if m is None or size < 0 or m.get("chat_member"):    # unreadable / no log / a member's: drop its rows
             alive.discard(key)
             _seen[key] = ("skip", stamp)                     # and do not read its meta again until a file changes
             continue

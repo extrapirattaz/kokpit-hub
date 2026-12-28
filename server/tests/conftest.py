@@ -9,6 +9,7 @@ import stat
 import tempfile
 import time
 from pathlib import Path
+from shutil import rmtree
 from typing import Callable, Iterator
 
 import pytest
@@ -109,8 +110,8 @@ FAKE_CLAUDE = Path(__file__).resolve().parent / "fake_claude.py"
 
 
 @pytest.fixture
-def mx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
-    """Fresh state/workspace/files_root for one test; returns their paths."""
+def mx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[dict]:
+    """Fresh state/workspace/files_root for one test; gives their paths."""
     state, ws, files = tmp_path / "state", tmp_path / "ws", tmp_path / "files"
     for d in (state, ws, files):
         d.mkdir()
@@ -125,7 +126,9 @@ def mx(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> dict:
     monkeypatch.setenv("MAXXING_WARM_IDLE_S", "0")     # a new Claude per message (tests/test_warm.py keeps it)
     # upload_min_free_mb 0: tmp_path often sits on a small tmpfs; tests/test_uploads.py covers the reserve
     config.save_config({"workspace": str(ws), "files_root": str(files), "upload_min_free_mb": 0})
-    return {"state": state, "ws": ws, "files": files, "tmp": tmp_path, "fake_dir": tmp_path / "fake-claude"}
+    yield {"state": state, "ws": ws, "files": files, "tmp": tmp_path, "fake_dir": tmp_path / "fake-claude"}
+    from maxxing.engines import claude_code
+    rmtree(claude_code.own_tmp("").parent, ignore_errors=True)      # outside `tmp`: a socket's path must be short
 
 
 @pytest.fixture(autouse=True)

@@ -5,6 +5,77 @@ Private, technical counterpart of `CHANGELOG.md`. `CHANGELOG.md` is **public**: 
 `maxxing update`. This file is for us: API, data formats, migrations, internals, gotchas. It is never
 shown in the product. Newest first, same version headings as `CHANGELOG.md`.
 
+## 1.2.1 - 2026-12-28
+
+A member's sandbox (meta `chat_member`) got the owner's MCP servers (`mcp_bridge.servers` adds them all unless `mcp_strict`; they
+run outside the walls), devices, contacts, memory and skills. Four ways out of any sandbox are closed too.
+
+- `engines.command`: `python -P`. A helper starts in the folder of the turn, before it makes the walls, and `-m` put that folder first
+  on `sys.path`: a `json.py` or a `maxxing/` written by a turn was imported by the next one, outside. `helper.version_of` runs in `/`.
+- Claude Code: `OWN_PEERS` (`ListAgents`, `SendMessage`) are disallowed in a walled turn. They reach the other Claude Code
+  processes of the same user, kept open between two messages (`WARM_IDLE_S`), which start a turn on what they are told.
+- `service._into_box` follows no link of the sandbox when it copies an attachment.
+- `claude_code.own_folders`: every walled turn of Claude Code has a temporary folder of its own (`CLAUDE_CODE_TMPDIR` and `TMPDIR` =
+  `/tmp/kk<state>/<conversation>`), and the one all its conversations share (`/tmp/claude-<uid>`: `tasks/*.output`, writable from
+  inside the walls) is hidden. **Keep that path under 32 characters**: past it, 2.1.356 goes back to the shared folder without a word
+  and mounts it writable. Removed by `drop_box`, `delete_session` and, nightly, `sweep_boxes`.
+
+- `TurnSpec.guest`, set by the runner for a `chat_member`: strict MCP list, no browser nor devices, no `upper_memory`, `about_note`,
+  recall or cron notes. `skills.listed(spec, cwd, dirs)` replaces the direct calls to `skills.catalogue` in the drivers.
+- Claude Code runs outside the walls (`sandbox: native`): a guest turn gets `--setting-sources "" --disable-slash-commands`, a list
+  of tools (`--tools`: no `WebFetch`, which leaves by the process itself and reaches the home network, nor what a later version adds),
+  `CLAUDE_CODE_DISABLE_CLAUDE_MDS` and `CLAUDE_CODE_DISABLE_AUTO_MEMORY`. Checked on 2.1.356 against a fake API: the owner's CLAUDE.md,
+  skills, commands and hooks no longer reach the request. An `@file` typed by the member is read by Claude Code itself and asks
+  nobody: `CLAUDE_CODE_DISABLE_FILE_MENTIONS` (and `_ATTACHMENTS`), and the deny rules below for what they name.
+- `agent_guard.temp_policy(box, guest=True)`: the commands see neither the home folder, the workspace, the state, `/tmp` nor `/var/tmp`,
+  hidden as a whole; only the programs named in `GUEST_BACK`, `READ_BACK` and `TOOLS` come back (`_guest_walls`). `guest_path` adds to
+  their `PATH` where the links of `~/.local/bin` lead, that folder being hidden. The file tools of
+  Claude Code are outside the walls: `home_wall()`, the skills, `.gitconfig` and the entries of `DISKS` (but the folders Kokpit works
+  in, `_around`) are denied to them one by one, and what is in no rule is refused, since a guest turn has no approval tool.
+  `network=["*"]`.
+- A guest turn of Claude Code has a `CLAUDE_CONFIG_DIR` of its own, `<state>/engines/claude-code/guests/<session>`: its transcript goes
+  with the conversation (one begun with 1.2.0 is moved there). `delete_session(forever=True)` removes the transcript of the owner's own
+  Chat with tools as well. Claude Code names these folders by the real path: `_make_box` and `project_slug` get it, were the workspace a link.
+- `helper.own_home`: in a guest turn the helper replaces its engine's `home()` with `<state>/engines/<id>/guests/<session>` (its
+  programs linked, let in read only, also where `harness_update._use` built them). The shared home, which `_own_mounts` binds back over the hidden state, holds the threads of
+  everybody (`codex-home/sessions`, `home/data`, `homes/*`). `service.drop_box` removes it.
+- `sandbox.Proxy`: a host allowed by `*` alone must have a public address (`ip.is_global`) that is not on a network of this server
+  (`_own_nets`, from `/proc/net`: at home each machine has a public IPv6 address; none on a Mac). `sandbox.public_proxy()` runs one on a
+  loopback port for Claude Code's own sandbox (`network.httpProxyPort`, `socksProxyPort`): checked on 2.1.356, its proxy lets a
+  command reach `127.0.0.1` and the home network once `WebFetch(domain:*)` is allowed.
+- `kokpit_stats.gate(sid, model)`: the local model of a guest turn is behind a relay of its own (`meter.py BASE DIR MODEL KEY`), stats
+  mode or not: `POST` on the chat routes and `/api/show` with that model, under the key of the session, else 403. `wrap()` lets its unix socket in the walls.
+  The gate writes each request again from what it understood (`Meter.asked`): five headers, the path without its query, a body whose only
+  `model` is its own (Ollama reads `Model` as `model`). A bare CR or LF in a header closes the connection: it was a second request for
+  Ollama. An address is refused under any name that ends with `url`, whatever its case and the `type` of what holds it (the model
+  server would open it); only the `input` of a `tool_use` is words. The fields of `UNHEARD` do not go on: other models, adapters, MCP
+  servers, `logprobs` (an answer too long to be counted). It answers `GET /v1/models` itself, with the window of its model, read by `gate` before.
+  A model that is not local, or behind https, is refused ("This model cannot be used in a sandbox").
+- Their tokens come from that relay (`kokpit_stats.spent`, `kokpit_access.add_turn`: read and written, cache left out), counted before
+  `turns` moves (`service.stop` waits for it, then the figures go with the conversation) and in `delete_session` for a killed turn; `POST /kokpit/api/tools` answers 429 past the limit. shortcut: a turn started under the limit runs to its end.
+  A stream is asked for its usage (`include_usage`); without any, the request is estimated (`meter._about`): a stopped answer on
+  `/v1/chat/completions` counts its whole conversation, since nothing says what the server had kept.
+- `kokpit_access.stopped(member)` is asked again before each turn of a member (`Runner._take`): paused, outside the hours, option off,
+  over the limit, removed, or unreadable, their queue is emptied. `_tools_end` stops what is running when the owner changes a person, pauses
+  everybody or removes someone (then the sandboxes go), all at once. `_member_room`: 409 `busy` while an answer is written, `MEMBER_BOXES`
+  at most. `_given`: the answer is there and only commands left in the background run (a web server never ends): no `busy`, the next
+  message goes to that sandbox, or stops them when it opens another; `_tools_sweep` drops such a sandbox too after `TOOLS_STALE_S`.
+  `service.answered` reads the journal back: the end of such a command wakes the engine, and an `auto` result answers nobody.
+  `GET .../tools/{sid}` and `talk-tools/{sid}` say it as `given`. `_tools_end` and a send of the same person exclude each other
+  (`_member_sending`): a second send is refused at once, never waited for.
+  `service.last_asked`: a long conversation is summarized after its answer, and the page showed the summary instead.
+  `service.stop` ends at once when a kept process had not taken the message yet: nobody would have ended that turn.
+- `delete_session(forever=True)` marks the session `closing` first: a message sent meanwhile gets 404 (`_enqueue`). It ran for a
+  conversation that was gone, out of reach of the pause and of the limit. A runner without its session starts no turn.
+- `delete_session` removes the box before it counts the last tokens, and counting never stops it (a disk filled by the box).
+  `config.remove_tree` also removes what a command made read-only. A member closes a sandbox whatever the hour (`member_of(leaving=True)`).
+- `sandbox._hide` compares real paths: a link in a hidden folder that leads out of it is hidden where it leads. `sandbox.Proxy` asks a
+  plain `http://` site to close after its answer, and closes itself if it does not: the next request of the connection went to that
+  same site.
+- The owner's `~/.cargo/credentials*` are hidden from every sandbox.
+- `service.list_sessions` leaves the `chat_tools` sessions out unless `tools=True`; `is_human` (Telegram, messaging) too.
+  `memory_review._reviewable` and the search index leave a member's out; `_mcp_after` learns nothing from them.
+
 ## 1.2.0 - 2026-12-26
 
 Unified chat and project navigation, temporary conversation workspaces, adviser migration and per-model scheduling. Keep legacy deep links and existing account state.

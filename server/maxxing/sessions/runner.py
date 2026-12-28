@@ -562,8 +562,17 @@ class Runner:
             except KeyError:                           # deleted
                 return None
 
-    def _take(self, m: dict, q: list, cfg: dict, now: float) -> dict:
-        """Pop the queue head (under the session lock), with the summary turn first when the return is worth it."""
+    def _take(self, m: dict, q: list, cfg: dict, now: float) -> dict | None:
+        """Pop the queue head (under the session lock), with the summary turn first when the return is worth it. None: a
+        member whose Work may not go on any more, nothing they left waiting runs."""
+        if m.get("chat_member"):
+            from maxxing import kokpit_access
+            if why := kokpit_access.stopped(m["chat_member"]):
+                m.update(queue=[], pid=None, state="error", error=why)
+                for k in ("warm_until", "runner_caps", "turn_id", "turn_refs"):
+                    m.pop(k, None)
+                self.note(why, "error")
+                return None
         window = store.window_for(m, cfg)              # thresholds follow the model: 300k is out of reach on 200k
         smart = resume.candidate(m, q[0], cfg, now, window)
         m.pop("warm_until", None)
@@ -612,6 +621,8 @@ class Runner:
         return item
 
     def _crash(self, e: Exception) -> None:
+        if not store.meta_path(self.sid).exists():     # deleted: its journal does not come back
+            return
         try:
             self.note(f"Runner error: {e}"[:500], "error")
             with store.edit(self.sid) as m:
@@ -627,7 +638,9 @@ class Runner:
         handed = self.keep_proc                        # the previous turn left its process to this item
         self.keep_proc = False                         # set again only when this turn hands its process over
         kokpit_stats.direct()
-        meta = store.read(self.sid) or {}
+        meta = store.read(self.sid)
+        if meta is None:                               # deleted since: never a turn without its walls
+            raise KeyError(self.sid)
         cfg = config.session_config(config.load_config(), meta.get("path"))   # Jarvis: its own compaction
         kind = item.get("kind") or "user"
         voices = [v for v in item.get("voice") or [] if isinstance(v, dict) and v.get("path")]
@@ -719,9 +732,10 @@ class Runner:
                 self._record(Attempt(rc=1, stderr=err), item)
                 return err
             topic = agents.topic_of(meta.get("path") or "") if agent else str(meta.get("path") or "")
-            policy = policy.merged(agent_guard.temp_policy(cwd) if meta.get("temp_box")
+            policy = policy.merged(agent_guard.temp_policy(cwd, bool(meta.get("chat_member"))) if meta.get("temp_box")
                                    else agent_guard.topic_policy(topic, cwd))
-            if engines.caps(eng)["sandbox"] == "native":    # Harness' own sandbox: nothing is retried outside
+            # (Harness' own sandbox: nothing is retried outside; a member's: what leaves it is refused, the owner is asked nothing)
+            if engines.caps(eng)["sandbox"] == "native" and not meta.get("chat_member"):
                 approval = approval_config(self.sid, "", cfg.get("approval_timeout_s"))
         if agent.get("sandbox"):                        # Claude Code's sandbox; never bypass (domains not enforced)
             from maxxing import agent_guard
@@ -799,21 +813,26 @@ class Runner:
         self.driver = engines.driver(eng)
         self.raw_log = config.int_setting(cfg, "engine_raw_log_days") > 0
         catch = self._switch_thread(meta, self.thread, log_start)
-        mcp_plan = mcp_auto.plan(self.sid, cfg, meta, cwd, item.get("text") or "")   # MCP servers this turn needs
+        # a member's sandbox: nothing of the owner's is given to it (their MCP servers, KNO among them, run outside the
+        # walls; their devices, contacts, habits)
+        guest = bool(meta.get("chat_member"))
+        mcp_plan = mcp_auto.NO_PLAN if guest \
+            else mcp_auto.plan(self.sid, cfg, meta, cwd, item.get("text") or "")   # MCP servers this turn needs
         copy = _copy_note(meta, cwd)
         free = list(agent.get("tools_free") or [])      # tools that never ask in this turn
         # a process kept from the previous turn (steer, warm) still sends the tokens it was given: the same ones
         kept = self.proc_tokens if handed and self.proc is not None and self.proc.alive() else {}
-        web = browser_config(self.sid, str(meta.get("path") or ""), agent, free, kept.get("web")) if not plan else ""
+        web = browser_config(self.sid, str(meta.get("path") or ""), agent, free, kept.get("web")) \
+            if not (plan or guest) else ""
         # the owner's computer or phone: pre-allowed only where everything is (bypass) or for an agent's own runs
         # (the owner gave it the device); a stricter topic mode asks or refuses as it does for commands
         strict = mode != "bypass" and (not agent or bool(agent.get("manager")))
         dev = devices_config(self.sid, str(meta.get("path") or ""), agent, free, kept.get("dev"), ask=strict) \
-            if not plan else ""
+            if not (plan or guest) else ""
         self.proc_tokens = _turn_tokens(self.sid, web, dev)
         kokpit_memory.before_turn(cwd, cfg.get("workspace") or "", cfg)
         # the levels above: given with the turn unless the engine reads them itself
-        memory = spawn.upper_memory(cwd, cfg.get("workspace") or "", self.driver.loads_upper_memory(cwd))
+        memory = "" if guest else spawn.upper_memory(cwd, cfg.get("workspace") or "", self.driver.loads_upper_memory(cwd))
         if self.remote:                                 # that folder has no CLAUDE.md nor memory: given with the turn,
             memory = "\n\n".join(x for x in (                 # and Harness's MCP servers stay on this server
                 remote_run.context(cwd, cfg.get("workspace") or ""),
@@ -843,6 +862,8 @@ class Runner:
             web = dev = ""
         env = {str(k): str(v) for k, v in (meta.get("env") or {}).items()}
         env["MAXXING_SESSION"] = self.sid               # `maxxing mcp load` run by the turn finds its session
+        if guest:
+            env["PATH"] = agent_guard.guest_path(spawn.base_env()["PATH"])
         if copy:                                        # a separate copy: its folder and its own ports
             wt = meta["worktree"]
             env["MAXXING_COPY_PATH"] = str(wt.get("path") or "")
@@ -855,11 +876,11 @@ class Runner:
             hint = "\n\n".join(x for x in (mcp.hint, spawn.CRON_SILENT if item.get("silent_ok") else "", copy,
                                            memory) if x)
             eph = bool(meta.get("chat_tools"))         # an ephemeral Chat: nothing told to keep notes anywhere
-            system = "\n\n".join(x for x in ("" if pc else spawn.RECALL, spawn.LANGUAGE,
+            system = "\n\n".join(x for x in ("" if pc or guest else spawn.RECALL, spawn.LANGUAGE,
                                              "" if eph or agent or plan or meta.get("temp_box") else spawn.INSTALLS.format(
                                                  how="the kokpit_extensions tool:" if pc else "`maxxing`"),
                                              "" if eph else kokpit_memory.note(cfg, engines.caps(eng)["mcp"]),
-                                             kokpit_memory.auto_note(cfg) if not agent else "",
+                                             kokpit_memory.auto_note(cfg) if not (agent or guest) else "",
                                              "" if eph else kokpit_memory.who_note(
                                                  cfg, str(model), self.sid, str(meta.get("title") or ""),
                                                  f"agent {agent.get('name') or ''}".strip() if agent
@@ -868,24 +889,24 @@ class Runner:
                                              kokpit_projects.note_of(str(meta.get("path") or "")),
                                              # a local model only: the owner's contacts never leave the network
                                              kokpit_memory.about_note(cfg) if engines.is_local(str(model))
-                                             else "",
+                                             and not guest else "",
                                              BOX_NOTE.format(box=meta["temp_box"]) if meta.get("temp_box") else "",
                                              agent.get("system_note"), hint,
                                              BROWSER_NOTE.format(tools=self.driver.mcp_tools(BROWSER_MCP)) if web
                                              else "", DEVICES_NOTE.format(tools=self.driver.mcp_tools(DEVICES_MCP))
-                                             if dev else "", share_note(agent)) if x)
+                                             if dev else "", "" if guest else share_note(agent)) if x)
             return C.TurnSpec(
                 session=self.sid, cwd=cwd, path=str(meta.get("path") or ""), thread=thread, fresh=new, model=model,
                 effort=effort if effort in spawn.EFFORTS and effort in engines.caps(eng)["effort"] else "",
                 mode=spawn.engine_mode(mode), native=native["id"] if native else "", system=system, subagents=subagents,
-                mcp_configs=[f for f in (*mcp.files, approval, web, dev) if f], mcp_strict=mcp.strict,
+                mcp_configs=[f for f in (*mcp.files, approval, web, dev) if f], mcp_strict=mcp.strict or guest, guest=guest,
                 approval_tool=approval_mcp.PROMPT_TOOL if approval else "",
                 tools_free=free, tools_off=list(agent.get("tools_off") or []), budget_usd=budget,
                 add_dirs=list(agent.get("add_dirs") or []),
                 subagent_model=subagent_model(agent, cfg, model), compact_window=(None if cfg.get("auto_compact_own") else kokpit_window.threshold(model))
                 or max(config.int_setting(cfg, "auto_compact_tokens"), 0) or None,
                 stream=STREAM_INPUT, policy=policy, env=env, pc=pc, keys=agent.get("keys") if agent
-                else [] if meta.get("temp_box") or meta.get("chat_member") else None,   # a sandbox: no owner key
+                else [] if meta.get("temp_box") or guest else None,   # a sandbox: no owner key
                 agent=bool(agent))
         if self.remote:                                 # nothing of this server's MCP or folders goes there
             here = spec_of
@@ -913,7 +934,12 @@ class Runner:
         acct = accounts.active_id(eng)                 # a process kept from before a switch still has the old account
         # and its engine: two engines never share a process; nor the address of its model (stats mode); and what was
         # installed since it started (a plugin, a skill, an MCP server) is only there for a new one
-        who = "\0".join((acct, self.thread, kokpit_stats.measure(self.sid, model, bool(self.remote)), kokpit_extensions.fingerprint(cwd)))
+        try:
+            relay = kokpit_stats.gate(self.sid, model) if guest else kokpit_stats.measure(self.sid, model, bool(self.remote))
+        except RuntimeError as e:
+            self._record(Attempt(rc=1, stderr=str(e)), item)
+            return str(e)
+        who = "\0".join((acct, self.thread, relay, kokpit_extensions.fingerprint(cwd)))
         live = self.proc
         launch = same(spec) + who + json.dumps(self.remote, sort_keys=True, default=str)   # (a topic moved)
         core = (same(spec_of(mcp_auto.NO_PLAN)) + who, bool(cfg.get("mcp_auto")))
@@ -1151,6 +1177,8 @@ class Runner:
         """Remembers the MCP servers the topic used and the claude.ai connectors seen; when the turn asked for a
         server it was not given (`maxxing mcp load`), queues a continuation first - at most CONTINUE_MAX in a row."""
         try:
+            if meta.get("chat_member"):
+                return                                 # given none of the owner's: nothing to learn from
             if a.mcp_used:
                 mcp_auto.record_used(str(meta.get("path") or ""), a.mcp_used)
             if not mcp_plan.strict and a.connectors is not None:   # a full list only when nothing was restricted
@@ -1757,6 +1785,9 @@ class Runner:
                 self.driver.record_auth(True, None, res.get("expires_at"))
         cost = a.turn_cost
         from maxxing.sessions.service import _num               # lazy: service imports this module
+        before = store.read(self.sid) or {}
+        if before.get("chat_member"):                  # first: once `turns` moves, the conversation may be deleted
+            self._count(before)
         with store.edit(self.sid) as m:
             if a.thread_total is not None and a.csid:
                 m["thread_cost"] = {"csid": a.csid, "total": a.thread_total}
@@ -1793,6 +1824,15 @@ class Runner:
             if m.get("cron") and m.get("source") != "agent" and err is None and not m.get("queue"):
                 m["archived"] = True                   # successful cron sessions fold away (an agent's stay listed)
         return err
+
+    def _count(self, m: dict) -> None:
+        """The tokens of a member's turn go in their day, like their chats': from its relay (kokpit_stats.gate), so also
+        when it was stopped, or when a command asked the model itself."""
+        from maxxing import kokpit_access
+        try:
+            store.update(self.sid, metered=kokpit_access.add_turn(m))
+        except Exception as e:  # noqa: BLE001 - the answer is there already
+            self.note(f"The tokens of this turn could not be counted: {e}"[:300], "warn")
 
     # ---- compact / handoff ---------------------------------------------------------------
     def _post(self, item: dict, a: Attempt, err: str | None) -> None:
@@ -1837,7 +1877,6 @@ class Runner:
             shutil.copytree(old, new, symlinks=True, dirs_exist_ok=True,     # what the continuation already has wins
                             copy_function=lambda s, d: d if os.path.lexists(d) else shutil.copy2(s, d))
         except (OSError, shutil.Error):
-            log.exception("copying the sandbox of %s failed", self.sid)
             self.note("Some files of the sandbox could not be copied to the continuation: they are still in this "
                       "conversation.", "warn")
 

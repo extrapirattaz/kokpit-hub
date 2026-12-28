@@ -709,7 +709,7 @@ def test_an_unreadable_codex_record_then_resume_does_not_bill_the_whole_thread(c
     t.thread, t.record, t.before, t.said_calls = CX_THREAD, None, codex._zero(), 0
     t.spec = types.SimpleNamespace(ephemeral=False)
     t.acct, t.reported, t.ncalls = threading.Lock(), None, 0
-    t.real_model, t.window, t.ctx, t.spent = "gpt-6-luna", 0, {}, []
+    t.model, t.real_model, t.window, t.ctx, t.spent = "openai/gpt-6-luna", "gpt-6-luna", 0, {}, []
     t.spend = t.spent.append
     fails, read = [OSError("busy")], codex.rollout
 
@@ -741,7 +741,7 @@ def test_a_resumed_codex_turn_reported_before_its_record_moved_is_not_free(cx_ro
     t.thread, t.record, t.before, t.said_calls, t.start_calls = CX_THREAD, None, codex._zero(), 0, 0
     t.spec = types.SimpleNamespace(ephemeral=False)
     t.acct, t.reported, t.ncalls, t.finished = threading.Lock(), None, 0, False
-    t.real_model, t.window, t.ctx, t.spent = "gpt-6-luna", 0, {}, []
+    t.model, t.real_model, t.window, t.ctx, t.spent = "openai/gpt-6-luna", "gpt-6-luna", 0, {}, []
     t.spend = t.spent.append
     t._watch(CX_THREAD)
     t.on({"type": "turn.completed", "usage": {"input_tokens": 300, "cached_input_tokens": 0, "output_tokens": 20}})

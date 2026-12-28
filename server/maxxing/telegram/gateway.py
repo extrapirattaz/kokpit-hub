@@ -662,8 +662,8 @@ def _note_set(key: str, value: list | None) -> None:
 
 
 def is_human(s: dict) -> bool:
-    """Sessions mirrored on Telegram: not started by a scheduled job."""
-    return s.get("source") != "cron" and not s.get("cron")
+    """Sessions mirrored on Telegram: not started by a scheduled job, nor an ephemeral Chat (a member's, or kept nowhere)."""
+    return s.get("source") != "cron" and not s.get("cron") and not s.get("chat_tools")
 
 
 def topic_name(path: str) -> str:

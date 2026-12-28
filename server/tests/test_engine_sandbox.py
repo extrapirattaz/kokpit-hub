@@ -645,6 +645,119 @@ def test_slow_clients_of_the_proxy_and_the_relay_do_not_keep_a_thread(tmp_path, 
         r.close()
 
 
+def test_the_public_addresses_of_the_home_are_no_public_sites(tmp_path, monkeypatch):
+    """At home, with IPv6, each machine has an address that the whole Internet could name."""
+    (tmp_path / "if_inet6").write_text("00000000000000000000000000000001 01 80 10 80       lo\n"
+                                       "2a010e0a12345600021122fffe334455 02 40 00 00     eth0\n")
+    (tmp_path / "route").write_text("Iface Destination Gateway Flags RefCnt Use Metric Mask MTU Window IRTT\n"
+                                    "eth0 00000000 0100A8C0 0003 0 0 0 00000000 0 0 0\n"
+                                    "eth1 0071CB08 00000000 0001 0 0 0 00FFFFFF 0 0 0\n")
+    (tmp_path / "fib_trie").write_text("Main:\n  +-- 0.0.0.0/0 3 0 5\n     |-- 9.9.9.10\n        /32 host LOCAL\n"
+                                       "     |-- 9.9.9.11\n        /32 link BROADCAST\n")
+    read = sandbox._own_nets
+    monkeypatch.setattr(sandbox, "_own_nets", lambda: read(str(tmp_path)))
+    for home in ("2a01:e0a:1234:5600:211:22ff:fe33:4455", "2a01:e0a:1234:5600::1", "2a01:e0a:1234:5601::9", "8.203.113.7", "9.9.9.10",
+                 "::ffff:9.9.9.10", "192.168.1.9", "::1", "64:ff9b::c0a8:101", "fec0::1", "ff02::1", "224.0.0.1"):
+        assert sandbox._local_ip(home, public=True), home
+    for site in ("2a01:e0a:1234:5700::1", "2606:4700::1111", "8.8.8.8", "9.9.9.11", "64:ff9b::808:808"):
+        assert not sandbox._local_ip(site, public=True), site
+    assert not sandbox._local_ip("8.203.113.7")                             # a site the owner named: their choice
+    assert read(str(tmp_path / "none")) == []                  # (a Mac has none of these files)
+
+
+def test_a_hidden_folder_says_nothing_of_what_it_holds(tmp_path):
+    (tmp_path / "home" / "Letters").mkdir(parents=True)
+    home = str(tmp_path / "home")
+    assert sandbox._hide([home + "/Letters", home, str(tmp_path / "home2")])[:2] == ["--tmpfs", home]
+    assert home + "/Letters" not in sandbox._hide([home + "/Letters", home])
+    disk = tmp_path / "disk"                                                # a link in it leads out of it: hidden there too
+    disk.mkdir()
+    (tmp_path / "home" / "Photos").symlink_to(disk)
+    (tmp_path / "home" / "Again").symlink_to(tmp_path / "home" / "Letters")
+    assert sandbox._hide([home, home + "/Photos", home + "/Again"]) == ["--tmpfs", home, "--tmpfs", str(disk)]
+
+
+def test_the_proxy_never_sends_a_request_to_the_site_of_the_one_before(monkeypatch):
+    import http.server
+    import threading
+
+    class H(http.server.BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def do_POST(self):
+            said = json.dumps([self.headers["Host"], self.headers.get_all("Connection"), self.rfile.read(int(self.headers["Content-Length"])).decode()])
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(said)))
+            self.end_headers()
+            self.wfile.write(said.encode())
+
+        def log_message(self, *a):
+            pass
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    monkeypatch.setattr(sandbox, "PROXY_PORTS", {"CONNECT": set(), "HTTP": {srv.server_port}})
+    monkeypatch.setattr(sandbox, "_local_ip", lambda a, public=False: False)
+    p = sandbox.Proxy(["127.0.0.1"])
+    try:
+        c = socket.socket(socket.AF_UNIX)
+        c.settimeout(10)
+        c.connect(p.path)
+        one = (f"POST http://127.0.0.1:{srv.server_port}/ HTTP/1.1\r\nHost: one.test\r\nProxy-Connection: Keep-Alive\r\n"
+               "connection: keep-alive\r\nContent-Length: 4\r\n\r\nbody")
+        c.sendall(one.encode())
+        out = b""
+        while part := c.recv(65536):                                        # closed after its answer: the next one asks again
+            out += part
+        assert json.loads(out.rpartition(b"\r\n\r\n")[2]) == ["one.test", ["close"], "body"]
+        monkeypatch.setattr(H, "parse_request", lambda self: http.server.BaseHTTPRequestHandler.parse_request(self) and not setattr(self, "close_connection", False))
+        c = socket.socket(socket.AF_UNIX)                                   # nor to one that does not close
+        c.settimeout(10)
+        c.connect(p.path)
+        c.sendall(one.encode())
+        got = b""
+        while b"one.test" not in got:                                       # its head and its body may come apart
+            got += c.recv(65536) or pytest.fail("no answer")
+        c.sendall(one.replace("one.test", "two.test").encode())
+        assert c.recv(65536) == b""
+        for head, begun in ((b"HTTP/1.1 100 Continue\r\n\r\n", False), (b"HTTP/1.1 100 Continue\r\n\r\nHTTP/1.1 200 OK\r\n", True), (b"HTTP/1.1 200 OK", True)):
+            assert bool(sandbox._INTERIM.sub(b"", head)) == begun
+    finally:
+        p.close()
+        srv.shutdown()
+
+
+def test_every_site_means_the_public_ones(monkeypatch):
+    """`*` alone (a member's sandbox) opens no machine of the home network; one the owner named stays open."""
+    reached = []
+
+    def connect(at, timeout=None):
+        reached.append(at[0])
+        raise OSError
+    monkeypatch.setattr(socket, "getaddrinfo", lambda h, p, **k: [(2, 1, 6, "", (h.removesuffix(".test"), p))])
+    p = sandbox.Proxy(["*", "192.168.1.9.test"])
+    monkeypatch.setattr(sandbox.socket, "create_connection", connect)
+    try:
+        for host in ("192.168.1.8.test", "10.0.0.1.test", "100.64.0.1.test", "127.0.0.1.test", "192.168.1.9.test", "8.8.8.8.test"):
+            c = socket.socket(socket.AF_UNIX)
+            c.settimeout(10)
+            c.connect(p.path)
+            c.sendall(f"CONNECT {host}:443 HTTP/1.1\r\n\r\n".encode())
+            c.recv(100)
+            c.close()
+    finally:
+        p.close()
+    assert reached == ["192.168.1.9", "8.8.8.8"] and len(p.denied) == 4
+
+
+def test_the_proxy_given_to_claude_code_is_a_program_that_opens_public_sites_only(monkeypatch):
+    monkeypatch.setenv(sandbox.PUBLIC_PROXY, "")
+    port = sandbox.public_proxy()
+    assert port and sandbox.public_proxy() == port               # one for all the turns of a runner
+    c = socket.create_connection(("127.0.0.1", port), timeout=10)
+    c.sendall(b"CONNECT 127.0.0.1:443 HTTP/1.1\r\n\r\n")
+    assert c.recv(100).startswith(b"HTTP/1.1 403")
+
+
 @pytest.mark.parametrize("method", ["GET", "CONNECT"])
 def test_the_proxy_never_reaches_the_servers_own_loopback(monkeypatch, method):
     """An allowed name (a remote MCP server at 127.0.0.1, a name that resolves there) must not open the services the

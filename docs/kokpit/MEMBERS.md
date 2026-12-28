@@ -29,9 +29,9 @@ A new password or a new role signs out every device of that person.
 | Control | Effect |
 |---|---|
 | Pause (one person or everyone) | every request is refused at once |
-| Features: Chat, Work, Code, Advisers, Work with tools | a switched-off feature is refused by the server, not just hidden. **Work with tools** (off by default) is the person's **Sandbox** tab: the Work model searches the web, runs commands and makes files in a sandbox of its own, read only everywhere else; a new conversation, another tab or leaving the page deletes it, conversation included |
+| Features: Chat, Work, Code, Advisers, Work with tools | a switched-off feature is refused by the server, not just hidden. **Work with tools** (off by default) is the person's **Sandbox** tab: the Work model reads public websites, runs commands and makes files in a sandbox of its own: of your home folder it sees the installed programs only, and nothing of your workspace and its memory, your skills, your MCP servers, your devices, the other services of this server or your home network; one answer at a time, three open sandboxes at most; a new conversation, another tab or leaving the page deletes it, conversation included. Pausing the person or switching this off stops the answer being written |
 | Models | only ticked models can be called. "All" leaves out servers you typed in (they may be paid or remote); Ollama's `cloud` models are never offered |
-| Tokens a day | the model is asked for no more than what is left; `0` means no limit |
+| Tokens a day | past it, the next message is refused; `0` means no limit. A chat asks for no more than what is left, but in **Work with tools** an answer begun under the limit runs to its end |
 | Nickname | the name shown to you and on their page |
 | Priority, 1 to 5 | when several people ask at once, the server answers two at a time (one per GPU); the others wait by priority, then by arrival, and see their place |
 | Allowed hours | outside `HH:MM-HH:MM` (it may cross midnight) every request is refused; empty means any time |
@@ -59,9 +59,10 @@ Advisers search the Internet (public pages only) and answer from what they read,
 knows how Kokpit works (`server/maxxing/kokpit_guide.md`) and what you measured on your server: write it in
 `kokpit_guide.md` in the server's state folder.
 
-These are conversations with a model. A member gets **no agent, no terminal, no file of the server, no memory
-of the owner, no cloud model**. Real agent sessions for members are deliberately not offered: a session loads the
-owner's memory and connectors and holds the owner's keys.
+These are conversations with a model. In them a member gets **no agent, no terminal, no file of the server, no memory
+of the owner, no cloud model**. Only **Work with tools**, off by default, runs an agent with commands: in a sandbox that
+holds none of the owner's memory, connectors or keys. One way home cannot be told apart from a website: the public
+address of your own box, if it answers its settings page to the inside. Protect that page with a password. Agent sessions outside such a sandbox are deliberately not offered.
 
 ## How it is separated
 

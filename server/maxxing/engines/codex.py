@@ -213,7 +213,7 @@ def instructions(run: "helper.Run") -> str:
                 parts.append(f"<!-- {f} -->\n" + text)
     parts += [x for x in (spec.instructions, spec.system) if x]
     if not spec.ephemeral:
-        parts.append(skills.catalogue(cwd))                    # Harness's skills, read when a task matches
+        parts.append(skills.listed(spec, cwd))                 # Harness's skills, read when a task matches
         helper.servers_of(run)
         parts.append(mcp_bridge.note(run.stale, LABEL))
     return "\n\n".join(p.strip() for p in parts if p and p.strip())
@@ -687,7 +687,8 @@ class Turn(helper.Turn):
             else:
                 return
             self.usage = token_usage(turn)
-            self.spend(cost_of(self.real_model, self.usage))
+            local = providers.is_local_provider(self.model.partition("/")[0])
+            self.spend(0.0 if local else cost_of(self.real_model, self.usage))
 
     def on(self, ev: dict) -> None:
         t = ev.get("type")
@@ -854,7 +855,7 @@ def _prices() -> dict[str, dict]:
 def cost_of(model: str, usage: dict, table: dict | None = None) -> float:
     """Tokens (contract.usage: fresh input, cached input, output) at list prices - an estimate on a ChatGPT plan,
     which is paid by the month; 0 = unknown model."""
-    if not model:
+    if not model or providers.is_local_provider(model.partition("/")[0]):      # (a local one: nothing is asked outside)
         return 0.0
     table = prices() if table is None else table
     name = model[len("openrouter/"):] if model.startswith("openrouter/") else model

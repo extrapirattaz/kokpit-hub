@@ -358,6 +358,25 @@ def write_json(path: Path, data: Any, mode: int | None = None,
     return _atomic_write(Path(path), data, mode, before_replace)  # unique temp file + rename: no lock (never the machine-wide one)
 
 
+def remove_tree(folder: Path) -> bool:
+    """`folder` goes with all it holds, even what a command made read-only (Go's modules are). True once nothing is left."""
+    shutil.rmtree(folder, ignore_errors=True)
+    if not os.path.lexists(folder) or os.path.islink(folder):
+        return not os.path.lexists(folder)
+    try:
+        os.chmod(folder, 0o700)
+        for top, dirs, _ in os.walk(folder):                 # (each one is opened before it is read)
+            for d in (os.path.join(top, x) for x in dirs):
+                if not os.path.islink(d):
+                    os.chmod(d, 0o700)
+    except OSError:                                          # another user's: said below
+        pass
+    shutil.rmtree(folder, ignore_errors=True)
+    if os.path.lexists(folder):
+        log.warning("%s could not be deleted whole", folder)
+    return not os.path.lexists(folder)
+
+
 def read_json(path: Path, default: Any = None) -> Any:
     try:
         with open(path, encoding="utf-8") as f:

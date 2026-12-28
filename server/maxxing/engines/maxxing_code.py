@@ -282,17 +282,17 @@ def setup(run: "helper.Run") -> dict[str, str]:
             (agents / n).write_text(text)
     own = [x for x in (spec.instructions, spec.system) if x]
     if not spec.ephemeral:
-        from maxxing.engines import mcp_bridge, skills as listed
+        from maxxing.engines import mcp_bridge, skills as texts
         from maxxing.kokpit_plugins import plugin_skill_dirs
         helper.servers_of(run)
-        own.append(listed.catalogue(run.cwd, plugin_skill_dirs()))       # Claude Code's plugins: not read natively
+        own.append(texts.listed(spec, run.cwd, plugin_skill_dirs()))       # Claude Code's plugins: not read natively
         own.append(mcp_bridge.note(run.stale, LABEL))
     (h / "MAXXING.md").write_text("\n\n".join(x.strip() for x in own if x and x.strip()))
     try:                                     # Harness's skills, when its Claude folder is not the one it reads
         skills = config.claude_dir() / "skills"
         link = h / "skills"
         if skills.is_dir() and skills.resolve() != (Path.home() / ".claude" / "skills").resolve() \
-                and not spec.ephemeral and not link.exists():
+                and not (spec.ephemeral or spec.guest) and not link.exists():
             link.symlink_to(skills)
     except OSError:
         pass
