@@ -5,7 +5,7 @@ What changes for you in each version of Kokpit Hub. `kokpit update` prints the l
 Kokpit Hub is a modified version of Harness Maxxing 2.3.0, whose own changes are in
 [docs/dev/CHANGELOG-harness-maxxing.md](docs/dev/CHANGELOG-harness-maxxing.md).
 
-## 1.2.1 - 2026-12-28
+## 1.2.1 - 2026-12-29
 
 - **Security: a Sandbox could get out of its walls.** This concerns everybody who uses a Sandbox or an agent with limits. With
   Codex, OpenCode and every harness but Claude Code, a file left in the folder by one message could be run outside the walls by the

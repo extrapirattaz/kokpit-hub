@@ -5,7 +5,7 @@ Private, technical counterpart of `CHANGELOG.md`. `CHANGELOG.md` is **public**: 
 `maxxing update`. This file is for us: API, data formats, migrations, internals, gotchas. It is never
 shown in the product. Newest first, same version headings as `CHANGELOG.md`.
 
-## 1.2.1 - 2026-12-28
+## 1.2.1 - 2026-12-29
 
 A member's sandbox (meta `chat_member`) got the owner's MCP servers (`mcp_bridge.servers` adds them all unless `mcp_strict`; they
 run outside the walls), devices, contacts, memory and skills. Four ways out of any sandbox are closed too.
