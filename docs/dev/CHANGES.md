@@ -28,7 +28,8 @@ run outside the walls), devices, contacts, memory and skills. Four ways out of a
   skills, commands and hooks no longer reach the request. An `@file` typed by the member is read by Claude Code itself and asks
   nobody: `CLAUDE_CODE_DISABLE_FILE_MENTIONS` (and `_ATTACHMENTS`), and the deny rules below for what they name.
 - `agent_guard.temp_policy(box, guest=True)`: the commands see neither the home folder, the workspace, the state, `/tmp` nor `/var/tmp`,
-  hidden as a whole; only the programs named in `GUEST_BACK`, `READ_BACK` and `TOOLS` come back (`_guest_walls`). `guest_path` adds to
+  hidden as a whole; only the programs named in `GUEST_BACK`, `READ_BACK`, `TOOLS` and `STATE_BACK` (the Node.js and
+  Pythons Kokpit installs in its state) come back (`_guest_walls`). `guest_path` adds to
   their `PATH` where the links of `~/.local/bin` lead, that folder being hidden. The file tools of
   Claude Code are outside the walls: `home_wall()`, the skills, `.gitconfig` and the entries of `DISKS` (but the folders Kokpit works
   in, `_around`) are denied to them one by one, and what is in no rule is refused, since a guest turn has no approval tool.

@@ -326,6 +326,8 @@ def test_the_commands_of_a_member_see_the_programs_of_the_home_folder_and_nothin
     home, state = mx["tmp"] / "home", config.STATE
     for d in (".cargo/bin", ".local/bin", ".local/share/uv/python", ".claude/shell-snapshots", ".npm/_logs"):
         (home / d).mkdir(parents=True)
+    for d in ("tools/nodejs", "tools/python"):                                  # on a new server they are Kokpit's own
+        (state / d).mkdir(parents=True)
     monkeypatch.setattr(agent_guard, "_home", lambda: home)
     monkeypatch.setattr(agent_guard.shutil, "which", lambda t: None)
     box = mx["ws"] / ".kokpit-boxes" / "s1"
@@ -333,9 +335,10 @@ def test_the_commands_of_a_member_see_the_programs_of_the_home_folder_and_nothin
     pol = agent_guard.temp_policy(str(box), guest=True)
     for theirs in (home / "written later.txt", home / ".cargo/credentials.toml", home / ".local/bin/backup.sh", home / ".npm/_logs/x",
                    home / ".claude/shell-snapshots/x.sh", mx["ws"] / "CLAUDE.md", mx["ws"] / ".kokpit-boxes/s2/x", state / "config.json",
-                   "/tmp/x", "/var/tmp/x"):
+                   state / "tools/deps.json", "/tmp/x", "/var/tmp/x"):
         assert not _seen(pol, theirs), theirs
-    for shown in (home / ".cargo/bin/cargo", home / ".local/share/uv/python/3.14/bin/python", box / "x", "/usr/bin/git"):
+    for shown in (home / ".cargo/bin/cargo", home / ".local/share/uv/python/3.14/bin/python", box / "x", "/usr/bin/git",
+                  state / "tools/nodejs/current/bin/node", state / "tools/python/3.14/bin/python"):
         assert _seen(pol, shown), shown
     own = agent_guard.temp_policy(str(box))                                  # the owner's own sandbox: their login to crates.io
     assert not _seen(own, home / ".cargo/credentials.toml") and _seen(own, home / ".cargo/bin/cargo")

@@ -278,6 +278,7 @@ HOME_BACK = (".gitconfig", ".local/bin", ".local/lib", ".nvm", ".bun", ".cargo",
              ".cache/go-build")
 # of a member's sandbox, which sees nothing else of the home folder: programs only, never a cache or a script
 GUEST_BACK = (".nvm/versions", ".bun/bin", ".cargo/bin", ".rustup/toolchains", ".deno/bin", ".pyenv/versions")
+STATE_BACK = ("tools/nodejs", "tools/node", "tools/python")     # of the server's state: the Node.js and Pythons Kokpit installs
 CLAUDE_BACK = ("skills", "shell-snapshots", "session-env", ".cc-writes")   # in Claude Code's folder
 # the shell's own settings (bash reads them in every command: denied, each one starts with "Permission denied"),
 # unless one sets something that looks like a secret (`export API_TOKEN=...`: those belong in the Keys vault)
@@ -686,7 +687,8 @@ def _guest_walls(named: list[str]) -> tuple[list[str], list[str]]:
     whole = [p for p in whole if p != Path("/")]                 # (a service account without a home folder)
     hidden = whole + [p for p in map(Path, named) if not any(p == w or w in p.parents or w in p.resolve().parents for w in whole)]
     outer = [p for p in hidden if not any(o in p.parents for o in hidden)]
-    shown = [str(p) for p in (_home() / b for b in GUEST_BACK) if p.exists()] + read_back()
+    own = [*(_home() / b for b in GUEST_BACK), *(config.STATE / b for b in STATE_BACK)]
+    shown = [str(p) for p in own if p.exists()] + read_back()
     return list(dict.fromkeys(map(str, outer))), list(dict.fromkeys(shown + [str(root or p) for p, root in _home_tools(h)]))
 
 
